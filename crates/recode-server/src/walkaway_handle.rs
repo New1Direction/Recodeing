@@ -2,8 +2,10 @@
 //! for Walk Away runs.
 
 use super::check::Checked;
+use super::claim::Claim;
 use super::egress_proxy::EgressProxyHandle;
 use super::exec::FixtureConfig;
+use super::level::Level;
 use recode_core::walkaway::{
     EgressAuditEntry, EgressProfile, ProofCardPayload, RaceComparisonPayload, RunCheckpoint,
     RunEvent, SpendFuseState, WALKAWAY_CONTRACT, WalkAwayRunState, normalize_host_pattern,
@@ -13,6 +15,7 @@ use recode_kernel::budget::{Budget, BudgetCheckpoint, FuseStatus, FuseTripReason
 use recode_store::StoredWalkAwayRun;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::fs::File;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -99,6 +102,9 @@ pub struct WalkAwayRunView {
     pub egress_blocked: u64,
     pub gate_blocked: u64,
     pub proxy_alive: bool,
+    /// Another dashboard is at work on it, and only that one can stop or discard it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_of_another: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_tool_call: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,8 +149,12 @@ pub enum RunExecutionOutcome {
 
 pub(crate) struct RunMutableState {
     pub(crate) state: WalkAwayRunState,
+    /// What its `recode` may do. A run that no page asked for goes by the settings alone.
+    pub(crate) level: Option<Level>,
     pub(crate) last_tool_call: Option<String>,
     pub(crate) spend_ticks: VecDeque<u64>,
+    /// An agent is at work and has not said a cost yet. The budget says 0 then, which nobody knows.
+    pub(crate) is_cost_open: bool,
     pub(crate) transcript: VecDeque<TranscriptLine>,
     pub(crate) transcript_bytes: usize,
     pub(crate) audit: VecDeque<EgressAuditEntry>,
@@ -166,6 +176,12 @@ pub(crate) struct RunMutableState {
     /// Whether the run has ended, for its race. Set before `state`, which changes only once the
     /// ending is saved.
     pub(crate) settled: bool,
+    /// Held for as long as this dashboard is at work on the run. See [`super::claim`].
+    pub(crate) claim: Option<Claim>,
+    /// Its agent, or what comes after the agent, is at work here.
+    pub(crate) is_working: bool,
+    /// Somebody discarded it meanwhile, so it is removed as soon as it has ended.
+    pub(crate) is_discarded: bool,
     pub(crate) error_message: Option<String>,
     pub(crate) updated_ms: u64,
     pub(crate) proxy: Option<EgressProxyHandle>,
@@ -192,6 +208,8 @@ pub struct WalkAwayRunHandle {
     pub gate_approvals: Mutex<Approvals>,
     pub(crate) seq: AtomicU64,
     pub(crate) cancelled: AtomicBool,
+    /// It was at work in another dashboard when it was read.
+    pub(crate) is_of_another: bool,
     pub(crate) inner: Mutex<RunMutableState>,
 }
 
@@ -214,6 +232,16 @@ impl WalkAwayRunHandle {
         self.cancelled.store(true, Ordering::Release);
     }
 
+    pub(crate) fn is_claimed(&self) -> bool {
+        self.lock_inner().claim.is_some()
+    }
+
+    /// The lock of the run, for a program that is at work on it as well.
+    pub(crate) fn share_lock(&self) -> std::io::Result<Option<File>> {
+        let inner = self.lock_inner();
+        inner.claim.as_ref().map_or(Ok(None), Claim::share)
+    }
+
     pub fn completed_requests(&self) -> u32 {
         let guard = self
             .budget
@@ -231,37 +259,29 @@ impl WalkAwayRunHandle {
         inner.updated_ms = now_ms();
     }
 
+    /// The cost was said, or is settled, or is now known to be unknown.
     pub fn record_spend_tick(&self) -> SpendFuseState {
-        let (status, usage, ceiling) = {
-            let guard = self
-                .budget
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            (
-                guard.fuse_status(),
-                guard.usage(),
-                guard.limits().spend_ceiling().unwrap_or(0),
-            )
+        let spent = {
+            let budget = self.budget.lock().unwrap_or_else(|p| p.into_inner());
+            budget.usage().spent_micro_usd
         };
-        let now = now_ms();
-        let (last_tool_call, ticks) = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if let Some(spent) = usage.spent_micro_usd {
+        {
+            let mut inner = self.lock_inner();
+            inner.is_cost_open = false;
+            if let Some(spent) = spent {
                 if inner.spend_ticks.len() >= MAX_SPEND_TICKS {
                     inner.spend_ticks.pop_front();
                 }
                 inner.spend_ticks.push_back(spent);
-                inner.updated_ms = now;
+                inner.updated_ms = now_ms();
             }
-            (
-                inner.last_tool_call.clone(),
-                inner.spend_ticks.iter().copied().collect::<Vec<_>>(),
-            )
-        };
-        self.build_fuse_state(status, usage, ceiling, last_tool_call, ticks, None, now)
+        }
+        self.snapshot_fuse(None)
+    }
+
+    /// Nothing was spent since [`RunMutableState::is_cost_open`] was set, so what the budget says is true.
+    pub(crate) fn close_cost(&self) {
+        self.lock_inner().is_cost_open = false;
     }
 
     /// Derive `SpendFuseState` authoritatively from `recode-kernel::budget::Budget`.
@@ -277,7 +297,7 @@ impl WalkAwayRunHandle {
                 guard.limits().spend_ceiling().unwrap_or(0),
             )
         };
-        let (last_tool_call, ticks) = {
+        let (last_tool_call, ticks, is_cost_open) = {
             let inner = self
                 .inner
                 .lock()
@@ -285,9 +305,10 @@ impl WalkAwayRunHandle {
             (
                 inner.last_tool_call.clone(),
                 inner.spend_ticks.iter().copied().collect::<Vec<_>>(),
+                inner.is_cost_open,
             )
         };
-        self.build_fuse_state(
+        let fuse = self.build_fuse_state(
             status,
             usage,
             ceiling,
@@ -295,7 +316,16 @@ impl WalkAwayRunHandle {
             ticks,
             explicit_reason,
             now_ms(),
-        )
+        );
+        if !is_cost_open {
+            return fuse;
+        }
+        SpendFuseState {
+            spent_micro_usd: None,
+            remaining_micro_usd: None,
+            burn_rate_micro_usd_per_min: None,
+            ..fuse
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -337,13 +367,13 @@ impl WalkAwayRunHandle {
                 ceiling_micro_usd,
                 in_flight_estimate_micro_usd,
             } => {
-                let reason_str =
-                    explicit_reason
-                        .map(str::to_string)
-                        .unwrap_or_else(|| match reason {
-                            FuseTripReason::CeilingReached => "spend_limit".to_string(),
-                            FuseTripReason::SpendUnknown => "spend_unknown".to_string(),
-                        });
+                // What is held for an agent at work is a guess, and no part of what it did cost.
+                let is_only_held = spent_micro_usd.is_some_and(|spent| spent < ceiling_micro_usd);
+                let by_itself = (!is_only_held).then_some(match reason {
+                    FuseTripReason::CeilingReached => "spend_limit",
+                    FuseTripReason::SpendUnknown => "spend_unknown",
+                });
+                let trip_reason = explicit_reason.or(by_itself).map(str::to_string);
                 SpendFuseState {
                     spent_micro_usd,
                     cap_micro_usd: ceiling_micro_usd,
@@ -351,8 +381,8 @@ impl WalkAwayRunHandle {
                     remaining_micro_usd: spent_micro_usd
                         .map(|s| ceiling_micro_usd.saturating_sub(s)),
                     burn_rate_micro_usd_per_min: burn_rate,
-                    tripped: true,
-                    trip_reason: Some(reason_str),
+                    tripped: trip_reason.is_some(),
+                    trip_reason,
                     last_tool_call,
                     spend_ticks_micro_usd: ticks,
                 }
@@ -379,26 +409,19 @@ impl WalkAwayRunHandle {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let usage = guard.usage();
-            let cp = guard.checkpoint().ok();
-            let spent = cp
-                .and_then(|c| c.spent_micro_usd)
-                .or(usage.spent_micro_usd)
-                .unwrap_or(0);
             let cap = guard.limits().spend_ceiling().unwrap_or(0);
             (
-                spent,
+                usage.spent_micro_usd,
                 cap,
                 usage.completed_requests,
                 usage.failed_requests,
                 usage.requested_output_tokens,
             )
         };
-        let (last_tool_call, transcript_len) = {
-            let inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            (inner.last_tool_call.clone(), inner.transcript.len())
+        let (last_tool_call, transcript_len, is_cost_open) = {
+            let inner = self.lock_inner();
+            let last_tool_call = inner.last_tool_call.clone();
+            (last_tool_call, inner.transcript.len(), inner.is_cost_open)
         };
         RunCheckpoint {
             run_id: self.id.clone(),
@@ -406,7 +429,7 @@ impl WalkAwayRunHandle {
             worktree_path: self.worktree_path.to_string_lossy().to_string(),
             branch: self.branch.clone(),
             base_commit: self.base_commit.clone(),
-            spent_micro_usd: spent,
+            spent_micro_usd: spent.filter(|_| !is_cost_open),
             cap_micro_usd: cap,
             completed_requests: completed,
             failed_requests: failed,
@@ -480,6 +503,7 @@ impl WalkAwayRunHandle {
             egress_blocked,
             gate_blocked,
             proxy_alive,
+            is_of_another: self.is_of_another,
             last_tool_call,
             checkpoint,
             proof_card,
@@ -542,35 +566,63 @@ impl WalkAwayRunHandle {
     }
 }
 
+/// Why a run that was at work when its dashboard stopped has ended.
+const INTERRUPTED: &str = "interrupted: the dashboard stopped while this run was at work. It cannot go \
+    on, and what it changed is in its folder";
+
+/// Whether a saved run that was at work had its cost settled: its program had ended, and only what comes
+/// after that was left to do. Otherwise it may have spent more than was saved.
+fn was_settled(run: &StoredWalkAwayRun, events: &[recode_store::StoredWalkAwayEvent]) -> bool {
+    let last = events.iter().rev().find_map(|saved| match &saved.event {
+        RunEvent::SpendTick { fuse, .. } => Some(fuse.in_flight_estimate_micro_usd == 0),
+        RunEvent::StateChanged { to, .. } if to.is_active() => Some(false),
+        _ => None,
+    });
+    run.in_flight_estimate_micro_usd == 0 && last == Some(true)
+}
+
+/// The run as it was saved, when nobody is at work on it. So one that was at work has failed. That is not
+/// written back: it is true as often as the run is read.
 pub(crate) fn hydrate_handle_from_stored(
     run: StoredWalkAwayRun,
     events: &[recode_store::StoredWalkAwayEvent],
+) -> WalkAwayRunHandle {
+    hydrate(run, events, false)
+}
+
+/// The run as another dashboard, which is at work on it, saved it last.
+pub(crate) fn hydrate_run_of_another(
+    run: StoredWalkAwayRun,
+    events: &[recode_store::StoredWalkAwayEvent],
+) -> WalkAwayRunHandle {
+    hydrate(run, events, true)
+}
+
+fn hydrate(
+    run: StoredWalkAwayRun,
+    events: &[recode_store::StoredWalkAwayEvent],
+    is_of_another: bool,
 ) -> WalkAwayRunHandle {
     let cap = run.spend_cap_micro_usd.max(1);
     let limits = Limits::new(10_000, 16_384)
         .and_then(|l| l.with_spend_ceiling(Some(cap)))
         .unwrap_or_else(|_| fallback_limits());
-    let restored = if let Some(cp) = run.checkpoint.as_ref() {
-        Budget::restore_checkpoint(BudgetCheckpoint {
-            limits,
-            completed: cp.completed_requests,
-            failed: cp.failed_requests,
-            requested_output: cp.requested_output_tokens,
-            reserved_micro_usd: 0,
-            spent_micro_usd: Some(cp.spent_micro_usd),
-        })
-        .unwrap_or_else(|_| Budget::new(limits))
-    } else {
-        Budget::restore_checkpoint(BudgetCheckpoint {
-            limits,
-            completed: 0,
-            failed: 0,
-            requested_output: 0,
-            reserved_micro_usd: 0,
-            spent_micro_usd: run.spent_micro_usd,
-        })
-        .unwrap_or_else(|_| Budget::new(limits))
-    };
+    let interrupted = run.state.is_active() && !is_of_another;
+    let spent = run
+        .spent_micro_usd
+        .filter(|_| !interrupted || was_settled(&run, events));
+    // The counts are those of the checkpoint. The cost is not: a run that went on from one has cost more
+    // since, and older versions wrote 0 there for a cost that was unknown.
+    let counts = run.checkpoint.as_ref();
+    let restored = Budget::restore_checkpoint(BudgetCheckpoint {
+        limits,
+        completed: counts.map_or(0, |cp| cp.completed_requests),
+        failed: counts.map_or(0, |cp| cp.failed_requests),
+        requested_output: counts.map_or(0, |cp| cp.requested_output_tokens),
+        reserved_micro_usd: 0,
+        spent_micro_usd: spent,
+    })
+    .unwrap_or_else(|_| Budget::new(limits).record_spend(spent));
 
     let mut audit = VecDeque::new();
     let mut spend_ticks = VecDeque::new();
@@ -596,7 +648,7 @@ pub(crate) fn hydrate_handle_from_stored(
         }
     }
     if spend_ticks.is_empty()
-        && let Some(s) = run.spent_micro_usd
+        && let Some(s) = spent
     {
         spend_ticks.push_back(s);
     }
@@ -625,10 +677,17 @@ pub(crate) fn hydrate_handle_from_stored(
         gate_approvals: Mutex::new(Approvals::default()),
         seq: AtomicU64::new(max_seq),
         cancelled: AtomicBool::new(false),
+        is_of_another,
         inner: Mutex::new(RunMutableState {
-            state: run.state,
+            level: None,
+            state: if interrupted {
+                WalkAwayRunState::Failed
+            } else {
+                run.state
+            },
             last_tool_call: run.last_tool_call,
             spend_ticks,
+            is_cost_open: false,
             transcript: VecDeque::new(),
             transcript_bytes: 0,
             audit,
@@ -652,8 +711,13 @@ pub(crate) fn hydrate_handle_from_stored(
                 ..Checked::default()
             }),
             // Nothing runs after a restart until a person resumes it.
-            settled: true,
-            error_message: run.error_message,
+            settled: !is_of_another,
+            claim: None,
+            is_working: false,
+            is_discarded: false,
+            error_message: run
+                .error_message
+                .or_else(|| interrupted.then(|| INTERRUPTED.to_string())),
             updated_ms: run.updated_ms,
             proxy: None,
             fixture: None,
@@ -696,3 +760,7 @@ pub(crate) fn now_ms() -> u64 {
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+#[path = "walkaway_handle_tests.rs"]
+pub(super) mod tests;

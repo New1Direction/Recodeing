@@ -11,6 +11,7 @@
 #pragma once
 
 #include "agent.hpp"
+#include "roster.hpp"
 
 namespace solo {
 
@@ -66,6 +67,7 @@ class Swarm : public std::enable_shared_from_this<Swarm> {
 
  private:
   Swarm(SwarmSpec spec, Emit emit) : spec_(std::move(spec)), emit_(std::move(emit)) {}
+  Task<Status> ask_hooks();
   Task<Unit> run();
   Task<Unit> run_member(size_t at);
   Task<Unit> check_member(size_t at);
@@ -78,10 +80,12 @@ class Swarm : public std::enable_shared_from_this<Swarm> {
   void emit_member(const Member &member);
   Result<Workspace> fresh_place(const Tree &result, const std::string &place) const;
   void finish(std::string status, std::string error);
+  void notice(sv text) const;
 
   SwarmSpec spec_;
   Emit emit_;
   std::string id_, folder_, status_ = "running", error_;
+  Presence presence_;
   std::optional<Workspace> project_, base_;
   Tree tree_;  // what everybody starts from
   std::vector<Member> members_;

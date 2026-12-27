@@ -12,6 +12,7 @@ use axum::{
     response::Response,
 };
 use recode_core::Coded;
+use recode_gate::programs::{self, RunError};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,7 +20,6 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
@@ -1244,10 +1244,8 @@ pub(crate) async fn exec_inline_shell(
     let started = std::time::Instant::now();
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(&command).current_dir(&project);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
-    match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
-        Ok(Ok(out)) => {
+    match programs::output_within(&mut cmd, Duration::from_secs(15)).await {
+        Ok(out) => {
             let stdout = bounded_utf8(
                 &redact_string(&String::from_utf8_lossy(&out.stdout)).0,
                 32 * 1024,
@@ -1273,12 +1271,12 @@ pub(crate) async fn exec_inline_shell(
                 }),
             )
         }
-        Ok(Err(err)) => json_response(
+        Err(RunError::Spawn { reason, .. } | RunError::Io { reason, .. }) => json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "exec_failed", "message": format!("Failed to spawn shell: {err}") }),
+            json!({ "error": "exec_failed", "message": format!("Failed to spawn shell: {reason}") }),
         ),
-        Err(_) => json_response(
+        Err(RunError::Timeout { .. }) => json_response(
             &state,
             StatusCode::OK,
             json!({
@@ -1302,43 +1300,6 @@ struct AttachmentRequest {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
-}
-
-fn decode_base64(raw: &str) -> Result<Vec<u8>, &'static str> {
-    let cleaned: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if !cleaned.len().is_multiple_of(4) {
-        return Err("Invalid base64 length");
-    }
-    let val_of = |b: u8| -> Result<u8, &'static str> {
-        match b {
-            b'A'..=b'Z' => Ok(b - b'A'),
-            b'a'..=b'z' => Ok(b - b'a' + 26),
-            b'0'..=b'9' => Ok(b - b'0' + 52),
-            b'+' => Ok(62),
-            b'/' => Ok(63),
-            _ => Err("Invalid base64 character"),
-        }
-    };
-    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    for chunk in cleaned.as_chunks::<4>().0 {
-        let a = val_of(chunk[0])?;
-        let b = val_of(chunk[1])?;
-        let c_pad = chunk[2] == b'=';
-        let d_pad = chunk[3] == b'=';
-        if c_pad && !d_pad {
-            return Err("Invalid base64 padding");
-        }
-        let c = if c_pad { 0 } else { val_of(chunk[2])? };
-        let d = if d_pad { 0 } else { val_of(chunk[3])? };
-        out.push((a << 2) | (b >> 4));
-        if !c_pad {
-            out.push((b << 4) | (c >> 2));
-        }
-        if !d_pad {
-            out.push((c << 6) | d);
-        }
-    }
-    Ok(out)
 }
 
 fn sanitize_filename_stem(raw: &str) -> String {
@@ -1397,7 +1358,7 @@ pub(crate) async fn save_attachment(
         .split_once(',')
         .map(|(_, rhs)| rhs)
         .unwrap_or(req.data_base64.as_str());
-    let Ok(bytes) = decode_base64(b64_payload) else {
+    let Ok(bytes) = crate::base64_text::decode(b64_payload) else {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,

@@ -50,18 +50,9 @@ impl Provider for RendezvousProvider {
 
 fn options(parent: &Path, project: &Path, store: Option<Arc<Store>>) -> SwarmOptions {
     SwarmOptions {
-        project: project.into(),
-        home: parent.into(),
-        workspace_parent: parent.into(),
-        model: "model".into(),
         gate_mode: GateMode::Free,
         store,
-        dirs: None,
-        check: None,
-        budget: None,
-        review_repair: false,
-        local_workers: false,
-        cancel: None,
+        ..SwarmOptions::new(project.into(), parent.into(), "model")
     }
 }
 

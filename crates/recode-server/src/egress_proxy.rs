@@ -4,6 +4,7 @@
 //! Walk Away runs, returning non-fatal structured JSON `403` denials on blocked hosts so agents
 //! can adapt instead of crashing.
 
+use crate::stop_signal::StopSignal;
 use recode_core::walkaway::{
     EgressAuditEntry, EgressProfile, OverrideScope, PolicyVerdict, host_matches_allowlist,
     normalize_host_pattern,
@@ -15,7 +16,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Notify;
 
 /// Callback invoked for every allowed or blocked outbound attempt.
 pub type EgressAuditHook = Arc<dyn Fn(EgressAuditEntry, u64, u64) + Send + Sync>;
@@ -36,7 +36,7 @@ struct ProxyInner {
     allowed_count: AtomicU64,
     blocked_count: AtomicU64,
     alive: AtomicBool,
-    shutdown: Notify,
+    shutdown: StopSignal,
     on_audit: EgressAuditHook,
 }
 
@@ -88,7 +88,7 @@ impl EgressProxyHandle {
             allowed_count: AtomicU64::new(0),
             blocked_count: AtomicU64::new(0),
             alive: AtomicBool::new(true),
-            shutdown: Notify::new(),
+            shutdown: StopSignal::default(),
             on_audit,
         });
 
@@ -173,14 +173,14 @@ impl EgressProxyHandle {
     /// Stop the accept loop cleanly.
     pub fn shutdown(&self) {
         self.inner.alive.store(false, Ordering::Release);
-        self.inner.shutdown.notify_waiters();
+        self.inner.shutdown.stop();
     }
 }
 
 async fn run_accept_loop(listener: TcpListener, inner: Arc<ProxyInner>) {
     loop {
         tokio::select! {
-            _ = inner.shutdown.notified() => {
+            _ = inner.shutdown.stopped() => {
                 break;
             }
             accepted = listener.accept() => {
@@ -489,6 +489,25 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_proxy_that_is_stopped_right_after_its_start_ends() {
+        let nobody_listens: EgressAuditHook = Arc::new(|_, _, _| {});
+        let profile = EgressProfile::Offline;
+        let proxy = EgressProxyHandle::start("wa-1".into(), profile, &[], &[], nobody_listens);
+        let proxy = proxy.await.expect("start");
+
+        // Its loop has not had its turn yet.
+        proxy.shutdown();
+
+        let ended = async {
+            while TcpStream::connect(proxy.local_addr()).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+        ended.expect("nobody answers there any more");
+    }
 
     #[tokio::test]
     async fn allows_allowlisted_host_blocks_unlisted_and_honors_allow_once() {

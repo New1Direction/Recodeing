@@ -3,7 +3,11 @@
 //! Lets users pin a working UI or command state in 1 click (auto-extracting structural DOM
 //! landmarks + zero-runtime-error invariants, or pinning a shell verification check) so future
 //! turns and `🚀 Ship` automatically catch silent regressions without hand-written Playwright code.
+//!
+//! A damaged file of pins is left as it is, and every request here answers with what is wrong.
 
+use crate::checks::{self, Shell};
+use crate::state_reply::{Refusal, respond};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -11,16 +15,15 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
+use recode_ext::state_file::{StateFile, StateFileError, Store};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_PINS: usize = 30;
@@ -100,34 +103,25 @@ fn pins_file_path(state: &Shared, project: &Path) -> Option<PathBuf> {
     )
 }
 
-fn load_pins(state: &Shared, project: &Path) -> Vec<BehavioralPin> {
-    let Some(path) = pins_file_path(state, project) else {
-        return Vec::new();
-    };
-    let Ok(bytes) = fs::read(path) else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Vec<BehavioralPin>>(&bytes).unwrap_or_default()
+fn pins_file(state: &Shared, project: &Path) -> Result<StateFile, Refusal> {
+    let path = pins_file_path(state, project).ok_or(Refusal::NoFolder)?;
+    Ok(StateFile::private(path))
 }
 
-fn save_pins(state: &Shared, project: &Path, pins: &[BehavioralPin]) {
-    let Some(path) = pins_file_path(state, project) else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
-    }
-    if let Ok(payload) = serde_json::to_vec_pretty(pins) {
-        let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, payload).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
-    }
+pub(crate) fn store(state: &Shared) -> Option<Store> {
+    let path = pins_file_path(state, &state.current_project())?;
+    Some(Store::of::<Vec<BehavioralPin>>(
+        "the pins of this project",
+        StateFile::private(path),
+    ))
+}
+
+fn load_pins(state: &Shared, project: &Path) -> Result<Vec<BehavioralPin>, StateFileError> {
+    pins_file_path(state, project).map_or(Ok(Vec::new()), |path| StateFile::private(path).read())
+}
+
+fn max_pins_reached() -> Refusal {
+    Refusal::new(StatusCode::CONFLICT, "max_pins_reached")
 }
 
 fn safe_rel_file(project: &Path, raw_rel: &str) -> Option<PathBuf> {
@@ -192,41 +186,33 @@ fn extract_auto_landmarks(html: &str) -> Vec<String> {
     landmarks
 }
 
+/// How long the command of a pin may take.
+const CHECK_LIMIT: Duration = Duration::from_secs(15);
+
+/// Whether the `line` of a pin exits with 0, and what there is to say about it.
+async fn command_passes(line: &str, project: &Path, limit: Duration) -> (bool, String) {
+    let Ok(out) = checks::run(Shell::Login, line, project, limit).await else {
+        return (false, "Command timed out or failed to launch.".into());
+    };
+    if out.status.success() {
+        return (true, "Command exited 0.".into());
+    }
+    let said = [&out.stdout, &out.stderr].map(|said| String::from_utf8_lossy(said));
+    let said = format!("{} {}", said[0].trim(), said[1].trim());
+    let clipped: String = redact_string(said.trim()).0.chars().take(220).collect();
+    if clipped.is_empty() {
+        return (false, format!("Command failed ({:?})", out.status.code()));
+    }
+    (false, clipped)
+}
+
 async fn evaluate_pin(state: &Shared, project: &Path, pin: &mut BehavioralPin) -> bool {
     match pin.kind.as_str() {
         "shell_cmd" => {
-            let fut = Command::new("sh")
-                .args(["-lc", pin.target.trim()])
-                .current_dir(project)
-                .stdin(Stdio::null())
-                .output();
-            match tokio::time::timeout(Duration::from_secs(15), fut).await {
-                Ok(Ok(out)) if out.status.success() => {
-                    pin.last_passed = Some(true);
-                    pin.last_detail = Some("Command exited 0.".into());
-                    true
-                }
-                Ok(Ok(out)) => {
-                    let msg = format!(
-                        "{} {}",
-                        String::from_utf8_lossy(&out.stdout).trim(),
-                        String::from_utf8_lossy(&out.stderr).trim()
-                    );
-                    let clipped: String = redact_string(msg.trim()).0.chars().take(220).collect();
-                    pin.last_passed = Some(false);
-                    pin.last_detail = Some(if clipped.is_empty() {
-                        format!("Command failed ({:?})", out.status.code())
-                    } else {
-                        clipped
-                    });
-                    false
-                }
-                _ => {
-                    pin.last_passed = Some(false);
-                    pin.last_detail = Some("Command timed out or failed to launch.".into());
-                    false
-                }
-            }
+            let (passed, detail) = command_passes(pin.target.trim(), project, CHECK_LIMIT).await;
+            pin.last_passed = Some(passed);
+            pin.last_detail = Some(detail);
+            passed
         }
         _ => {
             let Some(file_path) = safe_rel_file(project, &pin.target) else {
@@ -255,7 +241,16 @@ async fn evaluate_pin(state: &Shared, project: &Path, pin: &mut BehavioralPin) -
                 return false;
             }
             if pin.forbid_runtime_errors {
-                let rt_errs = super::runtime_telemetry_api::load_project_errors(state, project);
+                let found = super::runtime_telemetry_api::load_project_errors(state, project);
+                let rt_errs = match found {
+                    Ok(errors) => errors,
+                    Err(error) => {
+                        pin.last_passed = Some(false);
+                        pin.last_detail =
+                            Some(format!("Runtime errors could not be checked. {error}"));
+                        return false;
+                    }
+                };
                 if let Some(first) = rt_errs.last() {
                     pin.last_passed = Some(false);
                     pin.last_detail = Some(format!(
@@ -280,12 +275,10 @@ async fn list_pins(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    let pins = load_pins(&state, &project);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "count": pins.len(), "pins": pins }),
-    )
+    let listed = load_pins(&state, &project)
+        .map(|pins| json!({ "count": pins.len(), "pins": pins }))
+        .map_err(Refusal::from);
+    respond(&state, listed)
 }
 
 async fn create_pin(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -306,16 +299,41 @@ async fn create_pin(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
             json!({ "error": "invalid_json" }),
         );
     };
-    let project = state.current_project();
-    let mut pins = load_pins(&state, &project);
-    if pins.len() >= MAX_PINS {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({ "error": "max_pins_reached" }),
-        );
-    }
+    respond(&state, pin_state(&state, req).await)
+}
 
+async fn pin_state(state: &Shared, req: CreatePinReq) -> Result<Value, Refusal> {
+    let project = state.current_project();
+    let file = pins_file(state, &project)?;
+    if file.read::<Vec<BehavioralPin>>()?.len() >= MAX_PINS {
+        return Err(max_pins_reached());
+    }
+    let mut pin = new_pin(&project, req)?;
+    // The check can take seconds, so the pin is added to whatever the file holds after it.
+    let passed = evaluate_pin(state, &project, &mut pin).await;
+    let total = file.update(|pins: &mut Vec<BehavioralPin>| {
+        if pins.len() >= MAX_PINS {
+            return Err(max_pins_reached());
+        }
+        pins.push(pin.clone());
+        Ok(pins.len())
+    })?;
+    Ok(json!({ "ok": true, "passed": passed, "pin": pin, "total": total }))
+}
+
+fn landmarks_of(project: &Path, target: &str) -> Result<Vec<String>, Refusal> {
+    let page = safe_rel_file(project, target).ok_or_else(|| {
+        let message = format!("Target file `{target}` not found to pin.");
+        Refusal::Other(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "missing_target", "message": message }),
+        )
+    })?;
+    let html = fs::read_to_string(page).unwrap_or_default();
+    Ok(extract_auto_landmarks(&html))
+}
+
+fn new_pin(project: &Path, req: CreatePinReq) -> Result<BehavioralPin, Refusal> {
     let auto = req.auto_capture.unwrap_or(req.must_contain.is_none());
     let kind = req
         .kind
@@ -333,18 +351,7 @@ async fn create_pin(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
         .to_owned();
 
     let must_contain = if kind == "web_dom" && auto {
-        let Some(full) = safe_rel_file(&project, &target) else {
-            return json_response(
-                &state,
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "error": "missing_target",
-                    "message": format!("Target file `{target}` not found to pin."),
-                }),
-            );
-        };
-        let html = fs::read_to_string(full).unwrap_or_default();
-        extract_auto_landmarks(&html)
+        landmarks_of(project, &target)?
     } else {
         req.must_contain
             .unwrap_or_default()
@@ -370,7 +377,7 @@ async fn create_pin(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
         .take(80)
         .collect();
 
-    let mut pin = BehavioralPin {
+    Ok(BehavioralPin {
         id: random_pin_id(),
         title,
         kind,
@@ -380,28 +387,23 @@ async fn create_pin(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
         last_passed: None,
         last_detail: None,
         created_unix: now_unix(),
-    };
-    let passed = evaluate_pin(&state, &project, &mut pin).await;
-    pins.push(pin.clone());
-    save_pins(&state, &project, &pins);
-
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "passed": passed, "pin": pin, "total": pins.len() }),
-    )
+    })
 }
 
 async fn verify_all_pins(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    respond(&state, verify_pins(&state).await)
+}
+
+async fn verify_pins(state: &Shared) -> Result<Value, Refusal> {
     let project = state.current_project();
-    let mut pins = load_pins(&state, &project);
+    let mut pins = load_pins(state, &project)?;
     let mut passed = 0usize;
     let mut failures = Vec::new();
     for pin in &mut pins {
-        if evaluate_pin(&state, &project, pin).await {
+        if evaluate_pin(state, &project, pin).await {
             passed += 1;
         } else {
             failures.push(json!({
@@ -412,20 +414,31 @@ async fn verify_all_pins(State(state): State<Arc<Shared>>, headers: HeaderMap) -
             }));
         }
     }
-    save_pins(&state, &project, &pins);
+    if !pins.is_empty() {
+        save_results(&pins_file(state, &project)?, &pins)?;
+    }
     let failed = pins.len().saturating_sub(passed);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({
-            "ok": failed == 0,
-            "total": pins.len(),
-            "passed": passed,
-            "failed": failed,
-            "pins": pins,
-            "failures": failures,
-        }),
-    )
+    Ok(json!({
+        "ok": failed == 0,
+        "total": pins.len(),
+        "passed": passed,
+        "failed": failed,
+        "pins": pins,
+        "failures": failures,
+    }))
+}
+
+/// Notes how each pin did. Pins that were added or removed while the checks ran stay as they are.
+fn save_results(file: &StateFile, checked: &[BehavioralPin]) -> Result<(), StateFileError> {
+    file.update(|pins: &mut Vec<BehavioralPin>| {
+        for pin in pins {
+            if let Some(result) = checked.iter().find(|checked| checked.id == pin.id) {
+                pin.last_passed = result.last_passed;
+                pin.last_detail.clone_from(&result.last_detail);
+            }
+        }
+        Ok(())
+    })
 }
 
 async fn remove_pin(
@@ -436,14 +449,31 @@ async fn remove_pin(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    let mut pins = load_pins(&state, &project);
-    let before = pins.len();
-    pins.retain(|p| p.id != id);
-    save_pins(&state, &project, &pins);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "removed": pins.len() < before, "total": pins.len() }),
-    )
+    let removed = pins_file(&state, &state.current_project()).and_then(|file| {
+        file.update(|pins: &mut Vec<BehavioralPin>| {
+            let before = pins.len();
+            pins.retain(|pin| pin.id != id);
+            Ok(json!({ "removed": pins.len() < before, "total": pins.len() }))
+        })
+    });
+    respond(&state, removed)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_line_that_leaves_something_running_does_not_pass() {
+        let folder = tempfile::tempdir().unwrap();
+        let limit = Duration::from_secs(1);
+        let line = "(sleep 3; touch late) & exit 0";
+        let (passed, detail) = command_passes(line, folder.path(), limit).await;
+        assert!(!passed, "{detail}");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!folder.path().join("late").exists());
+        let said = command_passes("echo why; exit 1", folder.path(), CHECK_LIMIT).await;
+        assert_eq!(said, (false, "why".to_owned()));
+        assert!(command_passes("true", folder.path(), CHECK_LIMIT).await.0);
+    }
 }

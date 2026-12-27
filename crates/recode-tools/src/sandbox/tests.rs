@@ -96,6 +96,44 @@ rl.on("line", (line) => {
     assert!(!handle.info().running);
 }
 
+/// Stopping it, and looking whether it runs, do not wait for a command that takes minutes.
+#[test]
+fn a_sandbox_can_be_stopped_while_a_command_runs() {
+    if resolve_any_node().is_none() {
+        return;
+    }
+    let _staging = staging();
+    let tmp = TempDir::new().unwrap();
+    let driver = tmp.path().join("busy_driver.mjs");
+    let begun = tmp.path().join("begun");
+    let script = r#"import readline from "node:readline";
+import fs from "node:fs";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.op === "boot") process.stdout.write(JSON.stringify({ ok: true, event: "ready", boot_ms: 4 }) + "\n");
+  if (req.op !== "exec") return;
+  fs.writeFileSync(req.command, "");
+  setTimeout(() => process.stdout.write(JSON.stringify({ ok: true, exit_code: 0 }) + "\n"), 10_000);
+});
+"#;
+    fs::write(&driver, script).unwrap();
+    let preset = SandboxPreset::builtin_default();
+    let handle = SandboxHandle::start_with_script(tmp.path(), &preset, Some(&driver)).unwrap();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| handle.exec(begun.to_str().unwrap(), None, 60_000));
+        while !begun.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let from = Instant::now();
+        assert!(handle.info().running);
+        handle.stop();
+        assert!(!handle.info().running);
+        assert!(from.elapsed() < Duration::from_secs(5));
+        assert!(run.join().unwrap().unwrap_err().contains("stopped"));
+    });
+}
+
 #[test]
 fn staged_workspace_teardown_and_registry_cleanup_leave_no_temp_dirs() {
     let _staging = staging();
@@ -162,7 +200,7 @@ fn worker_js_handles_stdin_close_and_signals() {
 #[test]
 #[cfg(unix)]
 fn dropping_worker_process_terminates_child() {
-    let mut child = Command::new("/bin/sh")
+    let child = Command::new("/bin/sh")
         .args(["-c", "sleep 30"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -170,15 +208,7 @@ fn dropping_worker_process_terminates_child() {
         .spawn()
         .unwrap();
     let pid = child.id();
-    let stdin = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let worker = WorkerProcess {
-        child,
-        stdin,
-        stdout: BufReader::new(stdout),
-        next_id: 1,
-        running: true,
-    };
+    let worker = WorkerProcess::of(child).unwrap();
     drop(worker);
 
     let alive = Command::new("kill")

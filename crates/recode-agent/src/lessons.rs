@@ -3,26 +3,13 @@
 //! Stores verified toolchain, test, and architecture lessons per canonical project path under the
 //! user's private `Dirs::data/lessons/` folder (never inside an untrusted cloned repository),
 //! redacting any credential-like strings and preserving them across automatic `bounce` compaction.
+//! The file itself is kept by [`recode_ext::lessons`], which the dashboard uses too.
 
 use crate::*;
-use serde::{Deserialize, Serialize};
-use std::fs;
-use std::hash::{Hash, Hasher};
-use std::time::{SystemTime, UNIX_EPOCH};
+use recode_ext::lessons::{Lessons, ProjectLesson};
 
-const MAX_LESSONS: usize = 32;
 const MAX_TOPIC_BYTES: usize = 120;
 const MAX_LESSON_BYTES: usize = 600;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProjectLesson {
-    pub id: String,
-    pub topic: String,
-    pub lesson: String,
-    #[serde(default)]
-    pub evidence: Option<String>,
-    pub updated_unix: u64,
-}
 
 pub(crate) fn record_lesson_spec() -> ToolSpec {
     ToolSpec::builtin(
@@ -68,59 +55,25 @@ pub(crate) fn read_lessons_spec() -> ToolSpec {
     )
 }
 
-fn project_lessons_file(root: &Path) -> Option<PathBuf> {
+/// The project's lessons, or `None` when Recodeing's data folder is not known.
+fn lessons_of(root: &Path) -> Option<Lessons> {
     let dirs = Dirs::from_env().ok()?;
-    let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    canon.to_string_lossy().hash(&mut hasher);
-    let key = format!("{:016x}", hasher.finish());
-    Some(dirs.data.join("lessons").join(format!("{key}.json")))
-}
-
-pub fn load_lessons_for_project(root: &Path) -> Vec<ProjectLesson> {
-    let Some(file) = project_lessons_file(root) else {
-        return Vec::new();
-    };
-    fs::read(file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_lessons_for_project(root: &Path, lessons: &[ProjectLesson]) -> Result<(), String> {
-    let file = project_lessons_file(root)
-        .ok_or_else(|| "could not resolve user data directory for lessons".to_string())?;
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let bytes = serde_json::to_vec_pretty(lessons).map_err(|e| e.to_string())?;
-    let tmp = file.with_extension(format!("tmp.{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp, &file).map_err(|e| e.to_string())
+    Some(Lessons::of_project(&dirs.data, root))
 }
 
 pub(crate) fn format_lessons_harness_block(root: &Path) -> Option<String> {
-    let list = load_lessons_for_project(root);
-    if list.is_empty() {
-        return None;
-    }
-    let mut out = String::from("[Recodeing verified project lessons]\n");
+    harness_block(&lessons_of(root)?)
+}
+
+fn harness_block(lessons: &Lessons) -> Option<String> {
+    const TITLE: &str = "[Recodeing verified project lessons]\n";
+    let list = match lessons.read() {
+        Ok(list) if list.is_empty() => return None,
+        Ok(list) => list,
+        // Saying nothing would tell the model that this project has no lessons.
+        Err(error) => return Some(format!("{TITLE}They could not be read. {error}\n")),
+    };
+    let mut out = String::from(TITLE);
     for item in list.iter().take(16) {
         let (clean_t, _) = recode_tape::redact::redact_string(&item.topic);
         let (clean_l, _) = recode_tape::redact::redact_string(&item.lesson);
@@ -132,11 +85,45 @@ pub(crate) fn format_lessons_harness_block(root: &Path) -> Option<String> {
     Some(out)
 }
 
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn recorded(lessons: Option<Lessons>) -> ToolOutput {
+    let list: Vec<ProjectLesson> = match lessons.map(|lessons| lessons.read()).transpose() {
+        Ok(list) => list.unwrap_or_default(),
+        Err(error) => return ToolOutput::error(format!("the lessons were not read: {error}")),
+    };
+    if list.is_empty() {
+        return ToolOutput::ok("No verified project lessons recorded yet.");
+    }
+    let mut lines = Vec::with_capacity(list.len());
+    for l in &list {
+        match &l.evidence {
+            Some(ev) if !ev.is_empty() => {
+                lines.push(format!("- [{}] {} (verified: {})", l.topic, l.lesson, ev));
+            }
+            _ => lines.push(format!("- [{}] {}", l.topic, l.lesson)),
+        }
+    }
+    ToolOutput::ok(lines.join("\n")).with_data(serde_json::json!({ "count": list.len() }))
+}
+
+fn record(
+    lessons: Option<Lessons>,
+    topic: &str,
+    lesson: &str,
+    evidence: Option<String>,
+) -> ToolOutput {
+    let saved = match lessons {
+        Some(lessons) => lessons
+            .record(topic, lesson, evidence)
+            .map_err(|error| error.to_string()),
+        None => Err("could not resolve user data directory for lessons".to_string()),
+    };
+    match saved {
+        Ok(list) => ToolOutput::ok(format!(
+            "Recorded verified lesson `{topic}` ({} total for this project).",
+            list.len()
+        )),
+        Err(error) => ToolOutput::error(format!("failed to save lesson: {error}")),
+    }
 }
 
 impl Agent {
@@ -144,20 +131,7 @@ impl Agent {
         if !call.input.as_object().is_some_and(|o| o.is_empty()) {
             return ToolOutput::error("read_lessons takes no arguments");
         }
-        let list = load_lessons_for_project(&self.root);
-        if list.is_empty() {
-            return ToolOutput::ok("No verified project lessons recorded yet.");
-        }
-        let mut lines = Vec::with_capacity(list.len());
-        for l in &list {
-            match &l.evidence {
-                Some(ev) if !ev.is_empty() => {
-                    lines.push(format!("- [{}] {} (verified: {})", l.topic, l.lesson, ev));
-                }
-                _ => lines.push(format!("- [{}] {}", l.topic, l.lesson)),
-            }
-        }
-        ToolOutput::ok(lines.join("\n")).with_data(serde_json::json!({ "count": list.len() }))
+        recorded(lessons_of(&self.root))
     }
 
     pub(crate) async fn call_record_lesson(
@@ -206,63 +180,49 @@ impl Agent {
 
         let facts = recode_core::CallFacts::default();
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        match self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await
-        {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is required before recording a project lesson",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified record_lesson calls are not supported",
-                ));
-            }
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         let topic = clean_text(raw_topic)?;
         let lesson = clean_text(raw_lesson)?;
-        let mut list = load_lessons_for_project(&self.root);
-        let now = now_unix();
-        if let Some(existing) = list
-            .iter_mut()
-            .find(|item| item.topic.eq_ignore_ascii_case(&topic))
-        {
-            existing.lesson = lesson;
-            existing.evidence = evidence;
-            existing.updated_unix = now;
-        } else {
-            list.insert(
-                0,
-                ProjectLesson {
-                    id: format!("lsn_{now}_{}", list.len() + 1),
-                    topic: topic.clone(),
-                    lesson,
-                    evidence,
-                    updated_unix: now,
-                },
-            );
-            list.truncate(MAX_LESSONS);
+        Ok(record(lessons_of(&self.root), &topic, &lesson, evidence))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_is_reported_to_the_model_and_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let place = || Lessons::of_project(data.path(), Path::new("/no/such/project"));
+        assert!(harness_block(&place()).is_none());
+        assert!(!recorded(Some(place())).is_error);
+        assert!(!record(Some(place()), "build", "Use --locked.", None).is_error);
+        assert!(harness_block(&place()).unwrap().contains("--locked"));
+
+        let folder = std::fs::read_dir(data.path().join("lessons")).unwrap();
+        let mut files = folder.map(|entry| entry.unwrap().path());
+        let is_json = |path: &PathBuf| path.extension().is_some_and(|end| end == "json");
+        let file = files.find(is_json).unwrap();
+        std::fs::write(&file, "[{\"topic\": \"build\",").unwrap();
+        for answer in [
+            recorded(Some(place())),
+            record(Some(place()), "test", "Use nextest.", None),
+        ] {
+            assert!(answer.is_error);
+            assert!(answer.text().contains("is damaged"), "{}", answer.text());
         }
-        if let Err(e) = save_lessons_for_project(&self.root, &list) {
-            return Ok(ToolOutput::error(format!("failed to save lesson: {e}")));
-        }
-        Ok(ToolOutput::ok(format!(
-            "Recorded verified lesson `{topic}` ({} total for this project).",
-            list.len()
-        )))
+        assert!(harness_block(&place()).unwrap().contains("is damaged"));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[{\"topic\": \"build\","
+        );
     }
 }

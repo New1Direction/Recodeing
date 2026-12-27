@@ -157,6 +157,7 @@ pub(super) fn agent_server(
 }
 
 /// What the dashboard does about Pressings when it starts.
+#[cfg(any(test, feature = "dashboard"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DashboardPressings {
     /// Start the server if it isn't running, and frame it.
@@ -169,6 +170,7 @@ pub(super) enum DashboardPressings {
     Off,
 }
 
+#[cfg(any(test, feature = "dashboard"))]
 pub(super) fn dashboard_plan(demo: bool, mock: bool, autostart: bool) -> DashboardPressings {
     if demo {
         DashboardPressings::Off
@@ -181,6 +183,7 @@ pub(super) fn dashboard_plan(demo: bool, mock: bool, autostart: bool) -> Dashboa
 
 /// The Pressings origin for the dashboard, or `None`. A failure to start is one warning line;
 /// the dashboard goes on without the view.
+#[cfg(feature = "dashboard")]
 pub(super) async fn dashboard_origin(demo: bool, mock: bool) -> Option<String> {
     let plan = dashboard_plan(demo, mock, autostart());
     if plan == DashboardPressings::Off {

@@ -1,0 +1,339 @@
+{
+ "machine": {
+  "cpu": "AMD Ryzen 7 7700 8-Core Processor",
+  "cores": 16,
+  "system": "Linux-6.8.0-147-generic-x86_64-with-glibc2.39",
+  "date": "2026-12-27"
+ },
+ "results": {
+  "size": {
+   "recode-solo": {
+    "bytes": 861248
+   },
+   "recode (Rust)": {
+    "bytes": 52077208
+   }
+  },
+  "startup": {
+   "recode-solo": {
+    "warm_ms": {
+     "median": 0.486,
+     "min": 0.402,
+     "max": 0.583,
+     "n": 40
+    }
+   },
+   "recode (Rust)": {
+    "warm_ms": {
+     "median": 2.697,
+     "min": 2.343,
+     "max": 3.568,
+     "n": 40
+    }
+   }
+  },
+  "one_turn": {
+   "recode-solo": {
+    "ms": {
+     "median": 12.188,
+     "min": 11.754,
+     "max": 14.213,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 5.564,
+     "min": 5.142,
+     "max": 7.476,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 4352,
+     "min": 4224,
+     "max": 4352,
+     "n": 9
+    },
+    "failed": 0
+   },
+   "recode-solo, no sandbox": {
+    "ms": {
+     "median": 11.779,
+     "min": 11.515,
+     "max": 18.283,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 4.993,
+     "min": 4.759,
+     "max": 7.141,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 4352,
+     "min": 4352,
+     "max": 4352,
+     "n": 9
+    },
+    "failed": 0
+   },
+   "recode (Rust)": {
+    "ms": {
+     "median": 102.34,
+     "min": 101.657,
+     "max": 200.751,
+     "n": 9
+    },
+    "cpu_ms": {
+     "median": 21.91,
+     "min": 20.892,
+     "max": 25.554,
+     "n": 9
+    },
+    "peak_kib": {
+     "median": 29632,
+     "min": 29132,
+     "max": 30184,
+     "n": 9
+    },
+    "failed": 0
+   }
+  },
+  "commands": {
+   "recode-solo": {
+    "ms_per_command": {
+     "median": 15.848,
+     "min": 15.512,
+     "max": 15.889,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 6.819,
+     "min": 6.499,
+     "max": 6.823,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 4352,
+     "min": 4352,
+     "max": 4352,
+     "n": 3
+    }
+   },
+   "recode-solo, no sandbox": {
+    "ms_per_command": {
+     "median": 10.361,
+     "min": 10.283,
+     "max": 10.401,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 1.315,
+     "min": 1.313,
+     "max": 1.354,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 4352,
+     "min": 4352,
+     "max": 4352,
+     "n": 3
+    }
+   },
+   "recode (Rust)": {
+    "ms_per_command": {
+     "median": 51.937,
+     "min": 51.73,
+     "max": 52.205,
+     "n": 3
+    },
+    "cpu_ms_per_command": {
+     "median": 13.091,
+     "min": 12.626,
+     "max": 13.385,
+     "n": 3
+    },
+    "peak_kib": {
+     "median": 31272,
+     "min": 31104,
+     "max": 31624,
+     "n": 3
+    }
+   }
+  },
+  "streaming": {
+   "recode-solo": {
+    "cpu_us_per_delta": 0.694,
+    "ms": {
+     "median": 45.961,
+     "min": 45.298,
+     "max": 47.904,
+     "n": 5
+    },
+    "peak_kib": {
+     "median": 5752,
+     "min": 5504,
+     "max": 5844,
+     "n": 5
+    },
+    "bytes": 3750270
+   },
+   "recode (Rust)": {
+    "cpu_us_per_delta": 10.067,
+    "ms": {
+     "median": 395.31,
+     "min": 351.734,
+     "max": 458.931,
+     "n": 5
+    },
+    "peak_kib": {
+     "median": 33800,
+     "min": 33184,
+     "max": 34044,
+     "n": 5
+    },
+    "bytes": 3750270
+   }
+  },
+  "idle": {
+   "recode-solo": {
+    "rss_kib": 3024,
+    "own_kib": 232,
+    "wakeups_per_s": 0.0,
+    "cpu_ms_per_s": 0.0,
+    "threads": 1
+   },
+   "recode (Rust)": {
+    "rss_kib": 30332,
+    "own_kib": 6600,
+    "wakeups_per_s": 0.0,
+    "cpu_ms_per_s": 0.0,
+    "threads": 10
+   }
+  },
+  "growth": {
+   "recode-solo": {
+    "rss_kib_at_turn": {
+     "10": 3248,
+     "50": 4004,
+     "100": 4500,
+     "150": 4948
+    },
+    "grown_kib": 1700,
+    "ms_per_turn": 12.99
+   },
+   "recode (Rust)": {
+    "rss_kib_at_turn": {
+     "10": 31852,
+     "50": 37240,
+     "100": 40264,
+     "150": 52992
+    },
+    "grown_kib": 21140,
+    "ms_per_turn": 63.5
+   }
+  },
+  "snapshots": {
+   "recode-solo": {
+    "first_ms": 593.5,
+    "unchanged_ms": {
+     "median": 18.823,
+     "min": 17.883,
+     "max": 19.27,
+     "n": 7
+    },
+    "thousand_changed_ms": 61.7,
+    "restore_thousand_ms": 921.6
+   }
+  },
+  "recovery": {
+   "recode-solo": {
+    "rounds": 20,
+    "killed_while_working": 15,
+    "resumed": 20,
+    "with_a_repeated_command": 0,
+    "why_not": {}
+   },
+   "recode (Rust)": {
+    "rounds": 20,
+    "killed_while_working": 19,
+    "resumed": 20,
+    "with_a_repeated_command": 0,
+    "why_not": {}
+   }
+  },
+  "crowd": {
+   "recode-solo": {
+    "1": {
+     "s": 0.142,
+     "peak_kib": 1225,
+     "kib_per_agent": 1225.0,
+     "all_finished": true
+    },
+    "8": {
+     "s": 0.148,
+     "peak_kib": 1441,
+     "kib_per_agent": 180.1,
+     "all_finished": true
+    },
+    "32": {
+     "s": 0.167,
+     "peak_kib": 2293,
+     "kib_per_agent": 71.7,
+     "all_finished": true
+    },
+    "128": {
+     "s": 0.247,
+     "peak_kib": 5433,
+     "kib_per_agent": 42.4,
+     "all_finished": true
+    },
+    "1024": {
+     "s": 1.443,
+     "peak_kib": 35113,
+     "kib_per_agent": 34.3,
+     "all_finished": true
+    }
+   },
+   "recode (Rust)": {
+    "1": {
+     "s": 0.34,
+     "peak_kib": 27507,
+     "kib_per_agent": 27507.0,
+     "all_finished": true
+    },
+    "8": {
+     "s": 1.069,
+     "peak_kib": 70069,
+     "kib_per_agent": 8758.6,
+     "all_finished": true
+    },
+    "32": {
+     "s": 4.642,
+     "peak_kib": 202291,
+     "kib_per_agent": 6321.6,
+     "all_finished": true
+    },
+    "128": null,
+    "1024": null
+   }
+  },
+  "tls": {
+   "recode-solo": {
+    "peak_kib": {
+     "median": 13056,
+     "min": 12928,
+     "max": 13056,
+     "n": 5
+    },
+    "ms": {
+     "median": 19.295,
+     "min": 16.423,
+     "max": 63.946,
+     "n": 5
+    },
+    "failed": 0,
+    "idle_rss_kib": 13240,
+    "idle_own_kib": 1860
+   }
+  }
+ }
+}

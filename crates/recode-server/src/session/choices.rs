@@ -20,6 +20,7 @@ use axum::{
     response::Response,
 };
 use recode_core::Effort;
+use recode_core::work_mode::WorkMode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{ffi::OsString, sync::Arc};
@@ -29,7 +30,6 @@ const MAX_BODY_BYTES: usize = 4096;
 pub(crate) const MAX_CHECK_BYTES: usize = 2000;
 const DEFAULT_MINUTES: u32 = 120;
 const MAX_MINUTES: u32 = 24 * 60;
-const MODES: [&str; 7] = ["rush", "smart", "deep", "auto", "fast", "plan", "team"];
 /// The efforts the page offers. The command line also takes `none` and `minimal`.
 const EFFORTS: [Effort; 5] = [
     Effort::Low,
@@ -140,7 +140,7 @@ fn parse_change(value: Value) -> Result<Change, &'static str> {
     let orchestrator = match request.orchestrator {
         Some(mode) => {
             let mode = mode.trim().to_ascii_lowercase();
-            if !MODES.contains(&mode.as_str()) {
+            if WorkMode::from_name(&mode).is_none() {
                 return Err("Unsupported orchestrator mode.");
             }
             Some(mode)
@@ -233,6 +233,11 @@ impl LiveSessionManager {
     pub(crate) async fn open_conversation(&self) -> (Option<String>, bool) {
         let guard = self.inner.lock().await;
         (guard.active_take_id.clone(), guard.active_turn)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn set_turn_running_for_test(&self, running: bool) {
+        self.inner.lock().await.active_turn = running;
     }
 
     /// Applies `change` and restarts the agent process with it. Returns the resumed take and

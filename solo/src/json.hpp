@@ -26,7 +26,8 @@ class Json {
   bool is_number() const { return !raw_.empty() && (raw_[0] == '-' || (raw_[0] >= '0' && raw_[0] <= '9')); }
   bool is_bool() const { return raw_ == "true" || raw_ == "false"; }
 
-  // The member, or an empty Json. Of duplicates the first counts.
+  // The member, or an empty Json. Of two with one name the first counts, and most other programs take the
+  // last. So what others read too is refused before; see json_repeated.
   Json operator[](sv key) const;
   // Whether this is a string equal to `text`; decodes nothing when it has no escapes.
   bool is(sv text) const;
@@ -60,10 +61,19 @@ class Json {
   sv raw_;
 };
 
-// Checks that `text` is one JSON value and nothing else. At most 64 levels deep.
+// Checks that `text` is one JSON value and nothing else. At most 64 levels deep. A string in it may still
+// hold bytes that are no UTF-8, or half of an escaped pair: str() and Out mend the first, str() the second.
+// Whatever passes a value on as raw() mends it first.
 Result<Json> json_parse(sv text);
 
-// Appends `text` as a JSON string with its quotes. `text` must be UTF-8.
+// A name that stands twice in an object of `json`, at any depth. It is compared as it is read, so escapes make
+// no difference, and with `any_case` upper and lower case make none either: some programs take those for one.
+std::optional<std::string> json_repeated(Json json, bool any_case = false);
+
+// Makes checked JSON fit for others to read: what is no character becomes U+FFFD. False when nothing was wrong.
+bool json_mend(std::string &json);
+
+// Appends `text` as a JSON string with its quotes. What is not UTF-8 in it becomes U+FFFD.
 void json_quote(std::string &out, sv text);
 
 // JSON that came from elsewhere may be spread over lines. Line ends cannot stand inside its strings,

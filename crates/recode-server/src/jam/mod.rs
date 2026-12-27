@@ -12,13 +12,16 @@
 //! | Path data | [`path`] |
 //! | The picture `look` returns | [`raster`] |
 //! | Routes and the event stream | [`http`] |
-//! | Links for guests, and the door they come in by | [`invites`] |
+//! | Links for guests, and the door they come in by (labs) | `invites`, `guests` |
 //!
 //! Limits: marks only, so no text, images or gradients. A canvas is not part of the project's
 //! files. The canvases live in this process; two dashboards on one data folder do not share one.
 
 mod canvas;
+#[cfg(feature = "labs")]
+pub(crate) mod guests;
 mod http;
+#[cfg(feature = "labs")]
 mod invites;
 mod mark;
 mod path;
@@ -39,8 +42,6 @@ use tokio::sync::broadcast;
 const LOOK_SIDE: usize = 640;
 /// The longer side of the picture a person saves.
 const SAVED_SIDE: usize = 2048;
-const MAX_WAITING_SAYS: usize = 20;
-const MAX_SAY_CHARS: usize = 600;
 
 /// Something that happened on a canvas, as the page will receive it.
 #[derive(Clone, Debug)]
@@ -141,6 +142,7 @@ pub(crate) fn forget(data_dir: &Path, swarm_id: &str) {
     locked(&jams().canvases).remove(swarm_id);
     locked(&jams().names).remove(swarm_id);
     canvas::delete_log(data_dir, swarm_id);
+    #[cfg(feature = "labs")]
     invites::close(swarm_id);
 }
 
@@ -306,7 +308,7 @@ async fn look(state: &Shared, swarm_id: &str, by: &str, payload: &Value) -> Resu
         "ok": true,
         "seq": seq,
         "canvas": summary,
-        "png_base64": base64(&file),
+        "png_base64": crate::base64_text::encode(&file),
     });
     if let Some(news) = news {
         answer["others_drew"] = json!(news);
@@ -351,26 +353,6 @@ async fn picture(
     Ok(file)
 }
 
-fn base64(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for group in bytes.chunks(3) {
-        let word = group.iter().enumerate().fold(0_u32, |word, (index, byte)| {
-            word | u32::from(*byte) << (16 - 8 * index)
-        });
-        for place in 0..4 {
-            if place <= group.len() {
-                out.push(char::from(
-                    LETTERS[(word >> (18 - 6 * place) & 63) as usize],
-                ));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// Everything a page needs to start from, as one event.
 fn snapshot(
     state: &Shared,
@@ -393,6 +375,7 @@ fn snapshot(
         )
     })?;
     let (seq, size, marks, says) = there.unwrap_or_else(|| (0, Value::Null, json!([]), json!([])));
+    #[cfg_attr(not(feature = "labs"), allow(unused_mut))]
     let mut all = json!({
         "type": "all",
         "seq": seq,
@@ -404,6 +387,7 @@ fn snapshot(
         "names": locked(&jams().names).get(swarm_id).cloned().unwrap_or_default(),
         "says": says,
     });
+    #[cfg(feature = "labs")]
     if is_host {
         all["invites"] = invites::for_host(swarm_id);
     }
@@ -472,39 +456,6 @@ impl Drop for Here {
     }
 }
 
-/// Holds a guest's message for the host. A guest's words never reach an agent by themselves.
-fn hold_say(state: &Shared, swarm_id: &str, by: &str, text: &str) -> Result<(), String> {
-    let clean: String = recode_tape::redact::redact_string(text.trim())
-        .0
-        .chars()
-        .filter(|c| !c.is_control() || *c == '\n')
-        .take(MAX_SAY_CHARS)
-        .collect();
-    if clean.is_empty() {
-        return Err("the message is empty".to_string());
-    }
-    let says = with_canvas(state, swarm_id, |canvas| {
-        if canvas.says.len() >= MAX_WAITING_SAYS {
-            return Err("the host has not read the messages before this one yet".to_string());
-        }
-        let id = canvas.says.last().map_or(1, |say| say.id + 1);
-        canvas.says.push(Say {
-            id,
-            by: by.to_string(),
-            text: clean,
-        });
-        Ok(json!(canvas.says))
-    })?
-    .ok_or("this swarm has no canvas yet")??;
-    send(
-        swarm_id,
-        None,
-        true,
-        &json!({ "type": "says", "says": says }),
-    );
-    Ok(())
-}
-
 /// Takes a waiting message off the list, for the host to pass on or drop.
 fn take_say(state: &Shared, swarm_id: &str, id: u64) -> Result<Say, String> {
     let (say, says) = with_canvas(state, swarm_id, |canvas| {
@@ -522,5 +473,7 @@ fn take_say(state: &Shared, swarm_id: &str, id: u64) -> Result<Say, String> {
     Ok(say)
 }
 
+#[cfg(all(test, feature = "labs"))]
+mod guest_tests;
 #[cfg(test)]
 mod tests;

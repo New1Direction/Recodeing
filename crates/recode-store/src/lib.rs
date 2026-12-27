@@ -99,6 +99,7 @@ mod schema;
 mod store;
 mod takes;
 mod time;
+#[cfg(feature = "labs")]
 mod walkaway;
 
 pub use claims::{
@@ -130,4 +131,5 @@ pub use takes::{
     normalize_tag,
 };
 pub use time::rfc3339_utc;
+#[cfg(feature = "labs")]
 pub use walkaway::{StoredWalkAwayEvent, StoredWalkAwayRun};

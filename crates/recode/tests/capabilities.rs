@@ -20,7 +20,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v56");
+    assert_eq!(report["format"], "recode-cli-capabilities@v59");
     assert_eq!(report["dashboard"]["command"], "recode dashboard");
     assert_eq!(report["dashboard"]["loopback_only"], true);
     assert_eq!(report["dashboard"]["single_session"], true);
@@ -46,10 +46,9 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         false
     );
     assert_eq!(report["dashboard"]["local_swarm_supported"], false);
-    assert_eq!(
-        report["model_providers"]["choices"],
-        serde_json::json!(["anthropic", "openai", "local", "openrouter"])
-    );
+    let choices = report["model_providers"]["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 9, "{choices:?}");
+    assert!(choices.contains(&"claude-agent".into()), "{choices:?}");
     assert_eq!(report["model_providers"]["local_url_loopback_only"], true);
     assert_eq!(
         report["model_providers"]["reported_model_substitution_stops_before_reply"],
@@ -506,7 +505,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["json_input"]["max_messages"], 16);
     assert_eq!(report["json_input"]["requires_eof"], true);
     assert_eq!(report["json_output"]["max_line_bytes"], 1024 * 1024);
-    assert_eq!(report["json_output"]["max_queued_lines"], 32);
+    assert_eq!(report["json_output"]["max_queued_bytes"], 16 * 1024 * 1024);
     assert_eq!(report["json_output"]["live_token_deltas"], false);
     assert_eq!(
         report["json_output"]["content_free_response_progress"],

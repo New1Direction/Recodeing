@@ -10,9 +10,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const pick = require("../ui/pick-css.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "../ui", file), "utf8");
-const dashboard = read("dashboard.js");
+const dashboard = dashboardScript();
 
 /** The top-level declaration in dashboard.js that starts with `head`, through its closing brace. */
 function declaration(head) {

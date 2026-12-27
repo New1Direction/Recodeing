@@ -16,6 +16,7 @@
 //! | [`gemini_agent`] | "Gemini plan": local `gemini` CLI harness over `stream-json` |
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
+//! | [`offers`] | The models offered by name, and each connection's default |
 //! | [`http`] | The shared client, the send-once rule, stream decoding |
 //! | [`sse`] | Server-Sent-Events framing and repair |
 //! | [`json`] | Tool-call input accumulation |
@@ -33,15 +34,18 @@ pub mod anthropic;
 pub mod caps;
 mod caps_claude;
 mod caps_deepseek;
+mod caps_openai;
 pub mod chatgpt;
 pub mod claude_agent;
 pub mod conn;
 pub mod connect;
+mod counts;
 pub mod gemini;
 pub mod gemini_agent;
 pub mod http;
 pub mod json;
 pub mod mock;
+pub mod offers;
 pub mod openai_chat;
 mod openai_chat_impl;
 pub mod openai_responses;

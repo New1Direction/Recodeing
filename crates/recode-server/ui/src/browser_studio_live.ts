@@ -3,6 +3,9 @@
  * for zero-install Browser Studio (`/Recodeing/app/`). Pure DOM APIs, strict CSP safe.
  */
 
+import { FIRST_MODELS } from "./browser_key";
+import type { ByokProvider } from "./browser_key";
+
 const SKIP_DIRS = new Set([
   ".git",
   "node_modules",
@@ -313,19 +316,19 @@ function openLiveBridgeModal(): void {
 
   // Section 2: BYOK / Local Ollama
   const gpu = (globalThis as any).RecodeWebGPU;
-  const cur = gpu?.getByokConfig?.() || { provider: "gemini", model: "gemini-2.5-flash", apiKey: "", persistLocal: false };
+  const cur = gpu?.getByokConfig?.() || { provider: "gemini", model: FIRST_MODELS.gemini, apiKey: "", persistLocal: false };
   const aiBox = el("div", {
     style: "border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;background:rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:8px;",
   });
   const provSel = el("select", {
     style: "background:#09100d;color:#ecfdf5;border:1px solid rgba(255,255,255,0.2);border-radius:7px;padding:7px;font-size:12.5px;",
   });
-  const presets: Array<[string, string, string]> = [
-    ["gemini", "Google Gemini (Direct Browser CORS)", "gemini-2.5-flash"],
-    ["openrouter", "OpenRouter (Claude / GPT / DeepSeek / Qwen)", "anthropic/claude-sonnet-4"],
-    ["anthropic", "Anthropic Claude (Direct Browser Access)", "claude-sonnet-4-20250514"],
-    ["openai", "OpenAI API", "gpt-4.1-mini"],
-    ["ollama", "Local Ollama (http://127.0.0.1:11434 · No API Key)", "qwen3:8b"],
+  const presets: Array<[ByokProvider, string]> = [
+    ["gemini", "Google Gemini (Direct Browser CORS)"],
+    ["openrouter", "OpenRouter (Claude / GPT / DeepSeek / Qwen)"],
+    ["anthropic", "Anthropic Claude (Direct Browser Access)"],
+    ["openai", "OpenAI API"],
+    ["ollama", "Local Ollama (http://127.0.0.1:11434 · No API Key)"],
   ];
   for (const [val, label] of presets) {
     const opt = el("option", { value: val }, label);
@@ -334,13 +337,12 @@ function openLiveBridgeModal(): void {
   }
   const modelIn = el("input", {
     type: "text",
-    value: cur.model || "gemini-2.5-flash",
-    placeholder: "Model ID (e.g. gemini-2.5-flash, qwen3:8b)",
+    value: cur.model || FIRST_MODELS.gemini,
+    placeholder: `Model ID (e.g. ${FIRST_MODELS.gemini}, ${FIRST_MODELS.ollama})`,
     style: "background:#09100d;color:#ecfdf5;border:1px solid rgba(255,255,255,0.2);border-radius:7px;padding:7px;font-size:12.5px;",
   });
   provSel.onchange = () => {
-    const found = presets.find((p) => p[0] === provSel.value);
-    if (found) modelIn.value = found[2];
+    modelIn.value = FIRST_MODELS[provSel.value as ByokProvider];
   };
   const keyIn = el("input", {
     type: "password",

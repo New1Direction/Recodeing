@@ -63,6 +63,10 @@ impl Trace {
     }
 
     /// Why the trace is incomplete, once.
+    #[cfg_attr(
+        not(feature = "riff-tools"),
+        allow(dead_code, reason = "for the tools of riffs")
+    )]
     pub(crate) fn problem(&self) -> Option<String> {
         self.problem.lock().ok()?.take()
     }

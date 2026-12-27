@@ -2,6 +2,7 @@
  * Recodeing Standalone Browser OS Runtime (`recode-wasm` + OPFS + Unkernel Linux + ZIP export).
  * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`). Zero eval, strict CSP safe.
  */
+import { listCheckpoints, rewindTo } from "./browser_checkpoints";
 import { handleBrowserStudioV19Api } from "./browser_studio_v19";
 import {
   deleteMountedDiskFile,
@@ -211,13 +212,7 @@ function formatWasmChanges(raw: any) {
       diff: String(f.diff || ""),
       hunks: Array.isArray(f.hunks) ? f.hunks : [],
     })),
-    checkpoints: (Array.isArray(raw?.checkpoints) ? raw.checkpoints : []).map(
-      (cp: any) => ({
-        id: String(cp.id || ""),
-        label: String(cp.label || "Checkpoint"),
-        changed_count: Number(cp.files_count || 0),
-      }),
-    ),
+    checkpoints: listCheckpoints(raw),
   };
 }
 
@@ -542,6 +537,7 @@ export async function installStandaloneFetch(): Promise<void> {
       return (nativeFetch as typeof window.fetch)(input, init);
     }
 
+    const method = String(init?.method || "GET").toUpperCase();
     const bodyText = typeof init?.body === "string" ? init.body : "";
     const parsedBody = bodyText ? (() => { try { return JSON.parse(bodyText); } catch { return {}; } })() : {};
 
@@ -576,7 +572,7 @@ export async function installStandaloneFetch(): Promise<void> {
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
     }
     if (pathname === "/api/changes/checkpoint") {
-      JSON.parse(mod.ws_checkpoint(String(parsedBody.note || "")));
+      mod.ws_checkpoint(String(parsedBody.label || ""));
       await syncOpfsFromWasm();
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
     }
@@ -602,9 +598,12 @@ export async function installStandaloneFetch(): Promise<void> {
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
     }
     if (pathname === "/api/changes/rewind") {
-      mod.ws_rewind(String(parsedBody.id || ""));
+      const rewind = rewindTo(mod, String(parsedBody.checkpoint_id || ""));
+      if (!rewind) {
+        return jsonResp({ error: "checkpoint_not_found", message: "Checkpoint not found." }, 404);
+      }
       await syncOpfsFromWasm();
-      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
+      return jsonResp({ ...formatWasmChanges(JSON.parse(mod.ws_diff_json())), rewind });
     }
     if (pathname === "/api/changes/commit") {
       const msg = String(parsedBody.message || "");
@@ -757,7 +756,7 @@ export async function installStandaloneFetch(): Promise<void> {
     }
 
     if (pathname === "/api/permissions") {
-      if (init?.method === "POST" && parsedBody.mode) {
+      if (method === "POST" && parsedBody.mode) {
         standalonePerm = String(parsedBody.mode);
       }
       return jsonResp({ mode: standalonePerm, requires_confirmation: false });
@@ -1210,8 +1209,7 @@ export async function installStandaloneFetch(): Promise<void> {
     }
     if (pathname === "/api/takes/new") return jsonResp({ ok: true });
     const v19 = await handleBrowserStudioV19Api({
-      mod, pathname, method: String(init?.method || "GET").toUpperCase(), body: parsedBody, syncOpfs: syncOpfsFromWasm,
-      setProjectName: (n) => { activeWorkspaceLabel = n; }, getProjectName: () => activeWorkspaceLabel,
+      mod, pathname, method, body: parsedBody, syncOpfs: syncOpfsFromWasm, setProjectName: (n) => { activeWorkspaceLabel = n; }, getProjectName: () => activeWorkspaceLabel,
     });
     return v19 || jsonResp({ ok: true, mode: "browser_os" });
   };

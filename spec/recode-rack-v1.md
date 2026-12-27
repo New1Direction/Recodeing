@@ -1,5 +1,8 @@
 # recode-rack@v1
 
+> **Status:** a specification. No version of Recodeing starts a rack tool yet, and a session whose
+> settings name one says that they have no effect.
+
 The **rack** turns any executable into a tool. Drop a script in a rack directory and the model
 can call it. No server, no protocol library.
 

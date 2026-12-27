@@ -17,6 +17,8 @@
 //! | [`config`] | The typed settings tree. |
 //! | [`booth_platform`] | What this system's command booth can promise. |
 //! | [`paths`] | Where settings, data and cache live. |
+//! | [`spend_ceiling`] | The spend ceiling an environment variable gives, or a person on a page. |
+//! | [`dollars`] | How an amount of dollars is written for people, and read from them. |
 //! | [`error`] | Stable error codes. |
 
 pub mod booth_platform;
@@ -24,6 +26,7 @@ pub mod checklist;
 pub mod config;
 pub mod content;
 pub mod decision;
+pub mod dollars;
 pub mod error;
 pub mod event;
 pub mod gain;
@@ -34,9 +37,12 @@ pub mod names;
 pub mod paths;
 pub mod riff_config;
 pub mod sandbox;
+pub mod spend_ceiling;
 pub mod theme;
 pub mod tool;
+#[cfg(feature = "labs")]
 pub mod walkaway;
+pub mod work_mode;
 
 pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin, Part, Role};
 pub use decision::{

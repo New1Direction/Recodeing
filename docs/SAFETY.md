@@ -80,10 +80,10 @@ submodule, a worktree and a commit inside a submodule run outside the sandbox wi
 approval; and in a linked worktree
 the repository is outside the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
 it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
-default; `gate.deny_secret_reads`, which `--full-auto` and `--gate dev` turn on, hides them
-whatever that setting says), and keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. A store you lift with `gate.unguarded_files`
+default; `gate.deny_secret_reads`, which `--full-auto`, `--gate dev` and `--no-secret-reads` turn on, hides them
+whatever that setting says), and keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`, `mcp-secrets.json`, `orb-fleet-secrets.json`, `cloud.token` and, in the settings folder, `cloud.env`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. With `gate.deny_secret_reads` a command that names a file with keys, Recodeing's own among them, is refused before it runs, on Linux too. A store you lift with `gate.unguarded_files`
 stays readable. Commands may still read `~/.gitconfig`, `~/.npmrc` and a project's `.env` and
-key files, because git, npm and test suites read them; Recodeing's file tools refuse those. On
+key files, because git, npm and test suites read them; Recodeing's file tools refuse those in every mode. On
 Linux the sandbox (Landlock) cannot hide a path, so commands there can read every file you can.
 A command can no longer use a key in `~/.ssh` or `~/.gnupg` either, so a commit signed with one
 fails inside the booth; the agent is told why, and can ask to run that command
@@ -108,6 +108,20 @@ Durable goals use a workspace host, containers and a different verification mode
 [workspace guide](IMORB.md) and [runtime security limits](../orbd/docs/security-limitations.md)
 before using it; a container and passing checks are not guarantees of safety or correctness.
 
+
+### What `--no-push` refuses
+
+`--no-push`, `--full-auto` and `gate.block_git_push` refuse a command line that sends commits to a remote
+repository, in every mode but `bypass`: `git push` and `git send-pack`, `git subtree push`, `git lfs push`,
+`git svn dcommit` and `git p4 submit`, the same as programs of their own (`git-push`), `hg push`,
+`jj git push` and `gh repo create --push`. It also reads the lines that git itself runs, those of
+`git submodule foreach`, `git rebase --exec`, `git bisect run`, `git for-each-repo` and an alias set
+with `-c`. A dry run of git is allowed.
+
+It reads the line and nothing else. A push by a script, a git hook or an alias saved in your git
+settings is not seen, nor one by a tool that pushes on its own (`cargo release`, `git annex sync`). Mail,
+pull requests, releases and packages are not commits, so they are asked about like other outward commands,
+and run in `free`. What stops all of them is the sandbox, whose network is off.
 
 ### The dev list (`--gate dev`)
 
@@ -173,7 +187,8 @@ Limits:
 - A command that runs outside the booth runs with your ordinary permissions for that one call:
   network on, your whole home folder writable, credential stores readable. It can change any
   file of yours, Recodeing's own settings and this saved list included. The other checks still
-  apply: guarded files, catastrophic commands and `--no-push` are refused as before.
+  apply: guarded files, catastrophic commands and `--no-push` ([what it covers](#what---no-push-refuses))
+  are refused as before.
 - "Always allow" trusts the program with any arguments, and with whatever it runs itself.
   `Always allow gh` covers `gh repo delete` as much as `gh pr list`. `git` runs hooks and
   aliases, `npm` runs the project's scripts and `make` runs the Makefile, all of which the
@@ -207,7 +222,7 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | What the project ships | What happens |
 | --- | --- |
 | `routing.connections` in `.recode/settings.json` (a model address, key variable or extra headers) | Ignored, with a notice. Only your own settings file and the command line decide where a key is sent. |
-| `pedals` in `.recode/settings.json` (programs that see and can change every tool call) | Ignored, with a notice, even once you trust the file. Pedals load only from your own settings, never from a folder the model can write. |
+| `pedals` in `.recode/settings.json` (programs meant to see and change every tool call) | Ignored, with a notice, even once you trust the file. No version starts pedals yet, not from your own settings either. |
 | `ui.verify_command`, `ui.external_cli_worker`, escalation model settings | Ignored, with a notice. |
 | `gate.mode` or `booth.mode` in `.recode/settings.json` | Ignored, with a notice, even when stricter and even after you trust the file. Only your own settings file or a flag chooses the permission mode and the booth. |
 | `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
@@ -247,7 +262,7 @@ in a project with no settings file yet, keeps it trusted without asking. The edi
 the file is trusted. `recode mcp project-trust revoke` removes trust.
 
 **Limits:** Trust covers the bytes of `.recode/settings.json` and the project directory. It does
-not cover the programs a hook or pedal names, or files they read: a hook that runs
+not cover the programs a hook names, or files they read: a hook that runs
 `scripts/check.sh` runs whatever that script says at the time. Trust is kept in the same file as
 project MCP trust and is not protected from other programs running as you. It works on Unix only;
 elsewhere a project's hooks and the other settings above never apply. It covers the settings file
@@ -319,6 +334,171 @@ a passphrase, so a file of translations with that key may not be written in one 
 a whole reply. The rules are `recode-redact@v1` ([source](../crates/recode-tape/src/redact.rs)); a
 checker for `korg-redact@v1` still reports the texts in the left column.
 
+Text that is made for others goes through a stricter look
+([source](../crates/recode-tape/src/redact/strict.rs)): a Proof Card, the title and text of a Walk Away's pull
+request with its list of files, and the search index of `orbd`. It also takes keys that are shorter than the
+real ones, keys of Stripe, GitLab, npm, Hugging Face and Supabase, and any value beside a name such as
+`password` or `token`, in any letter case. It is not used for a conversation, as one that already has such a
+text could then never go on. Its own limits: it can take too much, such as the value in `token=self.token`,
+and a value without quotes and without a digit after `token:` stays.
+
+## Before anything is pushed
+
+A push sends commits, not the files you see in the folder. So before Recodeing pushes for you, it asks
+Git for every commit message, every version of a file and every name of a file, folder or branch that the
+remote does not have yet, and looks at each for the shapes above. All its pushes do this: a bot's branch
+and its release, **Push** in the dashboard, a thread's pull request, the finish line of a Walk Away run,
+Ship and its GitHub Pages, `recode ci fix --push` and `recode config push`. What is pushed then is the
+commit that was looked at, by its ID. A commit that another program makes in the meantime stays here. A
+`pre-push` hook of yours therefore gets that ID where it had the name of the local branch.
+
+Such a push uses your saved logins and their helpers, but asks nothing in a terminal, since nobody may be
+there: a key for `ssh` that has a passphrase has to be in the agent. After half an hour the push is stopped,
+with the hooks and programs that it started. Then nobody here knows whether the commits arrived, and the
+message says that (code `git_push_unknown`). Look at the remote before you push again.
+
+Two more things are looked at before they leave this computer:
+
+- **What GitHub shows beside the commits:** the title and the text of a pull request that a bot, a thread,
+  Ship, a Walk Away run, the dashboard or `recode proof` opens, and the title of an app on GitHub Pages.
+  Recodeing sends no issues, comments or GitHub releases.
+- **The release of a bot, before it is uploaded.** Nobody can tell which files `vercel deploy` or your own
+  `stage_command` take from the folder. So Recodeing first makes it what the commit has: what a check left
+  there, such as build output, is removed. Then it looks at every file in it. A `stage_command` that needs
+  packages or a build has to make them itself, as it had to before whenever the base branch had not moved.
+
+What the remote has is what it says itself. Recodeing asks the address that the push goes to for its branches
+and tags, each time, with the credentials the push would use and without asking you for a password. If it
+names newer commits that you do not have, it is also asked which of yours it has. Nothing is fetched. What Git
+last saw there (`refs/remotes/NAME`) does not count: after `git remote set-url` those are the branches of the
+old address, and `git svn` can keep its own there. So a push takes one more connection than before, and
+another one when the remote is ahead of you.
+
+If the remote does not answer within 20 seconds, or has none of your commits, your whole history is looked
+at, and a refusal says that this is why old commits were looked at. To say which of your commits it has takes
+Git 2.32 or later on your side, and a server with the second version of Git's protocol, as GitHub and GitLab
+have. Without that, what the remote had before its newer commits counts as new until you run `git fetch`.
+
+Only a push asks. What Ship shows about a project, in the dashboard and on a paired phone, is made from what
+is on this computer: it reaches no other one and starts no program that the project names
+(`core.sshCommand`). It takes what Git last saw of the remote, so it can name an old key that the push then
+lets through, and after a change of the address it can miss one that the push then finds.
+
+If something is found, nothing is pushed. You are told which file it is and how many kinds of credential
+it has, never the credential (code `outgoing_credential`). A key that a later commit removed counts too,
+because the commit that added it would be sent. Take it out of that commit, and replace the key if anyone
+else could have seen it. If the name of a file or folder is the credential, you see where it is and
+`(name not shown)`. No setting turns the check of a push off: if you looked and it is no secret, run
+`git push` yourself.
+
+Three things do not count, so that they cannot stop you for nothing:
+
+- a file that Git ignores;
+- a text that the remote already has in the same file, in any version of it. A new one beside it counts;
+- a value that says itself that it is still to be filled in: nothing at all, `…` or `...`, `<your key>`,
+  `your-key-here`, `xxxx`, a shell variable such as `$MY_TOKEN`, the word `string` as a type,
+  `user:password@` in an address, Amazon's own example key IDs, and the first line of a private key
+  without the key. Anything else does count, an invented key in a test or `changeme` too. Transcripts are
+  redacted as strictly as before, these included.
+
+An invented key can also come from somebody else: you merge the project that yours was forked from, its
+tests have one, and your fork at `origin` does not have it yet. Then the push is refused, although everyone
+can read that key already. Recodeing does not leave it out for you, because it cannot tell whether that
+other remote is public. Look at the places that the refusal names, and if they are only the other project's,
+run `git push` yourself once. From then on `origin` has them.
+
+In a partial clone (`git clone --filter`) most earlier versions of a file are only at the remote. They are
+not fetched, because that would take one request for each. So an old key that only they have counts as new,
+and the refusal says so. `git fetch --refetch --no-filter` brings them all here.
+
+What cannot be looked at, such as a file over 100 MB or a damaged repository, is not pushed either (code
+`outgoing_not_checked`). The same happens after two minutes, and then you can try again.
+
+What goes out is also looked at for these, which the redaction of transcripts does not know:
+
+- a password without a user in an address (`redis://:PASSWORD@host`), one with `/`, `[` or `]` in it, and a
+  token in place of the user (`https://TOKEN@host`);
+- a private key of PuTTY, of PGP, or one whose lines were wrapped at another length;
+- the same in UTF-16 and UTF-32.
+
+They are not in the redaction because a saved conversation is sent only when all of it is clean by those
+rules: with a stricter one, a conversation that has such a text from before could not go on.
+
+**Still missed:** a token in place of the user that is shorter than 20 characters, is made of letters alone or
+has only one number in it; a password in an address that starts like a port (`:8080/…`) or like a placeholder
+(`{`, `[`, `%`, `#`), or that ends with `/`; tokens outside of an address whose start Recodeing does not know, such
+as `glpat-…`, `npm_…`, `sk_live_…` and `xapp-…`, when no name such as `API_TOKEN=` stands before them; and a
+password under a name in small letters, such as `password = '…'`.
+
+### Keys in an app that you publish
+
+Everyone who opens a published app can read what is in it, also the key of its database.
+
+- **A public key** is let through in `recode-app-sdk.js`, the file that needs it: a publishable key of
+  Supabase (`sb_publishable_…`), or a token (JWT) whose role is `anon`. Who issued the token is not checked,
+  so any token with that role counts as public. If the role `anon` can do more in your database than you
+  want everyone to do, this will not notice.
+- **A public key in the app's own files**, such as an `anon` token in `app.js`, is asked about once before
+  the app is published anywhere.
+- **Any other token of the database** is asked about once before it goes to GitHub Pages. Whoever opens the
+  page can use it as the app does: read, add, change and delete all of the app's data. The Worker that
+  Recodeing sets up does not look at the token at all, so there the address alone is enough.
+- **A secret key** of that database, a `service_role` token or an `sb_secret_…` key, is refused wherever you
+  publish the app. In the app's own files such a token is a finding like any other, but a `sb_secret_…` key
+  is **not recognized** there.
+
+The refusal has the code `public_token_unconfirmed` and says what everyone could do. In the Ship panel a
+button publishes all the same. A program sends the values in `confirm` back as `confirm_public_keys`: a list
+for `deploy-public` and `publish-app`, separated by commas for `export-bundle`. Your answer is kept for that
+project folder and that key, as a hash and never as the key, in `published-apps/confirmed-keys.json` in the
+data folder. You are asked again when the key changes. Cloudflare Pages, Vercel and a shared snapshot get the
+token of the database without a question. `recode` has no command that publishes such an app.
+
+### Going on in spite of a finding
+
+Before Ship publishes, exports or commits, it looks at the files and refuses if one has a credential in it.
+A program can go on all the same with `allow_secret_override: true`, as in 1.31.0:
+
+| Request | What the parameter does |
+| --- | --- |
+| `publish-app`, `export-bundle` | The app is published on this computer, or exported, with the credential in it. |
+| `deploy-public` to Cloudflare Pages or Vercel | The app is uploaded with the credential in it. **Everyone can read it.** |
+| `deploy-public` to GitHub Pages | Nothing in the end: this is a push, and what it would send is looked at all the same. |
+| `git-pr` | The files are committed. The push is looked at all the same. |
+
+In the first two rows it also skips the question about a public key in the app's own files, as it did in
+1.31.0, where such a key was a finding. It never skips the question about the token of the database.
+
+Such a request needs the token of the dashboard. No page of the dashboard sends the parameter. A paired phone
+cannot: what it may ask for is a fixed list, without these requests. A command of the agent is not given the
+token, and in the sandbox with its network off it cannot reach the dashboard. With the network on
+(`loopback` or `allow`), or outside the sandbox, it could, because a program that runs as you can find the
+token, for example in the environment of Recodeing's own processes.
+
+**Limits:** it knows the shapes above and those below, no others, and does not see into archives. An address
+that can only be reached with a password that you type, or through a remote helper of its own
+(`remote.NAME.vcs`), cannot be asked. What the remote says is believed, and a commit that none of its branches
+has any more can still be there. An old text in a file that was renamed and changed counts as new. Files that
+Git LFS uploads are not looked at.
+
+Submodules are not looked at either, so their commits are never pushed along. Where your settings ask for that
+(`push.recurseSubmodules`, `submodule.recurse`), the push stops when a submodule has a commit that none of its
+own remotes has, and names the submodule. Push it from its own folder first. A tag that `push.followTags`
+would add stays here: `git push --follow-tags` sends it. Only where Git itself has to say what a plain push
+sends (`push.default=matching`, `remote.NAME.push`, a mirror) do such tags go along, and then they are looked
+at.
+
+When a bot's release is uploaded, a key that `origin` already has in the same file goes along, and what a
+`stage_command` makes or fetches itself is not looked at. A link that leads out of the folder or to Git's own
+files, such as `.git/config`, stops the upload. The two minutes hold for one very long text too, but the work
+on it goes on after the refusal. A
+`git push` that you or the agent run as a command is not looked at; for the agent's, the
+[permission mode](#permissions-are-separate-from-isolation) decides. Nor are the pushes of the [GitHub Action](TEAM_AND_PROOF.md). What a
+remote agent pushes through `orbd` is looked at when you have approved it, before it goes out, so a push that you
+approved can still be refused. A remote agent gets your project without this check: the whole history of the branch, and what you did not commit,
+with new files that Git does not ignore, go to the computer that it runs on as one Git bundle. The check is
+[`outgoing.rs`](../crates/recode-tape/src/outgoing.rs).
+
 ## Copies, secrets, and handoff
 
 The snapshot is filtered. Ignored files, binaries, symlinks, large files, and some sensitive
@@ -331,7 +511,8 @@ a test can become stale after changes. On Linux, the plan checks affected files 
 starting copy; applying a plan requires a separate command and exact plan ID. Stop concurrent
 writers first. Multi-file application is not atomic, and an interrupted attempt needs inspection.
 
-Ctrl-C requests cancellation during a normal turn or swarm run. A model request may already have
+Ctrl-C requests cancellation during a normal turn or swarm run, and so do closing the terminal and
+`SIGTERM` ([exit codes](REFERENCE.md#ending-a-run)). A model request may already have
 reached its provider and a command may already have changed files. File operations can finish
 before exit, and an in-flight outcome can be unknown. No action is automatically retried or
 rolled back. Inspect the workspace and journals before continuing.
@@ -372,6 +553,10 @@ not prevent reads, a project copy does not confine a model or a process, and the
 depth. The default question and booth do not cover MCP servers or a project's hooks, and a flag
 or your own settings file can turn them off. Use a disposable environment when appropriate, keep
 backups, and consult the [full limits and cleanup instructions](REFERENCE.md#limits).
+
+A command line is read before it runs, and the variables it sets are written out, up to 32 MiB of text. A
+line that goes past that is refused in every mode but `bypass`, also when it would do no harm: a script
+of that size has to be put in a file.
 
 [What a taken-over model can do](SAFETY_SUITE.md) lists 25 attacks a model could make if an
 attacker controlled it, and which of them the default settings and `--full-auto` stop on macOS

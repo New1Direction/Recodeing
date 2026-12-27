@@ -1,53 +1,15 @@
-use super::*;
+use crate::args::Args;
+use crate::commands::Command;
+use crate::flags::{OutputFormatArg, ProviderArg, parse_provider_arg, provider_arg_name};
+use crate::install_info::{self, find_installed_macos_app_in, format_install_lines};
+use crate::pair::{PairPresetArg, resolve_pair_preset};
+use crate::providers::{resolve_dashboard_provider_and_model, resolve_model};
+use crate::setup_report::format_setup_report;
 use crate::update_check::validate_release_tag;
-
-fn question(allow_other: bool) -> Question {
-    Question {
-        kind: QuestionKind::Choice,
-        title: "Choose".into(),
-        detail: None,
-        options: vec!["SQLite".into(), "Postgres".into()],
-        allow_other,
-    }
-}
-
-#[test]
-fn choice_input_requires_an_offered_option_when_other_is_disabled() {
-    let question = question(false);
-    assert_eq!(
-        parse_choice_answer(&question, "2\n"),
-        Some(Answer::Chose {
-            value: "Postgres".into()
-        })
-    );
-    assert_eq!(
-        parse_choice_answer(&question, "SQLite"),
-        Some(Answer::Chose {
-            value: "SQLite".into()
-        })
-    );
-    assert_eq!(
-        parse_choice_answer(&question, "\n"),
-        Some(Answer::Dismissed)
-    );
-    assert_eq!(parse_choice_answer(&question, "9"), None);
-    assert_eq!(parse_choice_answer(&question, "something else"), None);
-}
-
-#[test]
-fn other_answers_are_bounded_and_numeric_input_stays_a_choice() {
-    let question = question(true);
-    assert_eq!(
-        parse_choice_answer(&question, "MariaDB"),
-        Some(Answer::Chose {
-            value: "MariaDB".into()
-        })
-    );
-    assert_eq!(parse_choice_answer(&question, "3"), None);
-    assert_eq!(parse_choice_answer(&question, "0"), None);
-    assert_eq!(parse_choice_answer(&question, "1\u{202e}"), None);
-    assert_eq!(parse_choice_answer(&question, &"a".repeat(2049)), None);
-}
+use clap::Parser;
+#[cfg(feature = "labs")]
+use recode_core::config::Settings;
+use std::path::Path;
 
 #[test]
 fn cli_accepts_short_p_and_output_format_flags() {
@@ -107,66 +69,6 @@ fn cli_accepts_setup_check_and_gemini_provider() {
     assert!(report.contains("Google Gemini"));
     assert!(report.contains("Ollama          running on 127.0.0.1:11434: a, b"));
     assert!(report.contains("LM Studio       not detected on 127.0.0.1:1234"));
-}
-
-#[test]
-fn setup_check_names_local_models_and_the_command_to_start_one() {
-    let models = ["qwen3:8b".to_string(), "llama3.2:3b".to_string()];
-    let report = format_setup_report(None, Some(&models), None);
-    assert!(report.contains("running on 127.0.0.1:11434: qwen3:8b, llama3.2:3b"));
-    assert!(report.contains("recode --provider local --model qwen3:8b "));
-    assert!(report.contains("OLLAMA_CONTEXT_LENGTH=32768"), "{report}");
-
-    let studio = format_setup_report(None, None, Some(&["qwen/qwen3-8b".to_string()]));
-    assert!(
-            studio.contains(
-                "RECODE_LOCAL_CHAT_URL=http://127.0.0.1:1234/v1 recode --provider local --model qwen/qwen3-8b "
-            ),
-            "the local connection defaults to Ollama's port: {studio}"
-        );
-    assert!(
-        studio.contains("raise the model's context length"),
-        "{studio}"
-    );
-
-    let empty = format_setup_report(None, Some(&[]), None);
-    assert!(empty.contains("running on 127.0.0.1:11434, no models yet (ollama pull <model>)"));
-    assert!(empty.contains("recode --provider local --model <m>"));
-
-    let many: Vec<String> = (1..=5).map(|n| format!("m{n}")).collect();
-    let report = format_setup_report(None, Some(&many), None);
-    assert!(report.contains(": m1, m2, m3 and 2 more"), "{report}");
-
-    let with_embedder = [
-        "nomic-embed-text:latest".to_string(),
-        "qwen3:8b".to_string(),
-    ];
-    let report = format_setup_report(None, Some(&with_embedder), None);
-    assert!(report.contains("nomic-embed-text:latest, qwen3:8b"));
-    assert!(
-        report.contains("--model qwen3:8b "),
-        "an embedding model cannot chat: {report}"
-    );
-
-    // A server's model names reach the terminal and a command to paste: only plain ones do.
-    let odd = [
-        "evil\u{1b}[2J".to_string(),
-        "a b;rm".to_string(),
-        "ok:1".to_string(),
-    ];
-    let report = format_setup_report(None, Some(&odd), None);
-    assert!(
-        !report.contains('\u{1b}') && !report.contains(";rm"),
-        "{report}"
-    );
-    assert!(report.contains(": ok:1 and 2 more"), "{report}");
-    assert!(report.contains("--model ok:1 "), "{report}");
-
-    let nothing = format_setup_report(None, None, None);
-    assert!(
-        !nothing.contains("context window"),
-        "no local server, no advice: {nothing}"
-    );
 }
 
 #[test]
@@ -321,18 +223,19 @@ fn find_installed_macos_app_prefers_first_valid_bundle() {
     );
 }
 
+#[cfg(feature = "dashboard")]
 #[test]
 fn desktop_handoff_policy_only_triggers_without_overrides() {
-    assert!(dashboard::desktop_should_handoff_to_mac_app(
+    assert!(crate::dashboard::desktop_should_handoff_to_mac_app(
         true, false, false
     ));
-    assert!(!dashboard::desktop_should_handoff_to_mac_app(
+    assert!(!crate::dashboard::desktop_should_handoff_to_mac_app(
         false, false, false
     ));
-    assert!(!dashboard::desktop_should_handoff_to_mac_app(
+    assert!(!crate::dashboard::desktop_should_handoff_to_mac_app(
         true, true, false
     ));
-    assert!(!dashboard::desktop_should_handoff_to_mac_app(
+    assert!(!crate::dashboard::desktop_should_handoff_to_mac_app(
         true, false, true
     ));
 }
@@ -351,11 +254,11 @@ fn read_plist_string_extracts_bundle_short_version() {
 </dict>
 </plist>"#;
     assert_eq!(
-        dashboard::read_plist_string(plist, "CFBundleShortVersionString").as_deref(),
+        install_info::read_plist_string(plist, "CFBundleShortVersionString").as_deref(),
         Some("0.9.2")
     );
-    assert_eq!(dashboard::read_plist_string(plist, "EmptyKey"), None);
-    assert_eq!(dashboard::read_plist_string(plist, "MissingKey"), None);
+    assert_eq!(install_info::read_plist_string(plist, "EmptyKey"), None);
+    assert_eq!(install_info::read_plist_string(plist, "MissingKey"), None);
 }
 
 #[test]
@@ -646,5 +549,28 @@ fn until_takes_a_check_and_its_minutes_need_one() {
         vec!["recode", "--worktree-task", "a", "--until", "true"],
     ] {
         assert!(Args::try_parse_from(&wrong).is_err(), "{wrong:?} parsed");
+    }
+}
+
+/// What the dashboard starts for a Walk Away run whose agent is `recode`, read as `recode` reads it.
+#[cfg(feature = "labs")]
+#[test]
+fn a_walk_away_run_starts_recode_with_arguments_that_it_takes() {
+    for prompt in ["fix the tests", "- fix them\n- then stop", "--version"] {
+        let (program, args) =
+            recode_server::walkaway::agent_command("recode", "m", prompt, 2_500_000).unwrap();
+        assert_eq!(program, "recode");
+        let parsed = Args::try_parse_from(std::iter::once(program).chain(args));
+        let args = parsed.unwrap_or_else(|error| panic!("{prompt:?}: {error}"));
+        assert_eq!(args.prompt.as_deref(), Some(prompt));
+        assert_eq!(args.model.as_deref(), Some("m"), "the chosen model");
+        assert!(args.stream_json);
+        assert!(args.full_auto && args.no_push);
+        assert!(matches!(
+            args.booth_network,
+            Some(crate::flags::BoothNetworkArg::Deny)
+        ));
+        let limits = args.spend.limited(Settings::default()).limits;
+        assert_eq!(limits.max_cost_micro_usd, Some(2_500_000));
     }
 }

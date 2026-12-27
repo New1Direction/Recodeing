@@ -5,7 +5,8 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-/// Keep the runner's temporary directory when the system temporary directory is read-only.
+/// What a run of the program with an empty environment needs besides `PATH`: its home folder, and the temporary folder
+/// that this run of the tests was given. Without that it takes `/tmp`, where not every machine lets it write.
 pub fn home(folder: &Path) -> impl Iterator<Item = (&'static str, OsString)> {
     let temp = std::env::var_os("TMPDIR").map(|temp| ("TMPDIR", temp));
     std::iter::once(("HOME", folder.into())).chain(temp)

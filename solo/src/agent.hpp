@@ -11,6 +11,7 @@
 
 #include "commands.hpp"
 #include "session.hpp"
+#include "roster.hpp"
 #include "snapshot.hpp"
 #include "tools.hpp"
 
@@ -18,11 +19,16 @@ namespace solo {
 
 struct Message {
   std::string text;
-  std::string origin;  // user, wake, verify, recovery, swarm
+  std::string origin;  // user, wake, verify, recovery, swarm, hook, guard
+  std::string wake = {};  // the id of what brought it, which is waited for until the message is on record
+  std::string id = {};    // from the person: of its record in the journal
 };
+
+constexpr size_t kMaxMessage = 4u << 20;  // what the person can say at once
 
 struct AgentOptions {
   std::string workspace;
+  std::string id;  // of the new session, for whoever needs it before there is one; empty = made up here
   Settings settings;
   // Everything below is for swarms and forks.
   std::string session_home;  // default: sessions_home()
@@ -38,6 +44,9 @@ struct AgentOptions {
   std::shared_ptr<Semaphore> command_slots;  // limits commands running at once across agents
 };
 
+// What in solo.json does not hold, for the person.
+std::vector<std::string> config_problems();
+
 class Agent : public std::enable_shared_from_this<Agent> {
  public:
   // type and members of a JSON object, for example ("text", "\"text\":\"hi\"").
@@ -49,7 +58,8 @@ class Agent : public std::enable_shared_from_this<Agent> {
   ~Agent();
 
   // Starts a turn, or reaches the running one at its next round. With `now` the running request
-  // or command is cut short so that the message is read at once.
+  // or command is cut short so that the message is read at once. Once this says ok, a message of the
+  // person's is on record, and the next start hands it over if this one does not come to it.
   Status send(std::string text, bool now = false, std::string origin = "user");
   void cancel();             // ends the turn
   Task<Unit> close();        // ends everything and waits for it
@@ -76,7 +86,7 @@ class Agent : public std::enable_shared_from_this<Agent> {
   void describe(Out &out) const;       // the session as one object
   void describe_turns(Out &out) const;  // an array
   void describe_waiting(Out &out) const;  // background commands and wakes, an array
-  std::string last_receipt() const;
+  std::string last_receipt() const;  // of what was sent last; null when that began no turn
   std::vector<std::string> receipts() const;
 
   const std::string &id() const { return state_.id; }
@@ -103,8 +113,11 @@ class Agent : public std::enable_shared_from_this<Agent> {
 
   Task<Unit> run();
   Task<Unit> run_turn(Message first);
+  void no_turn(sv why);
   Task<std::string> rounds(TurnWork &turn);  // the status the turn ended with
   Task<ModelOutcome> ask(TurnWork &turn);
+  Task<Status> note_send(Budget::Hold hold);
+  void note_spent(const Spent &spent);
   Task<Unit> run_calls(TurnWork &turn, std::vector<Call> calls);
   Task<ToolResult> run_call(TurnWork &turn, Call call);
   Task<bool> approve(const Call &call, std::vector<std::string> subjects, std::string why);
@@ -113,22 +126,45 @@ class Agent : public std::enable_shared_from_this<Agent> {
   ToolResult wake_tool(Json args);
   Task<Status> own_place();
   Task<Unit> background(std::shared_ptr<RunningCommand> running, std::vector<std::string> argv, std::string cwd, u64 timeout_ms);
-  Task<Unit> watch(Wake wake, std::shared_ptr<Cancel> cancel);
+  Task<Unit> watch(Wake wake, std::shared_ptr<Cancel> cancel, bool again);
   Task<Unit> take_before(std::shared_ptr<TurnWork> turn);
   Task<Unit> finish_turn(TurnWork &turn, std::string status);
-  Task<Unit> run_checks(TurnWork &turn, bool changed);
+  Task<bool> run_checks(TurnWork &turn);  // false when they were cut short
   Task<Unit> github_status();
   Task<bool> compact();
   void arm_wakes();
-  // Notes which process a command is, for a start after a crash to find what is left of it.
-  std::function<void(i64)> note_process(const std::string &id) const;
-  void forget_process(const std::string &id) const;
-  Task<int> stop_leftovers();
-  void start_wake(const Wake &wake);
-  void deliver(const std::string &wake_id, std::string text);  // a wake-up fired
+  std::string record_of(const std::string &id) const;  // of a running command, see leftover.hpp
+  Task<Status> arrive(std::string workspace);
+  std::string still_running(sv id = {}) const;
+  std::string told_of_leftovers(const std::string &id);
+  void warn_of_leftovers();
+  // Going back, in back.cpp.
+  Task<Result<Restored>> take_back(u64 n, bool exact);
+  Task<Result<Restored>> undo_from(u64 n, std::string now);
+  Task<Status> forget_turns(u64 n, std::string safety);
+  Task<Unit> finish_rewind();
+  Task<Unit> note_what_is_left();
+  void start_wake(const Wake &wake, bool again = false);  // `again`: after a restart
+  // A wake-up fired. `before`: it had already happened when solo started.
+  void deliver(const std::string &wake_id, std::string text, bool before = false);
+  Status record_wake(const Wake &wake);
+  void hand_over(Message message, bool before = false);  // of a wake-up
+  bool may_wake();                         // or it has woken itself often enough
+  void queue(Message message, bool now = false);
+  void hold(Message message);              // for the person's next message
+  void put_back(Message message);          // it could not be saved, so the agent has not read it
+  void start();
+  void return_unread();
+  Task<bool> admit(const Message &message, std::string &text);
+  Task<Result<size_t>> read_messages();
+  Status add_message(const Message &message, sv text);  // to the conversation
+  void settle(const Message &message);     // there is nothing left to tell of it
   std::string system_prompt() const;
   HookContext hook_context(const TurnWork *turn) const;
   Status not_busy() const;
+  // Whether the running call is still wanted. Asked again after every wait on the way to it: a hook or a
+  // person that was cut short has not said yes.
+  bool stopped() const { return turn_cancel_->fired() || step_cancel_->fired(); }
   void release();
 
   AgentOptions options_;
@@ -136,6 +172,9 @@ class Agent : public std::enable_shared_from_this<Agent> {
   SessionState state_;
   Journal journal_;
   std::string folder_;  // of the session: journal, command output
+  Presence presence_;
+  i64 last_seen_ = 0;  // when a solo last wrote to the journal before this one opened it (ns)
+  std::vector<std::string> others_;  // folders of sessions and swarms that left something running here
   std::optional<Workspace> workspace_;
   bool owns_place_ = true;
   std::optional<Connection> connection_;
@@ -153,6 +192,8 @@ class Agent : public std::enable_shared_from_this<Agent> {
   Ledger ledger_;
 
   std::deque<Message> inbox_;
+  bool held_ = false;  // what is in the inbox starts nothing; it goes along with what comes next
+  bool spoken_to_ = false;  // by the person, since solo started
   bool running_ = false, closing_ = false, interrupt_ = false;
   std::unique_ptr<Cancel> life_, turn_cancel_, step_cancel_;
   WaitList idle_;
@@ -166,7 +207,7 @@ class Agent : public std::enable_shared_from_this<Agent> {
     bool remember = false;
   };
   std::map<std::string, std::shared_ptr<Approval>> approvals_;
-  std::string submitted_, last_text_, last_status_, github_;
+  std::string submitted_, last_text_, last_status_, last_receipt_, github_;
   int verify_left_ = 0;
 };
 

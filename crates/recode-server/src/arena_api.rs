@@ -7,11 +7,11 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use recode_gate::programs::{self, RunError};
 use recode_store::{ReelPage, ReelQuery, Store};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
@@ -315,8 +315,16 @@ async fn run_arena_arm(
     verify_cmd: Option<&str>,
     mix: &MixSpec,
 ) -> serde_json::Value {
-    let lead_p = valid_provider(&mix.provider).unwrap_or("anthropic");
-    let lead_m = valid_model_id(&mix.model).unwrap_or_else(|| "claude-sonnet-5-5".into());
+    // `run_arena` refuses such a request before it gets here. Never another model in its place.
+    let (Some(lead_p), Some(lead_m)) = (valid_provider(&mix.provider), valid_model_id(&mix.model))
+    else {
+        return json!({
+            "label": format!("{}/{}", mix.provider, mix.model),
+            "ok": false,
+            "elapsed_ms": Value::Null,
+            "excerpt": "This mix names no valid provider and model. Nothing was run.",
+        });
+    };
     let sub_p = mix.subagent_provider.as_deref().and_then(valid_provider);
     let sub_m = mix.subagent_model.as_deref().and_then(valid_model_id);
 
@@ -335,11 +343,7 @@ async fn run_arena_arm(
         .arg("ask")
         .arg("-x")
         .arg(task)
-        .current_dir(project)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .current_dir(project);
 
     if let (Some(sp), Some(sm)) = (sub_p, sub_m.as_deref()) {
         cmd.env("RECODE_SUBAGENT_PROVIDER", sp)
@@ -350,17 +354,8 @@ async fn run_arena_arm(
     }
 
     let started = Instant::now();
-    let Ok(child) = cmd.spawn() else {
-        return json!({
-            "label": label,
-            "ok": false,
-            "elapsed_ms": started.elapsed().as_millis() as u64,
-            "excerpt": "Failed to spawn recode worker process.",
-        });
-    };
-
-    match tokio::time::timeout(ARENA_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(out)) => {
+    match programs::output_within(&mut cmd, ARENA_TIMEOUT).await {
+        Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             let raw = if stdout.trim().is_empty() {
@@ -378,17 +373,15 @@ async fn run_arena_arm(
                 "excerpt": excerpt,
             })
         }
-        Ok(Err(err)) => json!({
+        Err(error) => json!({
             "label": label,
             "ok": false,
             "elapsed_ms": started.elapsed().as_millis() as u64,
-            "excerpt": format!("Execution error: {err}"),
-        }),
-        Err(_) => json!({
-            "label": label,
-            "ok": false,
-            "elapsed_ms": started.elapsed().as_millis() as u64,
-            "excerpt": "Timed out after 90s.",
+            "excerpt": match error {
+                RunError::Timeout { .. } => "Timed out after 90s.".to_owned(),
+                RunError::Spawn { .. } => "Failed to spawn recode worker process.".to_owned(),
+                RunError::Io { reason, .. } => format!("Execution error: {reason}"),
+            },
         }),
     }
 }

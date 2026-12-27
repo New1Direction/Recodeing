@@ -23,15 +23,20 @@
 //! }
 //! ```
 //!
+//! A file that is damaged approves nothing, and nothing is written over it. The dashboard can set it
+//! aside ([`stores`]).
+//!
 //! ## Limits
 //!
-//! - Writers are not coordinated across processes. Each write replaces the file atomically, so the
-//!   file is never half-written, but two `recode mcp approve` runs at the same instant can lose one
-//!   of the two approvals.
+//! - An approval and a revocation at the same moment wait for each other, also in two processes
+//!   ([`StateFile::hold`]). A Recodeing up to 1.31.0 does not wait.
+//! - On a file system that has no locks nothing can be approved or revoked. Both end with an error.
 //! - The project is identified by the path given, as text. A project reached through two different
 //!   paths (a symlink) is two projects.
 
 use crate::error::McpError;
+use recode_core::paths::Dirs;
+use recode_ext::state_file::{Held, StateFile, Store};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,6 +65,15 @@ struct ApprovalsFile {
     version: String,
     #[serde(default)]
     projects: BTreeMap<String, BTreeMap<String, Approval>>,
+}
+
+/// The two files that hold approvals, to set aside when they are damaged. Nothing is approved then.
+pub fn stores(dirs: &Dirs) -> [Store; 2] {
+    let store = |what, path| Store::of::<ApprovalsFile>(what, StateFile::private(path));
+    [
+        store("the MCP servers you approved", dirs.mcp_approvals_file()),
+        store("the projects you trust", dirs.mcp_project_trust_file()),
+    ]
 }
 
 /// The approvals file. Cheap to create; every operation reads the file afresh, so two handles on
@@ -116,6 +130,7 @@ impl Approvals {
     /// Record that the person approved `server` for `project` with this fingerprint. Replaces any
     /// earlier approval of the same name.
     pub fn approve(&self, project: &Path, server: &str, fingerprint: &str) -> Result<(), McpError> {
+        let _held = self.hold()?;
         let mut file = self.read()?;
         file.projects
             .entry(project_key(project))
@@ -133,6 +148,7 @@ impl Approvals {
 
     /// Forget the approval of `server` for `project`. Returns whether there was one.
     pub fn revoke(&self, project: &Path, server: &str) -> Result<bool, McpError> {
+        let _held = self.hold()?;
         let mut file = self.read()?;
         let key = project_key(project);
         let Some(servers) = file.projects.get_mut(&key) else {
@@ -146,6 +162,11 @@ impl Approvals {
             self.write(&file)?;
         }
         Ok(removed)
+    }
+
+    fn hold(&self) -> Result<Held, McpError> {
+        let held = StateFile::private(&self.path).hold();
+        held.map_err(|error| McpError::io(&self.path, error))
     }
 
     fn read(&self) -> Result<ApprovalsFile, McpError> {
@@ -258,38 +279,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Write `bytes` to `path` by writing a sibling temporary file and renaming it over `path`, so a
-/// reader never sees half a file. `mode` sets the Unix permission bits of the new file.
+/// Puts `bytes` at `path` in one step, making its folder if needed. `mode` sets the Unix permission
+/// bits of the new file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), McpError> {
-    use std::io::Write;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(parent).map_err(|error| McpError::io(parent, error))?;
-    // The file is created exclusively with an unpredictable name in the target directory.
-    // A pre-existing file or symlink can never be opened and truncated as our temporary file.
-    let mut temp = tempfile::Builder::new()
-        .prefix(".recode-")
-        .tempfile_in(parent)
-        .map_err(|error| McpError::io(path, error))?;
-    #[cfg(unix)]
-    if let Some(mode) = mode {
-        use std::os::unix::fs::PermissionsExt;
-        temp.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(mode))
-            .map_err(|error| McpError::io(path, error))?;
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    temp.write_all(bytes)
-        .map_err(|error| McpError::io(path, error))?;
-    temp.as_file()
-        .sync_all()
-        .map_err(|error| McpError::io(path, error))?;
-    temp.persist(path)
-        .map_err(|error| McpError::io(path, error.error))?;
-    Ok(())
+    recode_ext::state_file::replace(path, bytes, mode).map_err(|error| McpError::io(path, error))
 }
 
 #[cfg(test)]
@@ -373,6 +371,30 @@ mod tests {
         assert!(!approvals.revoke(project, "db").unwrap());
         assert!(!approvals.is_approved(project, "db", "f2").unwrap());
         assert!(approvals.is_approved(project, "web", "g1").unwrap());
+    }
+
+    #[test]
+    fn an_approval_does_not_bring_back_what_is_revoked_at_the_same_moment() {
+        let (_dir, approvals) = store();
+        let project = Path::new("/work/app");
+        for round in 0..100 {
+            approvals.approve(project, "old", "f1").unwrap();
+            let start = std::sync::Barrier::new(2);
+            let new = format!("new-{round}");
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    start.wait();
+                    approvals.approve(project, &new, "g1").unwrap();
+                });
+                scope.spawn(|| {
+                    start.wait();
+                    approvals.revoke(project, "old").unwrap();
+                });
+            });
+            let holds = |server, id| approvals.is_approved(project, server, id).unwrap();
+            assert!(!holds("old", "f1"), "round {round}: it is approved again");
+            assert!(holds(&new, "g1"), "round {round}: the approval is lost");
+        }
     }
 
     #[test]
@@ -542,5 +564,30 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["secret.json"]);
+    }
+
+    #[test]
+    fn a_damaged_file_can_be_set_aside_and_nothing_is_approved_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs {
+            home: dir.path().to_path_buf(),
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+        };
+        let project = Path::new("/p");
+        for file in [dirs.mcp_approvals_file(), dirs.mcp_project_trust_file()] {
+            let approvals = Approvals::new(&file);
+            approvals.approve(project, "db", "f").unwrap();
+            let stores = stores(&dirs);
+            let store = stores.iter().find(|store| store.path() == file).unwrap();
+            assert!(store.damage().is_none());
+            std::fs::write(&file, "{ not json").unwrap();
+            assert!(store.damage().is_some());
+            let moved = store.set_aside().unwrap().unwrap();
+            assert_eq!(std::fs::read_to_string(moved).unwrap(), "{ not json");
+            assert!(!approvals.is_approved(project, "db", "f").unwrap());
+            approvals.approve(project, "db", "f").unwrap();
+        }
     }
 }

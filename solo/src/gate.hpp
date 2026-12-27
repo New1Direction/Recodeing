@@ -4,6 +4,7 @@
 #pragma once
 
 #include "journal.hpp"
+#include "proc.hpp"
 
 namespace solo {
 
@@ -26,6 +27,7 @@ struct Rule {
 struct Verdict {
   enum class Kind : u8 { allow, ask, reject } kind = Kind::allow;
   std::string reason;
+  std::string code = {};  // set when no mode, rule or approval allows it
 };
 
 class Gate {
@@ -33,8 +35,8 @@ class Gate {
   GateMode mode = GateMode::workspace;
   std::vector<Rule> rules;                // the person's; the first that matches decides
   std::vector<std::string> remembered;    // "tool\nsubject" the person allowed for this session
-  // `subject`: the command, or the path.
-  Verdict check(sv tool, Effect effect, sv subject) const;
+  // `subject`: the command, or the path. For a command also the project and the folder it runs in.
+  Verdict check(sv tool, Effect effect, sv subject, const std::string &root = {}, const std::string &cwd = {}) const;
 };
 
 // Whether any command in a shell line publishes what is here: git push and its relatives. A
@@ -63,22 +65,40 @@ struct Hook {
 
 struct HookContext {
   std::string session, turn, workspace, transcript, model, permission_mode;
+  std::string records;  // the folder where a running hook is on record
 };
 
 struct HookResult {
   bool blocked = false;
-  bool allowed = false;  // PreToolUse said "allow": the person need not be asked
-  std::string reason;
-  std::string context;   // text for the model
-  std::vector<std::string> failures;
+  bool cancelled = false;  // cut short before every hook had its say
+  bool allowed = false;    // PreToolUse said "allow": the person need not be asked
+  bool ask = false;        // PreToolUse said "ask": the person is asked, whatever the gate says
+  std::string reason;      // of `blocked` or `ask`
+  std::string context;     // text for the model
+  std::vector<std::string> failures;  // what a hook did instead of answering, for the person
 };
+
+// What one hook did. `cut`: it printed more than is kept.
+struct HookOutput {
+  Exit exit;
+  u64 timeout_ms = 0;
+  std::string out, err;
+  bool cut = false;
+};
+constexpr size_t kHookOutput = 1u << 20;  // what is kept of each of its two streams
+
+// What that means. A no is never lost: an answer that cannot be read is one. A hook that did not come to an
+// answer stops nothing, and that is said. `recode` has the same rules, and recode-hooks-v1.json the cases.
+HookResult read_hook(sv event, const HookOutput &said);
 
 class Hooks {
  public:
   void load(const std::string &workspace);
   const std::vector<Hook> &all() const { return hooks_; }
+  // Files of hooks that could not be read, and hooks in them that never run, for the person. Told once.
+  std::vector<std::string> problems() { return std::exchange(problems_, {}); }
   Status trust(sv id, bool trusted);
-  bool any(sv event) const;
+  bool any(sv event, sv tool = {}) const;  // that would run now
   // `fields` are the event's own members, written into the object.
   Task<HookResult> run(sv event, sv tool, std::string fields, HookContext context, Cancel *cancel);
 
@@ -87,7 +107,7 @@ class Hooks {
   std::string id_of(const Hook &hook) const;
   std::string workspace_;
   std::vector<Hook> hooks_;
-  std::vector<std::string> trusted_;
+  std::vector<std::string> trusted_, problems_;
 };
 
 // The names other agents use for the same tools, which existing matchers are written for.

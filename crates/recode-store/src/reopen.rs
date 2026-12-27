@@ -1,4 +1,5 @@
-//! Adding to a take whose run died, without racing another process that does the same.
+//! Adding to a take whose run died, without racing another process that does the same, and asking
+//! whether an agent is at work in a project.
 
 use crate::messages::{IndexText, append_in};
 use crate::store::{Result, Store};
@@ -37,6 +38,19 @@ impl Store {
             Ok(unchanged)
         })
     }
+
+    /// Whether a turn is running in the project at `root`, in any of its takes. Call
+    /// [`Store::recover`] first: until then the turns of dead processes count as running.
+    pub fn is_running_in(&self, root: &str) -> Result<bool> {
+        self.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs JOIN takes ON takes.id = runs.take_id \
+                   WHERE runs.state = 'running' AND takes.project_root = ?1)",
+                [root],
+                |row| row.get(0),
+            )?)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -67,5 +81,23 @@ mod tests {
         let stop = StopReason::EndTurn;
         store.end_run(&run, &RunOutcome::Finished { stop }).unwrap();
         assert!(store.append_if_unchanged(&take, 2, &next).unwrap());
+    }
+    #[test]
+    fn a_running_turn_is_seen_in_its_own_project_only() {
+        let store = Store::open_in_memory().unwrap();
+        let model = ModelRef::new("mock", "m");
+        let new = NewTake::new("/w", "/w", Gain::Hot, model);
+        let take = store.create_take(&new).unwrap().id;
+        assert!(!store.is_running_in("/w").unwrap());
+
+        let run = RunId::new();
+        store.start_run(&take, &run).unwrap();
+        assert!(store.is_running_in("/w").unwrap());
+        assert!(!store.is_running_in("/w/inner").unwrap());
+        assert!(!store.is_running_in("/").unwrap());
+
+        let stop = StopReason::EndTurn;
+        store.end_run(&run, &RunOutcome::Finished { stop }).unwrap();
+        assert!(!store.is_running_in("/w").unwrap());
     }
 }

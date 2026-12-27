@@ -1,406 +1,341 @@
-//! Execution drivers for remote agents (`fly`, `ssh_docker`, `hosted_fleet`, `local_orb`),
-//! wired with zero-mutation Git-Bundle State Teleportation (`orb_bundle`).
+//! Starts a remote agent where it was asked for (`fly`, `ssh_docker`, `hosted_fleet`, `local_orb`) and
+//! looks after it for as long as this program can.
+//!
+//! Each way says how it ended with [`Ended`], and [`Driver::run`] alone turns that into a state. So one
+//! that never ran is `FAILED` or `NEEDS_CONFIG` whatever the way, and its trigger can start it again.
 
-use super::orb_bundle::{import_source_into_branch, pack_workspace_bundle};
-use super::{FleetConfig, FleetSecrets, OrbRecord, bin_exists, update_orb};
-use crate::Shared;
+use super::orb_bundle::{
+    WorkspaceBundle, commit_what_is_left, import_source_into_branch, pack_workspace_bundle,
+    sendable,
+};
+use super::orb_settle::watch_file;
+use super::orb_store::{
+    RUNNING, STOPPED, UNKNOWN, append_log, set_not_started, set_status, update_orb,
+};
+use super::{FleetConfig, FleetSecrets, OrbRecord, bin_exists, default_image};
+use crate::worktree_list;
+use crate::{Shared, base64_text};
+use recode_core::dollars::plain;
+use recode_core::spend_ceiling::{self, MAX_COST_ENV};
+use recode_ext::watch_lock::{Watch, finish};
 use recode_tape::redact::redact_string;
-use serde_json::json;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+#[path = "orb_container.rs"]
+mod orb_container;
+#[path = "orb_hosted.rs"]
+mod orb_hosted;
+#[path = "orb_ssh.rs"]
+mod orb_ssh;
 #[path = "orb_ssh_command.rs"]
-mod orb_ssh_command;
-use orb_ssh_command::{SshOrbRun, docker_run_line, download_line, is_safe_ssh_host, upload_line};
+pub(super) mod orb_ssh_command;
+pub(super) use orb_container::STOP_GRACE_SECONDS;
+use orb_container::fly_script;
+pub(super) use orb_ssh::fetch_from_host;
+use orb_ssh_command::is_safe_ssh_host;
 
-fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < input.len() {
-        let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() {
-            input[i + 1] as u32
-        } else {
-            0
-        };
-        let b2 = if i + 2 < input.len() {
-            input[i + 2] as u32
-        } else {
-            0
-        };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(char::from(TABLE[((triple >> 18) & 0x3f) as usize]));
-        out.push(char::from(TABLE[((triple >> 12) & 0x3f) as usize]));
-        out.push(if i + 1 < input.len() {
-            char::from(TABLE[((triple >> 6) & 0x3f) as usize])
-        } else {
-            '='
-        });
-        out.push(if i + 2 < input.len() {
-            char::from(TABLE[(triple & 0x3f) as usize])
-        } else {
-            '='
-        });
-        i += 3;
-    }
-    out
+/// The most of a packed project that goes to Fly.io, in a variable.
+const FLY_MOST: u64 = 48 * 1024;
+
+/// How the start of an agent, or its work, ended.
+pub(super) enum Ended {
+    /// Nothing ran and nothing was spent. The text says why.
+    NotStarted(String),
+    /// The same, for want of a setting.
+    NeedsConfig(String),
+    /// The person stopped it before it began.
+    StoppedFirst,
+    /// That it begins could not be saved, so it was not started.
+    NotSaved,
+    /// It ran. This is its state now.
+    In(&'static str),
 }
 
-pub(super) async fn run_orb_driver(
-    state: &Arc<Shared>,
-    orb: OrbRecord,
-    cfg: FleetConfig,
-    secrets: FleetSecrets,
-    project: PathBuf,
-    log_file: PathBuf,
-) {
-    let micro_usd = (orb.spend_cap_usd * 1_000_000.0) as u64;
-    // Given as an option: a Recodeing that is too old to keep the limit then refuses to start.
-    let max_cost = crate::walkaway::cost::dollars(micro_usd);
-    let append_log = |line: &str| {
-        if let Ok(mut existing) =
-            fs::read_to_string(&log_file).or_else(|_| Ok::<_, ()>(String::new()))
-        {
-            existing.push_str(line);
-            if !line.ends_with('\n') {
-                existing.push('\n');
+/// One agent and what is needed to start it.
+pub(super) struct Driver {
+    pub(super) state: Arc<Shared>,
+    pub(super) orb: OrbRecord,
+    pub(super) config: FleetConfig,
+    pub(super) secrets: FleetSecrets,
+    pub(super) project: PathBuf,
+    pub(super) log_file: PathBuf,
+}
+
+impl Driver {
+    /// Starts the agent and stays with it. `watch` tells other dashboards that somebody does.
+    pub(super) async fn run(self, watch: Watch) {
+        match self.drive().await {
+            Ended::NotStarted(why) => {
+                self.log(&why);
+                set_not_started(&self.state, &self.orb, "FAILED");
             }
-            let _ = fs::write(&log_file, existing);
+            Ended::NeedsConfig(why) => {
+                self.log(&why);
+                set_not_started(&self.state, &self.orb, "NEEDS_CONFIG");
+            }
+            Ended::StoppedFirst => self.log("Nothing was started: it was stopped first."),
+            Ended::NotSaved => {
+                self.log("Nothing was started: that it runs could not be saved.");
+                // The lock file stays, and the next look finds an agent that nobody began.
+                return;
+            }
+            Ended::In(status) => {
+                set_status(&self.state, &self.orb.id, status);
+                if status != RUNNING && status != UNKNOWN {
+                    self.log("The agent ended.");
+                }
+            }
         }
-    };
-
-    update_orb(state, &orb.id, |o| o.status = "RUNNING".into());
-
-    let packed = pack_workspace_bundle(&project, &orb.id).await.ok();
-    if let Some(ref b) = packed {
-        append_log(&format!(
-            "Packed Git teleport bundle ({} bytes, dirty_edits={}, snapshot={}).",
-            b.bundle_bytes,
-            b.included_dirty,
-            &b.snapshot_sha[..b.snapshot_sha.len().min(8)]
-        ));
+        if let Some(file) = watch_file(&self.state, &self.orb.id) {
+            finish(&file, watch);
+        }
     }
 
-    match orb.driver.as_str() {
-        "fly" => {
-            if cfg.fly_app.trim().is_empty() {
-                append_log(
-                    "Error: Fly.io app name is not configured yet (open Remote agents -> Zero-Setup Cloud Connect).",
-                );
-                update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
-                return;
-            }
-            append_log(&format!(
-                "Teleporting bundle to ephemeral Fly.io Debian machine `{}` (region `{}`)...",
-                cfg.fly_app, orb.region
-            ));
-            let bin = if bin_exists("flyctl").await {
-                "flyctl"
-            } else {
-                "fly"
-            };
-            let inline_b64 = packed
-                .as_ref()
-                .filter(|b| b.bundle_bytes <= 48 * 1024)
-                .and_then(|b| fs::read(&b.bundle_path).ok())
-                .map(|bytes| encode_base64(&bytes))
-                .unwrap_or_default();
-
-            let remote_script = "set -e; mkdir -p /tmp/orb-work && cd /tmp/orb-work; \
-                if [ -n \"$RECODE_BUNDLE_B64\" ]; then echo \"$RECODE_BUNDLE_B64\" | base64 -d > /tmp/in.bundle && git clone /tmp/in.bundle repo && cd repo && git checkout -B \"$RECODE_ORB_BRANCH\"; fi; \
-                if command -v recode >/dev/null 2>&1; then recode --full-auto --no-push --max-cost \"$RECODE_ORB_MAX_COST\" -p \"$RECODE_ORB_PROMPT\"; else echo 'Remote agent VM booted; install the recode-orb image (packaging/orb/Dockerfile) for full agent execution.'; fi";
-
-            let mut cmd = Command::new(bin);
-            cmd.args([
-                "machine",
-                "run",
-                &cfg.orb_image,
-                "--rm",
-                "--app",
-                &cfg.fly_app,
-                "--region",
-                &orb.region,
-                "--env",
-                &format!("RECODE_ORB_MAX_COST={max_cost}"),
-                "--env",
-                &format!("RECODE_ORB_BRANCH={}", orb.branch),
-                "--env",
-                &format!("RECODE_ORB_PROMPT={}", orb.prompt),
-                "--env",
-                &format!("RECODE_BUNDLE_B64={inline_b64}"),
-                "--",
-                "sh",
-                "-lc",
-                remote_script,
-            ])
-            .stdin(Stdio::null());
-            if !secrets.fly_api_token.is_empty() {
-                cmd.env("FLY_API_TOKEN", &secrets.fly_api_token);
-            }
-            match cmd.output().await {
-                Ok(out) if out.status.success() => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&out.stdout)).0);
-                    update_orb(state, &orb.id, |o| o.status = "COMPLETED".into());
-                }
-                Ok(out) => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&out.stderr)).0);
-                    update_orb(state, &orb.id, |o| o.status = "FAILED".into());
-                }
-                Err(e) => {
-                    append_log(&format!("flyctl execution failed: {e}"));
-                    update_orb(state, &orb.id, |o| o.status = "FAILED".into());
-                }
-            }
+    async fn drive(&self) -> Ended {
+        if let Err(why) = self.is_set_up() {
+            return Ended::NeedsConfig(why);
         }
-        "ssh_docker" => {
-            if cfg.ssh_host.trim().is_empty() {
-                append_log("Error: SSH Docker host not configured.");
-                update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
-                return;
-            }
-            if !is_safe_ssh_host(&cfg.ssh_host) {
-                append_log(
-                    "Error: the SSH Docker host starts with `-`, so ssh would read it as an option. Nothing was run.",
-                );
-                update_orb(state, &orb.id, |o| o.status = "NEEDS_CONFIG".into());
-                return;
-            }
-            append_log(&format!(
-                "Streaming Git bundle over SSH to `{}` and launching isolated container...",
-                cfg.ssh_host
-            ));
-            let in_bytes = packed
-                .as_ref()
-                .and_then(|b| fs::read(&b.bundle_path).ok())
-                .unwrap_or_default();
-            let remote_in = format!("/tmp/{}-in.bundle", orb.id);
-            let remote_out = format!("/tmp/{}-out.bundle", orb.id);
-
-            if !in_bytes.is_empty()
-                && let Ok(mut upload) = Command::new("ssh")
-                    .args([
-                        "-o",
-                        "BatchMode=yes",
-                        "-o",
-                        "ConnectTimeout=10",
-                        &cfg.ssh_host,
-                        &upload_line(&remote_in),
-                    ])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-            {
-                if let Some(mut sin) = upload.stdin.take() {
-                    let _ = sin.write_all(&in_bytes).await;
-                }
-                let _ = upload.wait().await;
-            }
-
-            let remote_line = docker_run_line(&SshOrbRun {
-                image: &cfg.orb_image,
-                max_cost: &max_cost,
-                bundle_in: &remote_in,
-                bundle_out: &remote_out,
-                branch: &orb.branch,
-                prompt: &orb.prompt,
-            });
-            let out = Command::new("ssh")
-                .args([
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "ConnectTimeout=10",
-                    &cfg.ssh_host,
-                    &remote_line,
-                ])
-                .stdin(Stdio::null())
-                .output()
-                .await;
-
-            match out {
-                Ok(o) if o.status.success() => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&o.stdout)).0);
-                    if let Ok(dl) = Command::new("ssh")
-                        .args([
-                            "-o",
-                            "BatchMode=yes",
-                            &cfg.ssh_host,
-                            &download_line(&remote_out),
-                        ])
-                        .stdin(Stdio::null())
-                        .output()
-                        .await
-                        && dl.status.success()
-                        && !dl.stdout.is_empty()
-                    {
-                        let local_out = std::env::temp_dir()
-                            .join("recode-orb-bundles")
-                            .join(format!("{}-out.bundle", orb.id));
-                        if fs::write(&local_out, &dl.stdout).is_ok()
-                            && let Ok(sha) =
-                                import_source_into_branch(&project, &local_out, &orb.branch).await
-                        {
-                            append_log(&format!(
-                                "Teleported remote commits back to local branch `{}` ({sha}).",
-                                orb.branch
-                            ));
-                            update_orb(state, &orb.id, |r| r.remote_ref = Some(sha.clone()));
-                        }
-                    }
-                    update_orb(state, &orb.id, |r| r.status = "COMPLETED".into());
-                }
-                Ok(o) => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&o.stderr)).0);
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-                Err(e) => {
-                    append_log(&format!("SSH dispatch failed: {e}"));
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-            }
-        }
-        "hosted_fleet" => {
-            let endpoint = if !cfg.hosted_endpoint.is_empty() {
-                cfg.hosted_endpoint.clone()
-            } else {
-                std::env::var("RECODE_FLEET_URL").unwrap_or_default()
-            };
-            let url = format!("{}/v1/orbs", endpoint.trim_end_matches('/'));
-            let bundle_b64 = packed
-                .as_ref()
-                .filter(|b| b.bundle_bytes <= 512 * 1024)
-                .and_then(|b| fs::read(&b.bundle_path).ok())
-                .map(|bytes| encode_base64(&bytes));
-            append_log(&format!(
-                "Submitting thread + Git bundle to Hosted Fleet `{url}`..."
-            ));
-            let payload = json!({
-                "orb_id": orb.id,
-                "repo": orb.repo,
-                "branch": orb.branch,
-                "prompt": orb.prompt,
-                "spend_cap_micro_usd": micro_usd,
-                "git_bundle_base64": bundle_b64,
-            });
-            let mut curl = Command::new("curl");
-            curl.args([
-                "-fsSL",
-                "-m",
-                "20",
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-            ]);
-            if !secrets.hosted_api_token.is_empty() {
-                curl.arg("-H").arg(format!(
-                    "Authorization: Bearer {}",
-                    secrets.hosted_api_token
+        let packed = match pack_workspace_bundle(&self.project, &self.orb.id).await {
+            Ok(packed) => packed,
+            Err(error) => {
+                return Ended::NotStarted(format!(
+                    "Nothing was started: the project could not be packed ({error})."
                 ));
             }
-            curl.arg("-d")
-                .arg(payload.to_string())
-                .arg(&url)
-                .stdin(Stdio::null());
-            match curl.output().await {
-                Ok(o) if o.status.success() => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&o.stdout)).0);
-                    update_orb(state, &orb.id, |r| r.status = "RUNNING".into());
-                }
-                Ok(o) => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&o.stderr)).0);
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-                Err(e) => {
-                    append_log(&format!("Hosted fleet request failed: {e}"));
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-            }
+        };
+        self.log(&format!(
+            "Packed Git teleport bundle ({} bytes, dirty_edits={}, snapshot={}).",
+            packed.bundle_bytes,
+            packed.included_dirty,
+            &packed.snapshot_sha[..packed.snapshot_sha.len().min(8)]
+        ));
+        for left_out in &packed.left_out {
+            self.log(&format!("The agent does not get this: {left_out}."));
         }
-        _ => {
-            let wt_base = std::env::temp_dir().join("recode-orbs");
-            let _ = fs::create_dir_all(&wt_base);
-            let wt_dir = wt_base.join(&orb.id);
-            let base_rev = packed
-                .as_ref()
-                .map(|b| b.snapshot_sha.as_str())
-                .unwrap_or("HEAD");
-            let added = Command::new("git")
-                .arg("-C")
-                .arg(&project)
-                .args(["worktree", "add", "-B", &orb.branch])
-                .arg(&wt_dir)
-                .arg(base_rev)
-                .stdin(Stdio::null())
-                .output()
-                .await;
-            match added {
-                Ok(o) if o.status.success() => {
-                    append_log(&format!(
-                        "Isolated git worktree ready at `{}` on branch `{}` (dirty state preserved).",
-                        wt_dir.display(),
-                        orb.branch
-                    ));
-                    update_orb(state, &orb.id, |r| {
-                        r.worktree_dir = Some(wt_dir.to_string_lossy().into_owned());
-                    });
-                    let exe = state.config.executable.clone();
-                    if exe.is_file() {
-                        let log_append = fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(&log_file);
-                        if let Ok(file_out) = log_append
-                            && let Ok(file_err) = file_out.try_clone()
-                        {
-                            let child = Command::new(exe)
-                                .arg("--full-auto")
-                                .arg("--no-push")
-                                .args(["--max-cost", &max_cost])
-                                .arg("-p")
-                                .arg(&orb.prompt)
-                                .current_dir(&wt_dir)
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::from(file_out))
-                                .stderr(Stdio::from(file_err))
-                                .spawn();
-                            if let Ok(mut c) = child {
-                                let pid = c.id();
-                                update_orb(state, &orb.id, |r| r.pid = pid);
-                                let ok = c.wait().await.is_ok_and(|s| s.success());
-                                let sha = import_source_into_branch(&project, &wt_dir, &orb.branch)
-                                    .await
-                                    .ok();
-                                update_orb(state, &orb.id, |r| {
-                                    r.status = if ok {
-                                        "COMPLETED".into()
-                                    } else {
-                                        "READY_FOR_REVIEW".into()
-                                    };
-                                    r.remote_ref = sha.clone();
-                                    r.pid = None;
-                                });
-                                return;
-                            }
-                        }
-                    }
-                    update_orb(state, &orb.id, |r| r.status = "READY_FOR_REVIEW".into());
-                }
-                Ok(o) => {
-                    append_log(&redact_string(&String::from_utf8_lossy(&o.stderr)).0);
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-                Err(e) => {
-                    append_log(&format!("git worktree failed: {e}"));
-                    update_orb(state, &orb.id, |r| r.status = "FAILED".into());
-                }
-            }
+        match self.orb.driver.as_str() {
+            "fly" => self.on_fly(&packed).await,
+            "ssh_docker" => self.over_ssh(&packed).await,
+            "hosted_fleet" => self.on_a_fleet(&packed).await,
+            _ => self.here(&packed).await,
         }
     }
+
+    /// What is missing under **Connect** for the way that was chosen.
+    fn is_set_up(&self) -> Result<(), String> {
+        let config = &self.config;
+        match self.orb.driver.as_str() {
+            "fly" if config.fly_app.trim().is_empty() => {
+                return Err("Error: Fly.io app name is not configured yet (open Remote agents -> Zero-Setup Cloud Connect).".into());
+            }
+            "ssh_docker" if config.ssh_host.trim().is_empty() => {
+                return Err("Error: SSH Docker host not configured.".into());
+            }
+            "ssh_docker" if !is_safe_ssh_host(&config.ssh_host) => {
+                return Err("Error: the SSH Docker host starts with `-`, so ssh would read it as an option. Nothing was run.".into());
+            }
+            "fly" | "ssh_docker" if config.orb_image == default_image() => {
+                return Err(format!(
+                    "Error: `{}` has no `recode`, so an agent cannot run in it. Build an image from packaging/orb/Dockerfile and set it under Connect.",
+                    config.orb_image
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn log(&self, line: &str) {
+        append_log(&self.log_file, line);
+    }
+
+    fn log_output(&self, output: &[u8]) {
+        let said = redact_string(&String::from_utf8_lossy(output)).0;
+        if !said.trim().is_empty() {
+            self.log(&said);
+        }
+    }
+
+    /// From here on it is running, unless the person stopped it before it began.
+    fn begins(&self) -> Result<(), Ended> {
+        let begins = update_orb(&self.state, &self.orb.id, |orb| {
+            let goes_on = orb.status != STOPPED;
+            if goes_on {
+                orb.status = RUNNING.to_owned();
+            }
+            goes_on
+        });
+        match begins {
+            Some(true) => Ok(()),
+            Some(false) => Err(Ended::StoppedFirst),
+            None => Err(Ended::NotSaved),
+        }
+    }
+
+    async fn on_fly(&self, packed: &WorkspaceBundle) -> Ended {
+        let (orb, app) = (&self.orb, &self.config.fly_app);
+        let project = match sendable(packed, Some(FLY_MOST)) {
+            Ok(bytes) => base64_text::encode(&bytes),
+            Err(why) => return Ended::NotStarted(why),
+        };
+        let bin = if bin_exists("flyctl").await {
+            "flyctl"
+        } else {
+            "fly"
+        };
+        self.log(&format!(
+            "Teleporting bundle to ephemeral Fly.io Debian machine `{app}` (region `{}`)...",
+            orb.region
+        ));
+        if let Err(ended) = self.begins() {
+            return ended;
+        }
+        let name = container_name(&orb.id);
+        let mut command = Command::new(bin);
+        command.args(["machine", "run", &self.config.orb_image, "--rm"]);
+        command.args(["--name", &name, "--app", app, "--region", &orb.region]);
+        for variable in [
+            format!("RECODE_ORB_MAX_COST={}", plain(self.orb.cap_micro_usd())),
+            format!("RECODE_ORB_BRANCH={}", orb.branch),
+            format!("RECODE_ORB_PROMPT={}", orb.prompt),
+            format!("RECODE_BUNDLE_B64={project}"),
+        ] {
+            command.arg("--env").arg(variable);
+        }
+        command.args(["--", "sh", "-lc", &fly_script()]);
+        if !self.secrets.fly_api_token.is_empty() {
+            command.env("FLY_API_TOKEN", &self.secrets.fly_api_token);
+        }
+        match command.stdin(Stdio::null()).output().await {
+            Ok(out) if out.status.success() => {
+                self.log_output(&out.stdout);
+                self.log(&format!("The machine `{name}` has started. Fly.io does not tell Recodeing when the task ends, and nothing comes back by itself: follow it with `fly logs --app {app}`."));
+                Ended::In(RUNNING)
+            }
+            Ok(out) => {
+                self.log_output(&out.stderr);
+                self.log(&format!("`{bin}` ended with an error, and the machine may have started all the same. Look for `{name}` with `fly machine list --app {app}`."));
+                Ended::In(UNKNOWN)
+            }
+            Err(error) => Ended::NotStarted(format!(
+                "Nothing was started: `{bin}` could not be ({error})."
+            )),
+        }
+    }
+
+    /// In a Git worktree on this computer.
+    async fn here(&self, packed: &WorkspaceBundle) -> Ended {
+        let folder = std::env::temp_dir().join("recode-orbs").join(&self.orb.id);
+        let (branch, start) = (&self.orb.branch, &packed.snapshot_sha);
+        if let Err(why) = worktree_list::add(&self.project, branch, &folder, start).await {
+            return Ended::NotStarted(format!("Nothing was started: {why}"));
+        }
+        self.log(&format!(
+            "Isolated git worktree ready at `{}` on branch `{}` (dirty state preserved).",
+            folder.display(),
+            self.orb.branch
+        ));
+        update_orb(&self.state, &self.orb.id, |orb| {
+            orb.worktree_dir = Some(folder.to_string_lossy().into_owned());
+        });
+        if let Err(ended) = self.begins() {
+            return ended;
+        }
+        let micro_usd = self.orb.cap_micro_usd();
+        match run_here(&self.state, &self.orb, &folder, &self.log_file, micro_usd).await {
+            Ok(succeeded) => {
+                keep_its_work(&self.state, &self.orb, &folder, &self.log_file).await;
+                Ended::In(if succeeded {
+                    "COMPLETED"
+                } else {
+                    "READY_FOR_REVIEW"
+                })
+            }
+            Err(error) => Ended::NotStarted(format!("The agent could not be started: {error}")),
+        }
+    }
+}
+
+/// Puts what an agent on this computer did on its branch, once it has ended.
+pub(super) async fn keep_its_work(state: &Shared, orb: &OrbRecord, folder: &Path, log: &Path) {
+    let place = folder.display();
+    match commit_what_is_left(folder).await {
+        Ok(left_out) => {
+            for left_out in left_out {
+                append_log(
+                    log,
+                    &format!("Only in `{place}`, not on its branch: {left_out}."),
+                );
+            }
+        }
+        Err(error) => append_log(
+            log,
+            &format!("What it changed is not on its branch yet, only in `{place}`: {error}"),
+        ),
+    }
+    // The worktree is part of the project's repository, so this puts it on a branch of the project.
+    let landed = import_source_into_branch(folder, folder, &orb.branch).await;
+    let commit = match landed {
+        Ok(landed) => {
+            append_log(log, &landed.said());
+            Some(landed.commit)
+        }
+        Err(error) => {
+            append_log(log, &format!("Its commits are only in `{place}`: {error}"));
+            None
+        }
+    };
+    update_orb(state, &orb.id, |orb| {
+        orb.remote_ref = commit;
+        orb.pid = None;
+    });
+}
+
+/// How an agent on this computer is started, before its task. `orb_stop.rs` knows it by this.
+pub(super) const AGENT_ARGS: [&str; 3] = ["--full-auto", "--no-push", "-p"];
+
+/// What the container or machine of agent `id` is called.
+pub(super) fn container_name(id: &str) -> String {
+    format!("recode-{}", id.replace('_', "-"))
+}
+
+/// Runs the agent in `folder` until it ends. Says whether it ended well.
+async fn run_here(
+    state: &Shared,
+    orb: &OrbRecord,
+    folder: &Path,
+    log_file: &Path,
+    micro_usd: u64,
+) -> std::io::Result<bool> {
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file)?;
+    // This one inherits the dashboard's environment, whose ceiling holds too.
+    let ceiling = spend_ceiling::for_child(micro_usd, std::env::var_os(MAX_COST_ENV).as_deref());
+    let mut agent = Command::new(&state.config.executable);
+    // Ctrl-C in the dashboard's terminal is for the dashboard: the agent goes on without it.
+    #[cfg(unix)]
+    agent.process_group(0);
+    let mut child = agent
+        .args(AGENT_ARGS)
+        .arg(&orb.prompt)
+        .current_dir(folder)
+        .env(MAX_COST_ENV, &ceiling)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log))
+        .spawn()?;
+    let pid = child.id();
+    let may_go_on = update_orb(state, &orb.id, |r| {
+        r.pid = pid;
+        r.status != STOPPED
+    });
+    if may_go_on != Some(true) {
+        child.kill().await?;
+    }
+    Ok(child.wait().await?.success())
 }

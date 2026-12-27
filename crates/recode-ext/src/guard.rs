@@ -12,9 +12,9 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use std::path::Path;
 use std::sync::OnceLock;
 
-/// Globs of files that look like they hold secrets. Matched without regard to letter case
-/// (`.ENV` opens `.env` on macOS and Windows), with `*` never crossing a `/`.
-pub(crate) const SECRET_GLOBS: &[&str] = &[
+/// Globs of files that look like they hold secrets, in lower case. Matched without regard to letter
+/// case (`.ENV` opens `.env` on macOS and Windows), with `*` never crossing a `/`.
+const SECRET_GLOBS: &[&str] = &[
     "**/.ssh/**",
     "**/.gnupg/**",
     "**/.aws/**",
@@ -64,6 +64,10 @@ pub(crate) const SECRET_GLOBS: &[&str] = &[
 
 /// Whether `path` is on the built-in list. Pass the real path, with symlinks resolved, so that a
 /// link with a harmless name is judged by what it points at.
+///
+/// The path is compared in lower case. That is the same as globs that ignore letter case, which
+/// fold ASCII letters only, and compiling the list costs a fraction: a glob that ignores case is
+/// always a regular expression. The list is compiled when the first path is asked about.
 pub(crate) fn looks_like_a_secret(path: &Path) -> bool {
     static SET: OnceLock<GlobSet> = OnceLock::new();
     SET.get_or_init(|| {
@@ -71,17 +75,13 @@ pub(crate) fn looks_like_a_secret(path: &Path) -> bool {
         for pattern in SECRET_GLOBS {
             // The patterns are constants and a unit test checks that every one compiles, so
             // nothing is ever left out here.
-            if let Ok(glob) = GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .case_insensitive(true)
-                .build()
-            {
+            if let Ok(glob) = GlobBuilder::new(pattern).literal_separator(true).build() {
                 builder.add(glob);
             }
         }
         builder.build().unwrap_or_else(|_| GlobSet::empty())
     })
-    .is_match(path)
+    .is_match(Path::new(&path.as_os_str().to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -94,12 +94,57 @@ mod tests {
             assert!(
                 GlobBuilder::new(pattern)
                     .literal_separator(true)
-                    .case_insensitive(true)
                     .build()
                     .is_ok(),
                 "{pattern}"
             );
+            let plain = |letter: char| !letter.is_ascii_uppercase() && letter != '[';
+            assert!(pattern.chars().all(plain), "{pattern}");
         }
+    }
+
+    #[test]
+    fn lower_case_finds_the_same_as_globs_that_ignore_case() {
+        let mut builder = GlobSetBuilder::new();
+        for pattern in SECRET_GLOBS {
+            let glob = GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .case_insensitive(true)
+                .build();
+            builder.add(glob.unwrap());
+        }
+        let ignoring_case = builder.build().unwrap();
+        let (mut found, mut not) = (0, 0);
+        for pattern in SECRET_GLOBS {
+            for (start, name) in [
+                ("/Users/Ada/", "One"),
+                ("", ""),
+                ("/a/b/", "x/y"),
+                ("/É/", "ſ"),
+            ] {
+                let path = pattern
+                    .replacen("**/", start, 1)
+                    .replace("**", name)
+                    .replace('*', name);
+                for path in [
+                    path.to_ascii_uppercase(),
+                    format!("{path}x"),
+                    format!("{path}/"),
+                    path.replacen('.', "", 1),
+                    path,
+                ] {
+                    let path = Path::new(&path);
+                    let secret = ignoring_case.is_match(path);
+                    assert_eq!(looks_like_a_secret(path), secret, "{path:?}");
+                    if secret {
+                        found += 1;
+                    } else {
+                        not += 1;
+                    }
+                }
+            }
+        }
+        assert!(found > 200 && not > 200, "{found} found, {not} not");
     }
 
     #[test]

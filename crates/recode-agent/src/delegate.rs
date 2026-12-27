@@ -1,23 +1,22 @@
 //! Opt-in investigations and editable proposals in separate contexts and filtered local copies.
 
 use crate::{
-    Agent, AgentError, AgentProfile, ApprovalRequest, batch_read, citations, clean_text, swarm,
+    Agent, AgentError, AgentProfile, ApprovalRequest, batch_read, check_run, citations, clean_text,
+    swarm,
 };
 use futures_util::future::join_all;
 use recode_core::config::{GateMode, GateSettings};
 use recode_core::{
     Answer, CallFacts, CancellationToken, Coded, Effect, Question, ToolCall, ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, GateRequest, GuardDirs, GuardedSet};
+use recode_gate::{GateRequest, GuardDirs, GuardedSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 mod helper_run;
@@ -249,14 +248,21 @@ fn resolve_auto_command(workdir: &Path) -> Option<&'static str> {
     }
 }
 
+/// The longest the check of a proposal may take.
+const POST_CONDITION_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs the person's check on the helper's copy of the project: the command, whether it passed, its exit code, its
+/// output and where it ran.
 async fn run_post_condition(
-    workdir: &Path,
-    raw_command: &str,
-    _use_sandbox: bool,
+    snapshot: &swarm::EditableCopy,
+    config: &crate::DelegateVerificationConfig,
+    execution: &recode_tools::ExecutionOptions,
     cancel: Option<&CancellationToken>,
-) -> Result<(String, bool, Option<i32>, String, &'static str), String> {
-    let resolved = if raw_command.trim().eq_ignore_ascii_case("auto") {
-        let Some(cmd) = resolve_auto_command(workdir) else {
+) -> Result<(String, bool, Option<i32>, String, &'static str), AgentError> {
+    let workdir = snapshot.work();
+    let command = config.command.trim();
+    let resolved = if command.eq_ignore_ascii_case("auto") {
+        let Some(found) = resolve_auto_command(workdir) else {
             return Ok((
                 "auto (none detected)".to_string(),
                 true,
@@ -265,61 +271,46 @@ async fn run_post_condition(
                 "skipped",
             ));
         };
-        cmd.to_string()
+        found
     } else {
-        raw_command.trim().to_string()
+        command
     };
-    if cancel.is_some_and(CancellationToken::is_cancelled) {
-        return Err("cancelled before post-condition check".into());
-    }
-
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(&resolved)
-        .current_dir(workdir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    for key in recode_ext::secrets::ALLOWED_SECRET_KEYS {
-        cmd.env_remove(key);
-    }
-
-    let child = cmd
-        .spawn()
-        .map_err(|err| format!("failed to start verification `{resolved}`: {err}"))?;
-
-    let timeout_dur = Duration::from_secs(60);
-    let output_fut = child.wait_with_output();
-    let result = if let Some(tok) = cancel {
-        tokio::select! {
-            _ = tok.cancelled() => return Err("cancelled while post-condition verification ran".into()),
-            timed = tokio::time::timeout(timeout_dur, output_fut) => timed,
-        }
+    let limit = POST_CONDITION_LIMIT;
+    let unusable = AgentError::ProposalCheck;
+    let compared_with = snapshot.baseline_files().map_err(unusable)?;
+    let (run, place) = if config.use_sandbox {
+        let run = check_run::in_sandbox(workdir, resolved, limit, execution, cancel).await;
+        (run, "sandboxed-snapshot")
     } else {
-        tokio::time::timeout(timeout_dur, output_fut).await
+        let allowed = &execution.env_allow;
+        let run = check_run::as_the_person(workdir, resolved, limit, allowed, cancel).await;
+        (run, "local-snapshot")
     };
-
-    let output = result
-        .map_err(|_| format!("verification `{resolved}` timed out after 60s"))?
-        .map_err(|err| format!("verification `{resolved}` failed to complete: {err}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = match (stdout.trim(), stderr.trim()) {
-        ("", "") => String::new(),
-        (out, "") => out.to_owned(),
-        ("", err) => err.to_owned(),
-        (out, err) => format!("{out}\n{err}"),
-    };
-    let (bounded, _) = bounded_at(&combined, 8 * 1024);
-    let cleaned = clean_text(bounded).map_err(|err| err.to_string())?;
+    let run = run.map_err(|error| match error {
+        AgentError::Rolling(why) => unusable(why),
+        other => other,
+    })?;
+    // The code that the check runs is the helper's. With another baseline the diff would leave changes out, and the
+    // baseline is in the temp folder, where a command in the sandbox may write.
+    if snapshot.baseline_files().map_err(unusable)? != compared_with {
+        return Err(unusable(format!(
+            "`{resolved}` changed the files that the proposal is compared with, so there is no proposal"
+        )));
+    }
+    if run.timed_out {
+        return Err(unusable(format!(
+            "`{resolved}` was stopped after {} s",
+            limit.as_secs()
+        )));
+    }
+    let (bounded, _) = bounded_at(run.output.trim(), 8 * 1024);
+    let cleaned = clean_text(bounded)?;
     Ok((
-        resolved,
-        output.status.success(),
-        output.status.code(),
+        resolved.to_owned(),
+        run.passed,
+        run.exit_code,
         cleaned,
-        "local-snapshot",
+        place,
     ))
 }
 
@@ -450,36 +441,10 @@ impl Agent {
             writes: vec![scratch.clone()],
             ..CallFacts::default()
         };
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(Err(crate::gate_blocked(code.as_str(), &message, &by)));
-            }
-            Decision::Ask { .. } => {
-                return Ok(Err(ToolOutput::error(
-                    "approval is unavailable; no helper ran",
-                )));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(Err(ToolOutput::error(
-                    "modified helper calls are unsupported; no helper ran",
-                )));
-            }
-        }
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted before the helper ran".into(),
-            ));
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self.admit(request, (can_ask, approvals), ask, cancel);
+        if let Some(refused) = refused.await? {
+            return Ok(Err(refused));
         }
         let mut admitted = self.delegate_calls.load(Ordering::Relaxed);
         loop {
@@ -683,32 +648,10 @@ impl Agent {
         // Do not discard another helper's unknown in-flight outcome or retry any of them.
         let outcomes = join_all(futures).await;
         if outcomes.iter().any(|(_, result)| result.is_err()) {
-            let statuses = outcomes
+            let ended = outcomes
                 .iter()
-                .map(|(id, result)| match result {
-                    Ok(_) => format!("{id}:completed"),
-                    Err(error) => {
-                        let code = error.code();
-                        let state = if matches!(
-                            code,
-                            "outcome_unknown"
-                                | "timeout"
-                                | "network_error"
-                                | "stream_error"
-                                | "provider_error"
-                                | "session_error"
-                                | "cancelled"
-                                | "turn_incomplete"
-                        ) {
-                            "unknown"
-                        } else {
-                            "failed"
-                        };
-                        format!("{id}:{state}({code})")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|(id, result)| (id, result.as_ref().err()));
+            let statuses = helper_run::statuses(ended);
             cleanup(temp).await?;
             return Err(AgentError::Stop(format!(
                 "parallel editable helpers did not all finish ({statuses}); no proposal was returned and no helper was retried"
@@ -885,32 +828,10 @@ impl Agent {
         let outcomes = join_all(futures).await;
         cleanup(prepared.temp).await?;
         if outcomes.iter().any(|(_, _, result)| result.is_err()) {
-            let statuses = outcomes
+            let ended = outcomes
                 .iter()
-                .map(|(id, _, result)| match result {
-                    Ok(_) => format!("{id}:completed"),
-                    Err(error) => {
-                        let code = error.code();
-                        let state = if matches!(
-                            code,
-                            "outcome_unknown"
-                                | "timeout"
-                                | "network_error"
-                                | "stream_error"
-                                | "provider_error"
-                                | "session_error"
-                                | "cancelled"
-                                | "turn_incomplete"
-                        ) {
-                            "unknown"
-                        } else {
-                            "failed"
-                        };
-                        format!("{id}:{state}({code})")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .map(|(id, _, result)| (id, result.as_ref().err()));
+            let statuses = helper_run::statuses(ended);
             return Err(AgentError::Stop(format!(
                 "parallel helpers did not all finish ({statuses}); no helper was retried"
             )));
@@ -1013,15 +934,12 @@ fn empty_summaries(ids: &[String]) -> Result<ToolOutput, AgentError> {
 /// An external CLI helper's report, checked like a native helper's. It keeps no conversation,
 /// so a report with bad citations is corrected by running it once more with that report.
 async fn run_cli_helper(
-    cli_cfg: &crate::cli_worker::ExternalCliWorkerConfig,
+    program: &crate::cli_worker::Unmetered<'_>,
     copy: &Path,
     prompt: &str,
     files: &citations::Files,
-    cancel: Option<&CancellationToken>,
 ) -> Result<Result<swarm::RoleReport, citations::Unverified>, AgentError> {
-    let first = crate::cli_worker::run_cli_worker(cli_cfg, copy, prompt, true, cancel)
-        .await
-        .map_err(AgentError::Stop)?;
+    let first = program.run(copy, prompt, true).await?;
     if first.trim().is_empty() {
         return Ok(Err(citations::Unverified::empty()));
     }
@@ -1030,9 +948,7 @@ async fn run_cli_helper(
         first
     } else {
         let rerun = citations::rerun_prompt(prompt, &first, &bad);
-        let again = crate::cli_worker::run_cli_worker(cli_cfg, copy, &rerun, true, cancel)
-            .await
-            .map_err(AgentError::Stop)?;
+        let again = program.run(copy, &rerun, true).await?;
         if again.trim().is_empty() {
             return Ok(Err(citations::Unverified {
                 reason: citations::Reason::EmptyCorrection,
@@ -1053,7 +969,7 @@ async fn run_cli_helper(
         tool_errors: 0,
         write_attempts: 0,
         take: None,
-        worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
+        worker_statuses: vec![format!("worker:{}", program.config.kind.id())],
         worker_statuses_omitted: 0,
     }))
 }

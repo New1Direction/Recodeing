@@ -19,11 +19,12 @@
 //!   becomes the default. When the list cannot be read, the plan is connected but not made the
 //!   default.
 
+use crate::optional::Feature;
 use crate::{ProviderArg, provider_arg_name, resolve_model, setup_cli};
 use anyhow::{Result, bail};
 use recode_core::paths::Dirs;
 use recode_ext::settings;
-use recode_llm::chatgpt::{AuthStore, ChatGptAuth, Endpoints};
+use recode_llm::chatgpt::{AuthStore, ChatGptAuth, Endpoints, callback};
 use recode_llm::claude_agent::{self, ClaudeAgentConfig, ClaudeAgentError, ClaudeAgentState};
 use recode_llm::gemini_agent::{self, GeminiAgentConfig, GeminiAgentError, GeminiAgentState};
 use serde_json::Value;
@@ -267,14 +268,17 @@ fn chatgpt_endpoints(dirs: &Dirs) -> Option<Endpoints> {
 
 /// Save `provider` and `model` as what every run uses when none is named.
 pub(crate) fn save_default(dirs: &Dirs, provider: ProviderArg, model: &str) -> Result<()> {
-    let file = dirs.settings_file();
-    let provider_value = Value::String(provider_arg_name(provider).to_string());
-    let model_value = Value::String(model.to_string());
-    settings::write_setting(&file, &["ui", "default_provider"], Some(&provider_value))
-        .map_err(|error| anyhow::anyhow!("could not save the default model: {error}"))?;
-    settings::write_setting(&file, &["ui", "default_model"], Some(&model_value))
-        .map_err(|error| anyhow::anyhow!("could not save the default model: {error}"))?;
-    Ok(())
+    let named = |value: &str| Some(Value::String(value.to_string()));
+    settings::change_settings(&dirs.settings_file(), |_| {
+        vec![
+            (
+                vec!["ui", "default_provider"],
+                named(provider_arg_name(provider)),
+            ),
+            (vec!["ui", "default_model"], named(model)),
+        ]
+    })
+    .map_err(|error| anyhow::anyhow!("could not save the default model: {error}"))
 }
 
 /// The model a ready plan runs on.
@@ -445,6 +449,12 @@ pub(crate) fn menu(found: &[Found]) -> (Vec<String>, Option<usize>) {
     (lines, default)
 }
 
+/// What to do when a plan is connected and its models are not known.
+const PICK_A_MODEL: &str = Feature::Dashboard.advice(
+    "Run `recode setup` again, or pick a model in the dashboard's Models panel.",
+    "Run `recode setup` again, or name one with `--model`.",
+);
+
 async fn ask(dirs: &Dirs, found: &[Found]) -> Result<Option<Chosen>> {
     let (lines, default) = menu(found);
     println!();
@@ -478,7 +488,7 @@ async fn ask(dirs: &Dirs, found: &[Found]) -> Result<Option<Chosen>> {
         Status::Ready { account, model } => {
             let Some(model) = model_for(dirs, item.plan, model.as_deref()).await else {
                 println!(
-                    "Your {} is connected, but its model list could not be read. Open the dashboard's Models panel to pick a model.",
+                    "Your {} is connected, but its model list could not be read. {PICK_A_MODEL}",
                     item.plan.name()
                 );
                 return Ok(None);
@@ -504,16 +514,13 @@ async fn ask(dirs: &Dirs, found: &[Found]) -> Result<Option<Chosen>> {
 
 async fn chatgpt_in_browser(dirs: &Dirs) -> Result<Option<Chosen>> {
     let base_url = chatgpt_base_url(dirs);
-    let signed = recode_server::sign_in_from_terminal(
-        dirs.chatgpt_auth_file(),
-        base_url.as_deref(),
-        |url| {
+    let signed =
+        callback::sign_in_from_terminal(dirs.chatgpt_auth_file(), base_url.as_deref(), |url| {
             println!("Opening your browser to sign in to ChatGPT. If it does not open, visit:");
             println!("  {url}");
             open_in_browser(url);
-        },
-    )
-    .await;
+        })
+        .await;
     let signed = match signed {
         Ok(signed) => signed,
         Err(message) => {
@@ -523,7 +530,7 @@ async fn chatgpt_in_browser(dirs: &Dirs) -> Result<Option<Chosen>> {
     };
     let Some(model) = signed.models.first().cloned() else {
         println!(
-            "Signed in to ChatGPT, but the plan's model list could not be read. Open the dashboard's Models panel to pick a model."
+            "Signed in to ChatGPT, but the plan's model list could not be read. {PICK_A_MODEL}"
         );
         return Ok(None);
     };

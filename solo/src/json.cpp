@@ -1,5 +1,6 @@
 #include "json.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -225,6 +226,43 @@ Result<Json> json_parse(sv text) {
   return Json(sv(from, static_cast<size_t>(to - from)));
 }
 
+std::optional<std::string> json_repeated(Json json, bool any_case) {
+  std::optional<std::string> found;
+  std::vector<std::string> names;
+  auto look = [&](Json value) {
+    if (!found && (value.is_object() || value.is_array())) found = json_repeated(value, any_case);
+  };
+  json.each(look);
+  json.members([&](std::string name, Json value) {
+    look(value);
+    names.push_back(any_case ? lower(name) : std::move(name));
+  });
+  if (found) return found;
+  std::sort(names.begin(), names.end());
+  auto twice = std::adjacent_find(names.begin(), names.end());
+  if (twice != names.end()) found = std::move(*twice);
+  return found;
+}
+
+bool json_mend(std::string &json) {
+  bool mended = !is_utf8(json);
+  if (mended) json = to_utf8(json);
+  for (size_t at = json.find('\\'); at != std::string::npos; at = json.find('\\', at)) {
+    u32 unit = 0, low = 0;
+    if (at + 1 >= json.size() || json[at + 1] != 'u' || !hex4(json, at + 2, unit)) {
+      at += 2;
+      continue;
+    }
+    bool pair = unit >= 0xD800 && unit < 0xDC00 && sv(json).substr(at + 6, 2) == "\\u" && hex4(json, at + 8, low) && low >= 0xDC00 && low < 0xE000;
+    if (!pair && unit >= 0xD800 && unit < 0xE000) {
+      json.replace(at + 2, 4, "fffd");
+      mended = true;
+    }
+    at += pair ? 12 : 6;
+  }
+  return mended;
+}
+
 // --- reading --------------------------------------------------------------------------------------
 
 bool Json::next_value(size_t &at, Json &value) const {
@@ -326,6 +364,7 @@ bool Json::boolean(bool fallback) const { return raw_ == "true" ? true : raw_ ==
 
 void json_quote(std::string &out, sv text) {
   static constexpr char hex[] = "0123456789abcdef";
+  if (!is_utf8(text)) return json_quote(out, to_utf8(text));
   out.reserve(out.size() + text.size() + 2);
   out += '"';
   const char *p = text.data(), *end = p + text.size();

@@ -5,6 +5,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 
@@ -13,6 +14,8 @@
 #endif
 
 #include "engine.hpp"
+#include "leftover.hpp"
+#include "roster.hpp"
 #include "recode_native.h"
 #include "tui.hpp"
 
@@ -119,9 +122,9 @@ int read_options(int argc, char **argv, Options &o) {
       good = setting("max_requests");
     } else if (arg == "--max-usd") {
       const char *text = value(i);
-      double dollars = text != nullptr ? strtod(text, nullptr) : 0;
-      good = dollars > 0 && dollars < 1e6;
-      if (good) o.settings.kv("max_cost_micro_usd", static_cast<u64>(dollars * 1e6));
+      double usd = text != nullptr ? strtod(text, nullptr) : 0;
+      good = usd > 0 && usd < 1e6;
+      if (good) o.settings.kv("max_cost_micro_usd", micro_usd(usd));
     } else if (arg == "--network") {
       o.settings.kv("network", true);
     } else if (arg == "--booth") {
@@ -204,7 +207,8 @@ Task<int> run_exec(Engine &engine, Options &o) {
   std::string status = agent->last_status();
   if (!o.json) {
     if (!agent->last_text().empty()) printf("%s\n", agent->last_text().c_str());
-    Json error = Json(agent->last_receipt())["error"];
+    const std::string receipt = agent->last_receipt();  // which `error` is a view into
+    Json error = Json(receipt)["error"];
     if (error) fprintf(stderr, "recode-solo: %s\n", error.str().c_str());
     fprintf(stderr, "[%s; to go on: recode-solo --resume %s]\n", status.c_str(), agent->id().c_str());
   }
@@ -223,6 +227,8 @@ Task<int> run_swarm(Engine &engine, Options &o) {
   }
   engine.listen([json = o.json](const std::shared_ptr<const std::string> &line) {
     if (json) write_all(1, *line + "\n");
+    Json event(*line);
+    if (!json && event["event"].is("swarm.notice")) fprintf(stderr, "- %s\n", event["text"].str().c_str());
   });
   auto started = co_await engine.call("swarm.start", spec);
   if (!started) co_return failed(started.error());
@@ -369,8 +375,23 @@ Task<Unit> run(Options &o, int *code) {
 }  // namespace solo
 
 int main(int argc, char **argv) {
-  // The sandbox's launcher, before anything else has happened in this process.
+  // The launcher of commands, before anything else has happened in this process.
+  if (argc > 3 && strcmp(argv[1], "__noted") == 0) {
+    solo::Fd record = solo::open_record(argv[2]);
+    if (!record || !solo::sign_record(record)) {
+      fprintf(stderr, "recode-solo: the command was not run: it could not be put on record\n");
+      return 127;
+    }
+    bool sandboxed = strcmp(argv[0], argv[3]) == 0;  // this program again, so no second start is needed
+    argc -= 3, argv += 3;
+    if (!sandboxed) {
+      execv(argv[0], argv);
+      fprintf(stderr, "recode-solo: cannot run %s: %s\n", argv[0], strerror(errno));
+      return 127;
+    }
+  }
   if (argc > 1 && strcmp(argv[1], "__jail") == 0) return rcn_jail_main(argc, argv);
+  if (argc > 2 && strcmp(argv[1], "__watch") == 0) return solo::watch(argv[2]);
   using namespace solo;
   Options options;
   if (int code = read_options(argc, argv, options); code >= 0) return code;

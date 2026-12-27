@@ -104,6 +104,20 @@ pub struct Lookups<'a> {
     pub dirs: Option<&'a Dirs>,
     /// The folder the plan CLIs (`claude-agent`, `gemini-agent`) run in.
     pub cwd: Option<PathBuf>,
+    /// Whether the caller's program has the dashboard, where a connection can be made as well. Only the
+    /// advice in an error depends on it.
+    pub dashboard: bool,
+}
+
+impl Lookups<'_> {
+    /// Another way to give the connection `name` its key, for the error that asks for one.
+    fn or_connect(&self, name: &str) -> String {
+        if self.dashboard {
+            format!("(or connect {name} in Dashboard -> Models)")
+        } else {
+            "(or run `recode setup`)".to_owned()
+        }
+    }
 }
 
 /// Why a provider could not be built.
@@ -203,9 +217,10 @@ fn anthropic(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> 
         .with_key("ANTHROPIC_AUTH_TOKEN", auth_token.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if api_key.is_none() && auth_token.is_none() && !conn_key {
-        return Err(ConnectError::NoCredentials(
-            "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN (or connect Claude in Dashboard -> Models), or use --mock with a local script".into(),
-        ));
+        return Err(ConnectError::NoCredentials(format!(
+            "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN {}, or use --mock with a local script",
+            lookups.or_connect("Claude")
+        )));
     }
     let spec = apply_connection_headers(spec, conn, lookups)?;
     let api_version =
@@ -231,9 +246,10 @@ fn openai(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Bui
         .with_key("OPENAI_API_KEY", api_key.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if api_key.is_none() && !conn_key {
-        return Err(ConnectError::NoCredentials(
-            "set OPENAI_API_KEY (or connect OpenAI in Dashboard -> Models) to use OpenAI".into(),
-        ));
+        return Err(ConnectError::NoCredentials(format!(
+            "set OPENAI_API_KEY {} to use OpenAI",
+            lookups.or_connect("OpenAI")
+        )));
     }
     let spec = apply_connection_headers(spec, conn, lookups)?;
     Ok(Arc::new(OpenAiResponsesProvider::new(spec, http)?))
@@ -290,9 +306,10 @@ fn openrouter_spec(
     let base_url = base_url(None, conn, crate::routing::OPENROUTER_BASE_URL);
     let key = (lookups.credential)("OPENROUTER_API_KEY");
     if key.is_none() {
-        return Err(ConnectError::NoCredentials(
-            "set OPENROUTER_API_KEY (or connect OpenRouter in Dashboard -> Models)".into(),
-        ));
+        return Err(ConnectError::NoCredentials(format!(
+            "set OPENROUTER_API_KEY {}",
+            lookups.or_connect("OpenRouter")
+        )));
     }
     let spec = ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, base_url)
         .with_key("OPENROUTER_API_KEY", key.as_deref());
@@ -314,9 +331,10 @@ fn deepseek_spec(
         .with_key("DEEPSEEK_API_KEY", key.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if key.is_none() && !conn_key {
-        return Err(ConnectError::NoCredentials(
-            "set DEEPSEEK_API_KEY (or connect DeepSeek in Dashboard -> Models)".into(),
-        ));
+        return Err(ConnectError::NoCredentials(format!(
+            "set DEEPSEEK_API_KEY {}",
+            lookups.or_connect("DeepSeek")
+        )));
     }
     apply_connection_headers(spec, conn, lookups)
 }
@@ -354,11 +372,16 @@ fn chatgpt(
         ConnectError::NotSignedIn(format!("cannot open the ChatGPT sign-in: {error}"))
     })?;
     if let Err(error) = auth.account() {
+        let how = if lookups.dashboard {
+            "Open the dashboard (`recode dashboard`), go to Models and choose Continue with ChatGPT"
+        } else {
+            "Run `recode setup` and choose ChatGPT plan (Continue with ChatGPT)"
+        };
         return Err(ConnectError::NotSignedIn(format!(
-            "{error}. Open the dashboard (`recode dashboard`), go to Models and choose Continue with ChatGPT. `--provider chatgpt` never uses an API key"
+            "{error}. {how}. `--provider chatgpt` never uses an API key"
         )));
     }
-    Ok(ChatGptProvider::new(auth, http)?)
+    Ok(ChatGptProvider::new(auth, http)?.with_dashboard(lookups.dashboard))
 }
 
 /// The `claude-agent` connection: runs the person's local `claude` CLI (`claude auth login`)
@@ -535,6 +558,7 @@ mod tests {
             expand_headers: &no_headers,
             dirs: None,
             cwd: None,
+            dashboard: false,
         }
     }
 
@@ -565,6 +589,54 @@ mod tests {
             assert_eq!(error.code(), "no_credentials", "{choice:?}");
             assert!(error.to_string().contains(variable), "{error}");
         }
+    }
+
+    // A small build of `recode` has no dashboard, and was sent there by each of these errors.
+    #[test]
+    fn an_error_names_the_dashboard_only_for_a_program_that_has_one() {
+        let none = |_: &str| None;
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().display().to_string();
+        let dirs = Dirs::resolve(|name| (name == "RECODE_HOME").then(|| home.clone())).unwrap();
+        for choice in [
+            Choice::Anthropic,
+            Choice::Openai,
+            Choice::Gemini,
+            Choice::Deepseek,
+            Choice::Openrouter,
+            Choice::Chatgpt,
+        ] {
+            let said = |dashboard: bool| {
+                let lookups = Lookups {
+                    dirs: Some(&dirs),
+                    dashboard,
+                    ..lookups(&none)
+                };
+                connect(choice, &Settings::default(), &lookups)
+                    .err()
+                    .unwrap_or_else(|| panic!("{choice:?} is not connected"))
+                    .to_string()
+            };
+            let without = said(false);
+            assert!(!without.contains("ashboard"), "{without}");
+            assert!(without.contains("`recode setup`"), "{without}");
+            // Google's key was never sent to the dashboard: `recode setup` works in every build.
+            assert_eq!(said(true).contains("ashboard"), choice != Choice::Gemini);
+        }
+        let plan = connect(
+            Choice::Chatgpt,
+            &Settings::default(),
+            &Lookups {
+                dirs: Some(&dirs),
+                ..lookups(&none)
+            },
+        );
+        let plan = plan
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(plan.contains("Continue with ChatGPT"), "{plan}");
+        assert!(plan.contains("never uses an API key"), "{plan}");
     }
 
     #[test]
@@ -616,10 +688,8 @@ mod tests {
             .connections
             .insert("openrouter".into(), connection);
         let lookups = Lookups {
-            credential: &key,
             expand_headers: &refuse,
-            dirs: None,
-            cwd: None,
+            ..lookups(&key)
         };
 
         let error = connect(Choice::Openrouter, &settings, &lookups)

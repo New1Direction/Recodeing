@@ -5,6 +5,7 @@
 //! started end with it.
 
 use recode_core::Coded;
+use recode_gate::programs::Program;
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use std::path::Path;
@@ -12,7 +13,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::oneshot;
 
 /// How much of the end of the output the page sees.
@@ -26,8 +27,6 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 const KEY_OMITTED: &str = "[private key omitted]";
 /// The longest a run may take; a script that hangs is stopped then.
 const MAX_RUN: Duration = Duration::from_secs(60 * 60);
-/// How long the group has to end after `TERM` before it gets `KILL`.
-const STOP_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,14 +135,9 @@ impl UphillRuns {
             .current_dir(project)
             .env_clear()
             .envs(recode_tools::command_environment())
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = command
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut run = Program::start(&mut command, Stdio::null())
             .map_err(|error| RunError::Spawn(error.to_string()))?;
         let id = inner.view.id + 1;
         let (stop, stopped) = oneshot::channel();
@@ -157,13 +151,13 @@ impl UphillRuns {
         inner.stop = Some(stop);
         let view = inner.view.clone();
         drop(inner);
-        if let Some(out) = child.stdout.take() {
+        if let Some(out) = run.take_stdout() {
             tokio::spawn(keep_tail(out, Arc::clone(&self.inner), id));
         }
-        if let Some(err) = child.stderr.take() {
+        if let Some(err) = run.take_stderr() {
             tokio::spawn(keep_tail(err, Arc::clone(&self.inner), id));
         }
-        tokio::spawn(supervise(child, stopped, Arc::clone(&self.inner), id));
+        tokio::spawn(supervise(run, stopped, Arc::clone(&self.inner), id));
         Ok(view)
     }
 
@@ -272,25 +266,6 @@ async fn keep_tail(reader: impl AsyncRead + Unpin, inner: Arc<Mutex<Inner>>, id:
     }
 }
 
-/// Ends the run's process group when dropped, unless the run already ended: the dashboard exiting
-/// mid-run does not leave Uphill's scripts running.
-struct GroupGuard(Option<u32>);
-
-impl GroupGuard {
-    fn signal(&self, force: bool) {
-        if let Some(pid) = self.0 {
-            // The group may already be gone; nothing is left to end then.
-            let _ = recode_bots::proc::signal_group(i64::from(pid), force);
-        }
-    }
-}
-
-impl Drop for GroupGuard {
-    fn drop(&mut self) {
-        self.signal(true);
-    }
-}
-
 enum Ended {
     Exited(Option<i32>),
     Lost,
@@ -299,14 +274,13 @@ enum Ended {
 }
 
 async fn supervise(
-    mut child: Child,
+    mut run: Program,
     stopped: oneshot::Receiver<()>,
     inner: Arc<Mutex<Inner>>,
     id: u64,
 ) {
-    let mut group = GroupGuard(child.id());
     let ended = tokio::select! {
-        status = child.wait() => match status {
+        status = run.wait() => match status {
             Ok(status) => Ended::Exited(status.code()),
             Err(_) => Ended::Lost,
         },
@@ -314,18 +288,7 @@ async fn supervise(
         () = tokio::time::sleep(MAX_RUN) => Ended::TimedOut,
     };
     if matches!(ended, Ended::Stopped | Ended::TimedOut) {
-        group.signal(false);
-        if tokio::time::timeout(STOP_GRACE, child.wait())
-            .await
-            .is_err()
-        {
-            group.signal(true);
-            // `KILL` cannot be refused; the wait only collects the exit.
-            let _ = child.wait().await;
-        }
-    }
-    if matches!(ended, Ended::Exited(_)) {
-        group.0 = None;
+        run.stop().await;
     }
     let Ok(mut guard) = inner.lock() else {
         return;

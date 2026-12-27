@@ -197,6 +197,12 @@ impl NotifyTransport for RecordingNotifier {
     }
 }
 
+const LEAD: TaskOrigin<'static> = TaskOrigin {
+    origin: "lead",
+    kind: "change",
+    correlation: None,
+};
+
 fn init_git_repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
@@ -328,11 +334,7 @@ fn orbd_worker_to_auto_deploy_live_and_push_alert() {
             ..Default::default()
         },
         &[],
-        TaskOrigin {
-            origin: "lead",
-            kind: "change",
-            correlation: None,
-        },
+        LEAD,
         &bot.limits,
     )
     .unwrap();
@@ -484,11 +486,7 @@ fn staged_promote_one_tap_and_ownership_checked_rollback() {
             ..Default::default()
         },
         &[],
-        TaskOrigin {
-            origin: "lead",
-            kind: "change",
-            correlation: None,
-        },
+        LEAD,
         &bot.limits,
     )
     .unwrap();
@@ -642,11 +640,7 @@ fn base_branch_move_triggers_reverify_and_blocks_staging_on_failure() {
             ..Default::default()
         },
         &[],
-        TaskOrigin {
-            origin: "lead",
-            kind: "change",
-            correlation: None,
-        },
+        LEAD,
         &bot.limits,
     )
     .unwrap();
@@ -707,5 +701,91 @@ fn base_branch_move_triggers_reverify_and_blocks_staging_on_failure() {
         releases::get(ctl.conn(), &rel.id).unwrap().state,
         ReleaseState::Failed
     );
+    assert_eq!(*deployer.staged_calls.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_release_with_a_key_in_it_is_not_uploaded() {
+    let repo = init_git_repo();
+    let data = tempfile::tempdir().unwrap();
+    let conn = open_in_memory().unwrap();
+    let bot = make_bot(repo.path(), DeliveryMode::AutoDeploy, &[], "");
+    let bot = bots::create(&conn, &bot).unwrap();
+    let key = format!("sk-ant-api03-{}", "A".repeat(48));
+    let run = |args: &[&str]| {
+        let who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+        let mut git = Command::new("git");
+        git.args(who).args(args).current_dir(repo.path());
+        let out = git.output().unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let base = run(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.path().join("app.js"), format!("start('{key}')\n")).unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-q", "--no-gpg-sign", "-m", "start"]);
+    let source = run(&["rev-parse", "HEAD"]);
+    run(&["reset", "-q", "--hard", &base]);
+
+    let deployer = Arc::new(FakeDeployer {
+        deployment_id: "dpl_never".into(),
+        previous_id: None,
+        current_live: Mutex::new(None),
+        staged_calls: Mutex::new(0),
+        promoted: Mutex::new(Vec::new()),
+        rolled_back: Mutex::new(Vec::new()),
+    });
+    let mut ctl = Controller::with_cloud(
+        conn,
+        Config::new(
+            data.path().to_path_buf(),
+            repo.path().join("unused-bin"),
+            recode_bots::agent::Isolation::WorktreeOnly,
+        ),
+        Arc::new(NoopGitHub),
+        Arc::new(ScriptedOrbd {
+            polls_before_done: Mutex::new(0),
+            diff: String::new(),
+            cost_micro_usd: 0,
+            preview_url: String::new(),
+            submissions: Mutex::new(Vec::new()),
+        }),
+        deployer.clone(),
+        Arc::new(FakeHealth {
+            staged_ok: true,
+            live_ok: Mutex::new(true),
+        }),
+        Arc::new(RecordingNotifier::default()),
+    );
+    let spec = TaskSpec {
+        title: "Start the app".into(),
+        objective: "Start it".into(),
+        ..Default::default()
+    };
+    let task = tasks::create(ctl.conn(), &bot.id, &spec, &[], LEAD, &bot.limits).unwrap();
+    for (from, to) in [
+        (TaskState::Queued, TaskState::Provisioning),
+        (TaskState::Provisioning, TaskState::Reviewing),
+        (TaskState::Reviewing, TaskState::Publishing),
+    ] {
+        tasks::transition(ctl.conn(), &task.id, from, to).unwrap();
+    }
+    let release = releases::NewRelease {
+        bot_id: &bot.id,
+        task_id: &task.id,
+        delivery_mode: DeliveryMode::AutoDeploy,
+        target: "https://prod.example.com",
+        base_commit: &base,
+        source_commit: &source,
+        evidence: serde_json::json!({}),
+    };
+    let release = releases::create_or_get(ctl.conn(), &release).unwrap();
+
+    ctl.tick_at(10_000).unwrap();
+    let release = releases::get(ctl.conn(), &release.id).unwrap();
+    assert_eq!(release.state, ReleaseState::Failed);
+    let error = release.failure.unwrap();
+    assert!(error.starts_with("nothing was uploaded"), "{error}");
+    assert!(error.contains("app.js") && !error.contains(&key), "{error}");
     assert_eq!(*deployer.staged_calls.lock().unwrap(), 0);
 }

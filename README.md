@@ -223,8 +223,8 @@ See the [workspace guide](docs/IMORB.md), [skills reference](docs/REFERENCE.md#s
 | `/vault [now\|all\|on\|off]` | Open **Trace Vault**, bundle a redacted `.zip` now, or toggle scheduled exports |
 | `/recall [query]` | Search past conversations, with links back to the exact turn |
 | `/perm [ask\|dev\|workspace\|full-auto\|full]` | Change the permission tier |
-| `/mode [rush\|smart\|deep\|plan\|auto]` | Change how the agent works |
-| `/checkpoint [note]` · `/rewind` | Save or rewind a git checkpoint |
+| `/mode [quick\|standard\|thorough\|plan\|auto]` | Thorough and Auto add helpers. Plan asks before every change. In the terminal only Plan changes something |
+| `/checkpoint [note]` · `/rewind` | Save the project's files, or go back to a saved checkpoint |
 | `/handoff [goal]` · `/new` | Start a fresh thread from a summary of this one |
 | `/browser [url]` · `/claude` · `/codex` · `/pi` | Open the built-in browser, or Claude Code, Codex, or Pi in a terminal pane |
 
@@ -297,7 +297,7 @@ Run the docs portal locally from [`docs-site/`](docs-site/README.md).
 
 ## Safety and limits
 
-- **Permissions & sandbox defaults:** The CLI starts in `workspace` mode with `--booth required` (OS sandbox on, network off) and asks before writing outside the project or running destructive/outward-facing commands. The dashboard starts at `Guarded · Ask`. Pass `--gate ask` to confirm every edit/command, or `--full-auto` for sandboxed autonomy. The booth restricts writes and network (plus macOS home credential stores), not arbitrary project `.env` reads by shell scripts, and external MCP servers run outside the command booth ([details](docs/SAFETY.md)).
+- **Permissions & sandbox defaults:** The CLI starts in `workspace` mode with `--booth required` (OS sandbox on, network off) and asks before writing outside the project or running destructive/outward-facing commands. The dashboard starts the same way (`Workspace Auto`), and always with the sandbox on, whatever `booth.mode` your settings choose. Pass `--gate ask` to confirm every edit/command, or `--full-auto` for sandboxed autonomy. The booth restricts writes and network (plus macOS home credential stores), not arbitrary project `.env` reads by shell scripts, and external MCP servers run outside the command booth ([details](docs/SAFETY.md)).
 - **Pattern-based redaction & human review:** Known API keys, tokens, emails, IPs, and home paths are scrubbed before storage or export, and checks verify real syntax/test exit codes, but novel secret formats or logic bugs still require reviewing diffs before merging or shipping.
 - **Loopback-first Phone Bridge & local App DB:** `recode dashboard` binds `127.0.0.1` (`0` LAN ports open) until you explicitly start **Pair Phone** (60-minute ephemeral bridge + single-use 5-minute QR ticket). `/recode-app-sdk.js` is a local single-node JSON/KV store (`0600`) built for prototypes, personal apps, and internal tools.
 - **Installer & privacy:** `install.sh` adds `~/.local/bin` to `PATH` (`RECODE_NO_MODIFY_PATH=1` skips) and installs `~/Applications/Recodeing.app` on macOS (Windows uses `install.ps1` with WSL2). Recodeing sends **zero analytics or crash telemetry** (`RECODE_NO_UPDATE_CHECK=1` disables the daily release tag `HEAD` check).

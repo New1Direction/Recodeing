@@ -5,6 +5,7 @@ use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
 use crate::state::{AppState, EntryKind, ModalPrompt, PaneFocus, TranscriptEntry, UiAction};
 use crate::{RewindRequest, RewindTo, TuiModelOption, TuiRewindPoint, TuiTakeOption, TuiUntilSpec};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use recode_agent::turn_undo::HoldError;
 use recode_core::{Block, Effort, Message, Question, QuestionKind, Role};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -530,10 +531,7 @@ impl AppState {
 
         if trimmed == "/undo" || trimmed.starts_with("/undo ") {
             if self.status.running {
-                self.push_notice(
-                    "Wait for the active turn to finish before undoing changes.",
-                    true,
-                );
+                self.push_notice(&HoldError::TurnRunning("undoing").to_string(), true);
                 return Some(UiAction::None);
             }
             let arg = trimmed.strip_prefix("/undo").unwrap_or("").trim();
@@ -544,10 +542,7 @@ impl AppState {
 
         if trimmed == "/redo" {
             if self.status.running {
-                self.push_notice(
-                    "Wait for the active turn to finish before redoing changes.",
-                    true,
-                );
+                self.push_notice(&HoldError::TurnRunning("redoing").to_string(), true);
                 return Some(UiAction::None);
             }
             return Some(UiAction::RedoTurn);
@@ -561,10 +556,14 @@ impl AppState {
                     self.status.provider, self.status.model, self.status.mode
                 )
             } else {
+                let arg = sanitize_terminal_text(arg);
+                let elsewhere = if self.has_dashboard {
+                    " (or run `/pair` inside the Dashboard)"
+                } else {
+                    ""
+                };
                 format!(
-                    "SOTA pairing preset `{}` applies at launch: restart with `recode --pair {}` (or run `/pair` inside the Dashboard).",
-                    sanitize_terminal_text(arg),
-                    sanitize_terminal_text(arg)
+                    "SOTA pairing preset `{arg}` applies at launch: restart with `recode --pair {arg}`{elsewhere}."
                 )
             };
             self.push_notice(&note, false);

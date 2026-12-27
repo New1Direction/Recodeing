@@ -61,12 +61,13 @@
     const box = document.getElementById("labs-switch");
     if (box) {
       box.checked = enabled;
-      box.disabled = Boolean(state.set_for_this_run);
+      box.disabled = Boolean(state.set_for_this_run || state.not_built);
     }
     const badge = document.getElementById("labs-switch-state");
     if (badge) badge.textContent = enabled ? "On" : "Off";
     listFeatures(state.features);
-    say(state.set_for_this_run ? "RECODE_LABS is set for this run, so the switch cannot change it here." : "");
+    const fixed = state.set_for_this_run ? "RECODE_LABS is set for this run, so the switch cannot change it here." : "";
+    say(state.not_built || fixed);
     while (enabled && waiting.length) waiting.shift()();
   }
 

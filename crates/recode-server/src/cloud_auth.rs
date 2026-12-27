@@ -54,9 +54,14 @@ impl CloudBindOptions {
             token_file,
             force_bots: false,
             recode_home: None,
-            labs: labs_choice(std::env::var("RECODE_LABS").ok().as_deref()),
+            labs: labs_asked_for(),
         }
     }
+}
+
+/// What `RECODE_LABS` asks for in this process.
+pub fn labs_asked_for() -> Option<bool> {
+    labs_choice(std::env::var("RECODE_LABS").ok().as_deref())
 }
 
 /// What `RECODE_LABS` asks for: `1`, `true` or `on` turns labs on for this run, `0`, `false` or

@@ -8,6 +8,7 @@ use super::protocol::{
 };
 use super::{CONNECTION, ClaudeAgentError, ClaudeModelInfo, MCP_SERVER_NAME, TOOL_PREFIX};
 use recode_core::{Effort, LlmError, ToolSpec};
+use recode_gate::programs::Program;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -15,7 +16,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -42,7 +43,8 @@ pub struct ClaudeProcess {
     bridge: Arc<Mutex<ToolBridge>>,
     advertised_models: Vec<ClaudeModelInfo>,
     stderr_tail: Arc<Mutex<String>>,
-    _child: Child,
+    /// Dropped, it is killed with everything it started.
+    _program: Program,
     _writer_task: JoinHandle<()>,
     _reader_task: JoinHandle<()>,
     _stderr_task: JoinHandle<()>,
@@ -78,25 +80,23 @@ impl ClaudeProcess {
         if let Some(dir) = scratch {
             cmd.env("CLAUDE_CODE_TMPDIR", dir);
         }
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|err| {
+        let program = Program::start(&mut cmd, Stdio::piped()).map_err(|err| {
             ClaudeAgentError::Spawn {
                 message: err.to_string(),
             }
             .into_llm_error()
         })?;
+        let mut program = program.killed_at_once();
 
-        let mut stdin = child.stdin.take().ok_or_else(|| LlmError::Stream {
+        let mut stdin = program.take_stdin().ok_or_else(|| LlmError::Stream {
             message: "claude stdin pipe unavailable".to_string(),
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| LlmError::Stream {
+        let stdout = program.take_stdout().ok_or_else(|| LlmError::Stream {
             message: "claude stdout pipe unavailable".to_string(),
         })?;
-        let stderr = child.stderr.take().ok_or_else(|| LlmError::Stream {
+        let stderr = program.take_stderr().ok_or_else(|| LlmError::Stream {
             message: "claude stderr pipe unavailable".to_string(),
         })?;
 
@@ -246,7 +246,7 @@ impl ClaudeProcess {
             bridge,
             advertised_models: probe_res.models,
             stderr_tail,
-            _child: child,
+            _program: program,
             _writer_task: writer_task,
             _reader_task: reader_task,
             _stderr_task: stderr_task,

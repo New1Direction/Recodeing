@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const climb = require("../ui/climb.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 const read = (relative) => fs.readFileSync(path.join(__dirname, "..", relative), "utf8");
 
@@ -175,12 +176,12 @@ test("report text reaches the message as short single lines inside the data bloc
 
 test("Climb loads when it opens, and the offline worker still caches it", () => {
   assert.doesNotMatch(read("ui/index.html"), /climb\.(js|css)/, "the page does not load Climb at start");
-  const dashboard = read("ui/dashboard.js");
+  const dashboard = dashboardScript();
   // Relative, so it also loads when the page lives under a path (the site's /Recodeing/app/).
   assert.match(dashboard, /script\.src = "\.\/climb\.js"/);
   assert.match(dashboard, /style\.href = "\.\/climb\.css"/);
   const worker = read("ui/sw.js");
   assert.match(worker, /"\.\/climb\.js"/);
   assert.match(worker, /"\.\/climb\.css"/);
-  assert.match(read("src/lib.rs"), /\.route\("\/climb\.js"/);
+  assert.match(read("src/appearance_assets.rs"), /\.route\("\/climb\.js"/);
 });

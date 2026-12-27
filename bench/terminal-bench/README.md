@@ -16,6 +16,9 @@ recode --no-save --stream-json -x "<task>" --booth off --gate free \
 The container is the sandbox, so both arms turn Recodeing's own booth and gate off. Terminal-Bench
 grades each trial in its own verifier, which the agent can't write to.
 
+**`recode` against `recode-solo`** is another comparison, on 220 tasks with rules of its own:
+[ENGINES.md](ENGINES.md). See [below](#the-two-engines-recode-against-recode-solo).
+
 ## Decision rule
 
 Fixed before any paid run, and applied by `compare.py`:
@@ -66,6 +69,24 @@ trials, errors, cost and time per arm, solved counts per task, and the verdict.
 Other settings: `CONCURRENCY` (default 2), `SAMPLES` (pilot, default 2), `PROBE_TASK` (default
 `regex-log`), `RECODE_VERSION` (default 1.5.5), `DATASET` (with `PILOT_TASKS`), `HARBOR`,
 `JOBS_DIR`.
+
+## The two engines: `recode` against `recode-solo`
+
+`engines.py` runs both engines on the same real tasks with the same model. The protocol, the settings, what cannot be
+made equal and what 200 tasks can show are in [ENGINES.md](ENGINES.md), written before any paid run.
+
+```sh
+python3 engines.py smoke --recode <linux build> --solo <linux build>                             # free
+python3 engines.py probe --recode <linux build> --solo <linux build> --model anthropic/<model>   # 1 task each
+python3 engines.py full  --recode <linux build> --solo <linux build> --model anthropic/<model>   # 220 tasks each
+```
+
+Paid modes say the most they can spend and wait for `yes`. The same command with `--run <name>` goes on with an
+interrupted run, and never runs a finished trial again. Results land in `runs/` (ignored by git).
+
+**Limits:** nobody has made a paid run yet, so there is no result. 200 tasks can show that solo is not more than 10
+points worse. They cannot show that the engines are equal. The `binary` option (`--ak binary=PATH`) also works for the
+comparison above, but `run.sh` does not use it.
 
 ## Tests
 

@@ -4,6 +4,9 @@
 //! privacy-scrubbed `.zip` archives (`trajectories.jsonl`, `sft_messages.jsonl`,
 //! `manifest.json`, and `DATASET_CARD.md`) suitable for lab sales or data marketplaces.
 
+mod tokens;
+
+use crate::state_reply::{Refusal, Trouble, respond};
 use crate::{Shared, api_authenticated, apply_security_headers, json_response, status_response};
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
@@ -18,115 +21,30 @@ use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) mod state;
+use state::{
+    MS_PER_DAY, StoredBundleMeta, TraceVaultConfig, TraceVaultState, normalize_cadence_days,
+    normalize_license,
+};
 
 const MAX_CONFIG_BODY_BYTES: usize = 8 * 1024;
 const MAX_BUNDLES_LISTED: usize = 25;
 const MAX_REEL_TAKES: u32 = 500;
-const MS_PER_DAY: u64 = 86_400_000;
 const BUNDLE_PREFIX: &str = "recode-traces-";
 const BUNDLE_SUFFIX: &str = ".zip";
-const STATE_FILE_NAME: &str = "vault_state.json";
 
 #[derive(Default)]
 pub(crate) struct TraceVaultManager {
-    pub(crate) lock: Mutex<()>,
-    pub(crate) exporting: AtomicBool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct TraceVaultConfig {
-    #[serde(default)]
-    pub(crate) enabled: bool,
-    #[serde(default = "default_cadence_days")]
-    pub(crate) cadence_days: u32,
-    #[serde(default = "default_true")]
-    pub(crate) anonymize_paths: bool,
-    #[serde(default = "default_true")]
-    pub(crate) scrub_pii: bool,
-    #[serde(default = "default_true")]
-    pub(crate) only_new: bool,
-    #[serde(default = "default_license")]
-    pub(crate) license: String,
-}
-
-impl Default for TraceVaultConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            cadence_days: default_cadence_days(),
-            anonymize_paths: true,
-            scrub_pii: true,
-            only_new: true,
-            license: default_license(),
-        }
-    }
-}
-
-fn default_cadence_days() -> u32 {
-    3
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_license() -> String {
-    "commercial-lab".to_string()
-}
-
-fn normalize_cadence_days(days: u32) -> u32 {
-    match days {
-        0..=1 => 1,
-        2..=5 => 3,
-        _ => 7,
-    }
-}
-
-fn normalize_license(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "cc-by-4.0" | "cc-by" => "cc-by-4.0".to_string(),
-        "mit" => "mit".to_string(),
-        "apache-2.0" | "apache" => "apache-2.0".to_string(),
-        "custom" => "custom".to_string(),
-        _ => "commercial-lab".to_string(),
-    }
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct TraceVaultState {
-    #[serde(default)]
-    config: TraceVaultConfig,
-    /// `take_id -> updated_ms` exported so unchanged conversations are skipped when `only_new` is set.
-    #[serde(default)]
-    exported_takes: BTreeMap<String, u64>,
-    #[serde(default)]
-    exported_pair_ids: BTreeSet<String>,
-    #[serde(default)]
-    last_export_ms: Option<u64>,
-    #[serde(default)]
-    last_bundle: Option<String>,
-    #[serde(default)]
-    total_bundles: u64,
-    #[serde(default)]
-    total_traces_exported: u64,
-    #[serde(default)]
-    bundle_meta: BTreeMap<String, StoredBundleMeta>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct StoredBundleMeta {
-    trace_count: usize,
-    message_count: usize,
-    #[serde(default)]
-    preference_pair_count: usize,
-    created_ms: u64,
+    exporting: AtomicBool,
+    trouble: Trouble,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -213,30 +131,6 @@ fn resolve_pref_dir(state: &Shared) -> Option<PathBuf> {
     state
         .resolve_dirs()
         .map(|d| resolve_preferences_dir(&d.data))
-}
-
-fn load_vault_state(vault_dir: &Path) -> TraceVaultState {
-    let path = vault_dir.join(STATE_FILE_NAME);
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return TraceVaultState::default();
-    };
-    let mut parsed: TraceVaultState = serde_json::from_str(&raw).unwrap_or_default();
-    parsed.config.cadence_days = normalize_cadence_days(parsed.config.cadence_days);
-    parsed.config.license = normalize_license(&parsed.config.license);
-    parsed
-}
-
-fn save_vault_state(vault_dir: &Path, vault_state: &TraceVaultState) -> Result<(), String> {
-    fs::create_dir_all(vault_dir)
-        .map_err(|err| format!("Failed to create vault directory: {err}"))?;
-    let path = vault_dir.join(STATE_FILE_NAME);
-    let tmp = vault_dir.join(format!("{STATE_FILE_NAME}.tmp"));
-    let json_text = serde_json::to_string_pretty(vault_state)
-        .map_err(|err| format!("Failed to serialize vault state: {err}"))?;
-    fs::write(&tmp, json_text)
-        .map_err(|err| format!("Failed to write vault state temp file: {err}"))?;
-    fs::rename(&tmp, &path).map_err(|err| format!("Failed to persist vault state: {err}"))?;
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -999,16 +893,11 @@ fn convert_take_to_records(
             "shell_fallbacks": receipt.shell_fallbacks,
             "commands": scrubbed_commands,
         },
-        "tokens": {
-            "input": take.totals.usage.input.unwrap_or(0),
-            "output": take.totals.usage.output.unwrap_or(0),
-            "cache_read": take.totals.usage.cache_read.unwrap_or(0),
-            "cache_write": take.totals.usage.cache_write.unwrap_or(0),
-        },
+        "tokens": tokens::of(&take.totals.usage),
         "turns": trajectory_turns,
     });
 
-    let total_tokens = take.totals.usage.input.unwrap_or(0) + take.totals.usage.output.unwrap_or(0);
+    let total_tokens = tokens::sum(take.totals.usage.input, take.totals.usage.output);
     let sft_record = json!({
         "id": take.id.to_string(),
         "model": model_clean,
@@ -1038,12 +927,11 @@ fn convert_take_to_records(
 }
 
 fn build_bundle_sync(
-    manager: &TraceVaultManager,
     db_path: &Path,
     pref_dir: Option<&Path>,
     vault_dir: &Path,
     only_new_override: Option<bool>,
-) -> Result<BuildOutcome, String> {
+) -> Result<BuildOutcome, Refusal> {
     let store_and_entries = if db_path.exists() {
         let store =
             Store::open(db_path).map_err(|err| format!("Failed opening trace store: {err}"))?;
@@ -1055,13 +943,7 @@ fn build_bundle_sync(
         None
     };
 
-    let mut vault_state = {
-        let _guard = manager
-            .lock
-            .lock()
-            .map_err(|_| "Trace Vault lock poisoned".to_string())?;
-        load_vault_state(vault_dir)
-    };
+    let vault_state = state::load(vault_dir)?;
     let only_new = only_new_override.unwrap_or(vault_state.config.only_new);
     let scrubber = ScrubContext::from_env(
         vault_state.config.anonymize_paths,
@@ -1095,14 +977,15 @@ fn build_bundle_sync(
     if eligible.is_empty() && eligible_pairs.is_empty() {
         return Ok(BuildOutcome::NothingNew);
     }
+    state::begin_export(vault_dir, now_ms())?;
 
     let mut trajectories_jsonl = String::new();
     let mut sft_jsonl = String::new();
     let mut preference_jsonl = String::new();
     let mut models_seen = BTreeSet::new();
     let mut total_messages = 0usize;
-    let mut total_input_tokens = 0u64;
-    let mut total_output_tokens = 0u64;
+    let mut total_input_tokens = Some(0);
+    let mut total_output_tokens = Some(0);
     let mut total_redactions = 0usize;
     let mut verified_pass_count = 0usize;
     let mut verified_fail_count = 0usize;
@@ -1132,8 +1015,8 @@ fn build_bundle_sync(
                 _ => unverified_count += 1,
             }
             total_messages += converted.message_count;
-            total_input_tokens += take.totals.usage.input.unwrap_or(0);
-            total_output_tokens += take.totals.usage.output.unwrap_or(0);
+            total_input_tokens = tokens::sum(total_input_tokens, take.totals.usage.input);
+            total_output_tokens = tokens::sum(total_output_tokens, take.totals.usage.output);
             total_redactions += converted.redactions;
             exported_pairs.push((take.id.to_string(), take.updated_ms));
         }
@@ -1173,8 +1056,8 @@ fn build_bundle_sync(
         - **DPO / GRPO Preference Pairs:** {pref_pair_count}\n\
         - **RL Verification Grades:** {verified_pass_count} verified_pass, {verified_fail_count} verified_fail, {unverified_count} unverified\n\
         - **Total Turns / Messages:** {total_messages}\n\
-        - **Input Tokens:** {total_input_tokens}\n\
-        - **Output Tokens:** {total_output_tokens}\n\
+        - **Input Tokens:** {input_tokens}\n\
+        - **Output Tokens:** {output_tokens}\n\
         - **Models:** {models}\n\
         - **Privacy Scrubbing:** paths anonymized = `{anon}`, emails/IPs scrubbed = `{pii}`, secrets/tokens redacted (`{total_redactions}` replacements applied)\n\n\
         ## Included Files\n\n\
@@ -1184,6 +1067,8 @@ fn build_bundle_sync(
         4. `manifest.json` — Machine-readable bundle metadata, RL pass rate, and per-file SHA-256 checksums.\n",
         license = vault_state.config.license,
         trace_count = exported_pairs.len(),
+        input_tokens = tokens::text(total_input_tokens),
+        output_tokens = tokens::text(total_output_tokens),
         models = if models_vec.is_empty() {
             "none".to_string()
         } else {
@@ -1257,26 +1142,18 @@ fn build_bundle_sync(
     let size_bytes = zip.finish_to_path(&dest)?;
 
     let trace_count = exported_pairs.len();
-    {
-        let _guard = manager
-            .lock
-            .lock()
-            .map_err(|_| "Trace Vault lock poisoned".to_string())?;
-        // Reload inside lock in case config changed while building.
-        vault_state = load_vault_state(vault_dir);
-        for (take_id, updated_ms) in exported_pairs {
-            vault_state.exported_takes.insert(take_id, updated_ms);
-        }
-        for pair_id in exported_pref_ids {
-            vault_state.exported_pair_ids.insert(pair_id);
-        }
-        vault_state.last_export_ms = Some(created_ms);
-        vault_state.last_bundle = Some(filename.clone());
-        vault_state.total_bundles = vault_state.total_bundles.saturating_add(1);
-        vault_state.total_traces_exported = vault_state
+    // The settings may have changed while the bundle was built, so only the export is noted.
+    state::update(vault_dir, |held| {
+        held.exported_takes.extend(exported_pairs);
+        held.exported_pair_ids.extend(exported_pref_ids);
+        held.last_export_ms = Some(created_ms);
+        held.last_try_ms = None;
+        held.last_bundle = Some(filename.clone());
+        held.total_bundles = held.total_bundles.saturating_add(1);
+        held.total_traces_exported = held
             .total_traces_exported
             .saturating_add(trace_count as u64);
-        vault_state.bundle_meta.insert(
+        held.bundle_meta.insert(
             filename.clone(),
             StoredBundleMeta {
                 trace_count,
@@ -1285,8 +1162,7 @@ fn build_bundle_sync(
                 created_ms,
             },
         );
-        save_vault_state(vault_dir, &vault_state)?;
-    }
+    })?;
 
     Ok(BuildOutcome::Exported(BundleInfo {
         download_url: format!("/api/traces/vault/download/{filename}"),
@@ -1354,17 +1230,10 @@ fn list_bundles(vault_dir: &Path, vault_state: &TraceVaultState) -> Vec<BundleIn
     items
 }
 
-fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
+fn compute_vault_snapshot(state: &Shared) -> Result<Value, Refusal> {
     let vault_dir = resolve_vault_dir(state)
         .ok_or_else(|| "No data directory available for Trace Vault.".to_string())?;
-    let vault_state = {
-        let _guard = state
-            .trace_vault
-            .lock
-            .lock()
-            .map_err(|_| "Trace Vault lock poisoned".to_string())?;
-        load_vault_state(&vault_dir)
-    };
+    let vault_state = state::load(&vault_dir)?;
     let bundles = list_bundles(&vault_dir, &vault_state);
 
     let (total_takes, pending_takes, verified_pass_takes, total_messages) = if let Some(db_path) =
@@ -1443,30 +1312,26 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
     }))
 }
 
-fn spawn_background_export(state: Arc<Shared>) {
-    let Some(db_path) = resolve_db_path(&state) else {
-        return;
-    };
-    let Some(vault_dir) = resolve_vault_dir(&state) else {
+/// Exports what is new, unless an export is running. Nobody waits for the answer, so an error is
+/// logged.
+async fn export_in_background(state: Arc<Shared>) {
+    let (Some(db_path), Some(vault_dir)) = (resolve_db_path(&state), resolve_vault_dir(&state))
+    else {
         return;
     };
     let pref_dir = resolve_pref_dir(&state);
-    if state
-        .trace_vault
-        .exporting
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
+    if state.trace_vault.exporting.swap(true, Ordering::AcqRel) {
         return;
     }
-    tokio::spawn(async move {
-        let mgr = state.trace_vault.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, Some(true));
-        })
-        .await;
-        state.trace_vault.exporting.store(false, Ordering::Release);
-    });
+    let built = tokio::task::spawn_blocking(move || {
+        build_bundle_sync(&db_path, pref_dir.as_deref(), &vault_dir, Some(true))
+    })
+    .await;
+    state.trace_vault.exporting.store(false, Ordering::Release);
+    let result = built
+        .unwrap_or_else(|error| Err(Refusal::from(format!("Export task failed: {error}"))))
+        .map(|_| ());
+    state.trace_vault.trouble.note("trace vault", &result);
 }
 
 // ---------------------------------------------------------------------------
@@ -1477,42 +1342,13 @@ pub(crate) async fn tick_due_export(state: &Arc<Shared>) {
     let Some(vault_dir) = resolve_vault_dir(state) else {
         return;
     };
-    let Some(db_path) = resolve_db_path(state) else {
-        return;
-    };
-    let pref_dir = resolve_pref_dir(state);
-    let (enabled, cadence_days, last_export_ms) = {
-        let Ok(_guard) = state.trace_vault.lock.lock() else {
-            return;
-        };
-        let vs = load_vault_state(&vault_dir);
-        (vs.config.enabled, vs.config.cadence_days, vs.last_export_ms)
-    };
-    if !enabled {
-        return;
+    let due = state::load(&vault_dir).map(|held| held.is_due(now_ms()));
+    if matches!(due, Ok(true)) {
+        export_in_background(state.clone()).await;
+    } else {
+        let result = due.map(|_| ());
+        state.trace_vault.trouble.note("trace vault", &result);
     }
-    let interval_ms = u64::from(normalize_cadence_days(cadence_days)) * MS_PER_DAY;
-    let due = match last_export_ms {
-        None => true,
-        Some(last) => now_ms().saturating_sub(last) >= interval_ms,
-    };
-    if !due {
-        return;
-    }
-    if state
-        .trace_vault
-        .exporting
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
-    }
-    let mgr = state.trace_vault.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        let _ = build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, Some(true));
-    })
-    .await;
-    state.trace_vault.exporting.store(false, Ordering::Release);
 }
 
 // ---------------------------------------------------------------------------
@@ -1526,21 +1362,17 @@ pub(crate) async fn get_vault_status(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    snapshot_response(&state).await
+}
+
+async fn snapshot_response(state: &Arc<Shared>) -> Response {
     let st = state.clone();
-    let result = tokio::task::spawn_blocking(move || compute_vault_snapshot(&st)).await;
-    match result {
-        Ok(Ok(snapshot)) => json_response(&state, StatusCode::OK, snapshot),
-        Ok(Err(err)) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": err }),
-        ),
-        Err(err) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": format!("Snapshot task failed: {err}") }),
-        ),
-    }
+    let snapshot = tokio::task::spawn_blocking(move || compute_vault_snapshot(&st)).await;
+    respond(
+        state,
+        snapshot
+            .unwrap_or_else(|error| Err(Refusal::from(format!("Snapshot task failed: {error}")))),
+    )
 }
 
 pub(crate) async fn update_vault_config(
@@ -1573,61 +1405,39 @@ pub(crate) async fn update_vault_config(
         );
     };
 
-    let should_trigger_initial = {
-        let Ok(_guard) = state.trace_vault.lock.lock() else {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "Trace Vault lock poisoned" }),
-            );
-        };
-        let mut vs = load_vault_state(&vault_dir);
-        let was_enabled = vs.config.enabled;
-        if let Some(enabled) = req.enabled {
-            vs.config.enabled = enabled;
-        }
-        if let Some(days) = req.cadence_days {
-            vs.config.cadence_days = normalize_cadence_days(days);
-        }
-        if let Some(anon) = req.anonymize_paths {
-            vs.config.anonymize_paths = anon;
-        }
-        if let Some(pii) = req.scrub_pii {
-            vs.config.scrub_pii = pii;
-        }
-        if let Some(only_new) = req.only_new {
-            vs.config.only_new = only_new;
-        }
-        if let Some(license) = req.license {
-            vs.config.license = normalize_license(&license);
-        }
-        if let Err(err) = save_vault_state(&vault_dir, &vs) {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": err }),
-            );
-        }
-        vs.config.enabled && (!was_enabled || vs.last_export_ms.is_none())
+    let should_trigger_initial = match state::update(&vault_dir, |held| {
+        let was_enabled = held.config.enabled;
+        change_config(&mut held.config, req);
+        held.config.enabled && (!was_enabled || held.last_export_ms.is_none())
+    }) {
+        Ok(should_trigger) => should_trigger,
+        Err(error) => return Refusal::from(error).answer(&state),
     };
 
     if should_trigger_initial {
-        spawn_background_export(state.clone());
+        tokio::spawn(export_in_background(state.clone()));
     }
+    snapshot_response(&state).await
+}
 
-    let st = state.clone();
-    match tokio::task::spawn_blocking(move || compute_vault_snapshot(&st)).await {
-        Ok(Ok(snapshot)) => json_response(&state, StatusCode::OK, snapshot),
-        Ok(Err(err)) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": err }),
-        ),
-        Err(err) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": format!("Snapshot task failed: {err}") }),
-        ),
+fn change_config(config: &mut TraceVaultConfig, req: UpdateVaultConfigRequest) {
+    if let Some(enabled) = req.enabled {
+        config.enabled = enabled;
+    }
+    if let Some(days) = req.cadence_days {
+        config.cadence_days = normalize_cadence_days(days);
+    }
+    if let Some(anon) = req.anonymize_paths {
+        config.anonymize_paths = anon;
+    }
+    if let Some(pii) = req.scrub_pii {
+        config.scrub_pii = pii;
+    }
+    if let Some(only_new) = req.only_new {
+        config.only_new = only_new;
+    }
+    if let Some(license) = req.license {
+        config.license = normalize_license(&license);
     }
 }
 
@@ -1686,36 +1496,19 @@ pub(crate) async fn export_now(
         );
     }
 
-    let mgr = state.trace_vault.clone();
     let pref_dir = resolve_pref_dir(&state);
     let only_new_override = req.only_new;
     let build_res = tokio::task::spawn_blocking(move || {
-        build_bundle_sync(
-            &mgr,
-            &db_path,
-            pref_dir.as_deref(),
-            &vault_dir,
-            only_new_override,
-        )
+        build_bundle_sync(&db_path, pref_dir.as_deref(), &vault_dir, only_new_override)
     })
     .await;
     state.trace_vault.exporting.store(false, Ordering::Release);
 
     let outcome = match build_res {
         Ok(Ok(outcome)) => outcome,
-        Ok(Err(err)) => {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": err }),
-            );
-        }
+        Ok(Err(refusal)) => return refusal.answer(&state),
         Err(err) => {
-            return json_response(
-                &state,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": format!("Export task failed: {err}") }),
-            );
+            return Refusal::from(format!("Export task failed: {err}")).answer(&state);
         }
     };
 
@@ -1786,367 +1579,5 @@ pub(crate) async fn download_bundle(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::{spawn_test_server, temp_dirs, test_state};
-    use flate2::read::DeflateDecoder;
-    use recode_core::{Gain, Message, ModelRef};
-    use recode_store::NewTake;
-    use std::collections::HashMap;
-    use std::io::Read;
-
-    #[test]
-    fn scrub_context_redacts_secrets_paths_emails_and_ips() {
-        let ctx = ScrubContext::with_home(true, true, "/Users/alice", "alice");
-        let raw = "Key sk-ant-api03-1234567890abcdef1234567890abcdef in /Users/alice/secret-repo/main.rs, email alice@example.com, host 192.168.1.42 and local 127.0.0.1";
-        let (clean, hits) = ctx.scrub_str(raw, Some("/Users/alice/secret-repo"));
-        assert!(
-            hits >= 4,
-            "expected multiple redactions, got {hits}: {clean}"
-        );
-        assert!(!clean.contains("sk-ant-api03"));
-        assert!(!clean.contains("/Users/alice"));
-        assert!(!clean.contains("alice@example.com"));
-        assert!(!clean.contains("192.168.1.42"));
-        assert!(clean.contains("/workspace/main.rs"), "cleaned: {clean}");
-        assert!(clean.contains("<EMAIL>"), "cleaned: {clean}");
-        assert!(clean.contains("<IP>"), "cleaned: {clean}");
-        assert!(clean.contains("127.0.0.1"), "preserve loopback: {clean}");
-    }
-
-    fn parse_and_verify_zip(zip_bytes: &[u8]) -> HashMap<String, Vec<u8>> {
-        assert!(
-            zip_bytes.starts_with(b"PK\x03\x04"),
-            "missing local header magic"
-        );
-        let eocd_pos = zip_bytes
-            .windows(4)
-            .rposition(|w| w == b"PK\x05\x06")
-            .expect("missing EOCD magic");
-        let entry_count =
-            u16::from_le_bytes([zip_bytes[eocd_pos + 8], zip_bytes[eocd_pos + 9]]) as usize;
-        let cd_offset =
-            u32::from_le_bytes(zip_bytes[eocd_pos + 16..eocd_pos + 20].try_into().unwrap())
-                as usize;
-
-        let mut cursor = cd_offset;
-        let mut out = HashMap::new();
-        for _ in 0..entry_count {
-            assert_eq!(&zip_bytes[cursor..cursor + 4], b"PK\x01\x02");
-            let crc_expected =
-                u32::from_le_bytes(zip_bytes[cursor + 16..cursor + 20].try_into().unwrap());
-            let comp_size =
-                u32::from_le_bytes(zip_bytes[cursor + 20..cursor + 24].try_into().unwrap())
-                    as usize;
-            let uncomp_size =
-                u32::from_le_bytes(zip_bytes[cursor + 24..cursor + 28].try_into().unwrap())
-                    as usize;
-            let name_len =
-                u16::from_le_bytes([zip_bytes[cursor + 28], zip_bytes[cursor + 29]]) as usize;
-            let extra_len =
-                u16::from_le_bytes([zip_bytes[cursor + 30], zip_bytes[cursor + 31]]) as usize;
-            let comment_len =
-                u16::from_le_bytes([zip_bytes[cursor + 32], zip_bytes[cursor + 33]]) as usize;
-            let local_off =
-                u32::from_le_bytes(zip_bytes[cursor + 42..cursor + 46].try_into().unwrap())
-                    as usize;
-            let name =
-                String::from_utf8(zip_bytes[cursor + 46..cursor + 46 + name_len].to_vec()).unwrap();
-            cursor += 46 + name_len + extra_len + comment_len;
-
-            assert_eq!(&zip_bytes[local_off..local_off + 4], b"PK\x03\x04");
-            let l_name_len =
-                u16::from_le_bytes([zip_bytes[local_off + 26], zip_bytes[local_off + 27]]) as usize;
-            let l_extra_len =
-                u16::from_le_bytes([zip_bytes[local_off + 28], zip_bytes[local_off + 29]]) as usize;
-            let data_start = local_off + 30 + l_name_len + l_extra_len;
-            let compressed = &zip_bytes[data_start..data_start + comp_size];
-
-            let mut decoder = DeflateDecoder::new(compressed);
-            let mut decompressed = Vec::new();
-            decoder.read_to_end(&mut decompressed).unwrap();
-            assert_eq!(decompressed.len(), uncomp_size);
-            assert_eq!(crc32_ieee(&decompressed), crc_expected);
-            out.insert(name, decompressed);
-        }
-        out
-    }
-
-    #[test]
-    fn zip_writer_produces_valid_deflate_archive() {
-        let mut builder = ZipArchiveBuilder::new(1_760_000_000_000).unwrap();
-        builder
-            .add_file("hello.txt", b"hello trace market world!")
-            .unwrap();
-        builder
-            .add_file("nested/data.json", br#"{"ok":true,"count":42}"#)
-            .unwrap();
-        let bytes = builder.finish().unwrap();
-        let extracted = parse_and_verify_zip(&bytes);
-        assert_eq!(extracted["hello.txt"], b"hello trace market world!");
-        assert_eq!(extracted["nested/data.json"], br#"{"ok":true,"count":42}"#);
-    }
-
-    #[tokio::test]
-    async fn vault_api_end_to_end_export_dedup_and_download() {
-        let temp = tempfile::tempdir().unwrap();
-        let dirs = temp_dirs(temp.path());
-        fs::create_dir_all(&dirs.data).unwrap();
-        let db_path = dirs.db_file();
-        let store = Store::open(&db_path).unwrap();
-
-        let project_root = "/Users/bob/app";
-        let model = ModelRef::parse("anthropic/claude-sonnet-5-5").unwrap();
-        let mut new1 = NewTake::new(project_root, project_root, Gain::Warm, model.clone());
-        new1.title = Some("Fix auth bug for bob@corp.io".into());
-        let take1 = store.create_take(&new1).unwrap();
-        store
-            .append_message(
-                &take1.id,
-                &Message::user(
-                    "Inspect /Users/bob/app with token ghp_1234567890abcdef1234567890abcdef123456",
-                ),
-            )
-            .unwrap();
-        store
-            .append_message(
-                &take1.id,
-                &Message::assistant(vec![
-                    Block::ToolCall {
-                        id: "call_1".into(),
-                        name: "read_file".into(),
-                        input: json!({ "path": "/Users/bob/app/Cargo.toml" }),
-                    },
-                    Block::Text {
-                        text: "Reach bob@corp.io or 10.20.30.40".into(),
-                    },
-                ]),
-            )
-            .unwrap();
-
-        let new2 = NewTake::new(project_root, project_root, Gain::Warm, model);
-        let take2 = store.create_take(&new2).unwrap();
-        store
-            .append_message(&take2.id, &Message::user("Write unit tests"))
-            .unwrap();
-        drop(store);
-
-        let mut shared =
-            Arc::try_unwrap(test_state("demo", Some(db_path))).unwrap_or_else(|_| panic!("unique"));
-        shared.dirs_override = Some(dirs.clone());
-        let (base, token, server) = spawn_test_server(shared).await;
-        let client = reqwest::Client::new();
-
-        // 1. Unauthenticated request returns 403
-        let unauth = client
-            .get(format!("{base}/api/traces/vault"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
-
-        // 2. Authenticated status reports 2 pending takes
-        let status_res = client
-            .get(format!("{base}/api/traces/vault"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(status_res.status(), StatusCode::OK);
-        let status_json: Value = status_res.json().await.unwrap();
-        assert_eq!(status_json["stats"]["total_takes"], 2);
-        assert_eq!(status_json["stats"]["pending_takes"], 2);
-
-        // 3. Export now
-        let export_res = client
-            .post(format!("{base}/api/traces/vault/export"))
-            .bearer_auth(&token)
-            .header("origin", &base)
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(export_res.status(), StatusCode::OK);
-        let export_json: Value = export_res.json().await.unwrap();
-        assert_eq!(export_json["exported"], true);
-        assert_eq!(export_json["bundle"]["trace_count"], 2);
-        let filename = export_json["bundle"]["filename"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        // 4. Download bundle & inspect zip contents
-        let dl_res = client
-            .get(format!("{base}/api/traces/vault/download/{filename}"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(dl_res.status(), StatusCode::OK);
-        assert_eq!(
-            dl_res.headers().get(header::CONTENT_TYPE).unwrap(),
-            "application/zip"
-        );
-        let zip_bytes = dl_res.bytes().await.unwrap();
-        let files = parse_and_verify_zip(&zip_bytes);
-        let traj_text = String::from_utf8(files["trajectories.jsonl"].clone()).unwrap();
-        let sft_text = String::from_utf8(files["sft_messages.jsonl"].clone()).unwrap();
-        let manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
-        assert_eq!(manifest["trace_count"], 2);
-        assert_eq!(manifest["unverified_count"], 2);
-        let first_traj: Value = serde_json::from_str(traj_text.lines().next().unwrap()).unwrap();
-        assert_eq!(first_traj["verification"]["rl_grade"], "unverified");
-        assert_eq!(
-            manifest["files"]["trajectories.jsonl"]["sha256"],
-            sha256_hex(&files["trajectories.jsonl"])
-        );
-        for text in [&traj_text, &sft_text] {
-            assert!(!text.contains("ghp_1234567890"), "leaked token: {text}");
-            assert!(!text.contains("bob@corp.io"), "leaked email: {text}");
-            assert!(
-                !text.contains("/Users/bob/app"),
-                "leaked project path: {text}"
-            );
-            assert!(!text.contains("10.20.30.40"), "leaked ip: {text}");
-        }
-        assert!(
-            traj_text.contains("/workspace"),
-            "expected anonymized /workspace path"
-        );
-        assert!(files.contains_key("DATASET_CARD.md"));
-
-        // 5. Reject bad filename
-        let bad_dl = client
-            .get(format!("{base}/api/traces/vault/download/evil.zip"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(bad_dl.status(), StatusCode::BAD_REQUEST);
-
-        // 6. Second export with only_new skips unchanged takes
-        let second_res = client
-            .post(format!("{base}/api/traces/vault/export"))
-            .bearer_auth(&token)
-            .header("origin", &base)
-            .json(&json!({ "only_new": true }))
-            .send()
-            .await
-            .unwrap();
-        let second_json: Value = second_res.json().await.unwrap();
-        assert_eq!(second_json["exported"], false);
-        assert_eq!(second_json["reason"], "no_new_traces");
-
-        // 7. Export all (only_new: false) succeeds
-        let all_res = client
-            .post(format!("{base}/api/traces/vault/export"))
-            .bearer_auth(&token)
-            .header("origin", &base)
-            .json(&json!({ "only_new": false }))
-            .send()
-            .await
-            .unwrap();
-        let all_json: Value = all_res.json().await.unwrap();
-        assert_eq!(all_json["exported"], true);
-        assert_eq!(all_json["bundle"]["trace_count"], 2);
-
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn vault_bundle_includes_scrubbed_preference_pairs_jsonl_and_manifest_sha256() {
-        use recode_tape::preference::{
-            CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, append_preference_pair, make_pair_id,
-        };
-
-        let temp = tempfile::tempdir().unwrap();
-        let dirs = temp_dirs(temp.path());
-        fs::create_dir_all(&dirs.data).unwrap();
-        let pref_dir = dirs.data.join("preferences");
-        let leaked_token = "ghp_secretpref1234567890abcdefghijklmnop";
-        let pair = PreferencePair {
-            schema: PREFERENCE_SCHEMA.to_string(),
-            id: make_pair_id("vault-pref-test", 1_760_000_000_123),
-            created_ms: 1_760_000_000_123,
-            source: "cascade_escalation".to_string(),
-            prompt: "Fix bob@corp.io parser at 10.20.30.40".to_string(),
-            repo_fingerprint: "abc123:def456".to_string(),
-            verify_command: "pytest -q".to_string(),
-            chosen: CandidateTrace {
-                label: "strong".to_string(),
-                verify_ok: true,
-                diff: "+def ok(): return 1\n".to_string(),
-                changed_files: vec!["calc.py".to_string()],
-                diff_added: 1,
-                ..CandidateTrace::default()
-            },
-            rejected: CandidateTrace {
-                label: "fast".to_string(),
-                verify_ok: false,
-                verify_output: format!("Failed on /Users/alice/repo with {leaked_token}"),
-                ..CandidateTrace::default()
-            },
-            human_verdict: Some("merged".to_string()),
-        };
-        append_preference_pair(&pref_dir, &pair).unwrap();
-
-        let mut shared =
-            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
-        shared.dirs_override = Some(dirs.clone());
-        let (base, token, server) = spawn_test_server(shared).await;
-        let client = reqwest::Client::new();
-
-        let status_json: Value = client
-            .get(format!("{base}/api/traces/vault"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["stats"]["total_preference_pairs"], 1);
-        assert_eq!(status_json["stats"]["pending_preference_pairs"], 1);
-
-        let exp: Value = client
-            .post(format!("{base}/api/traces/vault/export"))
-            .bearer_auth(&token)
-            .header("origin", &base)
-            .json(&json!({}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(exp["exported"], true);
-        assert_eq!(exp["bundle"]["preference_pair_count"], 1);
-
-        let filename = exp["bundle"]["filename"].as_str().unwrap();
-        let zip_bytes = client
-            .get(format!("{base}/api/traces/vault/download/{filename}"))
-            .bearer_auth(&token)
-            .send()
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap();
-        let files = parse_and_verify_zip(&zip_bytes);
-        assert!(files.contains_key("preference_pairs.jsonl"));
-        let pref_text = String::from_utf8(files["preference_pairs.jsonl"].clone()).unwrap();
-        assert!(!pref_text.contains(leaked_token));
-        assert!(!pref_text.contains("bob@corp.io"));
-        assert!(!pref_text.contains("10.20.30.40"));
-        assert!(!pref_text.contains("/Users/alice"));
-
-        let manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
-        assert_eq!(manifest["preference_pair_count"], 1);
-        assert_eq!(
-            manifest["files"]["preference_pairs.jsonl"]["sha256"],
-            sha256_hex(&files["preference_pairs.jsonl"])
-        );
-
-        server.abort();
-    }
-}
+#[path = "trace_vault_api_tests.rs"]
+mod tests;

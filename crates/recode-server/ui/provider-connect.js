@@ -192,11 +192,6 @@
       ollamaSelEl = make("select", "mp-input rc-ollama-select");
       ollamaSelEl.setAttribute("data-native", "true");
       ollamaSelEl.setAttribute("aria-label", "Local Ollama model to pull or register");
-      for (const tag of ["qwen2.5-coder:7b", "qwen3:8b", "llama3.2:3b"]) {
-        const opt = make("option", null, tag);
-        opt.value = tag;
-        ollamaSelEl.append(opt);
-      }
       const pullBtn = icoBtn("plug", "Pull Local", "mp-btn", (b) => {
         void pullOllamaModel(b);
       }, "Pull or register this Ollama model on 127.0.0.1:11434 and add it to Lead Model");

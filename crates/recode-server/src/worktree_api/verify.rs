@@ -1,10 +1,10 @@
 //! The check that decides whether an attempt works.
 
 use super::bounded_tail;
+use crate::stop_signal::StopSignal;
 use recode_tape::preference::{CandidateTrace, detect_repo_verify_command};
 use std::path::Path;
 use std::time::Duration;
-use tokio::sync::Notify;
 
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -42,7 +42,7 @@ pub(super) async fn run_verify_step(
     dir: &Path,
     explicit_cmd: Option<&str>,
     changed_files: &[String],
-    cancel_notify: Option<&Notify>,
+    stop: Option<&StopSignal>,
 ) -> (String, Option<i32>, String, String) {
     let cmd_opt = explicit_cmd
         .map(str::trim)
@@ -58,7 +58,7 @@ pub(super) async fn run_verify_step(
         );
     };
 
-    sandbox_check(dir, cmd_text, VERIFY_TIMEOUT, cancel_notify).await
+    sandbox_check(dir, cmd_text, VERIFY_TIMEOUT, stop).await
 }
 
 #[cfg(not(test))]
@@ -68,7 +68,7 @@ fn launcher() -> Option<std::path::PathBuf> {
 
 // The Rust test harness has no __jail subcommand. Use the native suite's real launcher.
 #[cfg(test)]
-fn launcher() -> Option<std::path::PathBuf> {
+pub(crate) fn launcher() -> Option<std::path::PathBuf> {
     static BIN: std::sync::OnceLock<Option<tempfile::TempDir>> = std::sync::OnceLock::new();
     let dir = BIN.get_or_init(|| {
         let dir = tempfile::tempdir().ok()?;
@@ -87,10 +87,34 @@ pub(crate) async fn sandbox_check(
     dir: &Path,
     command: String,
     timeout: Duration,
-    notify: Option<&Notify>,
+    stop: Option<&StopSignal>,
 ) -> (String, Option<i32>, String, String) {
+    sandbox_check_with_launcher(dir, command, timeout, stop, launcher()).await
+}
+
+/// An embedded dashboard may have a different host binary. Only the executable chosen by
+/// the local launcher can handle the jail request. Never look it up in the project or PATH.
+pub(crate) async fn sandbox_check_with_launcher(
+    dir: &Path,
+    command: String,
+    timeout: Duration,
+    stop: Option<&StopSignal>,
+    executable: Option<std::path::PathBuf>,
+) -> (String, Option<i32>, String, String) {
+    let cancelled = || {
+        (
+            "failed".into(),
+            None,
+            "Verification cancelled.".into(),
+            command.clone(),
+        )
+    };
+    if stop.is_some_and(StopSignal::is_stopped) {
+        return cancelled();
+    }
     let folder = dir.to_owned();
     let cancel = recode_core::CancellationToken::new();
+    let _guard = cancel.clone().drop_guard();
     let token = cancel.clone();
     let call = recode_core::ToolCall {
         id: "verify".into(),
@@ -103,7 +127,8 @@ pub(crate) async fn sandbox_check(
             &folder,
             &recode_tools::ExecutionOptions {
                 booth: recode_tools::Booth::Required,
-                launcher: launcher(),
+                network: recode_core::config::BoothNetwork::Deny,
+                launcher: executable.filter(|exe| exe.is_absolute()),
                 cancel: Some(token),
                 skip_shell_change_report: true,
                 output_head_bytes: Some(1024),
@@ -112,14 +137,15 @@ pub(crate) async fn sandbox_check(
             },
         ))
     });
-    let result = if let Some(n) = notify {
+    let result = if let Some(stop) = stop {
         tokio::select! {
-            r = &mut work => r,
-            _ = n.notified() => {
+            biased;
+            _ = stop.stopped() => {
                 cancel.cancel();
                 let _ = work.await;
-                return ("failed".into(),None,"Verification cancelled.".into(),command);
+                return cancelled();
             }
+            result = &mut work => result,
         }
     } else {
         work.await
@@ -129,7 +155,25 @@ pub(crate) async fn sandbox_check(
             let code = out.data["exit_code"]
                 .as_i64()
                 .and_then(|v| i32::try_from(v).ok());
-            let passed = code == Some(0) && !out.is_error && out.data["timed_out"] != true;
+            if out.data["timed_out"] == true {
+                return (
+                    "failed".into(),
+                    None,
+                    format!("Verify timed out after {}s.", timeout.as_secs()),
+                    command,
+                );
+            }
+            let passed = code == Some(0) && !out.is_error;
+            // A zero exit belongs to the shell. Cleanup can still have stopped its children
+            // before they finished, even when they had closed their output streams.
+            if passed && out.data["group_closed"] != true {
+                return (
+                    "failed".into(),
+                    None,
+                    "Verification failed because the command left work running.".into(),
+                    command,
+                );
+            }
             let status = if passed { "passed" } else { "failed" };
             (
                 status.into(),
@@ -150,8 +194,10 @@ pub(crate) async fn sandbox_check(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::{ArmTempWorktree, CandidateArmConfig, run_isolated_candidate_arm};
+    use super::super::candidates::run_isolated_candidate_arm;
+    use super::super::{ArmTempWorktree, CandidateArmConfig};
     use super::rejected_beside;
+    use crate::run_access::RunAccess;
     use recode_tape::preference::{CandidateTrace, rank_candidates};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -189,13 +235,12 @@ mod tests {
             exe,
             prompt: "do it".into(),
             label: "cand".into(),
-            gate_mode: "free".into(),
-            booth: "off".into(),
+            access: RunAccess::unchanged("free", "off"),
             provider: None,
             model: None,
             verify_cmd: None,
             base_commit: "HEAD".into(),
-            cancel_notify: Arc::default(),
+            stop: Arc::default(),
         })
         .await
         .unwrap()

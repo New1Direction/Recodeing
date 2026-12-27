@@ -122,9 +122,9 @@ git switch -c try-recodeing
 recode
 ```
 
-The first line says the permission mode and the sandbox. By default it asks before each change
-and each command, and commands run in the OS sandbox. Ask for something small you can check, for
-example:
+By default it edits files and runs commands inside the project without asking, and commands run in
+the OS sandbox with no network. Start it with `recode --gate ask` to approve each change and each
+command. Ask for something small you can check, for example:
 
 > Find one function with no test, write a test for it and run the tests.
 

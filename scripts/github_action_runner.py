@@ -243,13 +243,14 @@ def run_proof(env: dict[str, str], work_dir: Path, event: dict[str, Any], commen
     receipt = json.loads(json_proc.stdout)
 
     diff_sha = str(receipt.get("diff_sha256") or "")
-    secrets = int(receipt.get("secret_findings") or 0)
+    # None when there was no change to look at, which is not the same as nothing found.
+    secrets = receipt.get("secret_findings")
     verify_obj = receipt.get("verify")
     verify_passed = True if not isinstance(verify_obj, dict) else bool(verify_obj.get("passed", False))
 
     write_output("diff_sha256", diff_sha)
     write_output("verify_passed", "true" if verify_passed else "false")
-    write_output("secret_findings", str(secrets))
+    write_output("secret_findings", "not_checked" if secrets is None else str(secrets))
     write_output("receipt_json_path", str(receipt_path))
 
     md_proc = subprocess.run(
@@ -268,7 +269,9 @@ def run_proof(env: dict[str, str], work_dir: Path, event: dict[str, Any], commen
     if comment_on_pr and pr_num is not None:
         upsert_github_comment(pr_num, PROOF_MARKER, md)
 
-    if secrets > 0:
+    if secrets is None:
+        sys.stderr.write("recode action: there was no change to check for secrets.\n")
+    elif secrets > 0:
         sys.stderr.write(f"recode action: proof detected {secrets} secret finding(s) in diff.\n")
         return 1
     if not verify_passed:

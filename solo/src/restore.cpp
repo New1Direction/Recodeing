@@ -53,6 +53,10 @@ Workspace::Now Workspace::look(const std::string &path) const {
     now.absent = errno == ENOENT;
     return now;
   }
+  if (name_on_disk(path) != path) {
+    now.misnamed = true;
+    return now;
+  }
   now.absent = S_ISDIR(info.st_mode);  // a folder in its place: the file itself is absent
   Entry entry;
   if (S_ISLNK(info.st_mode)) {
@@ -74,7 +78,7 @@ Workspace::Now Workspace::look(const std::string &path) const {
 }
 
 bool Workspace::Now::is(const std::optional<Entry> &expected) const {
-  return expected ? entry && entry->same(*expected) : absent;
+  return expected ? entry && entry->same(*expected) : absent || misnamed;
 }
 
 Status Workspace::stage(const Op &op, const std::string &temp) const {
@@ -88,6 +92,30 @@ Status Workspace::stage(const Op &op, const std::string &temp) const {
   bool shared = false;
   if (!clone_file(object, temp, op.to->mode, &shared)) return sys_error(cat({"cannot restore ", op.path}), errno);
   return ok();
+}
+
+// When a folder was made (ns); 0 = there is no telling.
+static i64 born_at(const std::string &folder) {
+#ifdef __APPLE__
+  struct stat info{};
+  if (lstat(folder.c_str(), &info) == 0) return info.st_birthtimespec.tv_sec * 1000000000LL + info.st_birthtimespec.tv_nsec;
+#else
+  struct statx info{};
+  if (statx(AT_FDCWD, folder.c_str(), AT_SYMLINK_NOFOLLOW, STATX_BTIME, &info) == 0 && (info.stx_mask & STATX_BTIME) != 0)
+    return info.stx_btime.tv_sec * 1000000000LL + info.stx_btime.tv_nsec;
+#endif
+  return 0;
+}
+
+// Whether one of the files to be put back needs this folder gone: it takes the folder's place or that of one
+// around it, or lies in a folder with the same name in another case.
+static bool is_in_the_way(const std::string &folder, const std::vector<Op> &ops) {
+  return std::any_of(ops.begin(), ops.end(), [&](const Op &op) {
+    if (!op.to) return false;
+    if (folder == op.path || folder.starts_with(op.path + "/")) return true;
+    sv start = sv(op.path).substr(0, folder.size());
+    return op.path.size() > folder.size() && op.path[folder.size()] == '/' && start != folder && same_but_case(start, folder);
+  });
 }
 
 namespace {
@@ -171,6 +199,7 @@ Status Workspace::run(std::vector<Op> ops, const std::string &safety, Restored &
     plan.obj().kv("path", to_hex(op.path));
     entry_json(plan, "from", op.from);
     entry_json(plan, "to", op.to);
+    if (op.since != 0) plan.kv("since", op.since);
     plan.end();
   }
   plan.end().end();
@@ -221,6 +250,7 @@ Result<bool> Workspace::finish_plan(bool fresh) {
   (*plan)["ops"].each([&](Json json) {
     Op &op = ops.emplace_back();
     op.path = from_hex_text(json["path"].str());
+    op.since = json["since"].integer();
     damaged |= !safe_path(op.path) || !entry_from(json["from"], op.path, op.from) || !entry_from(json["to"], op.path, op.to);
   });
   if (damaged) return fail("bad_restore_plan", {"an unfinished restore plan is damaged"});
@@ -240,14 +270,20 @@ Result<bool> Workspace::finish_plan(bool fresh) {
   }
   for (const Op &op : ops) {
     if (op.to || parent_is_link(root_, op.path)) continue;
-    std::string folder(dir_name(cat({root_, "/", op.path})));
-    while (folder.size() > root_.size() && rmdir(folder.c_str()) == 0) folder = dir_name(folder);
+    // One that was there before is kept, although it is empty again.
+    for (std::string folder(dir_name(op.path)); folder != "."; folder = dir_name(folder)) {
+      std::string place = cat({root_, "/", folder});
+      if (!is_dir(place)) continue;  // an earlier run came this far
+      if (op.since != 0 && born_at(place) <= op.since && !is_in_the_way(folder, ops)) break;
+      if (rmdir(place.c_str()) != 0) break;
+      maybe_crash();
+    }
   }
   for (const Op &op : ops) {
     if (!op.to) continue;
     std::string temp = temp_name(root_, op.path, id);
     Now now = look(op.path);
-    if (now.is(op.to) || !now.is(op.from)) {
+    if (now.is(op.to) || !now.is(op.from) || now.misnamed) {
       unlink(temp.c_str());
       continue;
     }
@@ -290,15 +326,17 @@ Result<Restored> Workspace::restore(const Tree &target, const std::vector<std::s
   SOLO_TRY(now, capture());
   Restored result;
   std::vector<Op> ops;
+  i64 since = seen_at(target.id);
   each_difference(now, target, [&](const Entry *x, const Entry *y) {
     const std::string &path = x != nullptr ? x->path : y->path;
     if (only != nullptr && std::find(only->begin(), only->end(), path) == only->end()) return;
     if (y == nullptr && target.is_unknown(path)) return;  // it may have been there all along
-    if (x == nullptr && now.is_unknown(path) && exists(cat({root_, "/", path}))) {
-      result.conflicts.push_back(path);
-      return;
+    if (x == nullptr && now.is_unknown(path)) {
+      Now there = look(path);
+      if (there.is(*y)) return;
+      if (!there.absent) return result.conflicts.push_back(path);  // there would be no copy of it
     }
-    ops.push_back({path, x != nullptr ? std::optional(*x) : std::nullopt, y != nullptr ? std::optional(*y) : std::nullopt});
+    ops.push_back({path, x != nullptr ? std::optional(*x) : std::nullopt, y != nullptr ? std::optional(*y) : std::nullopt, since});
   });
   Lock lock(store_);
   SOLO_CHECK(run(ops, now.id, result));
@@ -311,39 +349,58 @@ Result<Restored> Workspace::undo(const std::vector<TurnSpan> &turns) {
   SOLO_TRY(now, capture());
   Restored result;
   struct State {
-    std::optional<Entry> first, at;
+    std::optional<Entry> first, at;  // as it is, and with the turns so far taken back
+    std::optional<Entry> oldest;     // before all of them
+    i64 since = 0;
     bool stuck = false;
+    bool has_no_copy = false;  // what is there is unknown to the snapshot just taken, so it is not written over
+    bool is_dark = false;      // and cannot be read
   };
   std::map<std::string, State> files;
-  auto same = [](const std::optional<Entry> &a, const Entry *b) {
-    return a.has_value() == (b != nullptr) && (b == nullptr || a->same(*b));
-  };
+  auto same = [](const std::optional<Entry> &a, const std::optional<Entry> &b) { return a.has_value() == b.has_value() && (!a || a->same(*b)); };
   for (size_t i = turns.size(); i-- > 0;) {
     if (turns[i].before == turns[i].after) continue;
     SOLO_TRY(before, load(turns[i].before));
     SOLO_TRY(after, load(turns[i].after));
-    each_difference(before, after, [&](const Entry *x, const Entry *y) {
-      const std::string &path = x != nullptr ? x->path : y->path;
-      if ((x == nullptr && before.is_unknown(path)) || (y == nullptr && after.is_unknown(path))) return;
+    auto unsure = turns[i].unsure.empty() ? Result<Tree>(Tree{}) : load(turns[i].unsure);
+    if (!unsure) return unsure.error();
+    i64 since = seen_at(before.id);
+    each_difference(before, after, [&](const Entry *was, const Entry *became) {
+      const std::string &path = was != nullptr ? was->path : became->path;
+      if (was == nullptr && before.is_unknown(path)) return;
       auto [it, fresh] = files.try_emplace(path);
       State &state = it->second;
       if (fresh) {
-        const Entry *current = now.find(path);
-        if (current != nullptr) state.first = state.at = *current;
-        if (current == nullptr && now.is_unknown(path)) state.stuck = true;
+        if (const Entry *current = now.find(path)) {
+          state.first = *current;
+        } else if (now.is_unknown(path)) {
+          Now there = look(path);
+          state.first = there.entry;
+          state.has_no_copy = !there.absent && !there.misnamed;
+          state.stuck = state.is_dark = state.has_no_copy && !there.entry;
+        }
+        state.at = state.first;
       }
+      std::optional<Entry> x, y;
+      if (was != nullptr) x = *was;
+      if (became != nullptr) y = *became;
+      state.oldest = x;
+      state.since = since;
+      if (unsure->find(path) != nullptr) state.stuck = true;
       // Undo a change only while it is the top one. A newer edit of the person's stays, with
-      // everything under it.
-      if (state.stuck) return;
-      if (!same(state.at, y)) return void(state.stuck = true);
-      state.at = x != nullptr ? std::optional(*x) : std::nullopt;
+      // everything under it. Where nobody knows what the turn left, only nothing can be written over.
+      if (state.stuck || same(state.at, x)) return;
+      bool ours = y || !after.is_unknown(path) ? same(state.at, y) : !state.at;
+      if (ours) state.at = x;
+      state.stuck = !ours;
     });
   }
   std::vector<Op> ops;
   for (auto &[path, state] : files) {
-    if (state.stuck) result.conflicts.push_back(path);
-    if (same(state.first, state.at ? &*state.at : nullptr)) continue;
-    ops.push_back({path, state.first, state.at});
+    if (!state.is_dark && same(state.first, state.oldest)) continue;  // as it is wanted already
+    bool changes = !same(state.first, state.at);
+    if (state.stuck || (state.has_no_copy && changes)) result.conflicts.push_back(path);
+    if (changes && !state.has_no_copy) ops.push_back({path, state.first, state.at, state.since});
   }
   std::vector<std::string> stuck = result.conflicts;
   Lock lock(store_);
@@ -362,8 +419,13 @@ Result<Restored> Workspace::apply(const Tree &from, const Tree &to, bool all_or_
   SOLO_TRY(now, capture());
   Restored result;
   std::vector<Op> ops;
-  // Whether a folder is there only until this change: everything in it is deleted by it.
+  // Whether what has this path is there only until this change: a folder with nothing in it but what is
+  // deleted by it, or a file that gets this name for one in another case.
   auto goes_away = [&](const std::string &path) {
+    if (std::string other = name_on_disk(path); other != path) {
+      const Entry *before = from.find(other), *current = now.find(other);
+      return before != nullptr && current != nullptr && before->same(*current) && to.find(other) == nullptr;
+    }
     if (!is_dir(cat({root_, "/", path}))) return false;
     std::string inside = path + "/";
     for (const std::string &unknown : now.unknown) {

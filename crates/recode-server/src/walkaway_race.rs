@@ -156,7 +156,11 @@ impl WalkAwayManager {
             discarded_run_ids,
         };
 
+        let mut holds = Vec::with_capacity(siblings.len());
         for (arm, diff) in siblings.iter().zip(diffs) {
+            // One that another dashboard has gone on with is no longer as it is known here.
+            let Ok(hold) = self.hold(arm) else { continue };
+            holds.push(hold);
             {
                 let mut inner = arm.lock_inner();
                 inner.race = Some(payload.clone());
@@ -178,6 +182,8 @@ impl WalkAwayManager {
                 persister.enqueue_upsert(stored);
             }
         }
+        // Whoever takes one of them next must find it as it is now.
+        self.flush_persistence_sync();
     }
 
     /// Keep the arm a person chose, and discard the folders of the others.
@@ -190,12 +196,17 @@ impl WalkAwayManager {
             .clone()
             .ok_or_else(|| format!("run `{winner_run_id}` is not part of a Race Mode group"))?;
         let _deciding = self.deciding();
+        let _hold = self.hold(&winner)?;
+        let mut others = self.arms_of(&race_id);
+        others.retain(|arm| arm.id != winner_run_id);
+        // All or none: another dashboard may be at work on one of them.
+        for arm in &others {
+            self.hold(arm)?;
+        }
         let mut discarded = Vec::new();
-        for arm in self.arms_of(&race_id) {
-            if arm.id != winner_run_id {
-                discarded.push(arm.id.clone());
-                let _ = self.archive_and_prune(&arm.id);
-            }
+        for arm in others {
+            self.archive_and_prune(&arm.id)?;
+            discarded.push(arm.id.clone());
         }
 
         {

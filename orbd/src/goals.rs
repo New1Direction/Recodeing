@@ -384,8 +384,8 @@ fn checked_dependency_report(conn: &Connection, run: &str, evidence: &Value) -> 
     if text.len() > MAX_REPORT {
         bail!("dependency report exceeds the 8 KiB transfer limit");
     }
-    // The index redactor masks a private-key header, but not necessarily its
-    // body. Refuse the whole report in that case rather than forwarding it.
+    // The redactor masks a private key from its first line to its last one. A
+    // report that has one is still refused as a whole: it should not hold any.
     if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
         bail!("dependency report contains private-key material and cannot be transferred");
     }

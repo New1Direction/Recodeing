@@ -39,30 +39,35 @@
 //!   Act on [`LoadedSettings::applied`] instead: it holds back what a project file may not decide
 //!   until the person trusts that file, and lists it. [`LoadedSettings::origin_of`] tells which
 //!   layer decided a key, removals included.
-//! - A settings file that does not parse is skipped with a warning; loading goes on without it.
-//!   If that file is the user's and held a stricter gate, the defaults apply until it is fixed,
-//!   so a front end must show the warning where it will be seen.
+//! - A settings file that does not parse is skipped with a warning; loading goes on without it. Its
+//!   ceiling, rules and hooks are gone then, so whoever acts on the settings asks for
+//!   [`LoadedSettings::whole`], which is an error in that case.
 
 use crate::fsutil::{self, ReadError};
 use crate::jsonc::{self, JsoncError};
 use crate::warning::Warning;
+use recode_core::Coded;
 use recode_core::CoreError;
 use recode_core::config::{Settings, merge_json};
 use recode_core::paths::{Dirs, project_settings_file};
-use recode_core::{Channel, Coded};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+mod channels;
 mod pedals;
 mod positive;
+mod save;
 mod trust;
+mod whole;
+pub use save::{Change, change_settings, write_setting};
 pub use trust::{
     AppliedSettings, HeldBack, ProjectSettingsTrust, TRUSTED_PROJECT_SETTINGS,
     project_settings_policy, read_project_text,
 };
+pub use whole::LeftOut;
 
 /// The largest settings file that is read. Real ones are a few kilobytes.
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
@@ -300,6 +305,9 @@ pub enum SettingsError {
         #[source]
         source: JsoncError,
     },
+    /// A file that is there was left out ([`LoadedSettings::whole`]), so what it sets is not known.
+    #[error("{0}")]
+    LeftOut(LeftOut),
     /// [`write_setting`] was called with no key.
     #[error("no setting key was given")]
     EmptyKey,
@@ -323,6 +331,7 @@ impl Coded for SettingsError {
             SettingsError::OverridesNotObject => "settings_overrides_not_object",
             SettingsError::Io { .. } => "settings_io",
             SettingsError::Unparsable { .. } => "settings_unparsable",
+            SettingsError::LeftOut(file) => file.code(),
             SettingsError::EmptyKey => "settings_empty_key",
         }
     }
@@ -491,43 +500,6 @@ fn read_layer(
 }
 
 /// The highest-precedence layer that holds `path`.
-/// Channel names `routing.channels` once took, whose routes were removed.
-const REMOVED_CHANNELS: [&str; 4] = ["bounce", "scope", "sleeve", "aside"];
-
-/// The first name under `routing.channels` that is not a routed channel, as an error naming the
-/// key and the file that set it. A name that routes nothing is refused rather than ignored.
-fn channel_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsError> {
-    let routed: Vec<&str> = Channel::ROUTED
-        .iter()
-        .map(|channel| channel.as_str())
-        .collect();
-    let name = settings
-        .routing
-        .channels
-        .keys()
-        .find(|name| !routed.contains(&name.as_str()))?;
-    let channels = routed.join(" and ");
-    let message = if REMOVED_CHANNELS.contains(&name.as_str()) {
-        format!("the `{name}` channel was removed; delete this entry (the channels are {channels})")
-    } else if name == "main" {
-        format!(
-            "the main channel follows the take's gain, so set it under `gain` (the channels here are {channels})"
-        )
-    } else {
-        format!("there is no `{name}` channel; the channels are {channels}")
-    };
-    let path = [
-        Seg::Key("routing".to_string()),
-        Seg::Key("channels".to_string()),
-        Seg::Key(name.clone()),
-    ];
-    Some(SettingsError::Invalid {
-        key: format!("routing.channels.{name}"),
-        file: layer_holding(read, &path).and_then(|holder| holder.layer.path.clone()),
-        message,
-    })
-}
-
 /// The first setting that must be at least 1 and is 0.
 fn zero_error(settings: &Settings, read: &[ReadLayer]) -> Option<SettingsError> {
     let (path, _) = positive::must_be_positive(settings)
@@ -716,7 +688,7 @@ pub fn load(
         Ok(settings) => settings,
         Err(error) => return Err(invalid(&merged, &read, error)),
     };
-    if let Some(error) = channel_error(&settings, &read) {
+    if let Some(error) = channels::channel_error(&settings, &read) {
         return Err(error);
     }
     if let Some(error) = zero_error(&settings, &read) {
@@ -806,95 +778,6 @@ pub fn split_key(dotted: &str) -> Vec<&str> {
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .collect()
-}
-
-/// Write one setting to a settings file, or remove it with `value: None`.
-///
-/// `key` names object keys from the top, for example `["mcp", "servers", "files", "disabled"]`.
-/// Comments, key order and layout in the rest of the file are kept. A missing file (and its
-/// directory) is created. A file that is not valid JSONC is left untouched and reported as
-/// [`SettingsError::Unparsable`]. A path that is not a regular file (a directory, a named pipe,
-/// a device) or a file over 1 MiB is refused with [`SettingsError::Io`] and left as it is. A
-/// key that already holds the value leaves the file untouched, byte for byte.
-/// The new text is written to a temporary file next to the target
-/// and renamed over it, so a crash never leaves half a file. A symlinked settings file is
-/// written through to the file it points at, and the file's permissions are kept.
-///
-/// Blocking: reads and writes one file.
-pub fn write_setting(
-    file: &Path,
-    key: &[&str],
-    value: Option<&Value>,
-) -> Result<(), SettingsError> {
-    if key.is_empty() || key.iter().any(|part| part.is_empty()) {
-        return Err(SettingsError::EmptyKey);
-    }
-    let io_error = |error: std::io::Error| SettingsError::Io {
-        path: file.to_path_buf(),
-        message: error.to_string(),
-    };
-    let refuse = |message: String| SettingsError::Io {
-        path: file.to_path_buf(),
-        message,
-    };
-    // Read the way `load` does: only a regular file, and only up to the size `load` accepts.
-    let (old, existed) = match fsutil::read_text(file, MAX_SETTINGS_BYTES) {
-        Ok(read) if read.truncated => {
-            return Err(refuse(format!(
-                "the file is {} bytes; the limit is {} MiB",
-                read.bytes,
-                MAX_SETTINGS_BYTES / (1024 * 1024)
-            )));
-        }
-        Ok(read) => (read.text, true),
-        Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => (String::new(), false),
-        Err(ReadError::Io(error)) => return Err(io_error(error)),
-        Err(ReadError::NotText) => return Err(refuse("the file is not UTF-8 text".to_string())),
-    };
-    let edited = match value {
-        Some(value) => jsonc::set_value(&old, key, value),
-        None => jsonc::remove_value(&old, key),
-    };
-    let new = edited.map_err(|source| SettingsError::Unparsable {
-        path: file.to_path_buf(),
-        source,
-    })?;
-    if new == old && (existed || value.is_none()) {
-        return Ok(());
-    }
-
-    // A settings file is often a symlink into a dotfiles repository. Write through the link to
-    // the real file, so the link survives.
-    let target = if existed {
-        std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
-    } else {
-        file.to_path_buf()
-    };
-    if let Some(parent) = target.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(io_error)?;
-    }
-    let mut temp_name = target
-        .file_name()
-        .map(|name| name.to_os_string())
-        .unwrap_or_default();
-    temp_name.push(format!(".tmp-{}", std::process::id()));
-    let temp = target.with_file_name(temp_name);
-    let written = std::fs::write(&temp, new.as_bytes())
-        .and_then(|()| {
-            // Keep the permissions the person gave the file.
-            match std::fs::metadata(&target) {
-                Ok(metadata) => std::fs::set_permissions(&temp, metadata.permissions()),
-                Err(_) => Ok(()),
-            }
-        })
-        .and_then(|()| std::fs::rename(&temp, &target));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temp);
-        return Err(io_error(error));
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------

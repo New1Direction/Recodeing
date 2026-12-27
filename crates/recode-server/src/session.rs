@@ -6,20 +6,23 @@ use crate::{
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
+use recode_gate::programs::Program;
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     io::AsyncWriteExt,
-    process::{Child, ChildStdin, Command},
+    process::{ChildStdin, Command},
     sync::{Mutex, mpsc},
     task::JoinHandle,
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 pub(crate) mod choices;
+pub(crate) mod history;
+
+use history::History;
 
 const MAX_EVENTS: usize = 50_000;
-const MAX_HISTORY_EVENTS: usize = 1_000;
 
 struct StreamCheck {
     started: bool,
@@ -138,7 +141,7 @@ struct LiveChildState {
     no_push: bool,
     unplugged: bool,
     active_take_id: Option<String>,
-    history: Vec<String>,
+    history: History,
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
@@ -146,7 +149,7 @@ struct LiveChildState {
     sent_bytes: usize,
     child_ended: bool,
     stdin: Option<ChildStdin>,
-    child: Option<Child>,
+    child: Option<Program>,
     reader_task: Option<JoinHandle<()>>,
     live_tx: Option<mpsc::Sender<String>>,
 }
@@ -177,7 +180,7 @@ impl LiveSessionManager {
                 no_push: false,
                 unplugged: false,
                 active_take_id: None,
-                history: Vec::new(),
+                history: History::default(),
                 stream_thinking: String::new(),
                 stream_text: String::new(),
                 active_turn: false,
@@ -215,10 +218,8 @@ impl LiveSessionManager {
             .env("RECODE_SWARM_API_URL", &shared.origin)
             .env("RECODE_SWARM_API_TOKEN", &shared.token)
             .env(crate::chat_visuals_assets::AGENT_ENV, "1")
-            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(std::process::Stdio::piped());
         if let (Some(sub_p), Some(sub_m)) = (&guard.subagent_provider, &guard.subagent_model) {
             cmd.env("RECODE_SUBAGENT_PROVIDER", sub_p)
                 .env("RECODE_SUBAGENT_MODEL", sub_m)
@@ -262,16 +263,15 @@ impl LiveSessionManager {
             let cli = orch_env.external_cli_worker.as_deref();
             env_or_remove(&mut cmd, "RECODE_EXTERNAL_CLI_WORKER", cli);
         }
-        let mut child = cmd
-            .spawn()
+        let mut child = Program::start(&mut cmd, std::process::Stdio::piped())
             .map_err(|_| "Could not start Recode. Check the launching terminal.")?;
-        let Some(stdin) = child.stdin.take() else {
+        let Some(stdin) = child.take_stdin() else {
             return Err("Could not open the agent session.");
         };
-        let Some(stdout) = child.stdout.take() else {
+        let Some(stdout) = child.take_stdout() else {
             return Err("Could not open the agent session.");
         };
-        let stderr = child.stderr.take().map(stop_reason::relay);
+        let stderr = child.take_stderr().map(stop_reason::relay);
         guard.generation = guard.generation.saturating_add(1);
         let epoch = guard.generation;
         guard.stdin = Some(stdin);
@@ -324,8 +324,7 @@ impl LiveSessionManager {
                 .await
                 .is_err()
             {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                child.stop().await;
             }
         }
         if let Some(handle) = reader {
@@ -392,7 +391,7 @@ impl LiveSessionManager {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.active_take_id = None;
-        guard.history.clear();
+        guard.history = History::default();
         guard.stream_thinking.clear();
         guard.stream_text.clear();
         guard.active_turn = false;
@@ -447,16 +446,12 @@ impl LiveSessionManager {
         &self,
         shared: &Arc<Shared>,
         take_id: String,
-        replay_history: Vec<String>,
+        history: History,
     ) -> Result<(), &'static str> {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.active_take_id = Some(take_id.clone());
-        guard.history = replay_history;
-        if guard.history.len() > MAX_HISTORY_EVENTS {
-            let trim = guard.history.len() - MAX_HISTORY_EVENTS;
-            guard.history.drain(..trim);
-        }
+        guard.history = history;
         guard.active_turn = false;
         guard.stream_thinking.clear();
         guard.stream_text.clear();
@@ -501,6 +496,7 @@ impl LiveSessionManager {
         shared: &Arc<Shared>,
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
+        let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
         let is_cut = matches!(
             recode_line::parse_in_line(line, 1),
@@ -530,10 +526,9 @@ impl LiveSessionManager {
             return Err(("error", "The agent session is closed."));
         };
 
-        let effective_first_sent = first_sent;
         if size > MAX_INPUT_LINE
             || !fits_input_budget(sent_bytes, size, is_cut)
-            || !valid_input(line, effective_first_sent)
+            || !valid_input(line, first_sent)
         {
             let mut guard = self.inner.lock().await;
             guard.stdin = Some(stdin);
@@ -569,7 +564,7 @@ struct LiveSnapshot {
     model: Option<String>,
     orchestrator: String,
     take_id: Option<String>,
-    history: Vec<String>,
+    history: History,
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
@@ -640,10 +635,6 @@ async fn live_reader_loop(
                         }
                         if kind != "result" {
                             guard.history.push(line.clone());
-                            if guard.history.len() > MAX_HISTORY_EVENTS {
-                                let trim = guard.history.len() - MAX_HISTORY_EVENTS;
-                                guard.history.drain(..trim);
-                            }
                         }
                     }
                     tx_opt = guard.live_tx.clone();
@@ -732,13 +723,14 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         }
     };
 
-    let ready = ready_event(
+    let mut ready = ready_event(
         &state.config,
         snapshot.provider.as_deref(),
         snapshot.model.as_deref(),
         Some(snapshot.orchestrator.as_str()),
         snapshot.take_id.as_deref(),
     );
+    ready["start_missing"] = snapshot.history.start_missing().into();
     if !matches!(
         tokio::time::timeout(
             SOCKET_TIMEOUT,
@@ -751,7 +743,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         return;
     }
 
-    for line in &snapshot.history {
+    for line in snapshot.history.lines() {
         if !matches!(
             tokio::time::timeout(
                 SOCKET_TIMEOUT,
@@ -798,7 +790,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         )
         .await;
     }
-    if !snapshot.active_turn && !snapshot.history.is_empty() {
+    if !snapshot.active_turn && !snapshot.history.lines().is_empty() {
         let idle = json!({
             "type": "system",
             "subtype": "idle",
@@ -816,9 +808,9 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         tokio::select! {
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
-                    if let Err((subtype, msg)) = manager.handle_ws_input(&state, &line).await {
-                        notice(&mut socket, subtype, msg).await;
-                        if subtype == "error" {
+                    if let Err(refused) = manager.handle_ws_input(&state, &line).await {
+                        crate::changes_api::tell_refused(&mut socket, refused, &line).await;
+                        if refused.0 == "error" {
                             break;
                         }
                     }
@@ -849,15 +841,13 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
 }
 
 async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
-    let mut child = match Command::new(&state.config.executable)
+    let mut command = Command::new(&state.config.executable);
+    command
         .args(&state.config.child_args)
         .current_dir(state.current_project())
-        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-    {
+        .stderr(std::process::Stdio::piped());
+    let mut child = match Program::start(&mut command, std::process::Stdio::piped()) {
         Ok(child) => child,
         Err(_) => {
             notice(
@@ -869,11 +859,11 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
             return;
         }
     };
-    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+    let (Some(mut input), Some(output)) = (child.take_stdin(), child.take_stdout()) else {
         notice(&mut socket, "error", "Could not open the agent session.").await;
         return;
     };
-    let mut stderr = child.stderr.take().map(stop_reason::relay);
+    let mut stderr = child.take_stderr().map(stop_reason::relay);
     let ready = ready_event(
         &state.config,
         state.config.intro.provider.as_deref(),
@@ -952,8 +942,7 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
         .await
         .is_err()
     {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        child.stop().await;
     }
 }
 

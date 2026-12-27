@@ -1,36 +1,43 @@
 // Commands and wake-ups: what an agent starts and is later told about.
-#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
 
+#include "leftover.hpp"
 #include "turn.hpp"
 
 namespace solo {
 
-std::function<void(i64)> Agent::note_process(const std::string &id) const {
-  return [path = cat({folder_, "/out/", id, ".pid"})](i64 pid) {
-    Fd fd(::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
-    if (fd) write_all(fd.get(), cat({num(pid), " ", process_birth(pid)}));
-  };
-}
-void Agent::forget_process(const std::string &id) const { unlink(cat({folder_, "/out/", id, ".pid"}).c_str()); }
+std::string Agent::record_of(const std::string &id) const { return cat({folder_, "/out/", id, ".pid"}); }
 
-// A command does not end with the program that started it when that is killed. Left alone it would go
-// on changing files under the next turn.
-Task<int> Agent::stop_leftovers() {
-  int stopped = 0;
-  for (const std::string &name : list_dir(cat({folder_, "/out"}))) {
-    if (!name.ends_with(".pid")) continue;
-    std::string path = cat({folder_, "/out/", name});
-    auto note = read_file(path, 200);
-    unlink(path.c_str());
-    size_t space = note ? note->find(' ') : std::string::npos;
-    u64 pid = 0;
-    if (space == std::string::npos || !parse_u64(sv(*note).substr(0, space), pid)) continue;
-    stopped += co_await stop_leftover(static_cast<i64>(pid), note->substr(space + 1));
-  }
-  co_return stopped;
+// Before anything looks at the project: puts the session on the list of open ones, and stops what a crash
+// left running here, of this session and of others. It would go on changing files.
+Task<Status> Agent::arrive(std::string workspace) {
+  if (options_.swarm_member) co_return ok();  // its swarm did
+  SOLO_CO_TRY(here, co_await Presence::sign_in(std::string(base_name(folder_)), folder_, workspace));
+  presence_ = std::move(here);
+  int stopped = presence_.stopped() + co_await stop_leftovers_in(folder_);
+  LeftBehind others = co_await stop_others(std::move(workspace));
+  others_ = std::move(others.folders);
+  for (const std::string &text : told_of(stopped + others.stopped, still_running())) notice(text);
+  co_return ok();
+}
+
+// What a command started and solo does not stop, for a person: of the command `id`, or of all here. The
+// record of a command is there only while it runs or something of it does, so nothing has to be remembered.
+std::string Agent::still_running(sv id) const {
+  if (!id.empty()) return solo::still_running(record_of(std::string(id)));
+  std::vector<std::string> folders = others_;
+  folders.push_back(folder_);
+  return still_running_in(folders);
+}
+
+// After a command: says what it left running, and returns the same for the model.
+std::string Agent::told_of_leftovers(const std::string &id) {
+  std::string names = still_running(id);
+  if (names.empty()) return {};
+  notice(cat({"the command has ended, and something it started is still running: ", names, "; solo does not stop it, and it may go on changing files here"}));
+  return cat({"\n[Something it started is still running: ", names, ". It may go on changing files.]"});
 }
 
 Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
@@ -75,7 +82,11 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   }
 
   // With many agents in one process, their commands take turns.
-  if (options_.command_slots && !co_await options_.command_slots->acquire(step_cancel_.get())) co_return tool_error("Not run: interrupted first.");
+  if (options_.command_slots && !co_await options_.command_slots->acquire(step_cancel_.get())) co_return not_run();
+  if (stopped()) {
+    if (options_.command_slots) options_.command_slots->release();
+    co_return not_run();
+  }
   constexpr size_t kHead = 12000, kTail = 24000;
   HeadTail keep(kHead, kTail);
   LogFile file(log, kHead + kTail);  // written only when what is shown would not be all of it
@@ -92,8 +103,8 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   command.env = command_env();
   command.cwd = cwd;
   command.timeout_ms = timeout;
-  Exit exit = co_await run_command(std::move(command), std::move(on_output), step_cancel_.get(), note_process(id));
-  forget_process(id);
+  command.note = record_of(id);
+  Exit exit = co_await run_command(std::move(command), std::move(on_output), step_cancel_.get());
   if (options_.command_slots) options_.command_slots->release();
   safe.clear();
   redactor.finish(safe);
@@ -105,7 +116,7 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   if (runs_tests(text) && exit.exited) {
     Check check;
     check.command = text;
-    check.passed = exit.code == 0;
+    check.passed = exit.good();
     check.ms = exit.wall_ms;
     count_tests(result.text, check);
     turn.checks.push_back(std::move(check));
@@ -117,6 +128,7 @@ Task<ToolResult> Agent::command_tool(TurnWork &turn, Json args) {
   } else {
     result.text += cat({"[", exit.describe(), "]"});
   }
+  result.text += told_of_leftovers(id);
   // The usual signs that the sandbox, not the program, said no.
   if (result.error && s.booth) {
     for (sv sign : {sv("Permission denied"), sv("Operation not permitted"), sv("Read-only file system"), sv("Could not resolve host"),
@@ -140,6 +152,7 @@ Task<Unit> Agent::background(std::shared_ptr<RunningCommand> running, std::vecto
   command.env = command_env();
   command.cwd = std::move(cwd);
   command.timeout_ms = timeout_ms;
+  command.note = record_of(running->id);
   OnOutput on_output = [&](bool, sv bytes) {
     safe.clear();
     redactor.feed(bytes, safe);
@@ -157,23 +170,16 @@ Task<Unit> Agent::background(std::shared_ptr<RunningCommand> running, std::vecto
     std::string found = to_utf8(sv(line).substr(begin, line.find('\n', at) - begin));
     running->wake_text.clear();  // once
     line.clear();
-    inbox_.push_back({cat({"<wake id=\"", running->id, "\" kind=\"output\">\nThe background command `", running->command,
+    hand_over({cat({"<wake id=\"", running->id, "\" kind=\"output\">\nThe background command `", running->command,
                            "` printed the line you waited for; it goes on running:\n", found, "\n</wake>"}), "wake"});
-    if (!running_ && state_.wake_turns < state_.settings.max_wakes) {
-      running_ = true;
-      loop().spawn(held(shared_from_this(), run()));
-    }
   };
-  Exit exit = co_await run_command(std::move(command), std::move(on_output), &running->cancel, [running, note = note_process(running->id)](i64 pid) {
-    running->pid = pid;
-    note(pid);
-  });
-  forget_process(running->id);
+  Exit exit = co_await run_command(std::move(command), std::move(on_output), &running->cancel, [running](i64 pid) { running->pid = pid; });
   safe.clear();
   redactor.finish(safe);
   file.feed(safe);
   tail.feed(safe);
   commands_.erase(running->id);
+  std::string left = told_of_leftovers(running->id);
   Out ended;
   ended.kv("id", running->id).kv("command", redact(running->command)).kv("exit", exit.describe()).kv("ms", exit.wall_ms);
   emit("command.end", ended);
@@ -181,7 +187,7 @@ Task<Unit> Agent::background(std::shared_ptr<RunningCommand> running, std::vecto
   if (!closing_) {
     std::string how = running->stopped ? cat({"was stopped (", exit.describe(), ")"}) : cat({"ended with ", exit.describe()});
     deliver(running->id, cat({"The background command `", redact(running->command), "` ", how, " after ", unum(exit.wall_ms / 1000), " s. The end of its output:\n",
-                              tail.total() == 0 ? std::string("[no output]") : tail.render("")}));
+                              tail.total() == 0 ? std::string("[no output]") : tail.render(""), left}));
   }
   tasks_--;
   tasks_done_.notify_all();
@@ -219,28 +225,62 @@ Status Agent::stop_command(sv id) {
 
 // --- wake-ups -------------------------------------------------------------------------------------
 
-void Agent::deliver(const std::string &wake_id, std::string text) {
-  std::string note, kind = "command";
-  for (const Wake &wake : state_.wakes) {
-    if (wake.id == wake_id) note = wake.note, kind = wake.kind;
+// The message is in the journal before it is in the queue: the agent may be in the middle of a long turn,
+// and reads it only at its next round.
+void Agent::deliver(const std::string &wake_id, std::string text, bool before) {
+  Wake wake;
+  wake.id = wake_id;
+  wake.kind = "command";
+  for (const Wake &known : state_.wakes) {
+    if (known.id == wake_id) wake = known;
   }
-  Out line;
-  line.obj().kv("t", "wake").kv("id", wake_id).kv("done", true).end();
-  if (Status written = record(line); !written) notice(written.error().message);
+  wake.due = cat({"<wake id=\"", wake_id, "\" kind=\"", wake.kind, "\">\n", text, wake.note.empty() ? "" : "\nYour note: ", wake.note, "\n</wake>"});
+  wake.due = to_utf8(redact(wake.due));
+  if (Status written = record_wake(wake); !written) notice(written.error().message);
   watching_.erase(wake_id);
-  std::string message = cat({"<wake id=\"", wake_id, "\" kind=\"", kind, "\">\n", text});
-  if (!note.empty()) message += cat({"\nYour note: ", note});
-  message += "\n</wake>";
   Out out;
-  out.kv("id", wake_id).kv("kind", kind).kv("text", text);
+  out.kv("id", wake_id).kv("kind", wake.kind).kv("text", text);
   emit("wake", out);
-  // A session that keeps waking itself is a loop nobody is watching.
-  if (!running_ && state_.wake_turns >= state_.settings.max_wakes) {
-    notice(cat({"woken ", num(state_.wake_turns), " times without a word from you; the message waits for your next one"}));
-    inbox_.push_back({to_utf8(message), "wake"});
-    return;
+  hand_over({wake.due, "wake", wake.id}, before);
+}
+
+// A session that keeps waking itself is a loop nobody is watching.
+bool Agent::may_wake() {
+  if (state_.wake_turns < state_.settings.max_wakes) return true;
+  notice(cat({"woken ", num(state_.wake_turns), " times without a word from you; the message waits for your next one"}));
+  held_ = true;
+  return false;
+}
+
+void Agent::hand_over(Message message, bool before) {
+  // Without `recover` no start begins work by itself. What wakes the session later does, but not while
+  // something waits for the person: that would go along with it.
+  if (!state_.settings.recover && !spoken_to_ && !running_ && (before || held_)) {
+    sv text = message.text;  // without the line that says what kind of message it is
+    text = text.substr(std::min(text.size(), text.find('\n') + 1));
+    notice(cat({"what the session waited for has happened, and waits for your next message: ", text.substr(0, utf8_floor(text, 300)), text.size() > 300 ? " [cut]" : ""}));
+    return hold(std::move(message));
   }
-  (void)send(std::move(message), false, "wake");
+  if (!running_ && !may_wake()) return hold(std::move(message));
+  queue(std::move(message));
+}
+
+void Agent::settle(const Message &message) {
+  for (const auto &[type, id] : {std::pair<sv, sv>("wake", message.wake), std::pair<sv, sv>("message", message.id)}) {
+    if (id.empty()) continue;
+    Out line;
+    line.obj().kv("t", type).kv("id", id).kv("done", true).end();
+    if (Status written = record(line); !written) notice(written.error().message);
+  }
+}
+
+Status Agent::record_wake(const Wake &wake) {
+  Out line;
+  line.obj().kv("t", "wake").kv("id", wake.id).kv("kind", wake.kind).kv("note", redact(wake.note)).kv("subject", wake.subject);
+  line.kv("detail", wake.detail).kv("at", wake.at);
+  if (!wake.due.empty()) line.kv("due", wake.due);
+  line.end();
+  return record(line);
 }
 
 ToolResult Agent::wake_tool(Json args) {
@@ -270,10 +310,7 @@ Status Agent::add_wake(Wake wake) {
   if (state_.wakes.size() >= 64) return fail("too_many", {"64 wake-ups are already set"});
   wake.id = make_id("wake");
   if (wake.kind == "file") wake.detail = file_state(cat({workspace_->root(), "/", wake.subject}));
-  Out line;
-  line.obj().kv("t", "wake").kv("id", wake.id).kv("kind", wake.kind).kv("note", redact(wake.note)).kv("subject", wake.subject);
-  line.kv("detail", wake.detail).kv("at", wake.at).end();
-  SOLO_CHECK(record(line));
+  SOLO_CHECK(record_wake(wake));
   start_wake(wake);
   return ok();
 }
@@ -288,30 +325,37 @@ Status Agent::cancel_wake(sv id) {
   return record(line);
 }
 
-void Agent::start_wake(const Wake &wake) {
+void Agent::start_wake(const Wake &wake, bool again) {
   auto cancel = std::make_shared<Cancel>(life_.get());
   watching_[wake.id] = cancel;
   tasks_++;
-  loop().spawn(held(shared_from_this(), watch(wake, cancel)));
+  loop().spawn(held(shared_from_this(), watch(wake, cancel, again)));
 }
 
 // After a restart: what was waited for is waited for again, and what cannot be is said.
 void Agent::arm_wakes() {
   std::vector<Wake> wakes = state_.wakes;
   for (const Wake &wake : wakes) {
-    if (wake.kind == "command") {
-      deliver(wake.id, cat({"The background command `", wake.subject, "` was running when the agent program stopped and did not survive it. How far it got is unknown. "
-                            "Its output up to then can be read with command_status."}));
+    if (!wake.due.empty()) {  // it had happened, and the agent was not told before the end
+      hand_over({wake.due, "wake", wake.id}, true);
+    } else if (wake.kind == "command") {
+      std::string names = still_running(wake.id);
+      deliver(wake.id, cat({"The background command `", wake.subject, "` was running when the agent program stopped and ",
+                            names.empty() ? std::string("did not survive it") : cat({"has no one to follow it now, but something of it still runs: ", names, ", which may go on changing files"}),
+                            ". How far it got is unknown. Its output up to then can be read with command_status."}), true);
     } else {
-      start_wake(wake);
+      start_wake(wake, true);
     }
   }
 }
 
-Task<Unit> Agent::watch(Wake wake, std::shared_ptr<Cancel> cancel) {
+Task<Unit> Agent::watch(Wake wake, std::shared_ptr<Cancel> cancel, bool again) {
   auto self = shared_from_this();
-  std::string text;
+  constexpr u64 kLook = 30;  // seconds between two looks of `gh`
+  std::string text, look = unum(kLook);
+  bool before = false;
   if (wake.kind == "timer") {
+    before = again && wall_ms() >= wake.at;
     // By the wall clock, so that a machine that slept, or a restart, does not push it back.
     while (wall_ms() < wake.at) {
       u64 wait = std::min<u64>(wake.at - wall_ms(), 600000);
@@ -319,24 +363,27 @@ Task<Unit> Agent::watch(Wake wake, std::shared_ptr<Cancel> cancel) {
     }
     text = "The time you asked for has come.";
   } else if (wake.kind == "file") {
+    before = again && file_state(cat({workspace_->root(), "/", wake.subject})) != wake.detail;
     bool changed = co_await file_changed(cat({workspace_->root(), "/", wake.subject}), wake.detail, cancel.get());
     if (changed) text = cat({wake.subject, exists(cat({workspace_->root(), "/", wake.subject})) ? " changed." : " is gone."});
   } else {
     // GitHub's own program waits for GitHub; it says when the checks are over.
     std::vector<std::string> argv = {"gh"};
     if (wake.subject.starts_with("pr ")) {
-      for (sv word : {sv("pr"), sv("checks"), sv(wake.subject).substr(3), sv("--watch"), sv("--interval"), sv("30")}) argv.emplace_back(word);
+      for (sv word : {sv("pr"), sv("checks"), sv(wake.subject).substr(3), sv("--watch"), sv("--interval"), sv(look)}) argv.emplace_back(word);
     } else {
-      for (sv word : {sv("run"), sv("watch"), sv(wake.subject).substr(4), sv("--exit-status"), sv("--interval"), sv("30")}) argv.emplace_back(word);
+      for (sv word : {sv("run"), sv("watch"), sv(wake.subject).substr(4), sv("--exit-status"), sv("--interval"), sv(look)}) argv.emplace_back(word);
     }
+    u64 began = mono_ms();
     Captured result = co_await capture(argv, workspace_->root(), cancel.get(), 0, 1u << 20);
+    before = again && mono_ms() - began < kLook * 1000;  // its first look had the answer
     HeadTail tail(0, 3000);
     tail.feed(redact(result.out.empty() ? result.err : result.out));
     text = result.exit.spawn_errno != 0 ? std::string("CI cannot be watched: GitHub's program `gh` is not installed.")
            : result.exit.good()         ? cat({"CI for ", wake.subject, " passed.\n", tail.render("")})
                                         : cat({"CI for ", wake.subject, " did not pass (", result.exit.describe(), ").\n", tail.render("")});
   }
-  if (!cancel->fired() && !closing_ && !text.empty()) deliver(wake.id, std::move(text));
+  if (!cancel->fired() && !closing_ && !text.empty()) deliver(wake.id, std::move(text), before);
   tasks_--;
   tasks_done_.notify_all();
   co_return Unit{};

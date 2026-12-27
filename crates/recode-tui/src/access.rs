@@ -12,6 +12,20 @@ pub struct AccessNow {
     pub notice: String,
 }
 
+impl AccessNow {
+    pub(crate) fn show(self, state: &mut AppState) {
+        state.status.gate_mode = self.gate;
+        state.status.booth = Some(self.booth);
+        state.push_notice(&self.notice, false);
+        if state.status.asks_first() {
+            state.push_notice(
+                "Plan still asks before every change. /mode leaves it.",
+                false,
+            );
+        }
+    }
+}
+
 type AccessFn = dyn Fn(&mut Agent, &str) -> Result<AccessNow, String> + Send + Sync + 'static;
 
 /// Changes the running agent, and keeps the choice. The program that starts the terminal gives it.
@@ -32,11 +46,7 @@ impl AccessHook {
             return;
         };
         match change(agent, level) {
-            Ok(now) => {
-                state.status.gate_mode = now.gate;
-                state.status.booth = Some(now.booth);
-                state.push_notice(&now.notice, false);
-            }
+            Ok(now) => now.show(state),
             Err(why) => state.push_notice(&why, true),
         }
     }
@@ -56,7 +66,7 @@ impl AppState {
             let booth = self.status.booth.as_deref().unwrap_or("not known");
             let now = format!(
                 "Permissions: {}; sandbox: {booth}. /access ask: asks before every change. /access project: free in the project, commands in the sandbox. /access full: no questions and no sandbox.",
-                self.status.gate_mode
+                self.status.gate_in_force()
             );
             self.push_notice(&now, false);
             return UiAction::None;

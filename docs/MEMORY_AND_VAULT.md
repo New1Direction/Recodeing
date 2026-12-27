@@ -121,7 +121,10 @@ Open **Saved sessions** in the dashboard's left rail (or type `/vault`) to expor
 Bundles go to `~/Documents/Recodeing-Traces/`, or to `<data>/trace-vault` when there is no
 `~/Documents`, as `recode-traces-YYYYMMDD-HHMMSS-<6 hex>.zip` (UTC), written to a temporary file
 and renamed. `vault_state.json` in that folder remembers which version of each take was exported;
-a take that changed is exported again in full.
+a take that changed is exported again in full. When that file is damaged nothing is exported until
+you repair it or have it [set aside](DASHBOARD.md#when-a-file-of-recodeings-is-damaged); without it
+every take counts as new. The file also notes when an export begins. One that cannot be noted is not
+made, and an automatic one that did not end well is tried again after an hour.
 
 | File | What it holds |
 | --- | --- |
@@ -157,8 +160,9 @@ personal-data scrubbing are switches, on by default.
 - **Memory can be missing without a word.** A turn that fails or is cancelled is not written, and a
   write error is dropped. `--no-save` writes no memory. Backfill stops at its first error. Nothing
   is ever removed from the memory folder.
-- **Memory does not sync safely.** Files are rewritten whole and the indexes have no lock, so two
-  machines, or two Recodeing windows, writing to one synced folder can lose index entries. The
+- **Memory does not sync safely.** The indexes are locked on one machine only, so two machines
+  writing to one synced folder can lose index entries. An index file that is damaged is started
+  over: it then lists only the takes that ended since, until you click **Sync Memory Index**. The
   same project at a different path gets a different folder, and `recall_read` reads only this
   machine's `recode.db`. `recall_read` can read any take in the database, whatever the project.
 - **The Chapter Card counts what is in context.** After an earlier compaction, its pointer span

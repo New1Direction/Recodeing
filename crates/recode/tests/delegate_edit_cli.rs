@@ -9,7 +9,7 @@ fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(project)
         .env_clear()
-        .env("HOME", home)
+        .envs(common::home(home))
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
         .args(common::pinned_modes(args))

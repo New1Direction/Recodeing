@@ -16,7 +16,7 @@
 //! Directory device and inode values are not proof of content identity and can be reused by a
 //! filesystem. Checks can race with path replacement. Moving or replacing a project can require
 //! trust again. Trust is currently Unix-only.
-//! Concurrent writers are not coordinated, and the local file is not authenticated against
+//! The local file is not authenticated against
 //! other code running as the same user. Credential detection is incomplete. Revocation cannot
 //! undo requests already sent or stop an already running server. Settings trust binds the
 //! settings file only: it does not bind the programs a hook names or the files they read. File

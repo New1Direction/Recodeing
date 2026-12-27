@@ -270,6 +270,49 @@ case "$1" in */Applications/Recodeing.app) kill -TERM "$INSTALLER_PID" ;; esac
   assert.deepEqual(fs.readdirSync(apps), ["Recodeing.app"]);
 });
 
+// The dashboard starts the installer in a group of its own and ends that whole group when it closes.
+test("a stop of the installer and all that it started leaves the app and the command whole", () => {
+  for (const moment of ["command", "app"]) {
+    const { root, home } = scratch();
+    const release = makeRelease(root, MAC);
+    const app = path.join(home, "Applications", "Recodeing.app");
+    const bin = path.join(home, ".local", "bin");
+    assert.equal(install({ root, home, machine: MAC, release }).status, 0);
+    const before = read(path.join(bin, "recode"));
+    const fake = fakeUname(root, MAC);
+    const slow = {
+      command: `case "$1" in
+  */tmp.*/recode) head -c 5 "$1" > "$2"; kill -TERM 0 ;;
+  *) exec /bin/mv "$@" ;;
+esac
+`,
+      app: `/bin/mv "$@"
+case "$1" in */Applications/Recodeing.app) kill -TERM 0 ;; esac
+`,
+    };
+    fs.writeFileSync(path.join(fake, "mv"), "#!/bin/sh\n" + slow[moment], { mode: 0o755 });
+    const ownGroup = "setpgrp(0, 0); exec @ARGV or die";
+    const stopped = spawnSync("perl", ["-e", ownGroup, "sh", INSTALL_SH], {
+      cwd: root,
+      env: {
+        HOME: home,
+        PATH: [fake, "/usr/bin", "/bin"].join(":"),
+        TMPDIR: root,
+        SHELL: "/bin/bash",
+        RECODE_DOWNLOAD_URL: `file://${release}`,
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+    assert.equal(stopped.status, 143, `${moment}: ${stopped.stderr}`);
+    assert.ok(fs.existsSync(path.join(app, "Contents", "MacOS", "recode")), `${moment}: no app`);
+    assert.deepEqual(fs.readdirSync(path.dirname(app)), ["Recodeing.app"], moment);
+    assert.equal(read(path.join(bin, "recode")), before, moment);
+    assert.deepEqual(fs.readdirSync(bin), ["recode"], moment);
+  }
+});
+
 test("a failed final app move restores the previous bundle", () => {
   const { root, home } = scratch();
   const release = makeRelease(root, MAC);

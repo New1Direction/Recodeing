@@ -5,10 +5,10 @@ use crate::{AgentError, clean_text};
 use base64::Engine;
 use recode_core::{Block, ImageSource, Message};
 use recode_gate::GuardedSet;
+use recode_tape::checkout;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 pub(crate) const MAX_MENTION_FILE_BYTES: usize = 128 * 1024;
@@ -286,28 +286,18 @@ fn truncate_and_clean(raw: &str, cap: usize, force_truncated: bool) -> Result<St
     clean_text(&cut)
 }
 
-fn run_git_capture(root: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+/// What Git prints about the project. `None` when it cannot tell.
+fn ask_git(root: &Path, args: &[&str]) -> Option<String> {
+    checkout::git(root, args).ok()
 }
 
 fn expand_virtual_git_mention(root: &Path, token: &str) -> Option<(String, String)> {
     match token {
         "diff" | "changes" => {
-            let status = run_git_capture(root, &["status", "-sb"])?;
-            let diff = run_git_capture(root, &["diff", "HEAD"])
+            let status = ask_git(root, &["status", "-sb"])?;
+            let diff = ask_git(root, &["diff", "HEAD"])
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| run_git_capture(root, &["diff"]))
+                .or_else(|| ask_git(root, &["diff"]))
                 .unwrap_or_default();
             let body = if diff.trim().is_empty() {
                 format!("{status}\n(no uncommitted tracked diffs)")
@@ -317,9 +307,9 @@ fn expand_virtual_git_mention(root: &Path, token: &str) -> Option<(String, Strin
             Some(("\n\n[Inline @diff: working-tree changes]\n".into(), body))
         }
         "git" | "commits" => {
-            let status = run_git_capture(root, &["status", "-sb"])?;
-            let log = run_git_capture(root, &["log", "-n", "10", "--oneline", "--decorate"])
-                .unwrap_or_default();
+            let status = ask_git(root, &["status", "-sb"])?;
+            let log =
+                ask_git(root, &["log", "-n", "10", "--oneline", "--decorate"]).unwrap_or_default();
             Some((
                 "\n\n[Inline @git: branch & recent commits]\n".into(),
                 format!("{status}\n{log}"),
@@ -539,6 +529,7 @@ mod tests {
     use recode_core::config::GateSettings;
     use recode_gate::GuardDirs;
     use std::fs;
+    use std::process::Command;
 
     #[tokio::test]
     async fn expands_valid_text_blocks_traversal_and_redacts_secrets() {

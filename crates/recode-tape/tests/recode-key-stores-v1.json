@@ -1,0 +1,20 @@
+{
+  "policy": "recode-key-stores@v1",
+  "note": "Which files a command in the sandbox may not read: hidden or readable. It counts where the sandbox can hide a path (macOS), not on Linux. Read by crates/recode-gate/tests/shared_safety.rs and solo/tests/test_guard.cpp, which make every file and link named here in a temporary folder and ask for the list the sandbox gets. ~ is the home folder, {config} and {data} are Recodeing's settings and data folder (~/.config/recode, ~/.local/share/recode), other paths are in the project. A store that does not exist is not on Rust's list and is on Solo's, so that a command there cannot make it either; Rust asks again before every command. why: needed wherever the two differ.",
+  "links": {
+    "~/.aws/credentials": "~/dotfiles/aws-credentials",
+    "~/.ssh/keys": "~/dotfiles/keys",
+    "~/.ssh/home": "~",
+    "~/.ssh/local": "~/.local",
+    "~/.config/gcloud/virtenv/python3": "~/dotfiles/python3"
+  },
+  "cases": [
+    {"name": "Key stores in the home folder", "rust": "hidden", "solo": "hidden", "paths": ["~/.ssh/id_ed25519", "~/.gnupg/trustdb.gpg", "~/.aws/config", "~/.azure/token", "~/.kube/config", "~/.config/gcloud/credentials.db", "~/.docker/config.json", "~/.config/gh/hosts.yml", "~/.config/glab-cli/config.yml", "~/.git-credentials", "~/.netrc", "~/.pypirc", "~/.cargo/credentials", "~/.cargo/credentials.toml", "~/.gem/credentials", "~/.dockercfg"]},
+    {"name": "Recodeing's saved keys and sign-ins", "rust": "hidden", "solo": "hidden", "paths": ["{data}/secrets.json", "{data}/chatgpt-auth.json", "{data}/mcp-logins/server.json"]},
+    {"name": "Keys and tokens of Recodeing's servers and boxes", "rust": "hidden", "solo": "hidden", "paths": ["{data}/mcp-secrets.json", "{data}/orb-fleet-secrets.json", "{data}/orb-fleet-secrets.tmp.4242", "{data}/cloud.token", "{config}/cloud.env", "{config}/cloud.env.tmp.4242"]},
+    {"name": "Copies of them that an unfinished save left", "rust": "hidden", "solo": "hidden", "paths": ["{data}/secrets.json.tmp", "{data}/.chatgpt-auth.json.4242.tmp", "{data}/.recode-Ab3xYz"]},
+    {"name": "Where a link directly in a store leads", "rust": "hidden", "solo": "hidden", "paths": ["~/dotfiles/aws-credentials", "~/dotfiles/keys/work"]},
+    {"name": "What git, npm, builds and tests read", "rust": "readable", "solo": "readable", "paths": ["~/.gitconfig", "~/.config/git/config", "~/.npmrc", "~/.cargo/config.toml", "~/.docker/daemon.json", ".env", "certs/server.key"]},
+    {"name": "What is no key", "rust": "readable", "solo": "readable", "paths": ["~/notes.txt", "{config}/settings.json", "~/dotfiles/python3", "~/.local/bin/tool", "{data}/recode.db", "{data}/recode.db.tmp"]}
+  ]
+}

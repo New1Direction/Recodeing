@@ -1,5 +1,7 @@
 //! The labs switch: phone pairing, shared rooms, jam links and portals answer
-//! nothing until it is on, and only the dashboard itself can turn it on.
+//! nothing until it is on, and only the dashboard itself can turn it on. In a build without labs they
+//! never answer, and neither do remote agents and Walk Away, and all of them say why
+//! (`cargo test -p recode-server --no-default-features --test labs_http`).
 
 use recode_server::cloud_auth::CloudBindOptions;
 use recode_server::{Dashboard, DashboardConfig, SessionIntro};
@@ -20,6 +22,14 @@ const LABS_REQUESTS: [(&str, &str); 10] = [
     ("POST", "/api/bots/bot_1/portals"),
     ("POST", "/api/bots/bot_1/portal-feedback"),
     ("GET", "/api/bots/cloud/ports"),
+];
+
+/// What needs no switch, and is only in a build with labs.
+#[cfg(not(feature = "labs"))]
+const WITHOUT_SWITCH: [(&str, &str); 3] = [
+    ("GET", "/api/orbs/status"),
+    ("POST", "/api/orbs/webhook/some-token"),
+    ("GET", "/api/walkaway/runs"),
 ];
 
 /// Routes that are not labs features and sit next to ones that are.
@@ -126,6 +136,7 @@ async fn start(home: &Path, labs: Option<bool>) -> Running {
     }
 }
 
+#[cfg(feature = "labs")]
 #[tokio::test]
 async fn labs_features_answer_nothing_until_the_switch_is_on() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -171,15 +182,19 @@ async fn the_state_names_each_feature_and_its_limit() {
 
     let features = state["features"].as_array().expect("features");
     let names: Vec<&str> = features.iter().filter_map(|f| f["name"].as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "Phone pairing",
-            "Shared rooms",
-            "Jam links",
-            "Preview links"
-        ]
-    );
+    let switched = [
+        "Phone pairing",
+        "Shared rooms",
+        "Jam links",
+        "Preview links",
+    ];
+    // A build without labs lists all that it does not have.
+    let missing: &[&str] = if cfg!(feature = "labs") {
+        &[]
+    } else {
+        &["Remote agents", "Walk Away"]
+    };
+    assert_eq!(names, [missing, &switched].concat());
     for feature in features {
         assert!(
             feature["limit"]
@@ -222,6 +237,7 @@ async fn only_the_dashboard_can_turn_labs_on() {
     assert_eq!(app.labs_state().await["enabled"], false);
 }
 
+#[cfg(feature = "labs")]
 #[tokio::test]
 async fn the_choice_is_kept_for_the_next_run() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -240,6 +256,29 @@ async fn the_choice_is_kept_for_the_next_run() {
     );
 }
 
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn a_damaged_choice_counts_as_off_and_is_not_written_over() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let file = temp.path().join("recode-home/data/labs.json");
+    fs::create_dir_all(file.parent().expect("folder")).expect("data folder");
+    fs::write(&file, "{\"enabled\": tr").expect("damaged choice");
+    let app = start(temp.path(), None).await;
+    assert_eq!(app.labs_state().await["enabled"], false);
+
+    let answer = app
+        .request("POST", "/api/labs")
+        .json(&json!({ "enabled": true }));
+    let answer: Value = answer.send().await.expect("answer").json().await.unwrap();
+
+    assert_eq!(answer["error"], "not_saved");
+    let message = answer["message"].as_str().unwrap();
+    assert!(message.contains("labs.json"), "{message}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{\"enabled\": tr");
+    assert_eq!(app.labs_state().await["enabled"], false);
+}
+
+#[cfg(feature = "labs")]
 #[tokio::test]
 async fn a_choice_set_for_the_run_cannot_be_changed_from_the_page() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -255,6 +294,7 @@ async fn a_choice_set_for_the_run_cannot_be_changed_from_the_page() {
     );
 }
 
+#[cfg(feature = "labs")]
 #[tokio::test]
 async fn labs_can_be_on_for_one_run_without_saving_the_choice() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -265,4 +305,74 @@ async fn labs_can_be_on_for_one_run_without_saving_the_choice() {
     let next = start(temp.path(), None).await;
 
     assert_eq!(next.labs_state().await["enabled"], false);
+}
+
+/// The saved runs of Walk Away.
+#[cfg(feature = "labs")]
+fn saved_runs(home: &Path) -> PathBuf {
+    home.join("recode-home/data/walkaway.db")
+}
+
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn walk_away_makes_no_file_before_it_is_used() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let app = start(temp.path(), None).await;
+    let (status, _) = app.answer("GET", "/api/providers/detect").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!saved_runs(temp.path()).exists(), "nobody asked for it");
+
+    let (status, _) = app.answer("GET", "/api/walkaway/runs").await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the switch is off, and need not be on"
+    );
+    assert!(saved_runs(temp.path()).exists());
+}
+
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn walk_away_says_when_its_saved_runs_cannot_be_opened() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    fs::create_dir_all(saved_runs(temp.path())).expect("a folder in place of the file");
+    let app = start(temp.path(), Some(true)).await;
+
+    let listed = app.request("GET", "/api/walkaway/runs").send().await;
+    let listed = listed.expect("list");
+    assert_eq!(listed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let listed: Value = listed.json().await.expect("json");
+    let launched = app
+        .request("POST", "/api/walkaway/launch")
+        .json(&json!({ "prompt": "say hello" }));
+    let launched = launched.send().await.expect("launch");
+    let launched: Value = launched.json().await.expect("json");
+
+    for answer in [listed, launched] {
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(error.contains("walkaway.db"), "{answer}");
+    }
+}
+
+#[cfg(not(feature = "labs"))]
+#[tokio::test]
+async fn a_build_without_labs_says_so_and_stays_off() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let app = start(temp.path(), Some(true)).await;
+
+    let state = app.labs_state().await;
+    assert_eq!(state["enabled"], false);
+    let why = state["not_built"].as_str().unwrap_or_default();
+    assert!(why.contains("--features labs"), "{state}");
+    for (method, path) in LABS_REQUESTS.into_iter().chain(WITHOUT_SWITCH) {
+        let (status, error) = app.answer(method, path).await;
+        assert_eq!(
+            (status, error.as_str()),
+            (StatusCode::NOT_IMPLEMENTED, "feature_not_built"),
+            "{method} {path}"
+        );
+    }
+    assert_eq!(app.switch(true).await, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(app.labs_state().await["enabled"], false);
 }

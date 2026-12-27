@@ -6,6 +6,8 @@
 //!    (`kind: "recode_rest"` Cloudflare Worker KV / `recode cloud`, or `kind: "supabase"` PostgREST).
 //! 3. `portable`: automatic zero-server `localStorage` + `BroadcastChannel` fallback on static hosts.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -16,7 +18,7 @@ pub(crate) struct CloudDbConfig {
     pub kind: String,
     /// Public HTTPS base URL of the Worker, Recode Cloud endpoint, or Supabase project.
     pub url: String,
-    /// Optional public anon key / bearer token (never a service-role secret).
+    /// Optional key or bearer token. Everyone who opens the published app can read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
 }
@@ -51,8 +53,40 @@ impl CloudDbConfig {
         {
             return Err("cloud_db.token is invalid or too long");
         }
+        if token.as_deref().is_some_and(is_secret_key) {
+            return Err(
+                "cloud_db.token is a secret key of the database, and everyone who opens the app could read it. Use the `anon` key or a publishable key (`sb_publishable_...`) instead",
+            );
+        }
         Ok(Self { kind, url, token })
     }
+}
+
+/// Whether `key` says itself that everyone may have it: a publishable key of Supabase, or a token (JWT)
+/// whose role is `anon`.
+pub(crate) fn is_public_key(key: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    key.bytes().all(is_plain)
+        && (key.starts_with("sb_publishable_") || role(key).as_deref() == Some("anon"))
+}
+
+/// Whether `key` says itself that it opens the whole database.
+fn is_secret_key(key: &str) -> bool {
+    let role = role(key);
+    key.starts_with("sb_secret_")
+        || matches!(role.as_deref(), Some("service_role" | "supabase_admin"))
+}
+
+/// The role in a token of the form `HEADER.CLAIMS.SIGNATURE`. The signature is not checked.
+fn role(token: &str) -> Option<String> {
+    let mut parts = token.split('.');
+    let (_, claims, _) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let claims = URL_SAFE_NO_PAD.decode(claims).ok()?;
+    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    Some(claims.get("role")?.as_str()?.to_owned())
 }
 
 pub(crate) const CLOUDFLARE_WORKER_KV_JS: &str = r#"export default {
@@ -411,4 +445,59 @@ pub(crate) fn build_portable_sdk_bundle(
         seed_json,
         SDK_JS
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(claims: &str) -> String {
+        let parts = ["{\"alg\":\"HS256\"}", claims, "signature"];
+        parts.map(|part| URL_SAFE_NO_PAD.encode(part)).join(".")
+    }
+
+    fn checked(token: &str) -> Result<CloudDbConfig, &'static str> {
+        let config = CloudDbConfig {
+            kind: "supabase".into(),
+            url: "https://db.example.invalid".into(),
+            token: Some(token.into()),
+        };
+        config.validate()
+    }
+
+    #[test]
+    fn a_key_is_public_or_secret_only_by_what_it_says_itself() {
+        let anon = token(r#"{"iss":"supabase","role":"anon"}"#);
+        let publishable = ["sb", "publishable", "0123456789abcdef"].join("_");
+        for key in [&anon, &publishable] {
+            assert!(is_public_key(key), "{key}");
+            assert!(checked(key).is_ok(), "{key}");
+        }
+
+        let service = token(r#"{"iss":"supabase","role":"service_role"}"#);
+        let secret = ["sb", "secret", "0123456789abcdef"].join("_");
+        for key in [&service, &secret] {
+            assert!(!is_public_key(key), "{key}");
+            let error = checked(key).unwrap_err();
+            assert!(error.contains("`anon` key"), "{error}");
+            assert!(error.contains("sb_publishable_"), "{error}");
+        }
+
+        // Nothing says what these open. They can still be used, but not where only a public one may be.
+        let user = token(r#"{"role":"authenticated"}"#);
+        let bare = token(r#"{"sub":"anon"}"#);
+        let beside = format!("{anon} {secret}");
+        let longer = format!("{anon}.more");
+        for key in [
+            "a-token-of-a-worker",
+            "anon",
+            &user,
+            &bare,
+            &beside,
+            &longer,
+        ] {
+            assert!(!is_public_key(key), "{key}");
+            assert!(checked(key).is_ok(), "{key}");
+        }
+    }
 }

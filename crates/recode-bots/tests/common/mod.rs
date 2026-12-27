@@ -55,11 +55,13 @@ fi
 w=$(bump worker_count)
 if [ -f "$FAKE_DIR/worker_$w.sh" ]; then sh "$FAKE_DIR/worker_$w.sh" "$@"; else sh "$FAKE_DIR/worker.sh" "$@"; fi
 code=$?
+# A worker whose cost is known says it, as `recode` does, also when it fails.
+spent=$(cat "$FAKE_DIR/spent" 2>/dev/null || echo null)
 if [ "$code" != 0 ]; then
-  echo '{"ok":false,"error":"worker script failed"}'
+  echo '{"ok":false,"error":"worker script failed","usage":{"requests":1,"spent_micro_usd":'"$spent"'}}'
   exit "$code"
 fi
-echo '{"ok":true,"text":"Changed the files as asked.","usage":{"requests":2}}'
+echo '{"ok":true,"text":"Changed the files as asked.","usage":{"requests":2,"spent_micro_usd":'"$spent"'}}'
 "#;
 
 pub struct Harness {
@@ -73,7 +75,7 @@ pub struct Harness {
     pub ctl: Controller,
 }
 
-fn git(dir: &Path, args: &[&str]) {
+pub fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .args(args)
         .current_dir(dir)

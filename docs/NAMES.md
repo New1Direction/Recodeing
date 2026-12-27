@@ -44,7 +44,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | (no Amp equivalent) | **Comp** | In unplugged mode the model edits its own context through a checked file; edits are stored as copies behind a bounce point. | partial |
 | Automatic compaction at 90% | **Bounce** | When context is nearly full, older turns are replaced by short chapter pointers (or a model summary with `bounce.mode` `llm`) and the take carries on. Starts at 90% of the window by default, earlier if the model charges more past a prompt size. | built |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
-| Fork (removed from Amp) | **Alt take** | Branch a take. The dashboard forks from any reply, and the terminal's `/rewind` goes back to before any of your messages. The terminal has no fork, and the files are not branched. | partial |
+| Fork (removed from Amp) | **Alt take** | Branch a take. The dashboard forks from any reply, and `/rewind` in the terminal UI and the plain session goes back to before any of your messages. The terminal has no fork, and the files are not branched. | partial |
 | Thread import (Claude Code, Codex, ...) | **Remaster** | Import a conversation recorded by another agent. | planned |
 | Thread export (`.md`, JSON) | **Export** | The CLI exports a redacted text-only Markdown reading aid; JSON and restorable exports are not wired. | partial |
 | Share, visibility levels | **Share** | Who can see a take: `private`, `studio`, `link`. | planned |
@@ -69,10 +69,10 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v56`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v59`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Editor launchers** | VS Code and Neovim can start the dashboard or terminal. VS Code can offer a selected excerpt for review before it is added to a task; Neovim does not send a selection. | partial |
-| (no Amp equivalent) | **ACP agent** (`recode acp`) | Zed, T3 Code and other Agent Client Protocol editors run Recodeing over stdio: streamed answers, tool calls, permission requests and cancel. Not yet tried in those editors; no session reload, images or client MCP servers. See [ACP.md](ACP.md). | partial |
+| (no Amp equivalent) | **ACP agent** (`recode acp`) | Zed, T3 Code and other Agent Client Protocol editors run Recodeing over stdio: streamed answers, tool calls, permission requests, cancel, reopening a saved conversation, undo and redo. Not yet tried in those editors; no session list, images or client MCP servers. See [ACP.md](ACP.md). | partial |
 
 ## The agent's helpers
 
@@ -84,7 +84,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
 | Async Task | **Background overdub** | The same, without waiting for it. | planned |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
-| Rush, Smart, Deep | **Quick**, **Standard**, **Thorough** | How much time and care the agent spends on each message. `/mode quick` and `/mode rush` both work; settings and stored data keep the ids `rush`, `smart`, `deep`. | built |
+| Rush, Smart, Deep | **Quick**, **Standard**, **Thorough** | Which helpers the agent has in the dashboard: none in Quick and Standard, several in Thorough. In the terminal they work alike. `/mode quick` and `/mode rush` both work; settings and stored data keep the ids `rush`, `smart`, `deep`. | built |
 | Oracle | **Second-model review** | A stronger model asked for a second opinion, a plan or a review. Called Second Ear before; `--pair` and the stored names are unchanged. | planned |
 | Finder (search agent) | **Needle** | A fast helper that finds code by meaning, not just by text. | planned |
 | Librarian | **Digger** | A helper that reads code in other repositories. | planned |

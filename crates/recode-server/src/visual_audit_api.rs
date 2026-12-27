@@ -14,12 +14,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
+use recode_gate::programs::{self, Program};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
@@ -27,6 +27,9 @@ use url::Url;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(18);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A page can be this long. A longer one is not checked.
+const MOST_OF_A_PAGE: usize = 32 * 1024 * 1024;
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new().route("/api/visual/audit", post(run_visual_audit))
@@ -227,44 +230,41 @@ async fn run_visual_audit(
         let size_arg = format!("--window-size={window_size}");
         let data_arg = format!("--user-data-dir={}", profile_dir.display());
 
-        let shot_fut = Command::new(&browser)
-            .args([
-                "--headless=new",
-                "--disable-gpu",
-                "--hide-scrollbars",
-                "--no-first-run",
-                "--no-default-browser-check",
-                &size_arg,
-                &data_arg,
-                &shot_arg,
-                &target_url,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if tokio::time::timeout(BROWSER_TIMEOUT, shot_fut)
+        let mut shot = Command::new(&browser);
+        shot.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            &size_arg,
+            &data_arg,
+            &shot_arg,
+            &target_url,
+        ]);
+        if programs::output_within(&mut shot, BROWSER_TIMEOUT)
             .await
-            .ok()
-            .and_then(Result::ok)
-            .is_some_and(|s| s.success())
+            .is_ok_and(|out| out.status.success())
             && shot_abs.is_file()
         {
             browser_captured = true;
         }
 
-        let dom_fut = Command::new(&browser)
-            .args([
-                "--headless=new",
-                "--disable-gpu",
-                "--no-first-run",
-                &data_arg,
-                "--dump-dom",
-                &target_url,
-            ])
-            .stdin(Stdio::null())
-            .output();
-        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(10), dom_fut).await
+        let mut dom = Command::new(&browser);
+        dom.args([
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            &data_arg,
+            "--dump-dom",
+            &target_url,
+        ]);
+        // All of it: what is looked for could be in the part that is left out.
+        let read = async {
+            let browser = Program::listened_to(&mut dom)?.whole(MOST_OF_A_PAGE);
+            browser.output_within(&[], PAGE_TIMEOUT).await
+        };
+        if let Ok(out) = read.await
             && out.status.success()
         {
             dom_html = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -280,13 +280,17 @@ async fn run_visual_audit(
     }
 
     let mut findings = if dom_html.is_empty() {
-        Vec::new()
+        vec!["The page could not be read, so its structure was not checked.".to_owned()]
     } else {
         inspect_dom_html(&dom_html)
     };
     let runtime_errors = super::runtime_telemetry_api::load_project_errors(&state, &project);
-    for err in runtime_errors.iter().rev().take(5) {
-        findings.push(format!("Runtime [{}]: {}", err.kind, err.message));
+    match &runtime_errors {
+        Ok(errors) => findings.extend(
+            (errors.iter().rev().take(5))
+                .map(|err| format!("Runtime [{}]: {}", err.kind, err.message)),
+        ),
+        Err(error) => findings.push(format!("Runtime errors could not be checked. {error}")),
     }
 
     let mut critique = if findings.is_empty() {
@@ -327,7 +331,7 @@ async fn run_visual_audit(
             "viewport": if is_mobile { "mobile" } else { "desktop" },
             "browser_captured": browser_captured,
             "screenshot_path": browser_captured.then_some(shot_rel),
-            "runtime_error_count": runtime_errors.len(),
+            "runtime_error_count": runtime_errors.ok().map(|errors| errors.len()),
             "findings": findings,
             "summary": critique,
         }),

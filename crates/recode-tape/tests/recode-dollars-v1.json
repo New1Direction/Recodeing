@@ -1,0 +1,37 @@
+{
+  "policy": "recode-dollars@v1",
+  "note": "How an amount of dollars is written for people, from whole millionths of a dollar. An amount reads as zero only when it is zero. cents: two decimals from one cent on, four below. four: always four decimals. four_or_six: four, or six where four would drop a part. exact: at least two decimals and as many as the amount has, for a ceiling and for a record; it is never rounded. The first two round to the nearest, a half upwards. changes are differences: they have a sign. Read by crates/recode-core/src/dollars.rs, crates/recode-server/tests/dollars.test.cjs and solo/tests/test_rules.cpp.",
+  "cases": [
+    {"micro_usd": 0, "cents": "$0.00", "four": "$0.0000", "four_or_six": "$0.0000", "exact": "$0.00"},
+    {"micro_usd": 1, "cents": "<$0.0001", "four": "<$0.0001", "four_or_six": "$0.000001", "exact": "$0.000001"},
+    {"micro_usd": 15, "cents": "<$0.0001", "four": "<$0.0001", "four_or_six": "$0.000015", "exact": "$0.000015"},
+    {"micro_usd": 20, "cents": "<$0.0001", "four": "<$0.0001", "four_or_six": "$0.000020", "exact": "$0.00002"},
+    {"micro_usd": 99, "cents": "<$0.0001", "four": "<$0.0001", "four_or_six": "$0.000099", "exact": "$0.000099"},
+    {"micro_usd": 100, "cents": "$0.0001", "four": "$0.0001", "four_or_six": "$0.0001", "exact": "$0.0001"},
+    {"micro_usd": 149, "cents": "$0.0001", "four": "$0.0001", "four_or_six": "$0.000149", "exact": "$0.000149"},
+    {"micro_usd": 150, "cents": "$0.0002", "four": "$0.0002", "four_or_six": "$0.000150", "exact": "$0.00015"},
+    {"micro_usd": 1080, "cents": "$0.0011", "four": "$0.0011", "four_or_six": "$0.001080", "exact": "$0.00108"},
+    {"micro_usd": 1200, "cents": "$0.0012", "four": "$0.0012", "four_or_six": "$0.0012", "exact": "$0.0012"},
+    {"micro_usd": 9000, "cents": "$0.0090", "four": "$0.0090", "four_or_six": "$0.0090", "exact": "$0.009"},
+    {"micro_usd": 9999, "cents": "$0.0100", "four": "$0.0100", "four_or_six": "$0.009999", "exact": "$0.009999"},
+    {"micro_usd": 10000, "cents": "$0.01", "four": "$0.0100", "four_or_six": "$0.0100", "exact": "$0.01"},
+    {"micro_usd": 12345, "cents": "$0.01", "four": "$0.0123", "four_or_six": "$0.012345", "exact": "$0.012345"},
+    {"micro_usd": 15000, "cents": "$0.02", "four": "$0.0150", "four_or_six": "$0.0150", "exact": "$0.015"},
+    {"micro_usd": 100000, "cents": "$0.10", "four": "$0.1000", "four_or_six": "$0.1000", "exact": "$0.10"},
+    {"micro_usd": 1234567, "cents": "$1.23", "four": "$1.2346", "four_or_six": "$1.234567", "exact": "$1.234567"},
+    {"micro_usd": 1840000, "cents": "$1.84", "four": "$1.8400", "four_or_six": "$1.8400", "exact": "$1.84"},
+    {"micro_usd": 1999999, "cents": "$2.00", "four": "$2.0000", "four_or_six": "$1.999999", "exact": "$1.999999"},
+    {"micro_usd": 5000000, "cents": "$5.00", "four": "$5.0000", "four_or_six": "$5.0000", "exact": "$5.00"},
+    {"micro_usd": 8000020, "cents": "$8.00", "four": "$8.0000", "four_or_six": "$8.000020", "exact": "$8.00002"},
+    {"micro_usd": 999995000, "cents": "$1,000.00", "four": "$999.9950", "four_or_six": "$999.9950", "exact": "$999.995"},
+    {"micro_usd": 1234000000, "cents": "$1,234.00", "four": "$1,234.0000", "four_or_six": "$1,234.0000", "exact": "$1,234.00"},
+    {"micro_usd": 9007199254740991, "cents": "$9,007,199,254.74", "four": "$9,007,199,254.7410", "four_or_six": "$9,007,199,254.740991", "exact": "$9,007,199,254.740991"}
+  ],
+  "changes": [
+    {"micro_usd": 0, "cents": "+$0.00"},
+    {"micro_usd": 50, "cents": "+<$0.0001"},
+    {"micro_usd": -9000, "cents": "-$0.0090"},
+    {"micro_usd": -1840000, "cents": "-$1.84"},
+    {"micro_usd": 25000, "cents": "+$0.03"}
+  ]
+}

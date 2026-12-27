@@ -3,6 +3,7 @@
 use crate::*;
 use base64::Engine;
 use recode_core::ImageSource;
+use recode_gate::programs::output_within;
 use std::time::{Duration, SystemTime};
 
 const SECOND_EAR_SYSTEM: &str = "You are Recodeing's Second Ear adversarial diff reviewer (`pr-brief` contract).\n\
@@ -38,17 +39,14 @@ impl Agent {
         }
 
         let mut payload = String::new();
+        // Not `checkout::git`: a review does not wait longer than five seconds for the diff.
         let mut cmd = tokio::process::Command::new("git");
         cmd.arg("diff").arg("--no-color").arg("--");
         for path in &files {
             cmd.arg(path);
         }
-        cmd.current_dir(&self.root)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
-        if let Ok(Ok(out)) =
-            tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await
+        cmd.current_dir(&self.root);
+        if let Ok(out) = output_within(&mut cmd, std::time::Duration::from_secs(5)).await
             && out.status.success()
         {
             let diff_raw = String::from_utf8_lossy(&out.stdout);

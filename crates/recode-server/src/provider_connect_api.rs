@@ -11,16 +11,19 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use recode_core::config::CustomModelEntry;
+use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
 use recode_llm::chatgpt::AuthStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
+const MAX_CUSTOM_MODELS: usize = 32;
 const OLLAMA_API_ROOT: &str = "http://127.0.0.1:11434";
 const DEFAULT_LOCAL_V1: &str = "http://127.0.0.1:11434/v1";
 
@@ -138,11 +141,7 @@ async fn get_readiness(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
             },
             "ollama_running": ollama_running,
             "ollama_models": ollama_models,
-            "recommended_ollama_models": [
-                "qwen2.5-coder:7b",
-                "qwen3:8b",
-                "llama3.2:3b",
-            ],
+            "recommended_ollama_models": recode_llm::offers::OLLAMA_PULLS,
         }),
     )
 }
@@ -479,32 +478,18 @@ async fn post_ollama_pull(
         }
     }
 
-    if let Some(dirs) = state.resolve_dirs() {
-        let settings_file = dirs.settings_file();
-        let conn = json!({ "kind": "openai-chat", "base_url": DEFAULT_LOCAL_V1 });
-        let _ = settings::write_setting(
-            &settings_file,
-            &["routing", "connections", "local"],
-            Some(&conn),
+    let listed = {
+        let (dirs, model) = (state.resolve_dirs(), model.clone());
+        tokio::task::spawn_blocking(move || dirs.map_or(Ok(()), |dirs| list_local(&dirs, &model)))
+    };
+    let listed = listed.await.map_err(|error| error.to_string());
+    if let Err(why) = listed.and_then(|listed| listed) {
+        let error = format!("{model} was downloaded, but it could not be put on the list. {why}");
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": error }),
         );
-        if let Ok(loaded) = settings::load(&dirs, None, None) {
-            let mut entries = loaded.merged_untrusted().ui.custom_models.clone();
-            entries.retain(|e| !(e.provider == "local" && e.model == model));
-            if entries.len() < 32 {
-                entries.push(CustomModelEntry {
-                    provider: "local".into(),
-                    model: model.clone(),
-                    label: Some(format!("{model} (Ollama)")),
-                });
-                if let Ok(val) = serde_json::to_value(&entries) {
-                    let _ = settings::write_setting(
-                        &settings_file,
-                        &["ui", "custom_models"],
-                        Some(&val),
-                    );
-                }
-            }
-        }
     }
 
     json_response(
@@ -514,9 +499,93 @@ async fn post_ollama_pull(
     )
 }
 
+/// Blocking. Makes a model of the local Ollama one that can be chosen.
+fn list_local(dirs: &Dirs, model: &str) -> Result<(), String> {
+    let conn = json!({ "kind": "openai-chat", "base_url": DEFAULT_LOCAL_V1 });
+    let key = ["routing", "connections", "local"];
+    settings::write_setting(&dirs.settings_file(), &key, Some(&conn))
+        .map_err(|error| error.to_string())?;
+    let named = CustomModelEntry {
+        provider: "local".into(),
+        model: model.to_owned(),
+        label: Some(format!("{model} (Ollama)")),
+    };
+    change_custom_models(dirs, &named, true)
+}
+
+/// Blocking. Puts `named` last in the person's own list of models, or takes it out. It is their own
+/// list only: a project's models never get copied into it.
+pub(crate) fn change_custom_models(
+    dirs: &Dirs,
+    named: &CustomModelEntry,
+    is_kept: bool,
+) -> Result<(), String> {
+    let refused = RefCell::new(None);
+    settings::change_settings(&dirs.settings_file(), |held| {
+        let changed = with_or_without(&held["ui"]["custom_models"], named, is_kept);
+        refused.replace(changed.as_ref().err().cloned());
+        let changed = changed.ok().into_iter();
+        changed
+            .map(|models| (vec!["ui", "custom_models"], models))
+            .collect()
+    })
+    .map_err(|error| format!("Could not update custom models: {error}"))?;
+    refused.into_inner().map_or(Ok(()), Err)
+}
+
+/// The list to save, or `None` when nothing is left of it.
+fn with_or_without(
+    held: &Value,
+    named: &CustomModelEntry,
+    is_kept: bool,
+) -> Result<Option<Value>, String> {
+    let held = Option::<Vec<CustomModelEntry>>::deserialize(held)
+        .map_err(|error| format!("Could not read the custom models: {error}"))?;
+    let is_other =
+        |item: &CustomModelEntry| (&item.provider, &item.model) != (&named.provider, &named.model);
+    let others: Vec<CustomModelEntry> = held.into_iter().flatten().filter(is_other).collect();
+    if is_kept && others.len() >= MAX_CUSTOM_MODELS {
+        return Err(format!("Custom model limit ({MAX_CUSTOM_MODELS}) reached."));
+    }
+    let models: Vec<CustomModelEntry> = others
+        .into_iter()
+        .chain(is_kept.then(|| named.clone()))
+        .collect();
+    Ok((!models.is_empty()).then(|| json!(models)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_valid_ollama_tag;
+    use super::*;
+
+    #[test]
+    fn own_models_added_at_the_same_moment_are_all_kept() {
+        let top = tempfile::tempdir().unwrap();
+        let root = top.path().display().to_string();
+        let dirs = Dirs::resolve(|name| (name == "RECODE_HOME").then(|| root.clone())).unwrap();
+        let named = |number: usize| CustomModelEntry {
+            provider: "local".into(),
+            model: format!("m{number}"),
+            label: None,
+        };
+        std::thread::scope(|scope| {
+            for number in 0..MAX_CUSTOM_MODELS {
+                let (dirs, named) = (&dirs, &named);
+                scope.spawn(move || change_custom_models(dirs, &named(number), true).unwrap());
+            }
+        });
+        let kept = || {
+            let loaded = settings::load(&dirs, None, None).unwrap();
+            loaded.merged_untrusted().ui.custom_models.len()
+        };
+        assert_eq!(kept(), MAX_CUSTOM_MODELS);
+        // One more is refused, one that is there already is not, and one can be taken out.
+        let refused = change_custom_models(&dirs, &named(99), true).unwrap_err();
+        assert!(refused.contains("limit"), "{refused}");
+        change_custom_models(&dirs, &named(0), true).unwrap();
+        change_custom_models(&dirs, &named(1), false).unwrap();
+        assert_eq!(kept(), MAX_CUSTOM_MODELS - 1);
+    }
 
     #[test]
     fn validates_ollama_model_tags() {

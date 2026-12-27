@@ -22,7 +22,7 @@ pub const UI_DIR_ENV: &str = "RECODE_UI_DIR";
 /// Largest page file served from disk, in bytes. The largest built-in file is far smaller.
 pub(crate) const MAX_LIVE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Files a folder must hold to be taken for the page's folder.
-const REQUIRED_FILES: [&str; 2] = ["index.html", "dashboard.js"];
+const REQUIRED_FILES: [&str; 2] = ["index.html", crate::page_script::PARTS[0]];
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum LiveUiError {
@@ -125,7 +125,8 @@ mod tests {
         let ui = temp.path().join("ui");
         fs::create_dir_all(ui.join("wasm")).unwrap();
         fs::write(ui.join("index.html"), "<!doctype html>").unwrap();
-        fs::write(ui.join("dashboard.js"), "\"use strict\";").unwrap();
+        fs::create_dir(ui.join("dashboard")).unwrap();
+        fs::write(ui.join(crate::page_script::PARTS[0]), "\"use strict\";").unwrap();
         fs::write(ui.join("dashboard.css"), "body { color: red; }").unwrap();
         fs::write(ui.join("wasm/recode_wasm.js"), "wasm glue").unwrap();
         (temp, ui)

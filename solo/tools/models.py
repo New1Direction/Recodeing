@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes src/models_table.inc from the lists where Recodeing keeps model limits and prices, caps_claude.rs
-and caps.rs in crates/recode-llm/src. `--check` fails when the file is out of date instead of writing it.
+"""Writes src/models_table.inc from the lists where Recodeing keeps model limits and prices, caps_claude.rs,
+caps_openai.rs and caps.rs in crates/recode-llm/src. `--check` fails when the file is out of date instead of writing it.
 
 Limits: it reads the constructor calls in those MODELS lists by their shape, so a new kind of row there
-needs a new rule here. An unknown row is an error, and so is a maker with no row at all: its list may have
+needs a new rule here. An unknown row is an error, and so is a kind with no row at all: its list may have
 moved to a file this does not read. Image models are left out, and so are DeepSeek's (caps_deepseek.rs).
 """
 
@@ -12,12 +12,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = [ROOT / "crates/recode-llm/src" / name for name in ("caps_claude.rs", "caps.rs")]
-MAKERS = ("anthropic", "openai", "gemini", "xai")
+SOURCES = [ROOT / "crates/recode-llm/src" / name for name in ("caps_claude.rs", "caps_openai.rs", "caps.rs")]
+KINDS = ("anthropic", "long", "short", "without_fast", "claude_through_openrouter", "gemini", "xai")
 TARGET = ROOT / "solo/src/models_table.inc"
 
-SHAPES = {  # maker: (context, most output)
+SHAPES = {  # kind of row: (context, most output)
     "anthropic": (1_000_000, 128_000),
+    "claude_through_openrouter": (1_000_000, 128_000),
+    "long": (1_050_000, 128_000),
+    "short": (400_000, 128_000),
     "gemini": (1_048_576, 65_536),
 }
 
@@ -64,35 +67,40 @@ def rows(source):
     body = re.sub(r"//[^\n]*", "", body)
     none = (0, 0, 0, 0)
     for row in split_args(body):
-        maker, args = re.fullmatch(r"(\w+)\((.*?),?\s*\)", row, re.S).groups()
+        kind, args = re.fullmatch(r"(\w+)\((.*?),?\s*\)", row, re.S).groups()
+        if kind == "without_fast":  # Solo has no fast tier, so the row inside says it all
+            kind, args = re.fullmatch(r"(\w+)\((.*?),?\s*\)", args.strip(), re.S).groups()
         a = split_args(args)
-        if maker == "image":
+        if kind == "image":
             continue
         name = a[0].strip('"')
-        if maker == "anthropic":
+        if kind == "anthropic":
             at, long = optional_pair(a[3], dates)
-            yield name, *SHAPES[maker], price(a[2]), at, long, 0, none
-        elif maker == "openai":
-            p = price(a[3])
-            at, long = (272_000, (p[0] * 2, p[1] * 3 // 2, p[2] * 2, p[3] * 2)) if a[4] == "true" else (0, none)
-            yield name, number(a[1]), 128_000, p, at, long, 0, none
-        elif maker == "gemini":
+            yield name, *SHAPES[kind], price(a[2]), at, long, 0, none
+        elif kind == "claude_through_openrouter":
+            yield name, *SHAPES[kind], price(a[1]), 0, none, 0, none
+        elif kind == "long":
+            p = price(a[2])
+            yield name, *SHAPES[kind], p, 272_000, (p[0] * 2, p[1] * 3 // 2, p[2] * 2, p[3] * 2), 0, none
+        elif kind == "short":
+            yield name, *SHAPES[kind], price(a[2]), 0, none, 0, none
+        elif kind == "gemini":
             at, long = optional_pair(a[3], dates)
             when, new = optional_pair(a[4], dates)
-            yield name, *SHAPES[maker], price(a[2]), at, long, when, new
-        elif maker == "xai":
+            yield name, *SHAPES[kind], price(a[2]), at, long, when, new
+        elif kind == "xai":
             yield name, number(a[1]), 0, price(a[3]), 199_999, price(a[4]), 0, none
         else:
-            raise SystemExit(f"the price lists have a kind of row this script does not know: {maker}")
+            raise SystemExit(f"the price lists have a kind of row this script does not know: {kind}")
 
 
 def render(sources):
     found = [row for source in sources for row in rows(source)]
     lists = "".join(source.split("pub const MODELS", 1)[1] for source in sources)
-    calls = {maker: len(re.findall(rf"^    {maker}\(", lists, re.M)) for maker in MAKERS}
+    calls = {kind: len(re.findall(rf"^    {kind}\(", lists, re.M)) for kind in KINDS}
     if len(found) != sum(calls.values()) or not all(calls.values()):
         raise SystemExit(f"read {len(found)} rows, and the lists have {calls}")
-    lines = ["// Written by tools/models.py from caps_claude.rs and caps.rs in crates/recode-llm/src. Do not edit.",
+    lines = ["// Written by tools/models.py from the caps*.rs lists in crates/recode-llm/src. Do not edit.",
              "// {id, context, most output, price, long-prompt from, long price, change at, new price}"]
     for name, context, most, base, at, long, when, new in found:
         group = lambda p: "{" + ", ".join(map(str, p)) + "}"

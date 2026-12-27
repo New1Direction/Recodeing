@@ -1,4 +1,4 @@
-//! Worktree apply and live HTML/CSS/JS preview serving helpers for `bakeoff_api.rs`.
+//! Live HTML/CSS/JS preview serving helpers for `bakeoff_api.rs`.
 
 use crate::{Shared, status_response};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -7,55 +7,6 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_PREVIEW_BYTES: u64 = 12 * 1024 * 1024;
-
-pub(super) fn copy_worktree_to_workspace(
-    src_wt: &Path,
-    dst_project: &Path,
-) -> Result<Vec<String>, String> {
-    let mut copied = Vec::new();
-    copy_dir_filtered(src_wt, src_wt, dst_project, &mut copied)?;
-    Ok(copied)
-}
-
-fn copy_dir_filtered(
-    base: &Path,
-    cur: &Path,
-    dst_root: &Path,
-    copied: &mut Vec<String>,
-) -> Result<(), String> {
-    let entries = fs::read_dir(cur).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if matches!(
-            name.as_str(),
-            ".git" | ".recode" | "node_modules" | "target"
-        ) {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        let Ok(rel) = path.strip_prefix(base) else {
-            continue;
-        };
-        let target = dst_root.join(rel);
-        if meta.is_dir() {
-            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-            copy_dir_filtered(base, &path, dst_root, copied)?;
-        } else if meta.is_file() {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::copy(&path, &target).map_err(|e| e.to_string())?;
-            copied.push(rel.to_string_lossy().into_owned());
-        }
-    }
-    Ok(())
-}
 
 pub(super) fn serve_worktree_file(
     state: &Shared,

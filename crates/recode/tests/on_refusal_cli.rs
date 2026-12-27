@@ -57,6 +57,7 @@ fn a_declined_reply_is_answered_by_the_on_refusal_model() {
     assert!(summary.status.success());
     let summary: serde_json::Value = serde_json::from_slice(&summary.stdout).unwrap();
     assert_eq!(summary["text"], "Answered by the other model.");
+    assert_eq!(summary["model"], "deepseek-flash");
 
     let declined = ask(&[]);
     assert!(!declined.status.success());

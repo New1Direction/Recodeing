@@ -15,6 +15,7 @@
 //! - The built-in model list is a starting point, not what an account can use. Only the ChatGPT
 //!   plan's list is read from the provider.
 
+use crate::state_reply::not_kept;
 use crate::{ModelOption, Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
@@ -26,12 +27,13 @@ use recode_core::config::CustomModelEntry;
 use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
 use recode_llm::chatgpt::AuthStore;
+use recode_llm::connect::Choice;
+use recode_llm::offers;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
-const MAX_CUSTOM_MODELS: usize = 32;
 
 #[derive(Debug, Clone, Serialize)]
 struct ProviderStatusView {
@@ -139,7 +141,7 @@ fn default_connection_kind(provider: &str) -> &'static str {
 
 #[path = "providers_catalog.rs"]
 mod catalog;
-use catalog::built_in_catalog;
+use catalog::{built_in_catalog, pick_first};
 
 struct RosterSnapshot {
     providers: Vec<ProviderStatusView>,
@@ -347,19 +349,15 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             }
         }
         if added_claude_agent == 0 {
-            for (model_id, label) in [
-                ("opus", "Claude Opus (plan)"),
-                ("sonnet", "Claude Sonnet (plan)"),
-                ("haiku", "Claude Haiku (plan)"),
-            ] {
+            for offer in offers::offers(Choice::ClaudeAgent) {
                 if !models
                     .iter()
-                    .any(|m| m.provider == "claude-agent" && m.model == model_id)
+                    .any(|m| m.provider == "claude-agent" && m.model == offer.model)
                 {
                     models.push(RosterModelView {
                         provider: "claude-agent".to_string(),
-                        model: model_id.to_string(),
-                        label: label.to_string(),
+                        model: offer.model.to_string(),
+                        label: offer.label.to_string(),
                         custom: false,
                         connected: true,
                     });
@@ -483,9 +481,9 @@ pub(crate) async fn get_providers(
     providers_response(&state, None).await
 }
 
-/// The providers payload. `chatgpt_notice` is a sentence for the person about the ChatGPT
-/// sign-in, sent as a top-level `chatgpt_notice` when there is one.
-async fn providers_response(state: &Arc<Shared>, chatgpt_notice: Option<String>) -> Response {
+/// The providers payload. `notice` is a sentence for the person, with the top-level name it is sent
+/// under: `chatgpt_notice` about the ChatGPT sign-in, `not_saved` about a choice that is not kept.
+async fn providers_response(state: &Arc<Shared>, notice: Option<(&str, String)>) -> Response {
     let project = state.current_project();
     let dirs_opt = state.resolve_dirs();
     let loaded =
@@ -512,7 +510,7 @@ async fn providers_response(state: &Arc<Shared>, chatgpt_notice: Option<String>)
     if chatgpt_connected {
         let listed = match state.chatgpt.auth(state) {
             Ok(auth) => state.chatgpt.plan_models(auth).await,
-            Err(error) => Err(crate::chatgpt_api::plain_message(&error)),
+            Err(error) => Err(recode_llm::chatgpt::callback::plain_message(&error)),
         };
         match listed {
             Ok(plan_models) => {
@@ -563,12 +561,13 @@ async fn providers_response(state: &Arc<Shared>, chatgpt_notice: Option<String>)
         "models": models,
         "custom_models": custom_models,
         "available_models": switchable,
+        "pick_first": pick_first(),
     });
     if let Some(message) = chatgpt_models_error {
         body["chatgpt_models_error"] = json!(message);
     }
-    if let Some(message) = chatgpt_notice {
-        body["chatgpt_notice"] = json!(message);
+    if let Some((name, message)) = notice {
+        body[name] = json!(message);
     }
     json_response(state, StatusCode::OK, body)
 }
@@ -714,13 +713,16 @@ pub(crate) async fn connect_provider(
             return providers_response(&state, None).await;
         }
         return match state.chatgpt.disconnect(&state).await {
-            Ok(notice) => providers_response(&state, notice).await,
+            Ok(notice) => {
+                let notice = notice.map(|text| ("chatgpt_notice", text));
+                providers_response(&state, notice).await
+            }
             Err(error) => json_response(
                 &state,
                 StatusCode::BAD_REQUEST,
                 json!({
                     "error": "connect_failed",
-                    "message": crate::chatgpt_api::plain_message(&error),
+                    "message": recode_llm::chatgpt::callback::plain_message(&error),
                 }),
             ),
         };
@@ -847,29 +849,16 @@ pub(crate) async fn manage_custom_model(
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
-        // The person's own list only: a project's models never get copied into their file.
-        let loaded = settings::load(&dirs, None, None)
-            .map_err(|err| format!("Could not read settings: {err}"))?;
-        let mut entries = loaded.merged_untrusted().ui.custom_models.clone();
-        if action == "remove" {
-            entries.retain(|item| !(item.provider == provider && item.model == model));
-        } else {
-            entries.retain(|item| !(item.provider == provider && item.model == model));
-            if entries.len() >= MAX_CUSTOM_MODELS {
-                return Err(format!("Custom model limit ({MAX_CUSTOM_MODELS}) reached."));
-            }
-            entries.push(CustomModelEntry {
-                provider: provider.to_string(),
-                model,
-                label,
-            });
-        }
-        let val: Value = serde_json::to_value(&entries)
-            .map_err(|err| format!("Could not serialize custom models: {err}"))?;
-        let write_val = if entries.is_empty() { None } else { Some(&val) };
-        settings::write_setting(&dirs.settings_file(), &["ui", "custom_models"], write_val)
-            .map_err(|err| format!("Could not update custom models: {err}"))?;
-        Ok(())
+        let named = CustomModelEntry {
+            provider: provider.to_string(),
+            model,
+            label,
+        };
+        crate::chat_visuals_assets::provider_connect_api::change_custom_models(
+            &dirs,
+            &named,
+            action != "remove",
+        )
     })
     .await;
 
@@ -984,17 +973,18 @@ pub(crate) async fn set_orchestrator_models(
 
     let sp_save = sub_provider.clone();
     let sm_save = sub_model.clone();
-    let dirs_opt = state.resolve_dirs();
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Some(dirs) = dirs_opt {
-            let file = dirs.settings_file();
-            let sp_val = sp_save.map(Value::String);
-            let sm_val = sm_save.map(Value::String);
-            let _ = settings::write_setting(&file, &["ui", "subagent_provider"], sp_val.as_ref());
-            let _ = settings::write_setting(&file, &["ui", "subagent_model"], sm_val.as_ref());
-        }
-    })
-    .await;
+    let dirs = state.resolve_dirs();
+    let saving = tokio::task::spawn_blocking(move || {
+        let named = |value: &Option<String>| value.clone().map(Value::String);
+        let saved = settings::change_settings(&dirs?.settings_file(), |_| {
+            vec![
+                (vec!["ui", "subagent_provider"], named(&sp_save)),
+                (vec!["ui", "subagent_model"], named(&sm_save)),
+            ]
+        });
+        saved.err().map(|error| ("not_saved", not_kept(&error)))
+    });
+    let not_saved = saving.await.ok().flatten();
 
     if let Ok(mut guard) = state.routing_state.lock() {
         if let Some(ref p) = lead_provider {
@@ -1018,29 +1008,5 @@ pub(crate) async fn set_orchestrator_models(
         );
     }
 
-    get_providers(State(state), headers).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::built_in_catalog;
-
-    // The 2.5 models are deprecated and closed to new users (aistudio.google.com/docs/models and
-    // /docs/deprecations, read 2026-12-05), so the dashboard offers models a new key can call.
-    #[test]
-    fn built_in_gemini_choices_are_open_to_new_users() {
-        let gemini: Vec<_> = built_in_catalog()
-            .into_iter()
-            .filter(|(provider, _, _)| *provider == "gemini")
-            .map(|(_, model, label)| (model, label))
-            .collect();
-        assert_eq!(
-            gemini,
-            [
-                ("gemini-4-neon", "Gemini 4 Neon"),
-                ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-                ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-            ]
-        );
-    }
+    providers_response(&state, not_saved).await
 }

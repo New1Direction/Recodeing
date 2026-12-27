@@ -8,7 +8,7 @@ There is no agent framework or additional control plane.
 | Layer | What it does |
 |---|---|
 | **Bun/TypeScript** `agent/loop.ts` (on the host, no credentials) | The reasoning loop. It loads the task, conversation and tool schemas, calls the model through the gateway, validates calls, requests execution through the supervisor, feeds back results and continues until the model stops calling tools. Task playbooks load on demand. |
-| **Rust** `orbd host agentd` (`src/coder.rs`) | The authority. It holds provider credentials, journals model requests/responses, tool intent, results, usage and cost, enforces policy/budgets, gates effects and independently verifies completion. Uncertain effects pause for reconciliation rather than a universal exactly-once promise. |
+| **Rust** `orbd host agentd` (`src/coder.rs` and `src/coder/`) | The authority. It holds provider credentials, journals model requests/responses, tool intent, results, usage and cost, enforces policy/budgets, gates effects and independently verifies completion. Uncertain effects pause for reconciliation rather than a universal exactly-once promise. |
 | **Docker orb** | Tools run in the orb sandbox as fenced orb tasks on the existing worker (`worker/agent_tools.ts`). |
 | **SQLite** `~/.orbd/host.db` | Runs, messages (the session), model calls, tool calls, approvals, effects, verifications, events. The sandbox cannot write it. |
 
@@ -208,12 +208,22 @@ independently admissible. This governs ImOrb agent runs, not arbitrary manual ed
 | `git push origin <src>:<branch>` | The sandbox bundles the commit; a human approves the exact commit, branch and remote; the **host** pushes with host credentials. The remote is fixed per run (`--push-remote`) and the branch must start with `--push-prefix`. Pushes with flags or inside compound commands are rejected. |
 | `orb-effect <kind> '<json>'` (deploy, payment, …) | The connector is configured on the host in `~/.orbd/connectors.toml` (`command`, optional `status`). It is approved, then run once with `ORBD_IDEMPOTENCY_KEY`. |
 | Destructive commands (`rm -r`, `git reset --hard`, `git clean -f`, `DROP TABLE`, …) | Approved, then run in the sandbox. Under `--permissions autonomous` they run without approval. |
+| Commands that destroy the whole project, the home folder or the system (`rm -rf *` in the project, `rm -rf ~`, `mkfs`, a fork bomb, …) | Refused under every permission. |
+
+Which commands are destructive is decided by the coding agent's own guard (`crates/recode-gate`) and by a
+list of patterns in `orbd/src/coder_rules.rs`, whichever is stricter. `orbd/tests/shared_rules.rs` holds orbd
+to the agent's test cases and names each one that it answers differently. Limits: the guard reads the command
+and nothing that a script does once it runs; publishing with a tool other than `git push` (`npm publish`,
+`gh pr create`) and a change to a file such as `.env` in the orb's copy of the project need no approval.
 
 An effect is recorded as `Executing` before it runs.
 - If the supervisor dies after the effect but before recording it, recovery **reconciles**
   instead of repeating it: `git ls-remote` for pushes, the connector's `status` command for
   others.
-- With no way to reconcile, the effect is ambiguous and the run is Paused.
+- A push that breaks off is looked up in the same way: it counts as done when the branch is at the approved
+  commit, whatever `git push` said.
+- With no way to reconcile, or when a push was stopped on its way and has not arrived, the effect is
+  ambiguous and the run is Paused. `--resolve <call>=retry` does it again under the approval that it has.
 
 The test crashes agentd at `effect.after_execute` for both a push and a payment. The remote
 received one push and the connector was invoked once.

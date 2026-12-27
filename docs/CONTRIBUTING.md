@@ -47,7 +47,8 @@ This checks compilation; the stable-toolchain test run is separate.
 `scripts/check.sh` runs the whole fast suite the workflow runs. Its Rust tests use
 [cargo-nextest](https://nexte.st) when it is installed, as it is in the workflow, and plain
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
-another test having run first in the same process.
+another test having run first in the same process. `scripts/check-light.sh` is the part of it that needs no
+build, and takes about a minute; the workflow runs it on every pull request.
 
 One Rust test starts a headless Chrome: recode-press's
 `a_page_cannot_load_another_pressings_script_style_image_or_font`, which checks a page's policy in

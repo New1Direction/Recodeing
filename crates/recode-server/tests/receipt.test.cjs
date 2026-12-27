@@ -2,6 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { WorkReceipt } = require("../ui/receipt.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 const user = (text, delivery = "line_up") => ({
   type: "user",
@@ -308,7 +309,7 @@ test("the latest-turn bar has the button, and shows it only for the turn on scre
   const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
   const bar = html.slice(html.indexOf('<summary class="receipt-heading">'), html.indexOf('<div class="receipt-body">'));
   assert.match(bar, /<button type="button" class="button primary btn-xs" id="receipt-preview" hidden>\s*Open preview\s*<\/button>/);
-  const dash = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const dash = dashboardScript();
   const start = dash.indexOf("function renderReceipt(");
   const body = dash.slice(start, dash.indexOf("\nfunction ", start + 1));
   // The web version with no Recodeing program behind it has nothing at /app-preview/.

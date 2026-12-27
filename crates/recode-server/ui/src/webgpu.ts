@@ -4,12 +4,13 @@
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
 
+import { FIRST_MODELS, askProvider, savedModel } from "./browser_key";
+import type { ByokConfig, ByokProvider, ChatMessage, ChatMessageContent } from "./browser_key";
+
 export interface WebGpuModelSpec { readonly id: string; readonly label: string; readonly vramMb: number; readonly contextLen: number; readonly note: string; }
 export interface WebGpuHardwareStatus { readonly supported: boolean; readonly reason: string; readonly vendor: string; readonly architecture: string; readonly deviceName: string; readonly hasF16: boolean; readonly maxStorageMb: number; }
 export interface WebGpuBenchResult { readonly ok: boolean; readonly elapsedMs: number; readonly gflops: number; readonly maxError: number; readonly message: string; }
 export type LinuxExecFn = (cmd: string) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
-export type ByokProvider = "openrouter" | "anthropic" | "openai" | "gemini" | "ollama";
-export interface ByokConfig { readonly enabled: boolean; readonly provider: ByokProvider; readonly model: string; readonly apiKey: string; readonly persistLocal: boolean; }
 export interface VisionAttachment { readonly name: string; readonly mime: string; readonly dataUrl: string; }
 
 export interface RecodeWebGpuApi {
@@ -22,6 +23,8 @@ export interface RecodeWebGpuApi {
   setByokConfig(cfg: Partial<ByokConfig>): ByokConfig;
   clearByokConfig(): ByokConfig;
   isByokActive(): boolean;
+  /** The model that a provider starts with. */
+  firstByokModel(provider: string): string;
   callByokText?(prompt: string, systemPrompt?: string): Promise<string | null>;
   unloadModel(): Promise<void>;
   probeWebGpu(): Promise<WebGpuHardwareStatus>;
@@ -67,13 +70,6 @@ const chatHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
 
 const BYOK_PROVIDERS = new Set<ByokProvider>(["openrouter", "anthropic", "openai", "gemini", "ollama"]);
 const BYOK_STORAGE_KEY = "recode.byok.v1";
-const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
-  openrouter: "anthropic/claude-sonnet-4",
-  anthropic: "claude-sonnet-4-20250514",
-  openai: "gpt-4.1-mini",
-  gemini: "gemini-2.5-flash",
-  ollama: "qwen3:8b",
-};
 
 function hasUsableByokAuth(prov: ByokProvider, apiKey: string): boolean {
   return prov === "ollama" || Boolean(apiKey.trim());
@@ -93,13 +89,13 @@ function readInitialByok(): ByokConfig {
       return {
         enabled: Boolean(p?.enabled && hasUsableByokAuth(prov, apiKey)),
         provider: prov,
-        model: String(p?.model || DEFAULT_BYOK_MODELS[prov]),
+        model: savedModel(prov, p?.model),
         apiKey,
         persistLocal: Boolean(p?.persistLocal),
       };
     } catch {}
   }
-  return { enabled: false, provider: "openrouter", model: DEFAULT_BYOK_MODELS.openrouter, apiKey: "", persistLocal: false };
+  return { enabled: false, provider: "openrouter", model: FIRST_MODELS.openrouter, apiKey: "", persistLocal: false };
 }
 
 let byokConfig: ByokConfig = readInitialByok();
@@ -118,8 +114,8 @@ export function setByokConfig(next: Partial<ByokConfig>): ByokConfig {
   const model = next.model !== undefined && String(next.model).trim()
     ? String(next.model).trim()
     : next.provider && next.provider !== byokConfig.provider
-      ? DEFAULT_BYOK_MODELS[prov]
-      : byokConfig.model || DEFAULT_BYOK_MODELS[prov];
+      ? FIRST_MODELS[prov]
+      : byokConfig.model || FIRST_MODELS[prov];
   const persistLocal = next.persistLocal !== undefined ? Boolean(next.persistLocal) : byokConfig.persistLocal;
   const usable = hasUsableByokAuth(prov, apiKey);
   const enabled = next.enabled !== undefined ? Boolean(next.enabled && usable) : usable;
@@ -137,7 +133,7 @@ export function clearByokConfig(): ByokConfig {
   byokConfig = {
     enabled: false,
     provider: byokConfig.provider,
-    model: DEFAULT_BYOK_MODELS[byokConfig.provider],
+    model: FIRST_MODELS[byokConfig.provider],
     apiKey: "",
     persistLocal: false,
   };
@@ -148,77 +144,6 @@ export function clearByokConfig(): ByokConfig {
     // Ignore storage errors.
   }
   return byokConfig;
-}
-
-type ChatMessageContent = string | Array<Record<string, any>>;
-
-async function callByokCompletion(
-  cfg: ByokConfig,
-  messages: Array<{ role: string; content: ChatMessageContent }>,
-): Promise<string> {
-  if (cfg.provider === "anthropic") {
-    const sys = messages
-      .filter((m) => m.role === "system")
-      .map((m) => (typeof m.content === "string" ? m.content : ""))
-      .join("\n\n");
-    const convo = messages
-      .filter((m) => m.role !== "system")
-      .map((m) => ({
-        role: m.role === "assistant" ? "assistant" : "user",
-        content: m.content,
-      }));
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": cfg.apiKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: cfg.model || DEFAULT_BYOK_MODELS.anthropic,
-        max_tokens: 1400,
-        system: sys || undefined,
-        messages: convo,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
-    }
-    const blocks = Array.isArray(data?.content) ? data.content : [];
-    return blocks
-      .filter((b: any) => b?.type === "text" && typeof b.text === "string")
-      .map((b: any) => b.text)
-      .join("");
-  }
-
-  const endpoint =
-    cfg.provider === "openai"
-      ? "https://api.openai.com/v1/chat/completions"
-      : cfg.provider === "gemini"
-        ? "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-        : cfg.provider === "ollama"
-          ? "http://127.0.0.1:11434/v1/chat/completions"
-          : "https://openrouter.ai/api/v1/chat/completions";
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (cfg.apiKey.trim()) headers.authorization = `Bearer ${cfg.apiKey}`;
-  if (cfg.provider === "openrouter") headers["x-title"] = "Recodeing Browser OS";
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: cfg.model || DEFAULT_BYOK_MODELS[cfg.provider],
-      messages,
-      temperature: 0.25,
-      max_tokens: 1400,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error?.message || `${cfg.provider} HTTP ${res.status}`);
-  }
-  return String(data?.choices?.[0]?.message?.content || "");
 }
 
 function buildMultimodalUserContent(
@@ -259,7 +184,7 @@ export async function runSubagentSynthesis(
   const user = `${role === "oracle" ? "Question" : "Query"}: ${question}\n\nWorkspace Context:\n${contextSnippets}`;
   if (isByokActive()) {
     try {
-      const text = await callByokCompletion(byokConfig, [
+      const text = await askProvider(byokConfig, [
         { role: "system", content: sys },
         { role: "user", content: user },
       ]);
@@ -747,7 +672,7 @@ export async function runBrowserPrompt(
         ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
         : clean;
 
-    const messages: Array<{ role: string; content: ChatMessageContent }> = [
+    const messages: ChatMessage[] = [
       { role: "system", content: sysPrompt },
       ...chatHistory.slice(-10),
       { role: "user", content: userContent },
@@ -762,7 +687,7 @@ export async function runBrowserPrompt(
         let tokens = 0;
         let acc = "";
         if (useByok) {
-          acc = await callByokCompletion(byokConfig, messages);
+          acc = await askProvider(byokConfig, messages);
           const words = acc.split(/\s+/).filter(Boolean).length;
           tokens = Math.max(1, words);
           onDelta?.(acc);
@@ -939,11 +864,12 @@ const recodeWebGpu: RecodeWebGpuApi = {
   setByokConfig,
   clearByokConfig,
   isByokActive,
+  firstByokModel: (provider) => FIRST_MODELS[provider as ByokProvider] ?? FIRST_MODELS.openrouter,
   async callByokText(prompt: string, systemPrompt?: string): Promise<string | null> {
     if (!isByokActive()) return null;
     const msgs: Array<{ role: string; content: string }> = systemPrompt ? [{ role: "system", content: systemPrompt }] : [];
     msgs.push({ role: "user", content: prompt });
-    return await callByokCompletion(byokConfig, msgs);
+    return await askProvider(byokConfig, msgs);
   },
   unloadModel,
   probeWebGpu,

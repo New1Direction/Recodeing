@@ -3,10 +3,9 @@
 // Climb Race Comparison, Virtualized Diff/Stream Viewer, and One-Button Finish Line.
 
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === "object" && module.exports) module.exports = api;
-  else root.RecodeWalkAwayProof = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, () => {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./dollars.js"));
+  else root.RecodeWalkAwayProof = factory(root.RecodeDollars);
+})(typeof globalThis !== "undefined" ? globalThis : this, (dollars) => {
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -23,17 +22,37 @@
     return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
   }
 
-  function formatMicroUsd(micro) {
-    if (typeof micro !== "number" || !Number.isFinite(micro)) return "unknown";
-    const cents = Math.floor(Math.max(0, micro) / 10000);
-    return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+  /** The fuse of a run after `fuse` arrived. Events can come in the wrong order, and a cost only grows, so of
+      two numbers the larger is the later one. A cost that is now unknown is not replaced by a number. */
+  function laterFuse(before, fuse) {
+    if (!before || !fuse) return fuse;
+    const isLater = typeof fuse.spent_micro_usd === "number" && before.spent_micro_usd > fuse.spent_micro_usd;
+    const ticks = before.spend_ticks_micro_usd || [];
+    const hasMore = ticks.length > (fuse.spend_ticks_micro_usd || []).length;
+    return {
+      ...fuse,
+      spent_micro_usd: isLater ? before.spent_micro_usd : fuse.spent_micro_usd,
+      spend_ticks_micro_usd: hasMore ? ticks : fuse.spend_ticks_micro_usd,
+    };
+  }
+
+  /** What changes in a run that entered another state. Why it ended as it did is shown with it. A run at its limit
+      says that in another way, and can go on. */
+  function afterState(ev) {
+    const hasEnded = ev.to === "FAILED" || ev.to === "COMPLETED";
+    return hasEnded && ev.reason ? { state: ev.to, error_message: ev.reason } : { state: ev.to };
   }
 
   function renderInspectorHtml(run, activeTab, transcriptCount) {
     const drawer = window.RecodeWalkAwayDrawer;
     const fuse = run.fuse || {};
     const pct = drawer.spendPct(fuse);
-    const tripped = run.state === "FUSE_BLOWN" || fuse.tripped;
+    // The kernel also calls a fuse tripped when the cost is unknown. Only this state can be resumed.
+    const tripped = run.state === "FUSE_BLOWN";
+    const canGoOn = typeof fuse.spent_micro_usd === "number";
+    const note = run.is_of_another
+      ? "Another dashboard on this computer is at work on this run. Stop or discard it there."
+      : run.error_message;
     const alertEgress = (run.egress_blocked || 0) > 0 || (run.gate_blocked || 0) > 0;
     const diffLabel = run.proof_card ? ` (+${run.proof_card.diff_added} / -${run.proof_card.diff_removed})` : "";
     return `
@@ -51,7 +70,7 @@
           <button type="button" class="wa-egress-pill ${alertEgress ? "alert" : ""}" id="wa-open-audit" data-role="insp-egress">
             ${esc(drawer.formatEgressPill(run))}
           </button>
-          <button type="button" class="wa-btn danger-ghost sm" id="wa-archive-run">Archive &amp; Prune</button>
+          <button type="button" class="wa-btn danger-ghost sm" id="wa-archive-run" ${run.is_of_another ? "disabled" : ""}>Archive &amp; Prune</button>
         </div>
       </header>
 
@@ -66,16 +85,18 @@
           ? `<div class="wa-fuse-alert" role="alert">
               <div>
                 <h3>SPEND FUSE TRIPPED — CLEAN KERNEL HALT</h3>
-                <p>Stopped at <strong>${esc(formatMicroUsd(fuse.spent_micro_usd))}</strong> / ${esc(formatMicroUsd(fuse.cap_micro_usd))} · Last tool: <span class="wa-mono">${esc(run.last_tool_call || "none")}</span> · Checkpoint persisted.</p>
+                <p>Stopped at <strong>${esc(dollars.text(fuse.spent_micro_usd))}</strong> / ${esc(dollars.text(fuse.cap_micro_usd, "exact"))} · Last tool: <span class="wa-mono">${esc(run.last_tool_call || "none")}</span> · Checkpoint persisted.</p>
               </div>
-              <div class="wa-row">
+              ${canGoOn ? `<div class="wa-row">
                 <button type="button" class="wa-btn warn sm" data-bump-usd="2">+$2 &amp; Resume</button>
                 <button type="button" class="wa-btn warn sm" data-bump-usd="5">+$5 &amp; Resume</button>
                 <input class="wa-input wa-input-cap" id="wa-custom-bump" type="number" step="0.05" min="0.05" placeholder="New $" />
                 <button type="button" class="wa-btn primary sm" id="wa-custom-bump-btn">Resume</button>
-              </div>
+              </div>` : `<p>What it cost is not known, so it cannot go on. Its work is in its folder.</p>`}
             </div>`
-          : ""
+          : note
+            ? `<p class="wa-muted" role="alert">${esc(note)}</p>`
+            : ""
       }
 
       <div class="wa-tabs">
@@ -155,7 +176,7 @@
       return;
     }
 
-    const spend = `${formatMicroUsd(card.spent_micro_usd)} / ${formatMicroUsd(card.cap_micro_usd)}`;
+    const spend = `${dollars.text(card.spent_micro_usd)} / ${dollars.text(card.cap_micro_usd, "exact")}`;
     const egress = `${card.egress_allowed} ok · ${card.egress_blocked} blocked`;
     const tests = testsText(card.tests_status, card.tests_passed, card.tests_failed);
     const raceHtml = card.race ? renderRaceComparison(card.race) : "";
@@ -284,10 +305,7 @@
 
   function renderRaceComparison(race) {
     const decided = (race.arms || []).some((arm) => arm.winner);
-    const costDelta =
-      typeof race.cost_delta_micro_usd === "number"
-        ? `${race.cost_delta_micro_usd < 0 ? "-" : "+"}${formatMicroUsd(Math.abs(race.cost_delta_micro_usd))}`
-        : "n/a";
+    const costDelta = dollars.change(race.cost_delta_micro_usd, "cents", "n/a");
     const latDelta =
       typeof race.latency_delta_ms === "number"
         ? `${race.latency_delta_ms >= 0 ? "+" : ""}${race.latency_delta_ms}ms`
@@ -310,7 +328,7 @@
                 <div class="wa-card-top">
                   <div>
                     <strong>${esc(arm.provider)} / ${esc(arm.model)}</strong>
-                    <div class="wa-muted">${esc(formatMicroUsd(arm.spent_micro_usd))} · ${esc(formatDuration(arm.duration_ms))} · +${arm.diff_added}/-${arm.diff_removed}</div>
+                    <div class="wa-muted">${esc(dollars.text(arm.spent_micro_usd))} · ${esc(formatDuration(arm.duration_ms))} · +${arm.diff_added}/-${arm.diff_removed}</div>
                   </div>
                   <div class="wa-row">
                     <span class="wa-score-big">${esc(score)}</span>
@@ -372,5 +390,5 @@
     paint();
   }
 
-  return { renderInspectorHtml, copyProofCardPng, renderProofCardPanel, mountVirtualizedLines };
+  return { afterState, laterFuse, renderInspectorHtml, copyProofCardPng, renderProofCardPanel, mountVirtualizedLines };
 });

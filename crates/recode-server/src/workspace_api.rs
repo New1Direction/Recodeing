@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
@@ -19,6 +20,26 @@ use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 8 * 1024;
 const MAX_RECENT_WORKSPACES: usize = 12;
+
+/// Blocking. Puts `opened` first in the person's list of recent projects, and `before`, the one that
+/// was open until now, second. It is their own list only: a project's list never gets copied into it.
+pub(crate) fn keep_as_recent(dirs: &Dirs, opened: &str, before: Option<&str>) {
+    let before = before.filter(|before| *before != opened);
+    let saved = settings::change_settings(&dirs.settings_file(), |held| {
+        let known = held["ui"]["recent_workspaces"].as_array();
+        let known = known.into_iter().flatten().filter_map(Value::as_str);
+        let known = known.filter(|project| *project != opened && Some(*project) != before);
+        let recent: Vec<&str> = std::iter::once(opened)
+            .chain(before.filter(|before| Path::new(before).is_dir()))
+            .chain(known)
+            .take(MAX_RECENT_WORKSPACES)
+            .collect();
+        vec![(vec!["ui", "recent_workspaces"], Some(json!(recent)))]
+    });
+    if let Err(error) = saved {
+        tracing::warn!("the list of recent projects was not saved: {error}");
+    }
+}
 const DOGU_INSTALL_CMD: &str =
     "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh";
 
@@ -328,23 +349,7 @@ pub(crate) async fn switch_workspace(
         let Some(dirs) = dirs_opt else {
             return;
         };
-        // The person's own list only: a project's list never gets copied into their file.
-        let mut recent = settings::load(&dirs, None, None)
-            .map(|l| l.merged_untrusted().ui.recent_workspaces.clone())
-            .unwrap_or_default();
-        recent.retain(|p| p != &canonical_str && p != &prev_str);
-        if prev_str != canonical_str && PathBuf::from(&prev_str).is_dir() {
-            recent.insert(0, prev_str);
-        }
-        recent.insert(0, canonical_str);
-        recent.truncate(MAX_RECENT_WORKSPACES);
-        if let Ok(val) = serde_json::to_value(&recent) {
-            let _ = settings::write_setting(
-                &dirs.settings_file(),
-                &["ui", "recent_workspaces"],
-                Some(&val),
-            );
-        }
+        keep_as_recent(&dirs, &canonical_str, Some(&prev_str));
     })
     .await;
 

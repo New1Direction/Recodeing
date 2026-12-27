@@ -43,9 +43,21 @@ struct Usage {
   std::optional<u64> cache_write;
   std::optional<u64> prompt() const;  // everything the model read
 };
-std::optional<u64> cost_micro_usd(const ModelInfo *model, const Usage &usage);
+// Counts come from a provider, so a sum that does not fit stays at the largest number: a total
+// that began again at zero would lift a limit.
+inline u64 plus(u64 a, u64 b) { return a > ~b ? ~u64{0} : a + b; }
+// `now` is in unix seconds: a price can change on a day.
+std::optional<u64> cost_micro_usd(const ModelInfo *model, const Usage &usage, u64 now = wall_ms() / 1000);
 // The most a request can cost: every input token at the dearest input rate, all output allowed.
 std::optional<u64> worst_cost_micro_usd(const ModelInfo *model, u64 input_tokens, u64 output_tokens);
+
+// An amount of dollars for people, as `recode` writes it: crates/recode-core/src/dollars.rs has the rule, and
+// crates/recode-tape/tests/recode-dollars-v1.json the cases for both. What a turn cost has four decimals,
+// and less than those can show is "<$0.0001". A ceiling is exact: no digit of it is rounded away.
+enum class Digits { four, exact };
+std::string dollars(u64 micro_usd, Digits digits);
+// The other way, for an amount above zero: the nearest, and never 0, which would mean "no ceiling".
+u64 micro_usd(double usd);
 
 struct ToolSpec {
   sv name;
@@ -62,10 +74,11 @@ enum class Stop : u8 { none, end, tools, length, refusal, pause };
 struct ModelReply {
   std::string text;
   std::vector<Call> calls;
-  std::string wire;  // elements of a JSON array, without its brackets
+  std::string wire;  // elements of a JSON array, without its brackets; empty = goes back as text and calls
   Usage usage;
   Stop stop = Stop::none;
   bool complete = false;  // the provider said the reply is whole
+  bool over = false;      // and that nothing more belongs to it
   std::string error;      // an error the stream itself carried
   std::string error_kind;
 };
@@ -84,6 +97,9 @@ class Decoder {
   virtual ~Decoder() = default;
   virtual void event(Json data, ModelReply &reply, const std::function<void(sv)> &on_text) = 0;
 };
+
+// One event of a reply, as its provider sent it. False when the reply cannot be used any more.
+bool read_event(sv data, Decoder &decoder, ModelReply &reply, const std::function<void(sv)> &on_text);
 
 class Provider {
  public:

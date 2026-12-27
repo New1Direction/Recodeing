@@ -11,6 +11,7 @@ const CORE_ASSETS = [
   "./index.html",
   "./dashboard.css",
   "./manifest.webmanifest",
+  "./dollars.js",
   "./receipt.js",
   "./backdrop.js",
   "./wallpaper.js",
@@ -101,6 +102,7 @@ const CORE_ASSETS = [
   "./business-starters.js",
   "./experience-mode.js",
   "./studio-hub.js",
+  "./state-files.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",
 ];

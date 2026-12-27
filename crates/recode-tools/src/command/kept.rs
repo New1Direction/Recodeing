@@ -27,11 +27,6 @@ pub(crate) const OUTPUT_OMITTED: &str =
 
 const END_LEFT_OUT: &str = "\n[the unfinished end was left out: it could be part of a credential]";
 
-/// For output whose gap is not known: all of it, or nothing.
-pub(crate) fn whole_or_omitted(output: &str, incomplete: bool) -> &str {
-    if incomplete { OUTPUT_OMITTED } else { output }
-}
-
 /// The redacted text of one stream, in one piece or as the two sides of a gap.
 pub(super) struct Kept {
     head: String,

@@ -45,6 +45,7 @@ if command -v swiftc >/dev/null 2>&1 &&
     "$ROOT_DIR/packaging/macos/RecodeingWalkAway.swift" \
     "$ROOT_DIR/packaging/macos/RecodeingCloud.swift" "$ROOT_DIR/packaging/macos/RecodeingPage.swift" \
     "$ROOT_DIR/packaging/macos/RecodeingCloudWindow.swift" "$ROOT_DIR/packaging/macos/RecodeingMenuBar.swift" \
+    "$ROOT_DIR/packaging/macos/RecodeingAgentStart.swift" \
     -framework Cocoa -framework WebKit -framework UserNotifications; then
   NATIVE_WINDOW=1
 else
@@ -76,7 +77,7 @@ if [[ ! -f "$CONF" ]]; then
 # Until both project and model are set, the app opens the offline demo.
 #
 # project   the folder to work in
-# provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
+# provider  anthropic, claude-agent, chatgpt, openai, gemini, gemini-agent, deepseek, openrouter or local
 #           (claude-agent uses your Claude Code login; chatgpt uses a ChatGPT plan)
 # model     a model id your account can use
 #
@@ -187,7 +188,8 @@ fi
 if [[ -n "$project" && -d "$project" && -n "$model" ]]; then
   args=(desktop --exit-after-session --project "$project" --model "$model")
   case "$provider" in
-    anthropic | chatgpt | openai | gemini | openrouter | local) args+=(--provider "$provider") ;;
+    anthropic | claude-agent | chatgpt | openai | gemini | gemini-agent | deepseek | openrouter | local)
+      args+=(--provider "$provider") ;;
   esac
   cd "$project"
 else

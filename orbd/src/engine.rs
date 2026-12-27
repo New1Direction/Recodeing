@@ -26,7 +26,11 @@
 //! * Budgets (turns, tokens, USD, deadline) are enforced per gateway call
 //!   with a reservation, exactly like the first-party loop.
 
+#[path = "engine/cost.rs"]
+mod cost;
+
 use super::*;
+pub use cost::{engine_pricing, usage_cost};
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
 
@@ -242,31 +246,6 @@ pub fn to_sse(msg: &Value) -> String {
     );
     ev("message_stop", json!({ "type": "message_stop" }));
     out
-}
-
-/// USD per token (input, output) for engine calls. Only explicit operator
-/// configuration counts; without it the gateway refuses (fail closed), since
-/// a spend ceiling cannot be enforced against unknown prices.
-pub fn engine_pricing() -> Option<(f64, f64)> {
-    let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
-    Some((
-        env("ORBD_PRICE_IN_PER_MTOK")? / 1e6,
-        env("ORBD_PRICE_OUT_PER_MTOK")? / 1e6,
-    ))
-}
-
-/// (prompt tokens, completion tokens, cost) from an Anthropic usage block.
-pub fn usage_cost(u: &Value, p_in: f64, p_out: f64) -> (i64, i64, f64) {
-    let n = |k: &str| u[k].as_i64().unwrap_or(0);
-    let (inp, cw, cr, out) = (
-        n("input_tokens"),
-        n("cache_creation_input_tokens"),
-        n("cache_read_input_tokens"),
-        n("output_tokens"),
-    );
-    let cost =
-        inp as f64 * p_in + cw as f64 * p_in * 1.25 + cr as f64 * p_in * 0.1 + out as f64 * p_out;
-    (inp + cw + cr, out, cost)
 }
 
 // ---------------------------------------------------------------------------
@@ -589,7 +568,7 @@ fn messages(
     let started = now_ms();
     let res = upstream(&ctx.home, &body, headers);
     crash::point("engine.model.after_upstream");
-    let fail = |status: Option<u16>, err: &str| -> Result<()> {
+    let fail = |status: Option<u16>, err: &str, unknown_usd: f64| -> Result<()> {
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
@@ -597,6 +576,12 @@ fn messages(
             "UPDATE engine_calls SET state = 'Failed', upstream_status = ?1, error = ?2, finished_at = ?3 WHERE run_id = ?4 AND seq = ?5",
             params![status, err, now_ms(), run_id, seq],
         )?;
+        if unknown_usd > 0.0 {
+            tx.execute(
+                "UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1, lost_cost_upper_usd = lost_cost_upper_usd + ?1 WHERE id = ?2",
+                params![unknown_usd, run_id],
+            )?;
+        }
         emit(
             &tx,
             run_id,
@@ -623,12 +608,12 @@ fn messages(
     let (status, text) = match res {
         Ok(x) => x,
         Err(e) => {
-            fail(None, &format!("{e:#}"))?;
+            fail(None, &format!("{e:#}"), 0.0)?;
             return Ok(api_error(502, "api_error", &format!("{e:#}")));
         }
     };
     if status != 200 {
-        fail(Some(status), &excerpt(&text, 1000))?;
+        fail(Some(status), &excerpt(&text, 1000), 0.0)?;
         // Upstream auth problems concern the host credential, not the engine.
         let st = if status == 401 || status == 403 {
             502
@@ -642,11 +627,17 @@ fn messages(
     let resp: Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(_) => {
-            fail(Some(status), "upstream response is not JSON")?;
-            return Ok(api_error(502, "api_error", "upstream response is not JSON"));
+            let why = "upstream response is not JSON";
+            fail(Some(status), why, reserved)?;
+            return Ok(api_error(502, "api_error", why));
         }
     };
-    let (pt, ct, cost) = usage_cost(&resp["usage"], p_in, p_out);
+    let Some((pt, ct, cost)) = usage_cost(&resp["usage"], p_in, p_out) else {
+        // It was answered, so it is charged. All that was set aside for it counts as spent.
+        let why = "upstream response does not say how many tokens it used";
+        fail(Some(status), why, reserved)?;
+        return Ok(api_error(502, "api_error", why));
+    };
     let resp_s = resp.to_string();
     let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, ctx.epoch)?;
@@ -1127,7 +1118,7 @@ mod tests {
             "{sse}"
         );
         assert!(sse.trim_end().ends_with(r#"data: {"type":"message_stop"}"#));
-        let (pt, ct, cost) = usage_cost(&resp["usage"], 3e-6, 15e-6);
+        let (pt, ct, cost) = usage_cost(&resp["usage"], 3e-6, 15e-6).unwrap();
         assert_eq!((pt, ct), (1100, 7));
         assert!((cost - (100.0 * 3e-6 + 1000.0 * 3e-6 * 0.1 + 7.0 * 15e-6)).abs() < 1e-12);
     }

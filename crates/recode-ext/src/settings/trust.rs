@@ -29,6 +29,8 @@
 //!   and `ask` rules) keep your entries even when the project meant to replace them.
 //! - Keys the typed tree does not know are ignored everywhere and are not listed here.
 
+mod without_effect;
+
 use super::{
     LoadedSettings, MAX_SETTINGS_BYTES, SettingsError, SettingsSource, USER_ONLY_SETTINGS,
     drop_nulls, set_at, value_at,

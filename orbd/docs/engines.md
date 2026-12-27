@@ -115,7 +115,7 @@ instructions, and a `handoff` event records its digest.
 ```text
 orbd host credential set ANTHROPIC_API_KEY        # reads the key from stdin
 ORBD_PRICE_IN_PER_MTOK=3 ORBD_PRICE_OUT_PER_MTOK=15 orbd host agentd &
-orbd host agent start my-orb --engine claude-code --model claude-sonnet-4-5 \
+orbd host agent start my-orb --engine claude-code --model claude-sonnet-5-6 \
   --goal "…" --verify "bun test" --max-usd 2
 orbd host agent watch <run> --follow
 ```

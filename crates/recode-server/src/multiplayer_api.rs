@@ -34,14 +34,6 @@ const PEER_TTL_SECS: u64 = 45;
 
 static SHARED_ROOM_JS: CachedAsset =
     CachedAsset::new("shared-room.js", include_bytes!("../ui/shared-room.js"));
-static MULTIPLAYER_JS: CachedAsset =
-    CachedAsset::new("multiplayer.js", include_bytes!("../ui/multiplayer.js"));
-static ORB_FLEET_JS: CachedAsset =
-    CachedAsset::new("orb-fleet.js", include_bytes!("../ui/orb-fleet.js"));
-static CLOUD_MP_CSS: CachedAsset = CachedAsset::new(
-    "cloud-multiplayer.css",
-    include_bytes!("../ui/cloud-multiplayer.css"),
-);
 
 struct Hub {
     rooms: Mutex<Vec<MultiplayerRoom>>,
@@ -62,10 +54,7 @@ fn hub() -> &'static Hub {
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
-        .route("/orb-fleet.js", get(serve_orb_fleet_js))
-        .route("/multiplayer.js", get(serve_multiplayer_js))
         .route("/shared-room.js", get(serve_shared_room_js))
-        .route("/cloud-multiplayer.css", get(serve_cloud_mp_css))
         .route("/shared/{token}", get(serve_shared_room_html))
         .route("/api/multiplayer/rooms", get(list_rooms).post(create_room))
         .route("/api/multiplayer/rooms/{id}", delete(close_room))
@@ -93,22 +82,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
 }
 
-async fn serve_orb_fleet_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &ORB_FLEET_JS,
-    )
-}
-async fn serve_multiplayer_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(
-        &headers,
-        &state,
-        "text/javascript; charset=utf-8",
-        &MULTIPLAYER_JS,
-    )
-}
 async fn serve_shared_room_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
         &headers,
@@ -117,10 +90,6 @@ async fn serve_shared_room_js(State(state): State<Arc<Shared>>, headers: HeaderM
         &SHARED_ROOM_JS,
     )
 }
-async fn serve_cloud_mp_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(&headers, &state, "text/css; charset=utf-8", &CLOUD_MP_CSS)
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SharedMessage {
     id: String,

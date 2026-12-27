@@ -12,7 +12,10 @@ use super::handle::{
     MAX_AUDIT_ENTRIES, MAX_RING_BYTES, MAX_RING_LINES, TranscriptLine, WalkAwayRunHandle,
     WalkAwayRunView, now_ms,
 };
+use super::level::Level;
 use super::runtime::WalkAwayManager;
+use recode_core::dollars::{Digits, dollars};
+use recode_core::spend_ceiling;
 use recode_core::walkaway::{
     EgressAuditEntry, OverrideScope, PROOF_CARD_CONTRACT, PolicyVerdict, ProofCardPayload,
     RunEvent, SpendFuseState, WalkAwayRunState, normalize_host_pattern,
@@ -22,6 +25,20 @@ use recode_press::Press;
 use recode_press::proof_card::{publish_proof_card, redact_proof_card, render_proof_card_html};
 use recode_press::proof_png::render_proof_card_png;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const OCCUPIED: &str = "something else is being done with this run. Try again in a moment";
+/// Saving how a run ended, or pushing its branch, takes no longer in most cases.
+const OCCUPIED_LIMIT: Duration = Duration::from_secs(10);
+/// How long to wait for a run that was told to stop: more than its agent is given.
+const STOP_LIMIT: Duration = Duration::from_secs(30);
+const CHECK_EVERY: Duration = Duration::from_millis(20);
+
+/// `cap`, or what the dashboard itself may spend when that is less. An agent of another company does not read that.
+pub(super) fn most_here(cap: u64) -> Result<u64, String> {
+    let lowered = spend_ceiling::lowered(Some(cap)).map_err(|error| error.to_string())?;
+    Ok(lowered.unwrap_or(cap))
+}
 
 impl WalkAwayManager {
     pub fn get_audit(
@@ -103,17 +120,31 @@ impl WalkAwayManager {
         Ok(render_proof_card_html(&card))
     }
     /// Bump the authoritative `recode-kernel` hard cap and resume a `FUSE_BLOWN` run cleanly
-    /// from its `recode-store` checkpoint in the exact same worktree.
-    pub async fn bump_cap_and_resume(
+    /// from its `recode-store` checkpoint in the exact same worktree, at `level`.
+    pub(super) async fn resume_at(
         self: &Arc<Self>,
         run_id: &str,
         new_cap_micro_usd: u64,
         override_fixture: Option<FixtureConfig>,
+        level: Option<Level>,
     ) -> Result<WalkAwayRunView, String> {
         let handle = self
             .find_handle(run_id)
             .ok_or_else(|| format!("unknown run `{run_id}`"))?;
+        let most = most_here(new_cap_micro_usd)?;
+        if most < new_cap_micro_usd {
+            return Err(format!(
+                "this dashboard was started with {}={most}, so no run may spend more than {}",
+                spend_ceiling::MAX_COST_ENV,
+                dollars(most, Digits::Exact)
+            ));
+        }
 
+        // Another dashboard may have gone on with it, or do so now.
+        let (manager, run) = (Arc::clone(self), Arc::clone(&handle));
+        let hold = tokio::task::spawn_blocking(move || manager.hold(&run))
+            .await
+            .map_err(|error| format!("could not take the run: {error}"))??;
         let (prev_state, existing_allowlist, existing_proxy, existing_fixture, test_upstreams) = {
             let inner = handle
                 .inner
@@ -133,6 +164,10 @@ impl WalkAwayManager {
                 inner.test_upstreams.clone(),
             )
         };
+
+        if !hold.is_first {
+            return Err(OCCUPIED.to_string());
+        }
 
         // 1. Authoritative monotonic ceiling raise inside `recode-kernel`.
         let old_cap = {
@@ -168,13 +203,18 @@ impl WalkAwayManager {
         };
 
         let fixture = override_fixture.or(existing_fixture);
+        let spent = handle.snapshot_fuse(None).spent_micro_usd;
         {
             let mut inner = handle
                 .inner
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
+            // What it cost before stays there until the agent says more.
+            inner.is_cost_open = spent == Some(0);
             inner.state = WalkAwayRunState::Resumed;
+            inner.level = level;
             inner.settled = false;
+            inner.is_working = true;
             inner.worked_ms = None;
             inner.fixture = fixture.clone();
             inner.updated_ms = now_ms();
@@ -202,7 +242,7 @@ impl WalkAwayManager {
         self.flush_persistence_async().await;
 
         let view = handle.view();
-        self.spawn_execution_task(handle, proxy, fixture);
+        self.spawn_execution_task(handle, proxy, fixture, hold);
         Ok(view)
     }
 
@@ -218,6 +258,7 @@ impl WalkAwayManager {
         let handle = self
             .find_handle(run_id)
             .ok_or_else(|| format!("unknown run `{run_id}`"))?;
+        let _hold = self.hold(&handle)?;
 
         let src = source.trim().to_ascii_lowercase();
         let normalized_target = if src == "recode-gate" || src == "gate" {
@@ -278,6 +319,7 @@ impl WalkAwayManager {
         let handle = self
             .find_handle(run_id)
             .ok_or_else(|| format!("unknown run `{run_id}`"))?;
+        let _hold = self.hold(&handle)?;
         let view = handle.view();
         let (default_commit, default_pr_title, default_pr_body) = build_finish_receipt(
             &view.title,
@@ -300,38 +342,110 @@ impl WalkAwayManager {
         )
     }
 
-    /// Archive a run, stop its proxy, and explicitly prune its isolated Git worktree.
+    /// Archive a run, and remove its worktree and branch. One that is at work here is told to stop and
+    /// removed once its agent has ended, which [`Self::discard`] waits for: until then the agent could
+    /// write its folder back. One that another dashboard is at work on is left as it is.
     pub fn archive_and_prune(&self, run_id: &str) -> Result<bool, String> {
-        let removed = {
-            let mut runs = self
-                .runs
-                .write()
-                .unwrap_or_else(|poison| poison.into_inner());
-            runs.remove(run_id)
-        };
-        let Some(handle) = removed else {
+        let Some(handle) = self.find_handle(run_id) else {
             return Ok(false);
         };
-        handle.cancel();
-        {
-            let mut inner = handle
-                .inner
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if let Some(proxy) = inner.proxy.take() {
-                proxy.shutdown();
+        let deadline = Instant::now() + OCCUPIED_LIMIT;
+        let hold = loop {
+            let is_working = {
+                let mut inner = handle.lock_inner();
+                inner.is_discarded |= inner.is_working;
+                inner.is_working
+            };
+            if is_working {
+                handle.cancel();
+                self.forget(run_id);
+                return Ok(true);
             }
+            let hold = self.hold(&handle)?;
+            if hold.is_first {
+                break hold;
+            }
+            // Its ending is being saved, or it is being pushed.
+            if Instant::now() >= deadline {
+                return Err(OCCUPIED.to_string());
+            }
+            std::thread::sleep(CHECK_EVERY);
+        };
+        self.remove_run(&handle)?;
+        drop(hold);
+        Ok(true)
+    }
+
+    /// Archive a run and remove its folder, and wait until both are done. When one of them fails, the run is
+    /// still on the list, or is again.
+    pub async fn discard(self: &Arc<Self>, run_id: &str) -> Result<bool, String> {
+        let Some(handle) = self.find_handle(run_id) else {
+            return Ok(false);
+        };
+        let (manager, id) = (Arc::clone(self), run_id.to_string());
+        let is_found = tokio::task::spawn_blocking(move || manager.archive_and_prune(&id))
+            .await
+            .map_err(|error| format!("the run could not be discarded: {error}"))??;
+        let deadline = Instant::now() + STOP_LIMIT;
+        while handle.is_claimed() {
+            if Instant::now() >= deadline {
+                return Err(
+                    "its agent has not ended yet. Its folder is removed when it has".to_string(),
+                );
+            }
+            tokio::time::sleep(CHECK_EVERY).await;
         }
-        let _ = prune_worktree(
+        let is_kept = {
+            let runs = self.runs.read().unwrap_or_else(|p| p.into_inner());
+            runs.get(run_id)
+                .is_some_and(|run| Arc::ptr_eq(run, &handle))
+        };
+        if is_kept {
+            let why = handle.lock_inner().error_message.clone();
+            return Err(why.unwrap_or_else(|| "it is still there".to_string()));
+        }
+        Ok(is_found)
+    }
+
+    /// The run was discarded while it was at work, and could not be removed after that.
+    pub(crate) fn keep(&self, handle: &Arc<WalkAwayRunHandle>, why: &str) {
+        let mut runs = self.runs.write().unwrap_or_else(|p| p.into_inner());
+        {
+            let mut inner = handle.lock_inner();
+            inner.is_discarded = false;
+            inner.error_message = Some(format!("the run could not be discarded: {why}"));
+        }
+        runs.insert(handle.id.clone(), Arc::clone(handle));
+    }
+
+    /// Remove what is left of a run that this dashboard holds and that has ended. The run is off the list
+    /// only once its folder is gone and that is saved.
+    pub(crate) fn remove_run(&self, handle: &WalkAwayRunHandle) -> Result<(), String> {
+        if let Some(proxy) = handle.lock_inner().proxy.take() {
+            proxy.shutdown();
+        }
+        prune_worktree(
             &handle.project_root,
             &handle.worktree_path,
             &handle.branch,
             true,
-        );
-        self.persist_run(&handle, true);
-        self.enqueue_archive(run_id.to_string());
-        self.flush_persistence_sync();
-        Ok(true)
+        )?;
+        self.enqueue_archive(handle.id.clone());
+        let written = self.write_now();
+        if self
+            .is_saved_as_kept(&handle.id)
+            .unwrap_or(written.is_err())
+        {
+            let why = written
+                .err()
+                .unwrap_or_else(|| "it is saved as it was".to_string());
+            return Err(format!(
+                "its folder is gone, but that could not be saved, so it would come back: {why}"
+            ));
+        }
+        self.forget(&handle.id);
+        self.remove_lock(&handle.id);
+        Ok(())
     }
 
     /// Execute a live outbound HTTP probe through a run's active `orbd` proxy.

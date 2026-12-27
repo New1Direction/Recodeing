@@ -11,6 +11,8 @@ assert(vim.fn.exists(":RecodeDemo") == 2)
 
 local directory = vim.fn.tempname() .. " recode test"
 vim.fn.mkdir(directory, "p")
+-- The child reports its physical working directory. On macOS, /var points to /private/var.
+directory = assert(vim.uv.fs_realpath(directory))
 local executable = directory .. "/fake recode"
 local output = directory .. "/arguments"
 vim.fn.writefile({ "#!/bin/sh", 'printf "%s\\n" "$PWD" "$@" > "$RECODE_TEST_OUTPUT"' }, executable)

@@ -428,23 +428,22 @@ pub(crate) async fn set_orchestrator_config(
         let e_mod = escalation_model.map(Value::String);
         let cli_w = external_cli_worker.map(Value::String);
 
-        settings::write_setting(&file, &["ui", "decider_url"], d_url.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "decider_threshold"], d_thr.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "verify_command"], v_cmd.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "verify_max_retries"], v_ret.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "verify_in_sandbox"], v_sbx.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "escalation_provider"], e_prov.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "escalation_model"], e_mod.as_ref())
-            .map_err(|err| err.to_string())?;
-        settings::write_setting(&file, &["ui", "external_cli_worker"], cli_w.as_ref())
-            .map_err(|err| err.to_string())?;
-        Ok(())
+        let wanted = [
+            ("decider_url", d_url),
+            ("decider_threshold", d_thr),
+            ("verify_command", v_cmd),
+            ("verify_max_retries", v_ret),
+            ("verify_in_sandbox", v_sbx),
+            ("escalation_provider", e_prov),
+            ("escalation_model", e_mod),
+            ("external_cli_worker", cli_w),
+        ];
+        settings::change_settings(&file, |_| {
+            let each = wanted.iter();
+            each.map(|(name, value)| (vec!["ui", *name], value.clone()))
+                .collect()
+        })
+        .map_err(|err| err.to_string())
     })
     .await;
 

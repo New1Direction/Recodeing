@@ -10,7 +10,7 @@ before changing code. Its safety rules reflect real incidents.
 |---|---|
 | `src/main.rs` | CLI parsing and dispatch |
 | `src/host.rs`, `src/isolation.rs`, `src/egress.rs`, `src/portal.rs` | Managed orbs, snapshots, network boundary, outbound proxy and previews |
-| `src/coder.rs`, `src/proof.rs`, `src/projects.rs`, `src/skills.rs` | Agent authority/journal, proof, project registry and skill discovery |
+| `src/coder.rs` and `src/coder/`, `src/proof.rs`, `src/projects.rs`, `src/skills.rs` | Agent authority/journal, proof, project registry and skill discovery |
 | `src/goals.rs` | Immutable bounded plans, transactional child admission and evidence-gated progress |
 | `src/supervisor.rs`, `src/tasks.rs`, `src/spool.rs` | Per-orb lifecycle, fenced execution and receipt/artifact recovery |
 | `src/hooks.rs`, `src/services.rs`, `src/snapshot.rs` | Project hooks, declared services and environment cache contract |
@@ -52,9 +52,9 @@ ORBD_ISOLATION_DISPOSABLE=1 scripts/check.sh --full
 **Do not run this on a shared/production host or a machine holding a valued demo orb.**
 Isolation fixtures create live host/peer/controlled destination canaries and require
 nftables privilege, bridge netfilter, iproute2, jq and non-root Docker access. The platform
-fixture also needs its non-root test user able to bind port 443; that is a **test fixture
-prerequisite**, not permission to relax a real host. Review the temporary privilege setup
-and restoration in [the CI workflow](../.github/workflows/ci.yml) and the
+fixture needs to bind port 443. On a fresh GitHub runner the [Docker workflow](../../.github/workflows/orbd-docker.yml)
+grants that permission to the platform test binary alone when needed, then removes it. The host's
+port policy stays in place. Review that workflow and the
 [isolation guide](security-limitations.md) before running. The disposable flag is an
 acknowledgment, not a privilege setup command or a runtime security bypass.
 
@@ -71,7 +71,7 @@ failed attempts as well as successes. See [failure matrix](failure-matrix.md).
 ## Evaluation and CI
 
 - [Contractor eval](contractor-evals.md): fixed before/after capability checks and methodology.
-- [Source CI](../.github/workflows/ci.yml): build, Rust, Bun and Docker tests on exact source.
+- [Source CI](../../.github/workflows/ci.yml) checks the build, Rust and Bun. The [Docker workflow](../../.github/workflows/orbd-docker.yml) tests the pull request commit on a disposable machine.
 - [Acceptance workflow](../.github/workflows/acceptance.yml): separately authorized provider
   preflight/paid work, **not** something to dispatch or rerun as a routine docs/code check.
 - [Real-model evidence](independence.md): limited historical results, failures and accounting.

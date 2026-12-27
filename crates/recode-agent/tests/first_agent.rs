@@ -107,7 +107,7 @@ async fn a_substituted_model_cannot_run_tools_or_leak_its_name_to_storage() {
     let store = Arc::new(recode_store::Store::open_in_memory().unwrap());
     let take = agent.attach_store(store.clone(), None).await.unwrap();
     let error = agent.turn("Update the file", |_| {}).await.unwrap_err();
-    assert!(error.to_string().contains("different model"));
+    assert!(error.to_string().contains("different model") && agent.model_in_use().is_none());
     assert!(
         !error
             .to_string()

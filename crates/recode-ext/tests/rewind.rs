@@ -99,6 +99,7 @@ fn every_turn_since_the_message_is_taken_back_and_redo_brings_them_back() {
     assert_eq!(texts(&place), before);
     assert_eq!(
         status_with_base(&place.project, &place.undo)
+            .unwrap()
             .undo_entries
             .len(),
         1
@@ -161,7 +162,8 @@ fn what_could_not_be_kept_is_named_and_left_alone() {
     // A turn that changed nothing else is still remembered, and is nothing to undo.
     place.turn(|p| p.write("data", &"y".repeat(600 * 1024)));
     assert_eq!(place.rewind(2).unwrap().missed, ["data"]);
-    assert!(!status_with_base(&place.project, &place.undo).can_undo);
+    let status = status_with_base(&place.project, &place.undo).unwrap();
+    assert!(!status.can_undo);
 }
 
 #[test]
@@ -171,7 +173,8 @@ fn turns_of_another_conversation_stay() {
     place.turn_of("other", |p| p.write("theirs", "t1"));
     assert_eq!(place.rewind(1).unwrap().files, ["a"]);
     assert_eq!(place.read("theirs").unwrap(), "t1");
-    let left = status_with_base(&place.project, &place.undo).undo_entries;
+    let status = status_with_base(&place.project, &place.undo).unwrap();
+    let left = status.undo_entries;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].message.as_deref(), Some("other"));
 }
@@ -179,7 +182,7 @@ fn turns_of_another_conversation_stay() {
 #[test]
 fn turns_that_nobody_can_place_or_that_are_no_longer_kept_stop_it() {
     let mut place = Place::new(&[("a", "a0")]);
-    // As version 1.29.1 wrote it: no message.
+    // As version 1.31.0 wrote it: no message.
     drop({
         let guard = TurnUndoGuard::capture(&place.project, &place.undo, "old");
         place.write("a", "a1");

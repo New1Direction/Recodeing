@@ -21,6 +21,8 @@
 //!
 //! Limits: a project's `gate.rules` still apply, and an `allow` rule there skips the question.
 
+use crate::args::Args;
+use crate::run_settings::RunSettings;
 use crate::{BoothArg, BoothNetworkArg, GateArg};
 use anyhow::{Result, anyhow, bail};
 use recode_agent::{Agent, AgentError};
@@ -42,6 +44,13 @@ const GATE_FLAGS: &str = "--gate workspace, --gate free or --full-auto";
 
 /// What lets a run act that the default `workspace` mode asks about.
 const BEYOND_WORKSPACE_FLAGS: &str = "--gate free or --full-auto";
+
+/// What a run uses when nobody chose. Everything that states a default takes it from here or is held
+/// to it by a test. `GateSettings::default()` is stricter (`ask`): code that did not come through
+/// [`resolve`] asks.
+pub(crate) const DEFAULT_GATE: GateArg = GateArg::Workspace;
+pub(crate) const DEFAULT_BOOTH: BoothArg = BoothArg::Required;
+pub(crate) const DEFAULT_NETWORK: BoothNetwork = BoothNetwork::Deny;
 
 /// Where a mode in force came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +115,30 @@ impl UserChoice {
     }
 }
 
+/// What a run may do.
+pub(crate) struct Allowed {
+    pub(crate) modes: Permissions,
+    /// The folders outside the project that confined commands may write.
+    pub(crate) booth_writable: Vec<PathBuf>,
+    /// What to say about the MCP servers, which no booth confines.
+    pub(crate) mcp_notice: Option<String>,
+}
+
+/// The modes of a run from the command line and what to say of its MCP servers. Refused when this
+/// machine, or a server, cannot keep to them.
+pub(crate) fn for_run(args: &Args, run: &RunSettings) -> Result<(Permissions, Option<String>)> {
+    let perms = resolve(
+        args.full_auto,
+        args.gate,
+        args.booth,
+        UserChoice::from_settings(run.loaded.as_ref(), &run.settings),
+    )?
+    .with_network_flag(args.booth_network)?;
+    perms.host_network_check()?;
+    let mcp_notice = perms.mcp_check(args.selects_mcp())?;
+    Ok((perms, mcp_notice))
+}
+
 /// Resolve the modes in force. A user settings file that chooses `bypass` is refused: the
 /// command line does not offer it, and it would remove the built-in floor.
 pub(crate) fn resolve(
@@ -116,7 +149,7 @@ pub(crate) fn resolve(
 ) -> Result<Permissions> {
     let (network, network_from) = match user.network {
         Some(network) => (network, Source::Settings),
-        None => (BoothNetwork::Deny, Source::Default),
+        None => (DEFAULT_NETWORK, Source::Default),
     };
     if full_auto {
         return Ok(Permissions {
@@ -131,12 +164,12 @@ pub(crate) fn resolve(
     let (gate, gate_from) = match (gate, user.gate) {
         (Some(flag), _) => (flag, Source::Flag),
         (None, Some(mode)) => (gate_from_settings(mode)?, Source::Settings),
-        (None, None) => (GateArg::Workspace, Source::Default),
+        (None, None) => (DEFAULT_GATE, Source::Default),
     };
     let (booth, booth_from) = match (booth, user.booth) {
         (Some(flag), _) => (flag, Source::Flag),
         (None, Some(mode)) => (booth_from_settings(mode), Source::Settings),
-        (None, None) => (BoothArg::Required, Source::Default),
+        (None, None) => (DEFAULT_BOOTH, Source::Default),
     };
     Ok(Permissions {
         gate,
@@ -148,6 +181,14 @@ pub(crate) fn resolve(
     })
 }
 
+/// The modes of a run that passes no flags, for a report of what is in force. `applied` is the
+/// settings such a run would act on.
+pub(crate) fn without_flags(loaded: &LoadedSettings, applied: &Settings) -> Result<Permissions> {
+    let user = UserChoice::from_settings(Some(loaded), applied);
+    resolve(false, None, None, user)
+}
+
+#[cfg(feature = "dashboard")]
 impl Permissions {
     /// The booth of the dashboard's chat. It is confined, unless the person chose no questions and no
     /// sandbox. The demo always is.
@@ -171,6 +212,50 @@ pub(crate) fn apply_gate(
         agent.set_outside_sandbox_file(dirs.outside_sandbox_file());
     }
     Ok(())
+}
+
+/// The flags that refuse something outright, whatever the mode in force would ask or allow.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Blocks {
+    pub(crate) full_auto: bool,
+    pub(crate) no_push: bool,
+    pub(crate) no_secret_reads: bool,
+    pub(crate) giant_dumps: bool,
+}
+
+impl Blocks {
+    /// Whether one of them was asked for that a person is told about.
+    pub(crate) fn any(self) -> bool {
+        self.full_auto || self.no_push || self.no_secret_reads
+    }
+
+    /// What is added to the line that says which permissions are in force.
+    pub(crate) fn summary(self) -> String {
+        [
+            (self.full_auto, "; full-auto"),
+            (self.no_push, "; no-push"),
+            (self.no_secret_reads, "; no-secret-reads"),
+        ]
+        .iter()
+        .filter_map(|(is_on, said)| is_on.then_some(*said))
+        .collect()
+    }
+
+    /// The gate settings for `gate`: those in `base`, and what these flags add. None takes a block away.
+    pub(crate) fn add_to(self, base: &GateSettings, gate: GateArg) -> GateSettings {
+        let is_dev = matches!(gate, GateArg::Dev);
+        GateSettings {
+            mode: mode_of(gate),
+            dev_allowlist: base.dev_allowlist || is_dev,
+            deny_secret_reads: base.deny_secret_reads
+                || is_dev
+                || self.full_auto
+                || self.no_secret_reads,
+            block_git_push: base.block_git_push || self.full_auto || self.no_push,
+            block_giant_dumps: base.block_giant_dumps || self.giant_dumps,
+            ..base.clone()
+        }
+    }
 }
 
 /// The gate's own mode for a permission mode. `dev` is `workspace` with more commands allowed.
@@ -230,7 +315,7 @@ fn writable_folder(entry: &str, home: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn network_label(network: BoothNetwork) -> &'static str {
+pub(crate) fn network_label(network: BoothNetwork) -> &'static str {
     match network {
         BoothNetwork::Deny => "deny",
         BoothNetwork::Loopback => "loopback",
@@ -412,16 +497,25 @@ impl Permissions {
         })
     }
 
-    /// At the start of a run whose default booth cannot confine anything on this host.
-    pub(crate) fn booth_notice(&self, probe: &BoothProbe) -> Option<String> {
-        (self.booth_by_default() && !probe.can_confine).then(|| {
+    /// At the start of a run whose default booth cannot confine anything on this host. A Walk Away
+    /// run is told its booth by the dashboard, and nobody sees its refusals while it works.
+    pub(crate) fn booth_notice(&self, probe: &BoothProbe, is_walkaway: bool) -> Option<String> {
+        (self.has_booth_to_tell(is_walkaway) && !probe.can_confine).then(|| {
+            let way_out = if is_walkaway {
+                "start the run with Full Access"
+            } else {
+                "pass --booth off (or set booth.mode to off in your settings file)"
+            };
             format!(
                 "the booth cannot confine commands on this machine ({}), so every command will be \
-                 refused. To run commands without the sandbox, pass --booth off (or set booth.mode \
-                 to off in your settings file).",
+                 refused. To run commands without the sandbox, {way_out}.",
                 probe.detail
             )
         })
+    }
+
+    fn has_booth_to_tell(&self, is_walkaway: bool) -> bool {
+        self.booth_by_default() || (is_walkaway && matches!(self.booth, BoothArg::Required))
     }
 
     /// The booth network as the terminal UI names it: `allow` or `loopback`, and `None` when the
@@ -466,12 +560,12 @@ impl Permissions {
     }
 
     /// [`Permissions::booth_notice`] for this machine. The host is probed only when the booth
-    /// is on by default.
-    pub(crate) fn host_booth_notice(&self) -> Option<String> {
-        if !self.booth_by_default() {
+    /// is on by default, or for a Walk Away run.
+    pub(crate) fn host_booth_notice(&self, is_walkaway: bool) -> Option<String> {
+        if !self.has_booth_to_tell(is_walkaway) {
             return None;
         }
-        self.booth_notice(&BoothProbe::host())
+        self.booth_notice(&BoothProbe::host(), is_walkaway)
     }
 
     /// MCP servers run outside the booth. A booth the person required refuses to start them; the
@@ -497,12 +591,19 @@ impl Permissions {
     }
 
     /// Counts refusals for the end-of-run error, when the run cannot ask and nobody chose the
-    /// mode that asks.
-    pub(crate) fn unasked_watch(&self, can_ask: bool) -> Option<UnaskedRefusals> {
+    /// mode that asks, or the run is one of Walk Away: its person looks only at how it ended.
+    pub(crate) fn unasked_watch(
+        &self,
+        can_ask: bool,
+        is_walkaway: bool,
+    ) -> Option<UnaskedRefusals> {
         let asks = matches!(self.gate, GateArg::Ask | GateArg::Workspace | GateArg::Dev);
-        (self.gate_from == Source::Default && asks && !can_ask).then(|| UnaskedRefusals {
+        // In any mode, leaving the sandbox needs an answer, and so does what a rule asks about.
+        let counts = is_walkaway || (asks && self.gate_from == Source::Default);
+        (counts && !can_ask).then(|| UnaskedRefusals {
             count: Cell::new(0),
             mode: self.gate.label(),
+            is_walkaway,
         })
     }
 }
@@ -538,8 +639,9 @@ impl BoothProbe {
 #[derive(Debug)]
 pub(crate) struct UnaskedRefusals {
     count: Cell<u32>,
-    /// The default mode that asked: `workspace`, or `ask`.
+    /// The mode that asked.
     mode: &'static str,
+    is_walkaway: bool,
 }
 
 impl UnaskedRefusals {
@@ -566,6 +668,20 @@ impl UnaskedRefusals {
             } else {
                 ("actions", "they")
             };
+            let refused = format!(
+                "{count} {actions} needed approval, and this run cannot ask, so {they} did not run \
+                 ({APPROVAL_UNAVAILABLE})."
+            );
+            if self.is_walkaway {
+                // No level allows more than `free`. What is still asked there has another reason.
+                let way_out = if self.mode == "free" {
+                    "Commands leave the sandbox only with Full Access, and what an `ask` rule of your \
+                     settings names is refused until you change that rule."
+                } else {
+                    "To let such a run act, start it at a level that allows more."
+                };
+                return format!("{refused} The permission mode is {}. {way_out}", self.mode);
+            }
             let (what, flags) = if self.mode == "ask" {
                 ("ask", GATE_FLAGS)
             } else {
@@ -576,8 +692,7 @@ impl UnaskedRefusals {
                 )
             };
             format!(
-                "{count} {actions} needed approval, and this run cannot ask, so {they} did not run \
-                 ({APPROVAL_UNAVAILABLE}). The permission mode is {what} because none was chosen. \
+                "{refused} The permission mode is {what} because none was chosen. \
                  To let a run like this act, pass {flags}, or set gate.mode in your settings \
                  file; or run recode in a terminal to be asked."
             )
@@ -593,6 +708,14 @@ fn is_unasked_refusal(output: &ToolOutput) -> bool {
         .and_then(|denial| denial.get("code"))
         .and_then(|code| code.as_str())
         == Some(APPROVAL_UNAVAILABLE)
+}
+
+/// The error a run that could not ask ends with, if the default gate refused anything.
+pub(crate) fn unasked_failure(unasked: Option<&UnaskedRefusals>) -> Result<()> {
+    match unasked.and_then(UnaskedRefusals::failure) {
+        Some(failure) => Err(anyhow::anyhow!(failure)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

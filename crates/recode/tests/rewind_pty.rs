@@ -5,7 +5,8 @@
 use std::process::Command;
 
 const DRIVER: &str = r#"
-import fcntl, glob, json, os, pty, re, select, struct, subprocess, sys, termios, time
+import codecs, fcntl, glob, json, os, pty, re, select, struct, subprocess, sys, termios, time
+import unicodedata
 
 binary, top = sys.argv[1:]
 project = top + '/project'
@@ -23,43 +24,82 @@ env = dict(os.environ, HOME=top, RECODE_HOME=top + '/state', TERM='xterm-256colo
 argv = [binary, '--mock', top + '/script.json', '--gate', 'free', '--booth', 'off']
 child = subprocess.Popen(argv, cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
 os.close(slave)
-seen = bytearray()
 
-def screen(start):
-    # What was drawn since, without colours and movements. A drawn row stays in one piece.
-    text = seen[start:].decode('utf-8', 'replace')
-    return re.sub(r'\x1b\[[0-9;?]*[A-Za-z]|\x1b[=>]|\x1b\][^\x07]*\x07', '', text)
+class Screen:
+    # What is on the terminal now. The bytes alone do not say it: only cells that changed are
+    # written, and the spinner can turn between two pieces of one line.
+    TOKEN = re.compile(r'\x1b\[([0-9;?]*)([A-Za-z])|\x1b\][^\x07]*\x07|\x1b[=>]|[^\x1b]')
 
-def wait_for(what, start):
+    def __init__(self):
+        self.clear()
+        self.row = self.col = 0
+        self.decode = codecs.getincrementaldecoder('utf-8')('replace').decode
+        self.rest = ''
+
+    def clear(self):
+        self.rows = [[' '] * 120 for _ in range(40)]
+
+    def feed(self, data):
+        text, at = self.rest + self.decode(data), 0
+        while at < len(text):
+            token = self.TOKEN.match(text, at)
+            if not token:
+                break  # The rest of this escape is still to come.
+            at = token.end()
+            if token[2]:
+                self.control(token[2], [int(n) if n.isdigit() else 0 for n in token[1].split(';')])
+            elif token[0] == '\r':
+                self.col = 0
+            elif len(token[0]) == 1 and token[0] >= ' ':
+                if self.col < 120:
+                    self.rows[self.row][self.col] = token[0]
+                self.col += 2 if unicodedata.east_asian_width(token[0]) in 'WF' else 1
+        self.rest = text[at:]
+        assert len(self.rest) < 500, 'unknown escape %r' % self.rest[:20]
+
+    def control(self, kind, numbers):
+        if kind == 'H':
+            row, col = (numbers + [1])[:2]
+            self.row, self.col = min(max(row, 1), 40) - 1, max(col, 1) - 1
+        elif kind == 'J' and numbers[0] == 2:
+            self.clear()
+        elif kind == 'K' and numbers[0] == 0:
+            self.rows[self.row][self.col:] = [' '] * (120 - self.col)
+
+    def text(self):
+        return '\n'.join(''.join(row).rstrip() for row in self.rows)
+
+screen = Screen()
+
+def wait_until(what, done):
     deadline = time.monotonic() + 30
-    while what not in screen(start):
+    while not done():
         if time.monotonic() > deadline or child.poll() is not None:
-            raise AssertionError('no %r in:\n%s' % (what, screen(start)[-3000:]))
-        if select.select([master], [], [], 0.1)[0]:
-            seen.extend(os.read(master, 65536))
+            raise AssertionError('no %s on:\n%s' % (what, screen.text()))
+        if select.select([master], [], [], 0.05)[0]:
+            screen.feed(os.read(master, 65536))
 
-def send(keys, what):
-    start = len(seen)
+def wait_for(text):
+    wait_until(repr(text), lambda: text in screen.text())
+
+def send(keys, answer):
     os.write(master, keys.encode())
-    wait_for(what, start)
+    wait_for(answer)
 
 def turn_ends(count):
-    # A message sent while the agent still works belongs to that turn, so each turn has to be over.
-    # Its files are noted when it ends.
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        for journal in glob.glob(top + '/state/data/undo/*/journal.json'):
-            if len(json.load(open(journal))['undo_stack']) == count:
-                time.sleep(0.5)
-                return
-        time.sleep(0.05)
-    raise AssertionError('turn %d did not end' % count)
+    # A message sent while the agent still works belongs to that turn, so each turn has to be over:
+    # its files are noted, and the working line is gone.
+    def over():
+        journals = glob.glob(top + '/state/data/undo/*/journal.json')
+        noted = any(len(json.load(open(journal))['undo_stack']) == count for journal in journals)
+        return noted and 'Working' not in screen.text()
+    wait_until('end of turn %d' % count, over)
 
 def a():
     return open(project + '/a').read()
 
 try:
-    wait_for('RECODEING', 0)
+    wait_for('RECODEING')
     send('first\r', 'Wrote-1.')
     turn_ends(1)
     send('second\r', 'Wrote-2.')
@@ -68,7 +108,7 @@ try:
     send('/rewind\r', 'C: leave files as they are')
     send('\r', 'a went back')
     assert a() == '1\n', a()
-    assert '/resume tk_' in screen(0)
+    wait_for('/resume tk_')
     # The message is in the input box. Sent again, it is the second turn once more.
     send(' again\r', 'Wrote-3.')
     turn_ends(2)

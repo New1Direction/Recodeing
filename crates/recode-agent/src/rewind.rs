@@ -12,9 +12,14 @@
 //!   files are kept as they were between turns.
 //! - What a command did outside the project's files stays done: a database, an installed package, a
 //!   push, a commit.
-//! - Another session at work in the same project does not know that files went back.
+//! - Files do not go back while a turn runs in the project, in this process or another one. The
+//!   conversation alone does. A turn of a program started with `--no-save` is not seen.
+//! - A session that is open in the same project and not at work does not know that files went back.
+//! - A program that is killed after the files went back and before the conversation did leaves the old
+//!   conversation open over the earlier files. `/redo` brings the files forward again.
 
 use crate::mentions::prompt_as_typed;
+use crate::recovery::require_idle;
 use crate::session::blocking;
 use crate::turn_undo::{self, RewoundFiles, Since};
 use crate::{Agent, AgentError, GUIDANCE_SNAPSHOT_MARKER, NESTED_GUIDANCE_MARKER};
@@ -48,20 +53,21 @@ pub struct Rewound {
     pub files: Option<RewoundFiles>,
 }
 
+/// Unplugged mode stores its edited context again behind a bounce point. Such a copy is no
+/// message of its own. It is not newer than that point, while a real message after it is.
+pub(crate) fn is_copy(message: &StoredMessage, bounces: &[BouncePoint]) -> bool {
+    let made = message.message.meta.created_ms;
+    let mut before = bounces.iter().filter(|b| b.summary_seq < message.seq);
+    before.any(|bounce| made <= bounce.created_ms)
+}
+
 /// The messages that began a turn, oldest first.
 fn turn_starts<'a>(stored: &'a [StoredMessage], bounces: &[BouncePoint]) -> Vec<&'a StoredMessage> {
-    // Unplugged mode stores its edited context again behind a bounce point. Such a copy is no
-    // message of its own. It is not newer than that point, while a real message after it is.
-    let is_copy = |message: &StoredMessage| {
-        let made = message.message.meta.created_ms;
-        let mut before = bounces.iter().filter(|b| b.summary_seq < message.seq);
-        before.any(|bounce| made <= bounce.created_ms)
-    };
     let starts = |message: &&StoredMessage| {
         let kind = message.message.meta.kind;
         message.message.role == Role::User
             && matches!(kind, MessageKind::Normal | MessageKind::LineUp)
-            && !is_copy(message)
+            && !is_copy(message, bounces)
     };
     stored.iter().filter(starts).collect()
 }
@@ -147,9 +153,8 @@ impl Agent {
                 messages: &messages,
                 from_ms,
             };
-            let back = files
-                .then(|| turn_undo::rewind_files(&root, &undo, since, &format!("Before: {text}")));
-            let back = back.transpose().map_err(AgentError::Rewind)?;
+            let back = files.then(|| bring_back(db, &root, &undo, since, &text));
+            let back = back.transpose()?;
             let take = db.take_before(&source, &wanted).map_err(|error| {
                 let error = AgentError::from(error);
                 put_files_back(&root, &undo, back.as_ref(), &error)
@@ -203,6 +208,26 @@ impl Agent {
     pub fn set_undo_folder(&mut self, folder: PathBuf) {
         self.undo_dir = Some(folder);
     }
+}
+
+/// Brings the files back, all of them or none. Refused while a turn is at work and files would move.
+fn bring_back(
+    db: &recode_store::Store,
+    root: &std::path::Path,
+    undo: &std::path::Path,
+    since: Since<'_>,
+    text: &str,
+) -> Result<RewoundFiles, AgentError> {
+    if would_move(root, undo, since) {
+        require_idle(root, undo, Some(db), "rewinding")?;
+    }
+    let label = format!("Before: {text}");
+    turn_undo::rewind_files(root, undo, since, &label).map_err(AgentError::Rewind)
+}
+
+/// Whether files would go back. Also when that is not known.
+fn would_move(root: &std::path::Path, undo: &std::path::Path, since: Since<'_>) -> bool {
+    turn_undo::files_since(root, undo, since).map_or(true, |since| !since.files.is_empty())
 }
 
 /// The conversation could not follow the files, so the files go forward again.

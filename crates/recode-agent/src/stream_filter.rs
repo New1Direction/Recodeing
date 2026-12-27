@@ -530,6 +530,19 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_comes_in_single_characters_is_hidden_as_the_shared_cases_say() {
+        let cases = include_str!("../../recode-tape/tests/recode-redact-v1.json");
+        let cases: serde_json::Value = serde_json::from_str(cases).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let input = case["input"].as_str().unwrap();
+            let chars: Vec<String> = input.chars().map(String::from).collect();
+            let chars: Vec<&str> = chars.iter().map(String::as_str).collect();
+            let expected = case["output"].as_str().unwrap_or(input);
+            assert_eq!(streamed(&chars), expected, "{}", case["name"]);
+        }
+    }
+
+    #[test]
     fn all_secret_shapes_redact_across_arbitrary_two_way_splits() {
         let cases = [
             "hello sk-ant-api03-TEST0123456789abcdefghij world",

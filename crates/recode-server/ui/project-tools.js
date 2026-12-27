@@ -286,6 +286,12 @@
     paint();
     dialog.showModal();
   }
-  document.getElementById("composer-annotate")?.addEventListener("click",
-    () => pick("image/png,image/jpeg,image/webp", annotate));
+  const attach = document.getElementById("composer-attach-btn");
+  if (attach && !document.getElementById("composer-annotate")) {
+    const annotateButton = button("Annotate", () => pick("image/png,image/jpeg,image/webp", annotate));
+    annotateButton.id = "composer-annotate";
+    annotateButton.className = "pill-btn";
+    annotateButton.title = "Draw on a screenshot before attaching";
+    attach.after(annotateButton);
+  }
 })();

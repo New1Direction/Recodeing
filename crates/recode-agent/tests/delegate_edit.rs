@@ -191,6 +191,19 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
     );
 }
 
+/// A helper is an agent inside the turn of another one, so what one turn needs counts twice. A thread of the runtime has
+/// 2 MiB, and an unoptimized build needs the most. It ends the whole program when there is not enough.
+#[test]
+fn a_helper_leaves_room_on_the_stack() {
+    const STACK: usize = 1536 * 1024;
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(editable_helper_returns_a_diff_without_changing_the_original)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[tokio::test]
 async fn editable_helper_reports_when_the_source_changes_during_its_work() {
     let (_temp, root, home, dirs) = setup();

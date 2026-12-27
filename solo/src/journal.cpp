@@ -8,6 +8,18 @@
 
 namespace solo {
 
+// One line of the file. An earlier version could save text that was no UTF-8, and then no provider took the
+// session any more; so what is read is mended, in `held`, and the file stays as it is. Mending may have
+// changed something the provider had signed, so of such a reply only the text and the calls are used.
+static Result<Json> read_record(sv line, std::string &held) {
+  auto record = json_parse(line);
+  if (!record || (is_utf8(line) && line.find("\\ud") == sv::npos && line.find("\\uD") == sv::npos)) return record;
+  held = line;
+  if (!json_mend(held)) return record;
+  if (sv wire = Json(held)["item"]["wire"].raw(); !wire.empty()) held.replace(static_cast<size_t>(wire.data() - held.data()), wire.size(), "[]");
+  return json_parse(held);
+}
+
 Result<Journal> Journal::create(const std::string &path, sv first_record) {
   Journal out;
   out.path_ = path;
@@ -28,10 +40,11 @@ Result<Journal> Journal::open(const std::string &path, const std::function<void(
   auto text = read_file(path);
   if (!text) return text.error();
   sv rest = *text;
+  std::string held;
   size_t line = 0;
   while (!rest.empty()) {
     size_t end = rest.find('\n');
-    auto record = end == sv::npos ? Result<Json>(Error{}) : json_parse(rest.substr(0, end));
+    auto record = end == sv::npos ? Result<Json>(Error{}) : read_record(rest.substr(0, end), held);
     if (!record) {
       // Only the last line can be half-written. Anything earlier is damage, and guessing past it
       // could bring back things that were rewound or hide a call whose outcome is unknown.
@@ -53,8 +66,9 @@ Result<Journal> Journal::open(const std::string &path, const std::function<void(
 Status Journal::read(const std::string &path, const std::function<bool(Json)> &on_record) {
   SOLO_TRY(text, read_file(path));
   sv rest = text, line;
+  std::string held;
   while (rest.find('\n') != sv::npos && next_line(rest, line)) {
-    auto record = json_parse(line);
+    auto record = read_record(line, held);
     if (!record) return fail("bad_session", {"the session file is damaged"});
     if (!on_record(*record)) break;
   }

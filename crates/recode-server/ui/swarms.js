@@ -290,17 +290,11 @@
   }
 
   async function api(method, path, body) {
-    const init = {
-      method,
-      credentials: "same-origin",
-      headers: s.headers(body !== undefined),
-    };
+    const init = { method, credentials: "same-origin", headers: s.headers(body !== undefined) };
     if (body !== undefined) init.body = JSON.stringify(body);
     const res = await fetch(path, init);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status}).`);
-    }
+    if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { code: data.code });
     return data;
   }
 
@@ -658,14 +652,22 @@
         available_models: data.available_models || s.availableModels,
       };
       updateRailBadge();
-      if (typeof s.onSwarmUpdate === "function") {
-        s.onSwarmUpdate(data.swarm, data.metrics || s.detail.metrics || {}, false);
-      }
+      s.onSwarmUpdate?.(data.swarm, data.metrics || s.detail.metrics || {}, false);
       render();
     } else {
       await refresh(false);
     }
     return data;
+  }
+
+  // The server names the work that would be lost with a member's worktree, and the person decides.
+  async function endMember(name, mayLose = false) {
+    try {
+      await sendAction({ action: "kill", name, ...(mayLose && { discard_work: true }) });
+    } catch (error) {
+      if (mayLose || error.code !== "unsaved_work") throw error;
+      if (confirm(`${error.message}\n\nEnd @${name} and lose it?`)) await endMember(name, true);
+    }
   }
 
   function stopPlayback() {
@@ -1407,7 +1409,7 @@
           el(
             "p",
             "sw-member-summary",
-            m.current_activity || m.last_summary || m.brief || "(no summary yet)",
+            [m.access_note, m.current_activity || m.last_summary || m.brief || "(no summary yet)"].filter(Boolean).join(" · "),
           ),
         );
         top.appendChild(info);
@@ -1482,9 +1484,7 @@
             }),
           );
           acts.appendChild(
-            btn("Kill", "quiet tiny", () => {
-              void sendAction({ action: "kill", name: m.name });
-            }),
+            btn("Kill", "quiet tiny", () => void endMember(m.name)),
           );
         }
         card.appendChild(acts);

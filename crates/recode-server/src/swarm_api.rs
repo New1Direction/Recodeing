@@ -6,7 +6,7 @@ pub(crate) mod jam;
 use crate::swarm_runtime::{SwarmRecord, compute_task_counts, now_ms};
 use crate::{Shared, api_authenticated, apply_security_headers, json_response, status_response};
 use axum::body::Bytes;
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -244,7 +244,7 @@ pub(crate) async fn swarm_action(
             }
             json_response(&state, StatusCode::OK, val)
         }
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(refused) => json_response(&state, StatusCode::BAD_REQUEST, refused.view()),
     }
 }
 
@@ -322,7 +322,7 @@ pub(crate) async fn merge_member(
         .await
     {
         Ok(val) => json_response(&state, StatusCode::OK, val),
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(refused) => json_response(&state, StatusCode::BAD_REQUEST, refused.view()),
     }
 }
 
@@ -370,22 +370,33 @@ pub(crate) async fn get_capture(
     response
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DeleteSwarmQuery {
+    /// The person knows that uncommitted work of the members is lost.
+    #[serde(default)]
+    discard_work: bool,
+}
+
 pub(crate) async fn delete_swarm(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<DeleteSwarmQuery>,
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    match state.swarm_manager.delete_swarm(&state, &id).await {
+    let deleted = state
+        .swarm_manager
+        .delete_swarm(&state, &id, query.discard_work);
+    match deleted.await {
         Ok(true) => json_response(&state, StatusCode::OK, json!({ "ok": true })),
         Ok(false) => json_response(
             &state,
             StatusCode::NOT_FOUND,
             json!({ "error": "Swarm not found." }),
         ),
-        Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
+        Err(refused) => json_response(&state, StatusCode::BAD_REQUEST, refused.view()),
     }
 }
 

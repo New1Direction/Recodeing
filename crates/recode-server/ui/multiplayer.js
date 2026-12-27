@@ -52,7 +52,7 @@
     rows.forEach((row) => {
       const isUser = row.classList.contains("user");
       const main = row.querySelector(".entry-main") || row;
-      const txt = (main.textContent || "").trim();
+      const txt = (globalThis.recodeWrittenText?.(row) ?? main.textContent ?? "").trim();
       if (txt) out.push({ role: isUser ? "user" : "assistant", text: txt.slice(0, 1800) });
     });
     return out.slice(-30);

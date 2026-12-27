@@ -5,46 +5,31 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <functional>
 #include <map>
 
-#include "check.hpp"
-#include "snapshot.hpp"
+#include "project.hpp"
 
-using namespace solo;
-
-static void put(const std::string &path, sv text, u32 mode = 0644) {
-  (void)make_dirs(std::string(dir_name(path)), 0755);
-  CHECK(bool(write_file_atomic(path, text, mode)));
-}
-static std::string get(const std::string &path) {
-  auto text = read_file(path);
-  return text ? *text : std::string("(missing)");
-}
-static int sh(const std::string &folder, sv script) {
-  return system(cat({"cd '", folder, "' && { ", script, "; } >/dev/null 2>&1"}).c_str());
-}
-struct Project {
-  TempDir temp;
-  std::string root = temp / "project";
-  Workspace ws;
-  static Workspace make(const TempDir &temp) {
-    (void)make_dirs(temp / "project", 0755);
-    return *Workspace::open(temp / "project", temp / "store");
-  }
-  Project() : ws(make(temp)) {}
-  std::string at(sv name) const { return cat({root, "/", name}); }
-  Tree take() {
-    auto tree = ws.capture();
-    CHECK(bool(tree));
-    return tree ? *tree : Tree{};
-  }
-};
-static bool has(const std::vector<std::string> &list, sv path) {
-  return std::find(list.begin(), list.end(), path) != list.end();
+// A folder made just after capture can still have the snapshot's timestamp.
+// Give the stored tree a known time relative to the folder, independent of clock resolution.
+static bool date_tree(const Project &p, const Tree &tree, bool same_tick) {
+  timespec when{};
+#ifdef __APPLE__
+  struct stat info{};
+  CHECK(lstat(p.at("new").c_str(), &info) == 0);
+  when = info.st_birthtimespec;
+#else
+  struct statx info{};
+  CHECK(statx(AT_FDCWD, p.at("new").c_str(), AT_SYMLINK_NOFOLLOW, STATX_BTIME, &info) == 0);
+  if (!(info.stx_mask & STATX_BTIME)) return false;
+  when = {info.stx_btime.tv_sec, info.stx_btime.tv_nsec};
+#endif
+  if (!same_tick) --when.tv_sec;
+  timespec times[2] = {{0, UTIME_OMIT}, when};
+  CHECK(utimensat(AT_FDCWD, (p.ws.store() + "/trees/" + tree.id).c_str(), times, 0) == 0);
+  return true;
 }
 
-static void test_capture_and_restore() {
+static void capture_and_restore(bool same_tick) {
   Project p;
   put(p.at("a.txt"), "one\n");
   put(p.at("dir/run.sh"), "#!/bin/sh\n", 0755);
@@ -68,6 +53,7 @@ static void test_capture_and_restore() {
   CHECK(diff.find("+++ b/new/file.txt\n") != std::string::npos);
   CHECK(diff.find("Mode of dir/run.sh changed") != std::string::npos);
 
+  bool dated = date_tree(p, first, same_tick);
   auto restored = p.ws.restore(first);
   CHECK(bool(restored));
   CHECK(restored->conflicts.empty());
@@ -75,12 +61,22 @@ static void test_capture_and_restore() {
   CHECK_EQ(get(p.at("a.txt")), std::string("one\n"));
   CHECK_EQ(get(p.at("dir/deep/b.txt")), std::string("b\n"));
   CHECK_EQ(get(p.at("link")), std::string("one\n"));
-  CHECK(!exists(p.at("new")));  // the folder that became empty is gone too
+  CHECK(!exists(p.at("new/file.txt")));
+  if (dated && !same_tick) {
+    CHECK(!exists(p.at("new")));
+  } else {
+    CHECK(is_dir(p.at("new")) && list_dir(p.at("new")).empty());  // it may have been there before
+  }
   struct stat info{};
   CHECK(stat(p.at("dir/run.sh").c_str(), &info) == 0 && (info.st_mode & 0777) == 0755);
   // And a second thought: the restore itself can be undone.
   CHECK(bool(p.ws.restore(*p.ws.load(restored->safety))));
   CHECK_EQ(p.take().id, second.id);
+}
+
+static void test_capture_and_restore() {
+  capture_and_restore(false);
+  capture_and_restore(true);
 }
 
 static void test_git_is_left_alone() {
@@ -95,7 +91,7 @@ static void test_git_is_left_alone() {
   put(p.at("build/out.o"), "object");
   put(p.at("x.log"), "log");
   std::string index = sha256_hex(get(p.at(".git/index")));
-  CHECK(sh(p.root, "git status --porcelain > /tmp/solo-status-a; git for-each-ref > ../refs-a") == 0);
+  CHECK(sh(p.root, "git status --porcelain > ../status-a; git for-each-ref > ../refs-a") == 0);
 
   Tree tree = p.take();
   CHECK(tree.find("untracked.txt") && tree.find("staged.txt") && tree.find("tracked.txt"));
@@ -374,16 +370,18 @@ static void test_undo_against_a_model() {
       states.emplace_back(before, now);
       if (roll(2) == 0) edit("person", 1 + static_cast<int>(roll(2)));
     }
-    std::map<std::string, std::string> want = now;
+    std::map<std::string, std::string> want = now, oldest;
     std::map<std::string, bool> stuck;
+    auto value = [](const std::map<std::string, std::string> &m, const std::string &name) { return m.count(name) ? m.at(name) : std::string(); };
     for (size_t i = states.size(); i-- > 0;) {
       auto &[before, after] = states[i];
       for (int d = 0; d < 3; d++) {
         for (int f = 0; f < 4; f++) {
           std::string name = cat({"d", num(d), "/f", num(f)});
-          auto value = [&](const std::map<std::string, std::string> &m) { return m.count(name) ? m.at(name) : std::string(); };
-          if (value(before) == value(after) || stuck[name]) continue;
-          if (value(want) != value(after)) {
+          if (value(before, name) == value(after, name)) continue;
+          oldest[name] = value(before, name);
+          if (stuck[name] || value(want, name) == value(before, name)) continue;
+          if (value(want, name) != value(after, name)) {
             stuck[name] = true;
           } else if (before.count(name)) {
             want[name] = before.at(name);
@@ -392,6 +390,12 @@ static void test_undo_against_a_model() {
           }
         }
       }
+    }
+    for (auto &[name, first] : oldest) {
+      if (value(now, name) != first) continue;  // the person has put it back already
+      stuck[name] = false;
+      if (now.count(name)) want[name] = first;
+      else want.erase(name);
     }
     auto undone = p.ws.undo(turns);
     CHECK(bool(undone));
@@ -429,24 +433,6 @@ static void test_half_copied_files_are_not_installed() {
   CHECK(bool(p.ws.recover()));
   CHECK(get(p.at("big")) == big);
   CHECK_EQ(get(p.at("small")), std::string("old\n"));
-}
-
-// As somebody permissions mean something to: they do not to root.
-static void as_nobody(const std::string &folder, const std::function<void()> &body) {
-  int before = check_failed;
-  if (geteuid() != 0) return body();
-  CHECK(sh(folder, "chown -R 65534:65534 .") == 0);
-  pid_t child = fork();
-  if (child == 0) {
-    if (setgid(65534) != 0 || setuid(65534) != 0) _exit(1);
-    setenv("HOME", folder.c_str(), 1);
-    body();
-    fflush(stdout);
-    _exit(check_failed == before ? 0 : 1);
-  }
-  int status = 0;
-  waitpid(child, &status, 0);
-  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 static void test_what_cannot_be_deleted_is_a_conflict() {

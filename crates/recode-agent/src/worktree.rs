@@ -1,30 +1,20 @@
 //! Native `git worktree` orchestration for parallel isolated agents and safe branch merging.
 
+use recode_core::CancellationToken;
+use recode_tape::checkout;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
 static WORKTREE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Serializes `git worktree add`, `remove` and `prune` in this process. Git does not lock its
-/// `.git/worktrees/` bookkeeping, so a prune running while another add is half done can delete the
-/// new entry ("failed to read .git/worktrees/<name>/commondir").
-static WORKTREE_ADMIN: Mutex<()> = Mutex::new(());
-
-fn worktree_admin_lock() -> MutexGuard<'static, ()> {
-    // The guarded data is `()`; a panic while it was held leaves nothing inconsistent.
-    WORKTREE_ADMIN
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Configuration for [`run_parallel_worktrees`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct WorktreeConfig {
     /// Maximum concurrent worktree agent tasks (`1..=8`).
     pub max_parallel: usize,
@@ -35,6 +25,8 @@ pub struct WorktreeConfig {
     pub cleanup_on_drop: bool,
     /// Branch prefix used for temporary worktree branches.
     pub branch_prefix: String,
+    /// Once cancelled, no further task starts and nothing more is merged. The tasks at work listen to it themselves.
+    pub cancel: CancellationToken,
 }
 
 impl Default for WorktreeConfig {
@@ -44,6 +36,7 @@ impl Default for WorktreeConfig {
             auto_merge: false,
             cleanup_on_drop: true,
             branch_prefix: "recode/wt".to_string(),
+            cancel: CancellationToken::new(),
         }
     }
 }
@@ -60,6 +53,11 @@ pub enum WorktreeError {
     /// Filesystem / temp-dir error.
     #[error("worktree filesystem error: {0}")]
     Io(#[from] std::io::Error),
+    /// The person has a merge open in the project, and one of these would end it.
+    #[error(
+        "your project has a merge that is not finished. Commit or abort it first. Nothing was merged"
+    )]
+    OpenMerge,
     /// Task execution join failure.
     #[error("worktree task panicked or was cancelled: {0}")]
     TaskJoin(String),
@@ -71,6 +69,7 @@ impl recode_core::Coded for WorktreeError {
             Self::NotAGitRepo(_) => "worktree_not_a_repo",
             Self::Git { .. } => "worktree_git_failed",
             Self::Io(_) => "worktree_io",
+            Self::OpenMerge => "worktree_open_merge",
             Self::TaskJoin(_) => "worktree_task_failed",
         }
     }
@@ -116,6 +115,8 @@ pub struct WorktreeResult {
     pub merged: bool,
     pub conflict_details: Option<String>,
     pub error: Option<String>,
+    /// Whether `branch` has all the work that was there. When not, `error` says where it is.
+    pub on_branch: bool,
 }
 
 /// An isolated git worktree checked out in a private temporary directory.
@@ -124,6 +125,8 @@ pub struct WorktreeLease {
     root: PathBuf,
     path: PathBuf,
     branch: String,
+    /// The commit it was made from.
+    base: String,
     cleanup_on_drop: bool,
     merged: bool,
     cleaned: bool,
@@ -141,8 +144,9 @@ impl WorktreeLease {
         let top = git_output(root, &["rev-parse", "--show-toplevel"])
             .map_err(|_| WorktreeError::NotAGitRepo(root.display().to_string()))?;
         let repo_root = PathBuf::from(top.trim());
-        git_output(&repo_root, &["rev-parse", "--verify", "HEAD"])
+        let base = git_output(&repo_root, &["rev-parse", "--verify", "HEAD"])
             .map_err(|err| WorktreeError::NotAGitRepo(err.to_string()))?;
+        let base = base.trim().to_owned();
 
         let seq = WORKTREE_SEQ.fetch_add(1, Ordering::Relaxed);
         let safe_id = sanitize_branch_segment(task_id);
@@ -162,20 +166,19 @@ impl WorktreeLease {
         let checkout_path = temp_dir
             .path()
             .join(format!("{safe_id}-{}-{seq}", std::process::id()));
-        let checkout_str = checkout_path.to_string_lossy().into_owned();
-
-        {
-            let _admin = worktree_admin_lock();
-            git_output(
-                &repo_root,
-                &["worktree", "add", "-b", &branch, &checkout_str, "HEAD"],
-            )?;
-        }
+        checkout::add_worktree(&repo_root, &branch, &checkout_path, &base).map_err(|message| {
+            let folder = checkout_path.display();
+            WorktreeError::Git {
+                command: format!("git worktree add -b {branch} {folder} {base}"),
+                message,
+            }
+        })?;
 
         Ok(Self {
             root: repo_root,
             path: checkout_path,
             branch,
+            base,
             cleanup_on_drop,
             merged: false,
             cleaned: false,
@@ -203,28 +206,19 @@ impl WorktreeLease {
         &self.root
     }
 
-    /// Inspect uncommitted/committed changes inside the worktree.
+    /// Everything that is different from the commit the worktree was made from, committed or not.
     pub fn diff_and_status(&self) -> Result<WorktreeDiff, WorktreeError> {
-        let status = git_output(&self.path, &["status", "--porcelain"])?;
-        let mut changed_files: Vec<String> = status
-            .lines()
-            .filter_map(|line| line.get(3..))
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect();
-
-        let committed_names = git_output(&self.path, &["diff", "--name-only", "HEAD", "HEAD@{0}"])
-            .unwrap_or_default();
-        for name in committed_names.lines() {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() && !changed_files.iter().any(|existing| existing == trimmed) {
-                changed_files.push(trimmed.to_string());
-            }
+        let known = ["diff", "--name-only", "-z", "--no-renames", &self.base];
+        let new = ["ls-files", "-z", "--others", "--exclude-standard"];
+        let mut changed_files = Vec::new();
+        for list in [&known[..], &new] {
+            let listed = git_output(&self.path, list)?;
+            let names = listed.split('\0').filter(|name| !name.is_empty());
+            changed_files.extend(names.map(str::to_owned));
         }
         changed_files.sort();
         changed_files.dedup();
-
-        let diff = git_output(&self.path, &["diff", "HEAD"]).unwrap_or_default();
+        let diff = git_output(&self.path, &["diff", &self.base])?;
         Ok(WorktreeDiff {
             changed_files,
             diff,
@@ -243,6 +237,33 @@ impl WorktreeLease {
         Ok(true)
     }
 
+    /// Commit everything that is in the worktree. After an `Ok`, its branch has all the work that is there.
+    fn commit_all(&self, message: &str) -> Result<(), String> {
+        let settings = if has_git_identity(&self.path) {
+            &[]
+        } else {
+            checkout::OWN_NAME
+        };
+        checkout::commit_all(&self.path, &self.branch, settings, message)
+            .map_err(|why| why.to_string())
+    }
+
+    /// Commit what the task `id` left, which ended with `error`: the folder is removed after this, so only the branch
+    /// keeps it. When that fails the folder stays, and the error says where it is.
+    fn commit_or_keep(&mut self, id: &str, error: Option<String>) -> Option<String> {
+        let message = format!("worktree({id}): automated changes");
+        let Err(why) = self.commit_all(&message) else {
+            return error;
+        };
+        self.cleanup_on_drop = false;
+        self.cleaned = true;
+        let kept = format!(
+            "its work is not on its branch, and is kept in {}: {why}",
+            self.path.display()
+        );
+        Some(error.map_or_else(|| kept.clone(), |error| format!("{error}. Also, {kept}")))
+    }
+
     /// Merge this worktree's branch back into the current branch of [`WorktreeLease::root`].
     /// On conflict, runs `git merge --abort` so the root working tree stays clean and keeps
     /// the branch alive for inspection.
@@ -258,6 +279,7 @@ impl WorktreeLease {
             });
         }
 
+        refuse_open_merge(&self.root)?;
         match git_merge_no_ff(&self.root, &self.branch) {
             Ok(()) => {
                 self.merged = true;
@@ -266,8 +288,14 @@ impl WorktreeLease {
                 })
             }
             Err(details) => {
-                let _ = git_output(&self.root, &["merge", "--abort"]);
                 self.merged = false;
+                checkout::undo_merge(&self.root).map_err(|why| WorktreeError::Git {
+                    command: "git merge --abort".to_string(),
+                    message: format!(
+                        "your project is still in the middle of merging `{}`, which had stopped at: {details}. Undoing it failed: {why}",
+                        self.branch
+                    ),
+                })?;
                 Ok(MergeOutcome::Conflict {
                     branch: self.branch.clone(),
                     details,
@@ -287,32 +315,12 @@ impl WorktreeLease {
             return;
         }
         self.cleaned = true;
-        let path_str = self.path.to_string_lossy().into_owned();
-        let admin = worktree_admin_lock();
-        let _ = Command::new("git")
-            .args([
-                "-C",
-                &self.root.to_string_lossy(),
-                "worktree",
-                "remove",
-                "--force",
-                &path_str,
-            ])
-            .output();
-        let _ = Command::new("git")
-            .args(["-C", &self.root.to_string_lossy(), "worktree", "prune"])
-            .output();
-        drop(admin);
-        if self.merged {
-            let _ = Command::new("git")
-                .args([
-                    "-C",
-                    &self.root.to_string_lossy(),
-                    "branch",
-                    "-d",
-                    &self.branch,
-                ])
-                .output();
+        let path = self.path.to_string_lossy();
+        let _ = checkout::change_worktrees(&self.root, &["remove", "--force", &path]);
+        let _ = checkout::change_worktrees(&self.root, &["prune"]);
+        // On a detached `HEAD` the merge is on no branch, so this one stays.
+        if self.merged && matches!(checkout::current_branch(&self.root), Ok(Some(_))) {
+            let _ = checkout::git(&self.root, &["branch", "-d", &self.branch]);
         }
         if let Some(temp_dir) = self.temp_dir.take() {
             let _ = temp_dir.close();
@@ -353,6 +361,11 @@ where
     git_output(&repo_root, &["rev-parse", "--verify", "HEAD"])
         .map_err(|err| WorktreeError::NotAGitRepo(err.to_string()))?;
 
+    if config.auto_merge {
+        // Before the agents, which cost money, and again before each merge.
+        refuse_open_merge(&repo_root)?;
+    }
+
     let semaphore = Arc::new(Semaphore::new(config.max_parallel.clamp(1, 8)));
     let mut handles = Vec::with_capacity(tasks.len());
 
@@ -362,6 +375,7 @@ where
         let prefix = config.branch_prefix.clone();
         let cleanup_on_drop = config.cleanup_on_drop;
         let run_fn = run_task.clone();
+        let cancel = config.cancel.clone();
 
         handles.push(tokio::spawn(async move {
             let _permit = permit
@@ -372,7 +386,7 @@ where
             let create_root = root_clone.clone();
             let create_prefix = prefix.clone();
             let create_id = task_id.clone();
-            let lease = tokio::task::spawn_blocking(move || {
+            let mut lease = tokio::task::spawn_blocking(move || {
                 WorktreeLease::create(&create_root, &create_prefix, &create_id, cleanup_on_drop)
             })
             .await
@@ -380,20 +394,25 @@ where
 
             let wt_path = lease.path().to_path_buf();
             let branch = lease.branch().to_string();
-            let run_outcome = run_fn(wt_path, task).await;
+            let run_outcome = if cancel.is_cancelled() {
+                Err("not started: the run was interrupted".to_owned())
+            } else {
+                run_fn(wt_path, task).await
+            };
 
-            let (changed_files, diff, final_text, error) = match run_outcome {
-                Ok(text) => {
-                    let info = lease.diff_and_status().unwrap_or_default();
-                    let _ =
-                        lease.commit_if_dirty(&format!("worktree({task_id}): automated changes"));
-                    (info.changed_files, info.diff, text, None)
-                }
-                Err(err) => {
-                    let info = lease.diff_and_status().unwrap_or_default();
-                    (info.changed_files, info.diff, String::new(), Some(err))
+            let looked = lease.diff_and_status();
+            let (final_text, error) = match (run_outcome, &looked) {
+                (Err(err), _) => (String::new(), Some(err)),
+                (Ok(text), Ok(_)) => (text, None),
+                (Ok(text), Err(why)) => {
+                    (text, Some(format!("what it changed is not known: {why}")))
                 }
             };
+            let WorktreeDiff {
+                changed_files,
+                diff,
+            } = looked.unwrap_or_default();
+            let error = lease.commit_or_keep(&task_id, error);
 
             let result = WorktreeResult {
                 id: task_id,
@@ -404,6 +423,8 @@ where
                 merged: false,
                 conflict_details: None,
                 error,
+                // Otherwise it was not cleaned away.
+                on_branch: !lease.cleaned,
             };
             Ok::<(usize, WorktreeResult, WorktreeLease), WorktreeError>((idx, result, lease))
         }));
@@ -420,7 +441,9 @@ where
 
     let mut out = Vec::with_capacity(completed.len());
     for (_, mut result, mut lease) in completed {
-        if config.auto_merge && result.error.is_none() {
+        if config.auto_merge && result.error.is_none() && config.cancel.is_cancelled() {
+            result.error = Some("not merged: the run was interrupted".to_owned());
+        } else if config.auto_merge && result.error.is_none() {
             match lease.merge_into_root() {
                 Ok(MergeOutcome::Merged { .. } | MergeOutcome::CleanNoChanges { .. }) => {
                     result.merged = true;
@@ -431,7 +454,7 @@ where
                 }
                 Err(err) => {
                     result.merged = false;
-                    result.conflict_details = Some(err.to_string());
+                    result.error = Some(format!("not merged: {err}"));
                 }
             }
         }
@@ -462,19 +485,27 @@ fn sanitize_branch_segment(raw: &str) -> String {
     }
 }
 
+/// Not [`checkout::git`]: the error names the command and has all that Git said, also of a folder that is gone.
 fn git_output(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
     let output = Command::new("git").arg("-C").arg(dir).args(args).output()?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let message = if !stderr.is_empty() { stderr } else { stdout };
-        Err(WorktreeError::Git {
-            command: format!("git {}", args.join(" ")),
-            message,
-        })
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
+    Err(WorktreeError::Git {
+        command: format!("git {}", args.join(" ")),
+        message: checkout::said_by(&output),
+    })
+}
+
+fn refuse_open_merge(project: &Path) -> Result<(), WorktreeError> {
+    let is_open = checkout::has_open_merge(project).map_err(|message| WorktreeError::Git {
+        command: "git rev-parse --git-path MERGE_HEAD".to_string(),
+        message,
+    })?;
+    if is_open {
+        return Err(WorktreeError::OpenMerge);
+    }
+    Ok(())
 }
 
 fn has_git_identity(dir: &Path) -> bool {
@@ -502,6 +533,7 @@ fn git_commit(dir: &Path, message: &str) -> Result<(), WorktreeError> {
     Ok(())
 }
 
+/// Not [`checkout::git`]: it would cut a long list of conflicts.
 fn git_merge_no_ff(dir: &Path, branch: &str) -> Result<(), String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir);
@@ -512,11 +544,8 @@ fn git_merge_no_ff(dir: &Path, branch: &str) -> Result<(), String> {
         .args(["merge", "--no-ff", "--no-edit", branch])
         .output()
         .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Err(if !stderr.is_empty() { stderr } else { stdout })
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(checkout::said_by(&output)),
     }
 }

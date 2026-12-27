@@ -3,7 +3,7 @@
 //!
 //! Limits: a project's file cannot make this choice. A spending limit holds at every level.
 
-use crate::settings::{self, SettingsError, write_setting};
+use crate::settings::{self, SettingsError, change_settings};
 use recode_core::config::{BoothMode, GateMode};
 use recode_core::paths::Dirs;
 use serde_json::json;
@@ -53,8 +53,12 @@ impl Access {
 
 /// The level that the person's own settings name. `None` when they name none, or a combination that
 /// is not one of the levels.
+///
+/// # Errors
+///
+/// Also when the file is there and cannot be used: what it names is not known then.
 pub fn remembered(dirs: &Dirs) -> Result<Option<Access>, SettingsError> {
-    let loaded = settings::load(dirs, None, None)?;
+    let loaded = settings::load(dirs, None, None)?.whole()?;
     if !loaded.chosen_by_user(&["gate", "mode"]) {
         return Ok(None);
     }
@@ -69,20 +73,19 @@ pub fn remembered(dirs: &Dirs) -> Result<Option<Access>, SettingsError> {
 
 /// Keep `access` for every run from now on, in the terminal and the dashboard.
 ///
-/// The two settings are written one after the other. The order makes what a crash leaves between
-/// them the more careful of both. Of the sandbox, only `off` is taken back: whoever set `auto` keeps it.
+/// The two settings are saved in one step, so nobody finds half of a level. Of the sandbox, only `off`
+/// is taken back: whoever set `auto` keeps it.
 pub fn remember(dirs: &Dirs, access: Access) -> Result<(), SettingsError> {
-    let file = dirs.settings_file();
-    let mode = json!(access.gate());
-    if access == Access::Full {
-        write_setting(&file, &["gate", "mode"], Some(&mode))?;
-        return write_setting(&file, &["booth", "mode"], Some(&json!(BoothMode::Off)));
-    }
-    let loaded = settings::load(dirs, None, None)?;
-    if loaded.merged_untrusted().booth.mode == BoothMode::Off {
-        write_setting(&file, &["booth", "mode"], None)?;
-    }
-    write_setting(&file, &["gate", "mode"], Some(&mode))
+    let off = json!(BoothMode::Off);
+    change_settings(&dirs.settings_file(), |held| {
+        let gate = (vec!["gate", "mode"], Some(json!(access.gate())));
+        let booth = match access {
+            Access::Full => Some(off.clone()),
+            _ if held["booth"]["mode"] == off => None,
+            _ => return vec![gate],
+        };
+        vec![gate, (vec!["booth", "mode"], booth)]
+    })
 }
 
 #[cfg(test)]
@@ -116,6 +119,20 @@ mod tests {
         assert!(
             !text.contains("\"off\"") && text.contains("loopback"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_used_is_not_no_choice() {
+        let top = tempfile::tempdir().unwrap();
+        let dirs = dirs(top.path());
+        let file = dirs.settings_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"gate": {"mode": "free"}"#).unwrap();
+        let answer = remembered(&dirs);
+        assert!(
+            matches!(answer, Err(SettingsError::LeftOut(_))),
+            "{answer:?}"
         );
     }
 

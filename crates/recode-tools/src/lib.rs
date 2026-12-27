@@ -23,9 +23,13 @@ mod read;
 pub mod sandbox;
 mod search;
 mod symbols;
+#[cfg(feature = "vm-room")]
 mod vm;
 
-pub use command::{Booth, EnvAllow, EnvSecrets, ExecutionOptions, ReadPolicy, command_environment};
+pub use command::{
+    BOOTH_UNAVAILABLE, Booth, EnvAllow, EnvSecrets, ExecutionOptions, ReadPolicy, TestRoom,
+    command_environment,
+};
 pub use files::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
@@ -35,7 +39,8 @@ pub use files::{
 pub use files::{project_file, read_bytes, write_bytes};
 pub use graph::{CodeGraph, GraphEdge, GraphNode, build_code_graph};
 pub use impact::{ImpactReport, SymbolLocation, analyze_impact};
-pub use vm::{VmConfig, VmError, run_vm_check};
+#[cfg(feature = "vm-room")]
+pub use vm::{VmConfig, VmError};
 
 /// Create a temporary directory that only its owner can enter, list or change.
 ///

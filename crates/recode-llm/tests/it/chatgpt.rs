@@ -334,6 +334,10 @@ async fn the_plan_request_carries_the_bearer_and_only_supported_fields() {
         provider.caps("gpt-6.1-sol").ignores_output_cap,
         "the connection does not send max_output_tokens"
     );
+    assert!(
+        provider.caps("gpt-6.1-sol").ignores_search_cap,
+        "the connection does not send max_tool_calls"
+    );
 
     let mut request = request("gpt-6.1-sol");
     request.max_output_tokens = 1234;
@@ -561,6 +565,17 @@ async fn without_a_sign_in_the_request_fails_and_nothing_is_sent() {
     };
     assert_eq!(connection, "chatgpt");
     assert!(hint.contains("Continue with ChatGPT"), "{hint}");
+    assert!(!hint.contains("ashboard"), "a small build has none: {hint}");
+    let provider = provider.with_dashboard(true);
+    let error = provider
+        .stream(request("gpt-6.1-sol"), CancellationToken::new())
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("dashboard's Models panel"),
+        "{error}"
+    );
     assert!(fake.api_requests().is_empty());
 }
 

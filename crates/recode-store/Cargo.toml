@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What only Walk Away uses, which is behind the labs switch. A build that has it (`recode-server/labs`) asks for it.
+labs = ["recode-core/labs"]
+
 [dependencies]
 recode-core.workspace = true
 # fallible_uint: bind and read u64 directly; a value above i64::MAX is an error, not a wrap.

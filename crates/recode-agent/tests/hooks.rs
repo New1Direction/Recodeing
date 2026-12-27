@@ -375,3 +375,55 @@ async fn cancelling_does_not_wait_for_a_hook() {
     assert_eq!(provider.request_count(), 1);
     assert!(place.told("stop").is_empty());
 }
+
+/// The hook is asked while the person presses stop, and says yes. Nothing begins after that, also not a tool
+/// that needs no command and no worker.
+#[tokio::test]
+async fn a_yes_that_comes_after_the_stop_starts_nothing() {
+    let place = Place::new();
+    let file = place.project.join("a.txt");
+    let (asked, go) = (place.dir.path().join("asked"), place.dir.path().join("go"));
+    std::fs::write(&file, "saved\n").unwrap();
+    let script = format!(
+        "tail -1 \"${{0}}.log\" | grep -q restore || exit 0; touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done",
+        asked.display(),
+        go.display()
+    );
+    let hooks = vec![place.hook("PreToolUse", Some("checkpoint"), "slow", &script)];
+    let steps = vec![
+        MockStep::tool(
+            "checkpoint",
+            json!({"action": "save", "name": "base", "paths": ["a.txt"]}),
+        ),
+        MockStep::text("Saved."),
+        MockStep::tool("checkpoint", json!({"action": "restore", "name": "base"})),
+        MockStep::text("Restored."),
+    ];
+    let (mut agent, provider) = place.agent(hooks, steps);
+    turn(&mut agent, "save it").await.0.unwrap();
+    std::fs::write(&file, "changed since\n").unwrap();
+
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        while !asked.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        stop.cancel();
+        std::fs::write(go, "").unwrap();
+    });
+    let (choices, _keep) = tokio::sync::mpsc::channel(1);
+    let result = agent
+        .turn_observed_with_steering(
+            "go back",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || None,
+            cancel,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(place.told("slow").len(), 2); // it was asked about both
+    assert_eq!(provider.request_count(), 3);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed since\n");
+}

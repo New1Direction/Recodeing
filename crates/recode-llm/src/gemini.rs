@@ -2,6 +2,7 @@
 
 use crate::caps;
 use crate::conn::ConnectionSpec;
+use crate::counts;
 use crate::http::{
     Flow, FrameDecoder, HttpOptions, Transport, classify_generic, decode_sse, set_extra_headers,
     set_header,
@@ -446,23 +447,14 @@ impl FrameDecoder for GeminiDecoder {
         if let Some(u) = value.get("usageMetadata") {
             let prompt = u.get("promptTokenCount").and_then(Value::as_u64);
             let cached = u.get("cachedContentTokenCount").and_then(Value::as_u64);
-            let fresh_in = match (prompt, cached) {
-                (Some(p), Some(c)) => Some(p.saturating_sub(c)),
-                (Some(p), None) => Some(p),
-                _ => None,
+            let report = Usage {
+                input: prompt.map(|all| all.saturating_sub(cached.unwrap_or(0))),
+                output: u.get("candidatesTokenCount").and_then(Value::as_u64),
+                cache_read: cached,
+                reasoning: u.get("thoughtsTokenCount").and_then(Value::as_u64),
+                ..Usage::default()
             };
-            if let Some(v) = fresh_in {
-                self.usage.input = Some(v);
-            }
-            if let Some(c) = cached {
-                self.usage.cache_read = Some(c);
-            }
-            if let Some(out_tok) = u.get("candidatesTokenCount").and_then(Value::as_u64) {
-                self.usage.output = Some(out_tok);
-            }
-            if let Some(think_tok) = u.get("thoughtsTokenCount").and_then(Value::as_u64) {
-                self.usage.reasoning = Some(think_tok);
-            }
+            self.usage = counts::grown(self.usage, report);
             out.push(StreamEvent::Usage { usage: self.usage });
         }
 
@@ -591,7 +583,9 @@ mod tests {
         let sse = concat!(
             "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Checking files.\",\"thought\":true}]}}],\"modelVersion\":\"gemini-2.5-pro\"}\n\n",
             "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello from Gemini.\"}]}}]}\n\n",
-            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"src/lib.rs\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":5,\"candidatesTokenCount\":12,\"thoughtsTokenCount\":4}}\n\n"
+            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"src/lib.rs\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":5,\"candidatesTokenCount\":12,\"thoughtsTokenCount\":4}}\n\n",
+            // Counts that come again from the start do not undo what was used.
+            "data: {\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":0,\"candidatesTokenCount\":0}}\n\n"
         );
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();

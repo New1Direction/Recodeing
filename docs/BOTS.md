@@ -199,6 +199,12 @@ newer build. A separate file keeps `recode.db` at its current schema version, so
 or going back to an older Recodeing never affects existing conversations. Worker files live in
 `<data>/bots/<bot>/tasks/<task>/` (worktree, logs, patch, verification output, result).
 
+A newer Recodeing changes `bots.db` when it first opens it, and an older one then refuses the file
+with `bots_store_too_new`. No copy is made for you. To be able to go back, close every Recodeing
+before you update and copy `bots.db`, with `bots.db-wal` if there is one. To go back, close
+Recodeing, delete `bots.db`, `bots.db-wal` and `bots.db-shm`, and put your copy in their place. What
+the bots did since then is not in it, including what they spent that day.
+
 Text is redacted with `recode-redact@v1` before it is stored.
 
 ## Recovery
@@ -207,8 +213,8 @@ Text is redacted with `recode-redact@v1` before it is stored.
   dashboard does not run a second controller.
 - **Workers outlive the controller.** Each worker writes its output and exit code to files. After a
   restart the controller finds the process by its recorded process ID and command line, waits for
-  it, or collects the files it left. A worker that is gone without a result is marked lost; it is
-  never started again silently.
+  it, or collects the files it left. A run that `orbd` took is found again by its submission key. A
+  worker that is gone without a result is marked lost; it is never started again silently.
 - **Publishing is reconciled.** Before opening a pull request the controller records the
   operation. After a crash it asks GitHub whether a pull request for that branch already exists
   before it tries again.
@@ -276,14 +282,19 @@ request, once with a plain worktree and once inside the sandbox jail.
   webhooks and no Slack Socket Mode or Events API.
 - **Bots run only while `recode dashboard` runs.** Schedules missed while it was closed follow
   their catch-up setting (`skip` or `run_once`) at the next start.
-- **Cost is not metered in dollars.** Limits count model requests. Token counts come from the
-  provider when it reports them; an unreported count is shown as unknown.
+- **The default limits count model requests, not dollars.** Dollar caps for workers are off until
+  you set them ([Spend caps](CLOUD.md#spend-caps)), and never cover the lead agent. Token counts
+  come from the provider when it reports them; an unreported count is shown as unknown.
 - **Merging is never automatic.** `merged` is recorded only when GitHub reports it.
 - **Workers run with the `dev` gate.** It allows reads, edits inside the worktree and a fixed list
   of common development commands ([what is on it](SAFETY.md#the-dev-list---gate-dev)). Anything
   else is denied, including shell redirects, a read-only tool told to write a file (`sort -o`)
   and a linter told to fix (`eslint --fix`), so a task that needs another tool fails and says so. A worker must read an existing file with `read_file`
   before it can overwrite it.
+- **A worker's files in a Git repository of their own cannot be committed**, nor can what is only in a submodule. Git
+  would keep only a link to them, so the task fails and names the folder. Its worktree, with everything the worker
+  did, stays in `<data>/bots/<bot>/tasks/<task>/` until you commit it there by hand or delete it. Once nothing in it
+  would be lost, the next start of the dashboard removes it.
 - **Publishing needs `gh` signed in** on this machine. The status pill only checks that `gh` is
   installed; a missing sign-in shows up as a failed publish with `gh`'s own message.
 - **The lead agent works from a summary.** Each wake gets the recent conversation, open tasks,

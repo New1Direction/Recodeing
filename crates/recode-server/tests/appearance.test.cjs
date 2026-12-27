@@ -7,6 +7,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const schema = require("../ui/material-schema.js");
 const appearance = require("../ui/appearance-schema.js");
+const { dashboardScript } = require("./page_script.cjs");
 
 const frosted = () => schema.findPreset("frosted").material;
 const smoked = () => schema.findPreset("smoked").material;
@@ -453,7 +454,7 @@ test("the appearance menu's outside-click check uses the click's path, not where
   // document, such a target has left the menu, so `contains(event.target)` closed the menu.
   const fs = require("node:fs");
   const path = require("node:path");
-  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const dashboard = dashboardScript();
   const check = dashboard.slice(dashboard.indexOf('const tPop = ui["theme-popover"]'), dashboard.indexOf("closeThemePopover();", dashboard.indexOf('const tPop = ui["theme-popover"]')));
   assert.match(check, /composedPath\(\)/);
   assert.doesNotMatch(check, /tPop\.contains\(event\.target\)/);
@@ -463,7 +464,7 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
   const fs = require("node:fs");
   const path = require("node:path");
   const vm = require("node:vm");
-  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const dashboard = dashboardScript();
   const studioSrc = fs.readFileSync(path.join(__dirname, "../ui/studio-hub.js"), "utf8");
 
   // Extract closeTransientPopovers and ensure every popover opener calls it.
@@ -620,7 +621,7 @@ test("Files & Editor view uses a flush single-surface IDE layout with contextual
   const fs = require("node:fs");
   const path = require("node:path");
   const html = fs.readFileSync(path.join(__dirname, "../ui/index.html"), "utf8");
-  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const dashboard = dashboardScript();
   const filesSection = html.slice(html.indexOf('id="files-view"'), html.indexOf('id="splitter-pane"'));
 
   // Redundant outer title banner is gone; unified tab strip + overflow menu are present.

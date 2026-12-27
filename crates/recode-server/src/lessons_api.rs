@@ -1,6 +1,9 @@
 //! HTTP API for Self-Improving Project Lessons & Automatic Context Bounce Settings
 //! (`/api/memory/lessons`, `/api/memory/lessons/{id}`, `/api/memory/bounce`).
+//!
+//! The lessons are the ones the agent records and reads, see [`recode_ext::lessons`].
 
+use crate::state_reply::{Refusal, respond};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -8,27 +11,16 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get};
+use recode_core::Coded;
+use recode_ext::lessons::{Lessons, ProjectLesson};
 use recode_ext::settings;
+use recode_ext::state_file::{StateFileError, Store};
 use recode_tape::redact::redact_string;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
-use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct ProjectLesson {
-    id: String,
-    topic: String,
-    lesson: String,
-    #[serde(default)]
-    evidence: Option<String>,
-    updated_unix: u64,
-}
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
@@ -37,65 +29,36 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/api/memory/bounce", get(get_bounce).post(save_bounce))
 }
 
-fn lessons_file_path(state: &Shared, project: &Path) -> Option<PathBuf> {
+fn lessons_of(state: &Shared) -> Option<Lessons> {
     let dirs = state.resolve_dirs()?;
-    let canon = project
-        .canonicalize()
-        .unwrap_or_else(|_| project.to_path_buf());
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    canon.to_string_lossy().hash(&mut hasher);
-    Some(
-        dirs.data
-            .join("lessons")
-            .join(format!("{:016x}.json", hasher.finish())),
+    Some(Lessons::of_project(&dirs.data, &state.current_project()))
+}
+
+pub(crate) fn store(state: &Shared) -> Option<Store> {
+    Some(lessons_of(state)?.store())
+}
+
+/// Makes one change to the project's lessons and answers with those that are kept now.
+fn change(
+    state: &Shared,
+    change: impl FnOnce(&Lessons) -> Result<Vec<ProjectLesson>, StateFileError>,
+) -> Response {
+    let kept = lessons_of(state)
+        .ok_or(Refusal::NoFolder)
+        .and_then(|lessons| Ok(change(&lessons)?));
+    respond(
+        state,
+        kept.map(|lessons| json!({ "ok": true, "lessons": lessons })),
     )
-}
-
-fn load_lessons(state: &Shared, project: &Path) -> Vec<ProjectLesson> {
-    let Some(file) = lessons_file_path(state, project) else {
-        return Vec::new();
-    };
-    fs::read(file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-fn save_lessons(state: &Shared, project: &Path, lessons: &[ProjectLesson]) -> Result<(), String> {
-    let file = lessons_file_path(state, project)
-        .ok_or_else(|| "User data directory unavailable.".to_string())?;
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let bytes = serde_json::to_vec_pretty(lessons).map_err(|e| e.to_string())?;
-    let tmp = file.with_extension(format!("tmp.{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp, &file).map_err(|e| e.to_string())
 }
 
 async fn list_lessons(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    let lessons = load_lessons(&state, &project);
-    json_response(&state, StatusCode::OK, json!({ "lessons": lessons }))
+    let held = lessons_of(&state).map(|lessons| lessons.read()).transpose();
+    let listed = held.map(|lessons| json!({ "lessons": lessons.unwrap_or_default() }));
+    respond(&state, listed.map_err(Refusal::from))
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,44 +92,7 @@ async fn add_lesson(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
         .evidence
         .map(|e| redact_string(e.trim()).0)
         .filter(|e| !e.is_empty());
-    let project = state.current_project();
-    let mut list = load_lessons(&state, &project);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if let Some(existing) = list
-        .iter_mut()
-        .find(|l| l.topic.eq_ignore_ascii_case(&topic))
-    {
-        existing.lesson = lesson;
-        existing.evidence = evidence;
-        existing.updated_unix = now;
-    } else {
-        list.insert(
-            0,
-            ProjectLesson {
-                id: format!("lsn_{now}_{}", list.len() + 1),
-                topic,
-                lesson,
-                evidence,
-                updated_unix: now,
-            },
-        );
-        list.truncate(32);
-    }
-    if let Err(msg) = save_lessons(&state, &project, &list) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "save_failed", "message": msg }),
-        );
-    }
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "lessons": list }),
-    )
+    change(&state, |lessons| lessons.record(&topic, &lesson, evidence))
 }
 
 async fn remove_lesson(
@@ -177,15 +103,7 @@ async fn remove_lesson(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    let mut list = load_lessons(&state, &project);
-    list.retain(|l| l.id != id);
-    let _ = save_lessons(&state, &project, &list);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "lessons": list }),
-    )
+    change(&state, |lessons| lessons.remove(&id))
 }
 
 async fn get_bounce(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -231,22 +149,35 @@ async fn save_bounce(
             json!({ "error": "no_dirs", "message": "User settings directory unavailable." }),
         );
     };
+    let mode = req
+        .mode
+        .filter(|mode| matches!(mode.as_str(), "deterministic" | "llm"));
+    let wanted = [
+        ("enabled", req.enabled.map(|on| json!(on))),
+        (
+            "threshold_percent",
+            req.threshold_percent.map(|part| json!(part.clamp(45, 96))),
+        ),
+        ("mode", mode.map(|mode| json!(mode))),
+    ];
     let file = dirs.settings_file();
-    if let Some(en) = req.enabled {
-        let _ = settings::write_setting(&file, &["bounce", "enabled"], Some(&json!(en)));
-    }
-    if let Some(pct) = req.threshold_percent {
-        let clamped = pct.clamp(45, 96);
-        let _ = settings::write_setting(
-            &file,
-            &["bounce", "threshold_percent"],
-            Some(&json!(clamped)),
+    let saving = tokio::task::spawn_blocking(move || {
+        settings::change_settings(&file, |_| {
+            let named = wanted.iter().filter(|(_, value)| value.is_some());
+            named
+                .map(|(name, value)| (vec!["bounce", *name], value.clone()))
+                .collect()
+        })
+    });
+    let Ok(saved) = saving.await else {
+        return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    if let Err(error) = saved {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": error.code(), "message": error.to_string() }),
         );
-    }
-    if let Some(mode) = req.mode.as_deref()
-        && matches!(mode, "deterministic" | "llm")
-    {
-        let _ = settings::write_setting(&file, &["bounce", "mode"], Some(&json!(mode)));
     }
     let bounce = settings::load(&dirs, None, None)
         .ok()

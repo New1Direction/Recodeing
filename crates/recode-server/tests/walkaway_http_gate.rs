@@ -286,7 +286,9 @@ echo '{"type":"result","subtype":"success","total_cost_usd":0.25}'"#;
     let given = std::fs::read_to_string(bin.path().join("recode.args")).unwrap();
     assert!(given.contains("--max-cost 2.500000"), "{given}");
     assert!(
-        given.contains("--full-auto --booth-network=deny --no-push"),
+        given.contains("--booth required --booth-network deny --no-push --no-secret-reads")
+            && !given.contains("--gate free")
+            && !given.contains("--full-auto"),
         "{given}"
     );
     server.abort();

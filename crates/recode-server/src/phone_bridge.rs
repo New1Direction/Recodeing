@@ -5,6 +5,7 @@
 //! `/shared/*` safely to the loopback dashboard.
 
 use super::{BRIDGE_TTL_SECS, PairedPhoneDevice, PhoneInboxPrompt, bridges, now_unix, random_hex};
+use crate::stop_signal::StopSignal;
 use crate::{Shared, secret_eq};
 use axum::Router;
 use axum::body::Bytes;
@@ -18,7 +19,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
 
 const SESSION_COOKIE: &str = "recode_phone_session";
 const PHONE_REMOTE_JS: &[u8] = include_bytes!("../ui/phone-remote.js");
@@ -33,7 +33,7 @@ pub(super) fn spawn_bridge_server(
     listener: TcpListener,
     dashboard: Arc<Shared>,
     key: String,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<StopSignal>,
 ) {
     let app_state = BridgeAppState { dashboard, key };
     let router = Router::new()
@@ -62,7 +62,7 @@ pub(super) fn spawn_bridge_server(
         let _ = axum::serve(listener, svc)
             .with_graceful_shutdown(async move {
                 tokio::select! {
-                    _ = shutdown.notified() => {}
+                    _ = shutdown.stopped() => {}
                     _ = tokio::time::sleep(Duration::from_secs(BRIDGE_TTL_SECS)) => {}
                 }
             })
@@ -243,12 +243,13 @@ async fn serve_phone_remote_js(State(st): State<BridgeAppState>, headers: Header
         .into_response()
 }
 
-async fn loopback_json(
+/// Ask the dashboard, as its owner. `None` when it could not be reached or did not answer in JSON.
+async fn ask_dashboard(
     dashboard: &Shared,
     method: Method,
     path: &str,
     body: Option<Value>,
-) -> Value {
+) -> Option<(StatusCode, Value)> {
     let url = format!("{}{}", dashboard.origin, path);
     let mut req = dashboard
         .http_client
@@ -258,9 +259,62 @@ async fn loopback_json(
     if let Some(b) = body {
         req = req.json(&b);
     }
-    match req.send().await {
-        Ok(resp) => resp.json::<Value>().await.unwrap_or_else(|_| json!({})),
-        Err(_) => json!({}),
+    let answer = req.send().await.ok()?;
+    let status = answer.status();
+    // A refusal can come without a body. It is an answer all the same.
+    Some((status, answer.json().await.unwrap_or(Value::Null)))
+}
+
+/// The dashboard's reason for not doing something, or its status when it gave none.
+fn refusal((status, said): (StatusCode, Value)) -> (StatusCode, Value) {
+    if said["message"].is_string() {
+        return (status, said);
+    }
+    let message = format!(
+        "The dashboard on your Mac refused, with status {}.",
+        status.as_u16()
+    );
+    (
+        status,
+        json!({ "error": "dashboard_refused", "message": message }),
+    )
+}
+
+/// What the dashboard has at `path`; null when it could not be read.
+async fn read_dashboard(dashboard: &Shared, path: &str) -> Value {
+    match ask_dashboard(dashboard, Method::GET, path, None).await {
+        Some((status, found)) if status.is_success() => found,
+        _ => Value::Null,
+    }
+}
+
+/// What the phone's status line is made of, each part as the dashboard gave it or null.
+#[derive(Default)]
+struct Pulse {
+    ship: Value,
+    pins: Value,
+    orbs: Value,
+    telemetry: Value,
+    rooms: Value,
+}
+
+impl Pulse {
+    /// A part that was not read stays null, so that the phone never shows it as zero.
+    fn to_json(&self, device_label: &str) -> Value {
+        let count = |list: &Value| list.as_array().map(Vec::len);
+        // Outside a Git project the dashboard fills in `main` and no changes.
+        let in_git = self.ship["is_git_repo"] == true;
+        json!({
+            "device_label": device_label,
+            "project_name": self.ship["project_name"],
+            "branch": in_git.then(|| &self.ship["branch"]),
+            "changed_files": in_git.then(|| count(&self.ship["changed_files"])).flatten(),
+            "has_web_app": self.ship["is_web_app"],
+            "pins_count": count(&self.pins["pins"]),
+            "orbs_count": count(&self.orbs["orbs"]),
+            "runtime_errors": self.telemetry["count"],
+            "shared_room": self.rooms["rooms"].get(0),
+        })
     }
 }
 
@@ -268,30 +322,14 @@ async fn remote_pulse(State(st): State<BridgeAppState>, headers: HeaderMap) -> R
     let Some(device_label) = authenticate_phone(&st.key, &headers) else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let ship = loopback_json(&st.dashboard, Method::GET, "/api/ship/preflight", None).await;
-    let pins = loopback_json(&st.dashboard, Method::GET, "/api/pins", None).await;
-    let orbs = loopback_json(&st.dashboard, Method::GET, "/api/orbs", None).await;
-    let telemetry = loopback_json(&st.dashboard, Method::GET, "/api/runtime/telemetry", None).await;
-    let rooms = loopback_json(&st.dashboard, Method::GET, "/api/multiplayer/rooms", None).await;
-
-    let changed_count = ship
-        .get("changed_files")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
-    let body = serde_json::to_vec(&json!({
-        "device_label": device_label,
-        "project_name": ship.get("project_name").cloned().unwrap_or(json!("Workspace")),
-        "branch": ship.get("branch").cloned().unwrap_or(json!("main")),
-        "changed_files": changed_count,
-        "has_web_app": ship.get("is_web_app").cloned().unwrap_or(json!(false)),
-        "pins_count": pins.get("pins").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
-        "orbs_count": orbs.get("orbs").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
-        "runtime_errors": telemetry.get("count").cloned().unwrap_or(json!(0)),
-        "shared_room": rooms.get("rooms").and_then(Value::as_array).and_then(|a| a.first()).cloned(),
-    }))
-    .unwrap_or_default();
-
+    let pulse = Pulse {
+        ship: read_dashboard(&st.dashboard, "/api/ship/preflight").await,
+        pins: read_dashboard(&st.dashboard, "/api/pins").await,
+        orbs: read_dashboard(&st.dashboard, "/api/orbs").await,
+        telemetry: read_dashboard(&st.dashboard, "/api/runtime/telemetry").await,
+        rooms: read_dashboard(&st.dashboard, "/api/multiplayer/rooms").await,
+    };
+    let body = serde_json::to_vec(&pulse.to_json(&device_label)).unwrap_or_default();
     (
         StatusCode::OK,
         [
@@ -301,6 +339,25 @@ async fn remote_pulse(State(st): State<BridgeAppState>, headers: HeaderMap) -> R
         body,
     )
         .into_response()
+}
+
+/// What the phone hears after asking for a remote agent: that the Mac is starting it, or why not. Of
+/// the agent it gets the id only: the record names folders and the address of the repository.
+fn remote_agent_answer(answer: Option<(StatusCode, Value)>) -> (StatusCode, Value) {
+    match answer {
+        Some((status, started)) if status.is_success() => (
+            StatusCode::OK,
+            json!({ "ok": true, "dispatched": "orb", "orb": { "id": started["orb"]["id"] } }),
+        ),
+        Some(refused) => refusal(refused),
+        None => (
+            StatusCode::BAD_GATEWAY,
+            json!({
+                "error": "dashboard_unreachable",
+                "message": "The dashboard on your Mac did not answer, so it is not known whether the agent started. Look there before you try again.",
+            }),
+        ),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -332,22 +389,19 @@ async fn remote_prompt(
     }
 
     if req.mode.as_deref() == Some("orb") {
-        let res = loopback_json(
-            &st.dashboard,
-            Method::POST,
-            "/api/orbs",
-            Some(json!({
-                "title": format!("📱 {}", prompt.chars().take(48).collect::<String>()),
-                "prompt": prompt,
-                "driver": "local_worktree",
-            })),
-        )
-        .await;
+        // On this Mac: a phone never picks a place that costs money to run.
+        let task = json!({
+            "title": format!("📱 {}", prompt.chars().take(48).collect::<String>()),
+            "prompt": prompt,
+            "driver": "local_orb",
+        });
+        let path = "/api/orbs/launch";
+        let answer = ask_dashboard(&st.dashboard, Method::POST, path, Some(task)).await;
+        let (status, said) = remote_agent_answer(answer);
         return (
-            StatusCode::OK,
+            status,
             [(header::CONTENT_TYPE, "application/json")],
-            serde_json::to_vec(&json!({ "ok": true, "dispatched": "orb", "orb": res }))
-                .unwrap_or_default(),
+            serde_json::to_vec(&said).unwrap_or_default(),
         )
             .into_response();
     }
@@ -380,17 +434,21 @@ async fn remote_verify_pins(State(st): State<BridgeAppState>, headers: HeaderMap
     if authenticate_phone(&st.key, &headers).is_none() || !same_host_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let res = loopback_json(
-        &st.dashboard,
-        Method::POST,
-        "/api/pins/verify",
-        Some(json!({})),
-    )
-    .await;
+    let path = "/api/pins/verify";
+    let answer = ask_dashboard(&st.dashboard, Method::POST, path, Some(json!({}))).await;
+    let (status, said) = match answer {
+        Some((status, said)) if status.is_success() => (status, said),
+        Some(refused) => refusal(refused),
+        None => {
+            let message = "The dashboard on your Mac did not answer in time. It may still be checking the pins: look there.";
+            let said = json!({ "error": "dashboard_unreachable", "message": message });
+            (StatusCode::BAD_GATEWAY, said)
+        }
+    };
     (
-        StatusCode::OK,
+        status,
         [(header::CONTENT_TYPE, "application/json")],
-        serde_json::to_vec(&res).unwrap_or_default(),
+        serde_json::to_vec(&said).unwrap_or_default(),
     )
         .into_response()
 }
@@ -448,4 +506,94 @@ async fn proxy_to_loopback(
         .to_owned();
     let bytes = upstream.bytes().await.unwrap_or_default();
     (status, [(header::CONTENT_TYPE, ct.as_str())], bytes).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_bridge_that_is_stopped_right_after_its_start_ends() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(StopSignal::default());
+        let state = crate::tests::test_state("demo", None);
+        spawn_bridge_server(listener, state, "key".into(), Arc::clone(&stop));
+
+        // The server has not had its turn yet.
+        stop.stop();
+
+        let ended = async {
+            while tokio::net::TcpStream::connect(address).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+        ended.expect("nobody answers there any more");
+    }
+
+    #[test]
+    fn a_start_that_was_refused_is_not_reported_as_done() {
+        let refused = json!({ "error": "launch_failed", "message": "No room left." });
+        let (code, said) = remote_agent_answer(Some((StatusCode::BAD_REQUEST, refused.clone())));
+        assert_eq!((code, said), (StatusCode::BAD_REQUEST, refused));
+        let empty = remote_agent_answer(Some((StatusCode::FORBIDDEN, Value::Null)));
+        assert_eq!(empty.0, StatusCode::FORBIDDEN);
+        assert!(empty.1["message"].as_str().unwrap().contains("403"));
+        let (code, said) = remote_agent_answer(None);
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert_eq!(said["error"], "dashboard_unreachable");
+        assert_eq!(said.get("ok"), None);
+    }
+
+    #[test]
+    fn the_phone_is_not_told_where_the_code_is() {
+        let record = json!({ "id": "orb_1", "repo": "https://u:secret@host/app.git" });
+        let (_, said) = remote_agent_answer(Some((StatusCode::OK, json!({ "orb": record }))));
+        assert_eq!(said["orb"], json!({ "id": "orb_1" }));
+    }
+
+    #[test]
+    fn a_folder_outside_git_has_no_branch_and_no_count() {
+        let ship = json!({ "is_git_repo": false, "branch": "main", "changed_files": [] });
+        let pulse = Pulse {
+            ship,
+            ..Pulse::default()
+        }
+        .to_json("iPhone");
+        assert_eq!(
+            (&pulse["branch"], &pulse["changed_files"]),
+            (&Value::Null, &Value::Null)
+        );
+        let ship = json!({ "is_git_repo": true, "branch": "dev", "changed_files": ["a"] });
+        let pulse = Pulse {
+            ship,
+            ..Pulse::default()
+        }
+        .to_json("iPhone");
+        assert_eq!(
+            (&pulse["branch"], &pulse["changed_files"]),
+            (&json!("dev"), &json!(1))
+        );
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_unknown_and_not_zero() {
+        let nothing = Pulse::default().to_json("iPhone");
+        for key in [
+            "changed_files",
+            "pins_count",
+            "orbs_count",
+            "runtime_errors",
+        ] {
+            assert_eq!(nothing[key], Value::Null, "{key}");
+        }
+        let read = Pulse {
+            pins: json!({ "pins": [] }),
+            orbs: json!({ "orbs": [{}, {}] }),
+            ..Pulse::default()
+        };
+        assert_eq!(read.to_json("iPhone")["pins_count"], 0);
+        assert_eq!(read.to_json("iPhone")["orbs_count"], 2);
+    }
 }

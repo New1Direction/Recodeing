@@ -3,12 +3,15 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::paths::Dirs;
+use recode_tape::redact::redact_string;
+use recode_tape::{checkout, outgoing};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const MAX_SCAN_FILE_BYTES: u64 = 1024 * 1024;
+mod scan;
+
 const HARDENED_GITIGNORE_RULES: &[&str] = &[
     "*.key",
     "*.pem",
@@ -73,15 +76,32 @@ pub(crate) struct SecretBlock {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SecretCheck {
+    /// Everything was looked at, and nothing was found.
+    Clean,
+    Found,
+    /// Nothing was found, and something was not looked at.
+    Incomplete,
+    /// There is no repository, so there is nothing that could be pushed.
+    NotRun,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ConfigStatus {
     pub(crate) dir: String,
     pub(crate) initialized: bool,
     pub(crate) branch: Option<String>,
     pub(crate) remote: Option<String>,
+    /// Where a push goes, when that is not `remote`.
+    pub(crate) push_remote: Option<String>,
     pub(crate) ahead: Option<u64>,
     pub(crate) behind: Option<u64>,
     pub(crate) changed_files: Vec<String>,
+    pub(crate) secret_check: SecretCheck,
     pub(crate) secret_findings: Vec<SecretBlock>,
+    /// Each file that was not looked at, and why.
+    pub(crate) not_scanned: Vec<String>,
 }
 
 fn resolve_config_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
@@ -93,6 +113,7 @@ fn resolve_config_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
     }
 }
 
+/// Not `checkout::git`: a commit or a pull can need the terminal, such as for the passphrase of a key.
 fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
     Command::new("git")
         .args(args)
@@ -102,14 +123,22 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
 }
 
 fn run_git_checked(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = run_git_checked_raw(dir, args)?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+fn run_git_checked_raw(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = run_git(dir, args)?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let detail = if stderr.is_empty() { stdout } else { stderr };
-        bail!("git {} failed: {}", args.join(" "), detail);
+        return Err(failed(args, &out));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(out.stdout)
+}
+
+/// Which command failed and why. The address of a remote is an argument, and can have a login in it too.
+fn failed(args: &[&str], out: &std::process::Output) -> anyhow::Error {
+    let command = redact_string(&args.join(" ")).0;
+    anyhow::anyhow!("git {command} failed: {}", checkout::said_by(out))
 }
 
 fn ensure_hardened_gitignore(dir: &Path) -> Result<()> {
@@ -154,7 +183,7 @@ fn redact_remote(raw: &str) -> String {
     } else {
         raw.to_string()
     };
-    recode_tape::redact::redact_string(&scrubbed).0
+    outgoing::shown_address(&scrubbed)
 }
 
 fn is_forbidden_filename(rel: &str) -> bool {
@@ -184,67 +213,6 @@ fn is_forbidden_filename(rel: &str) -> bool {
     false
 }
 
-/// Inspect all tracked and non-ignored files in `dir` for forbidden filenames or secret patterns.
-pub(crate) fn scan_config_dir_for_secrets(dir: &Path) -> Result<Vec<SecretBlock>> {
-    if !dir.join(".git").exists() {
-        return Ok(Vec::new());
-    }
-    let out = run_git(
-        dir,
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-
-    let mut blocks = Vec::new();
-    for raw_rel in out.stdout.split(|&b| b == 0) {
-        if raw_rel.is_empty() {
-            continue;
-        }
-        let rel = String::from_utf8_lossy(raw_rel).into_owned();
-        if is_forbidden_filename(&rel) {
-            blocks.push(SecretBlock {
-                path: rel,
-                reason: "forbidden credential or key filename".to_string(),
-                kinds: vec!["filename".to_string()],
-            });
-            continue;
-        }
-        let full = dir.join(&rel);
-        let Ok(md) = std::fs::symlink_metadata(&full) else {
-            continue;
-        };
-        if md.file_type().is_symlink() || !md.is_file() || md.len() > MAX_SCAN_FILE_BYTES {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&full) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let (_redacted, findings) = recode_tape::redact::redact_string(&text);
-        if !findings.is_empty() {
-            let mut kinds: Vec<String> = findings.into_iter().map(str::to_string).collect();
-            kinds.sort();
-            kinds.dedup();
-            blocks.push(SecretBlock {
-                path: rel,
-                reason: "file content matches secret pattern".to_string(),
-                kinds,
-            });
-        }
-    }
-
-    blocks.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(blocks)
-}
-
 pub(crate) fn collect_status(dir: &Path) -> Result<ConfigStatus> {
     let dir_str = dir.display().to_string();
     if !dir.join(".git").exists() {
@@ -253,10 +221,13 @@ pub(crate) fn collect_status(dir: &Path) -> Result<ConfigStatus> {
             initialized: false,
             branch: None,
             remote: None,
+            push_remote: None,
             ahead: None,
             behind: None,
             changed_files: Vec::new(),
+            secret_check: SecretCheck::NotRun,
             secret_findings: Vec::new(),
+            not_scanned: Vec::new(),
         });
     }
 
@@ -271,6 +242,7 @@ pub(crate) fn collect_status(dir: &Path) -> Result<ConfigStatus> {
         .filter(|o| o.status.success())
         .map(|o| redact_remote(String::from_utf8_lossy(&o.stdout).trim()))
         .filter(|r| !r.is_empty());
+    let push_remote = push_address(dir).filter(|address| Some(address) != remote.as_ref());
 
     let (ahead, behind) = run_git(dir, &["rev-list", "--left-right", "--count", "@{u}...HEAD"])
         .ok()
@@ -284,29 +256,33 @@ pub(crate) fn collect_status(dir: &Path) -> Result<ConfigStatus> {
         })
         .unwrap_or((None, None));
 
-    let changed_files = run_git(dir, &["status", "--porcelain"])
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let secret_findings = scan_config_dir_for_secrets(dir)?;
+    let scan::Scan {
+        findings: secret_findings,
+        not_scanned,
+    } = scan::scan(dir)?;
+    let secret_check = match (secret_findings.is_empty(), not_scanned.is_empty()) {
+        (false, _) => SecretCheck::Found,
+        (true, false) => SecretCheck::Incomplete,
+        (true, true) => SecretCheck::Clean,
+    };
+    let changed_files = run_git_checked(dir, &["status", "--porcelain"])?
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
 
     Ok(ConfigStatus {
         dir: dir_str,
         initialized: true,
         branch,
         remote,
+        push_remote,
         ahead,
         behind,
         changed_files,
+        secret_check,
         secret_findings,
+        not_scanned,
     })
 }
 
@@ -322,13 +298,55 @@ pub(crate) fn init_config_repo(dir: &Path, remote: Option<&str>) -> Result<Confi
         }
         let has_origin =
             run_git(dir, &["remote", "get-url", "origin"]).is_ok_and(|o| o.status.success());
-        if has_origin {
-            run_git_checked(dir, &["remote", "set-url", "origin", url])?;
-        } else {
+        if !has_origin {
             run_git_checked(dir, &["remote", "add", "origin", url])?;
+        } else if run_git_checked(dir, &["config", "--get-all", "remote.origin.url"])? != url
+            || has_push_address(dir)?
+        {
+            forget_branches_of_origin(dir)?;
+            // First, so that there is no moment in which `origin` is the new address and a push goes to the old one.
+            if has_push_address(dir)? {
+                run_git_checked(dir, &["config", "--local", "--unset-all", PUSH_ADDRESS])?;
+            }
+            run_git_checked(dir, &["config", "--replace-all", "remote.origin.url", url])?;
         }
     }
     collect_status(dir)
+}
+
+/// Where Git keeps an address of `origin` for pushes alone.
+const PUSH_ADDRESS: &str = "remote.origin.pushurl";
+
+/// Whether this repository sends what is pushed to `origin` to an address of its own.
+fn has_push_address(dir: &Path) -> Result<bool> {
+    let args = ["config", "--local", "--get-all", PUSH_ADDRESS];
+    let asked = run_git(dir, &args)?;
+    match asked.status.code() {
+        Some(0) => Ok(true),
+        // There is none.
+        Some(1) => Ok(false),
+        _ => Err(failed(&args, &asked)),
+    }
+}
+
+/// Every address that a push to `origin` goes to, without a login. None when there is no `origin`.
+fn push_address(dir: &Path) -> Option<String> {
+    let asked = run_git(dir, &["remote", "get-url", "--push", "--all", "origin"]).ok()?;
+    let listed = String::from_utf8_lossy(&asked.stdout);
+    let addresses: Vec<_> = listed.lines().map(redact_remote).collect();
+    (asked.status.success() && !addresses.is_empty()).then(|| addresses.join(", "))
+}
+
+/// Remove `refs/remotes/origin/*`. They say what the address had that `origin` is about to leave, and Git
+/// would show them as what the new one has.
+fn forget_branches_of_origin(dir: &Path) -> Result<()> {
+    let format = "--format=%(refname)";
+    let names = run_git_checked(dir, &["for-each-ref", format, "refs/remotes/origin/"])?;
+    for name in names.lines() {
+        // `origin/HEAD` stands for another one of them, and goes by itself.
+        run_git_checked(dir, &["update-ref", "--no-deref", "-d", name])?;
+    }
+    Ok(())
 }
 
 fn resolve_remote_default_branch(dir: &Path) -> Result<String> {
@@ -433,10 +451,13 @@ pub(crate) fn pull_config_repo(dir: &Path) -> Result<ConfigStatus> {
         } else {
             None
         };
-        if let Err(err) = run_git_checked(dir, &["checkout", "-B", &branch, "--track", &remote_ref])
-        {
+        // Not `-B`: a branch of that name that is here already can have commits that are nowhere else.
+        let checked_out = ["checkout", "-b", &branch, "--track", &remote_ref];
+        if let Err(err) = run_git_checked(dir, &checked_out) {
             if let Some(bytes) = backup {
-                let _ = std::fs::write(&gitignore_path, bytes);
+                std::fs::write(&gitignore_path, bytes).with_context(|| {
+                    format!("{err}, and {} is gone now", gitignore_path.display())
+                })?;
             }
             return Err(err);
         }
@@ -463,7 +484,7 @@ pub(crate) fn push_config_repo(
 
     ensure_hardened_gitignore(dir)?;
 
-    let blocks = scan_config_dir_for_secrets(dir)?;
+    let blocks = scan::scan(dir)?.findings;
     if !blocks.is_empty() {
         let mut lines = Vec::with_capacity(blocks.len() + 1);
         lines.push("Refusing to commit/push because possible secrets were detected:".to_string());
@@ -503,56 +524,103 @@ pub(crate) fn push_config_repo(
         );
     }
 
-    let has_upstream = run_git(
-        dir,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )
-    .is_ok_and(|o| o.status.success());
-    if has_upstream {
-        run_git_checked(dir, &["push"])?;
+    let sent = send_to_origin(dir);
+    if has_staged {
+        // The rest of the error is about the push alone.
+        sent.context("Your changes are committed on this computer, and stay there")?;
     } else {
-        run_git_checked(dir, &["push", "-u", "origin", "HEAD"])?;
+        sent?;
     }
 
     collect_status(dir)
 }
 
+fn send_to_origin(dir: &Path) -> Result<()> {
+    let has_upstream = run_git(
+        dir,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .is_ok_and(|o| o.status.success());
+    let checked = if has_upstream {
+        outgoing::check_default(dir)?
+    } else {
+        outgoing::check(dir, "HEAD", "origin")?.following()
+    };
+    Ok(checked.send()?)
+}
+
 fn print_status_text(st: &ConfigStatus) {
-    println!("Config dir:   {}", st.dir);
-    println!("Initialized:  {}", st.initialized);
+    print!("{}", status_text(st));
+}
+
+/// Said when `init` changed where a push goes.
+fn moved_text(before: Option<&str>, now: Option<&str>) -> Option<String> {
+    let (before, now) = before.zip(now).filter(|(before, now)| before != now)?;
+    Some(format!(
+        "Pushes went to {before} before, and go to {now} now.\n"
+    ))
+}
+
+/// The first line of what `push --dry-run` says.
+fn dry_run_text(st: &ConfigStatus) -> String {
+    let check = match st.not_scanned.len() {
+        0 => "secret check passed".to_owned(),
+        files => format!("no secret was found, but {files} file(s) were not looked at"),
+    };
+    format!("[dry-run] {check}; no commit or push made.\n")
+}
+
+fn status_text(st: &ConfigStatus) -> String {
+    let mut lines = vec![
+        format!("Config dir:   {}", st.dir),
+        format!("Initialized:  {}", st.initialized),
+    ];
     if let Some(ref branch) = st.branch {
-        println!("Branch:       {branch}");
+        lines.push(format!("Branch:       {branch}"));
     }
     if let Some(ref remote) = st.remote {
-        println!("Remote:       {remote}");
+        lines.push(format!("Remote:       {remote}"));
+    }
+    if let Some(ref address) = st.push_remote {
+        lines.push(format!("Pushes go to: {address}"));
     }
     if let (Some(ahead), Some(behind)) = (st.ahead, st.behind) {
-        println!("Sync delta:   +{ahead} ahead, -{behind} behind");
+        lines.push(format!("Sync delta:   +{ahead} ahead, -{behind} behind"));
+    }
+    if st.secret_check == SecretCheck::NotRun {
+        lines.push("Secret check: not run, there is no Git repository here yet".to_owned());
+        return lines.join("\n") + "\n";
     }
     if st.changed_files.is_empty() {
-        println!("Changes:      clean");
+        lines.push("Changes:      clean".to_owned());
     } else {
-        println!("Changes:");
-        for f in &st.changed_files {
-            println!("  {f}");
-        }
+        lines.push("Changes:".to_owned());
+        lines.extend(st.changed_files.iter().map(|file| format!("  {file}")));
     }
-    if st.secret_findings.is_empty() {
-        println!("Secret check: clean");
-    } else {
-        println!("Secret check: {} issue(s)", st.secret_findings.len());
-        for b in &st.secret_findings {
-            println!("  {} ({})", b.path, b.kinds.join(", "));
-        }
+    lines.push(match st.secret_check {
+        SecretCheck::Found => format!("Secret check: {} issue(s)", st.secret_findings.len()),
+        SecretCheck::Clean => "Secret check: clean".to_owned(),
+        _ => "Secret check: nothing found in what was looked at".to_owned(),
+    });
+    let found = st.secret_findings.iter();
+    lines.extend(found.map(|b| format!("  {} ({})", b.path, b.kinds.join(", "))));
+    if !st.not_scanned.is_empty() {
+        lines.push("Not looked at:".to_owned());
+        lines.extend(st.not_scanned.iter().map(|file| format!("  {file}")));
     }
+    lines.join("\n") + "\n"
 }
 
 pub(crate) fn run(action: Action) -> Result<()> {
     match action {
         Action::Init { dir, remote } => {
             let dir = resolve_config_dir(dir)?;
+            let before = push_address(&dir);
             let status = init_config_repo(&dir, remote.as_deref())?;
             print_status_text(&status);
+            if let Some(line) = moved_text(before.as_deref(), push_address(&dir).as_deref()) {
+                print!("{line}");
+            }
             Ok(())
         }
         Action::Status { dir, json } => {
@@ -579,7 +647,7 @@ pub(crate) fn run(action: Action) -> Result<()> {
             let dir = resolve_config_dir(dir)?;
             let status = push_config_repo(&dir, message.as_deref(), dry_run)?;
             if dry_run {
-                println!("[dry-run] secret check passed; no commit or push made.");
+                print!("{}", dry_run_text(&status));
             }
             print_status_text(&status);
             Ok(())
@@ -588,75 +656,4 @@ pub(crate) fn run(action: Action) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn set_git_identity(dir: &Path) {
-        run_git_checked(dir, &["config", "user.name", "Recode Config"]).unwrap();
-        run_git_checked(dir, &["config", "user.email", "config@local"]).unwrap();
-    }
-
-    #[test]
-    fn config_sync_roundtrips_two_machines_and_blocks_secrets() {
-        let tmp = tempfile::tempdir().unwrap();
-        let remote = tmp.path().join("remote.git");
-        fs::create_dir_all(&remote).unwrap();
-        run_git_checked(&remote, &["init", "--bare"]).unwrap();
-
-        let machine_a = tmp.path().join("machine-a");
-        let st_init = init_config_repo(&machine_a, Some(&remote.display().to_string())).unwrap();
-        assert!(st_init.initialized);
-        set_git_identity(&machine_a);
-        fs::write(
-            machine_a.join("settings.json"),
-            "{ \"ui\": { \"theme\": \"omarchy\" } }\n",
-        )
-        .unwrap();
-
-        let st_push = push_config_repo(&machine_a, Some("initial config"), false).unwrap();
-        assert!(st_push.changed_files.is_empty());
-
-        // Machine B initializes and pulls directly without manual fetch/checkout.
-        let machine_b = tmp.path().join("machine-b");
-        init_config_repo(&machine_b, Some(&remote.display().to_string())).unwrap();
-        set_git_identity(&machine_b);
-        let branch = st_push.branch.clone().unwrap_or_else(|| "main".to_string());
-        let st_pull = pull_config_repo(&machine_b).unwrap();
-        assert_eq!(st_pull.branch.as_deref(), Some(branch.as_str()));
-        assert!(
-            fs::read_to_string(machine_b.join("settings.json"))
-                .unwrap()
-                .contains("\"omarchy\"")
-        );
-        // Steady-state subsequent pull succeeds cleanly too.
-        let st_pull_again = pull_config_repo(&machine_b).unwrap();
-        assert_eq!(st_pull_again.branch.as_deref(), Some(branch.as_str()));
-
-        // Injecting a real-looking secret token must block push completely.
-        let leaked = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqr1234567890";
-        fs::write(
-            machine_a.join("notes.json"),
-            format!("{{ \"note\": \"{leaked}\" }}\n"),
-        )
-        .unwrap();
-        let err = push_config_repo(&machine_a, None, false).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("notes.json"), "{msg}");
-        assert!(
-            !msg.contains(leaked),
-            "secret must never be echoed in error"
-        );
-
-        // Secret-named file in tracked/unignored path also refuses push if tracked/unignored.
-        fs::remove_file(machine_a.join("notes.json")).unwrap();
-        fs::write(machine_a.join("custom.env"), "FOO=bar\n").unwrap();
-        // Force-check forbidden filename scanner directly on `.env` even when gitignored if tracked:
-        run_git_checked(&machine_a, &["add", "-f", "custom.env"]).unwrap();
-        // `.env` extension -> verify scanner notices `.env` / forbidden names when tracked.
-        fs::write(machine_a.join(".env"), "BAR=baz\n").unwrap();
-        let _ = run_git(&machine_a, &["add", "-f", ".env"]);
-        let err_env = push_config_repo(&machine_a, None, false).unwrap_err();
-        assert!(err_env.to_string().contains(".env"), "{err_env}");
-    }
-}
+mod tests;

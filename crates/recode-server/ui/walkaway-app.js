@@ -34,7 +34,6 @@
     provider: "recode",
     model: "",
     raceMode: false,
-    raceModelB: "",
     pendingEvents: [],
     rafPending: false,
     sseAbort: null,
@@ -57,7 +56,7 @@
       headers: { ...authHeaders(Boolean(opts && opts.body)), ...(opts && opts.headers) },
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) return { error: data.error || `HTTP ${resp.status}`, ...data };
+    if (!resp.ok) return { ...data, error: data.message || data.error || `HTTP ${resp.status}` };
     return data;
   }
 
@@ -95,7 +94,10 @@
 
   async function loadRuns() {
     const data = await apiJson("/api/walkaway/runs", { method: "GET" });
-    if (!data || !Array.isArray(data.runs)) return;
+    if (!data || !Array.isArray(data.runs)) {
+      if (data && data.error) showToast(data.error);
+      return;
+    }
     state.runs.clear();
     for (const r of data.runs) state.runs.set(r.id, r);
     if (!state.selectedRunId && data.runs.length > 0) state.selectedRunId = data.runs[0].id;
@@ -213,7 +215,7 @@
           continue;
         }
         if (ev.type === "state_changed") {
-          run.state = ev.to;
+          Object.assign(run, P().afterState(ev));
           structuralChange = true;
         } else if (ev.type === "fuse_tripped") {
           run.state = "FUSE_BLOWN";
@@ -221,11 +223,7 @@
           run.checkpoint = ev.checkpoint;
           structuralChange = true;
         } else if (ev.type === "cap_bumped") {
-          const prevSpent = (run.fuse && run.fuse.spent_micro_usd) || 0;
-          run.fuse = ev.fuse;
-          if (run.fuse && prevSpent > (run.fuse.spent_micro_usd || 0)) {
-            run.fuse.spent_micro_usd = prevSpent;
-          }
+          run.fuse = P().laterFuse(run.fuse, ev.fuse);
           structuralChange = true;
         } else if (ev.type === "egress_event" || ev.type === "gate_event") {
           if (ev.type === "egress_event") {
@@ -242,9 +240,7 @@
         } else if (ev.type === "proof_card_ready") {
           run.proof_card = ev.proof_card;
           if (run.fuse && ev.proof_card) {
-            if (typeof ev.proof_card.spent_micro_usd === "number") {
-              run.fuse.spent_micro_usd = Math.max(run.fuse.spent_micro_usd || 0, ev.proof_card.spent_micro_usd);
-            }
+            run.fuse = P().laterFuse(run.fuse, { ...run.fuse, spent_micro_usd: ev.proof_card.spent_micro_usd });
             if (typeof ev.proof_card.cap_micro_usd === "number") {
               run.fuse.cap_micro_usd = Math.max(run.fuse.cap_micro_usd || 0, ev.proof_card.cap_micro_usd);
             }
@@ -442,12 +438,8 @@
     const modelInput = q("#wa-model-input");
     if (!sel) return;
     const esc = D().esc;
-    const external = (state.providers && state.providers.providers) || [
-      { id: "claude", default_model: "claude-sonnet-4-5" },
-      { id: "codex", default_model: "gpt-5.2-codex" },
-      { id: "opencode", default_model: "opencode/default" },
-    ];
-    const list = [{ id: "recode", default_model: "" }, ...external];
+    const external = state.providers?.providers || [];
+    const list = [{ id: "recode", default_model: "" }, ...external.filter((p) => p.id !== "recode")];
     sel.innerHTML = list
       .map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`)
       .join("");
@@ -459,6 +451,19 @@
         state.model = found.default_model;
         if (modelInput) modelInput.value = state.model;
       }
+    };
+    renderRaceModel(list);
+  }
+
+  /** The second agent of a race starts with its own model. An empty field leaves the choice to the agent. */
+  function renderRaceModel(list) {
+    const agent = q("#wa-race-provider-b");
+    const modelInput = q("#wa-race-model-b");
+    if (!agent || !modelInput) return;
+    const ownModel = () => list.find((p) => p.id === agent.value)?.default_model || "";
+    if (!modelInput.value) modelInput.value = ownModel();
+    agent.onchange = () => {
+      modelInput.value = ownModel();
     };
   }
 
@@ -583,7 +588,7 @@
       const barEl = card.querySelector('[data-role="card-fuse-bar"]');
       const sparkEl = card.querySelector('[data-role="card-fuse-spark"]');
       const egrEl = card.querySelector('[data-role="card-egress"]');
-      if (numEl) numEl.innerHTML = `${D().esc(D().formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${D().esc(D().formatMicroUsd(fuse.cap_micro_usd))}</span>`;
+      if (numEl) numEl.innerHTML = `${D().esc(D().formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${D().esc(D().formatCap(fuse.cap_micro_usd))}</span>`;
       if (barEl) barEl.value = D().spendPct(fuse);
       if (sparkEl) sparkEl.innerHTML = D().renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown);
       if (egrEl) {
@@ -601,14 +606,7 @@
     if (res.error) return showToast(`Resume refused: ${res.error}`);
     if (res.run) {
       const prev = state.runs.get(runId);
-      if (prev && prev.fuse && res.run.fuse) {
-        if ((prev.fuse.spent_micro_usd || 0) > (res.run.fuse.spent_micro_usd || 0)) {
-          res.run.fuse.spent_micro_usd = prev.fuse.spent_micro_usd;
-        }
-        if ((prev.fuse.spend_ticks_micro_usd || []).length > (res.run.fuse.spend_ticks_micro_usd || []).length) {
-          res.run.fuse.spend_ticks_micro_usd = prev.fuse.spend_ticks_micro_usd;
-        }
-      }
+      if (prev) res.run.fuse = P().laterFuse(prev.fuse, res.run.fuse);
       if (prev && prev.state === "COMPLETED") {
         res.run.state = "COMPLETED";
         res.run.proof_card = prev.proof_card || res.run.proof_card;
@@ -637,7 +635,8 @@
       renderAuditDrawer(run);
     });
     pane.querySelector("#wa-archive-run").addEventListener("click", async () => {
-      await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+      const res = await apiJson(`/api/walkaway/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
+      if (res.error) return showToast(`Not discarded: ${res.error}`);
       state.runs.delete(run.id);
       state.selectedRunId = state.runs.keys().next().value || null;
       updateGlobalBadges();
@@ -678,7 +677,7 @@
     const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
     if (!pane || !run) return;
     const fuse = run.fuse || {};
-    const tripped = run.state === "FUSE_BLOWN" || fuse.tripped;
+    const tripped = run.state === "FUSE_BLOWN";
     const fuseText = pane.querySelector('[data-role="insp-fuse-text"]');
     const fuseBar = pane.querySelector('[data-role="insp-fuse-bar"]');
     const fuseSpark = pane.querySelector('[data-role="insp-fuse-spark"]');
@@ -781,7 +780,6 @@
       egressProfiles: EGRESS_PROFILES,
       capUsd: state.capUsd,
       egressProfile: state.egressProfile,
-      raceModelB: state.raceModelB,
     });
     bindShellEvents();
     refreshProviders(false);

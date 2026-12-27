@@ -1,6 +1,7 @@
 #include "client.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 #include "http.hpp"
@@ -15,16 +16,16 @@ Status Budget::room(const Hold &hold) const {
     return fail("budget_requests", {"the limit of ", unum(limits_.requests), " model requests is reached"});
   if (limits_.wall_ms != 0 && mono_ms() - started_ >= limits_.wall_ms)
     return fail("budget_time", {"the time limit of ", unum(limits_.wall_ms / 1000), " s is reached"});
-  if (limits_.tokens != 0 && tokens_ + held_tokens_ + hold.tokens > limits_.tokens)
+  if (limits_.tokens != 0 && plus(plus(tokens_, held_tokens_), hold.tokens) > limits_.tokens)
     return fail("budget_tokens", {"the next request could pass the limit of ", unum(limits_.tokens), " tokens (",
                                   unum(tokens_), " used)"});
   if (limits_.cost_micro_usd != 0) {
     if (!bounded_) return fail("budget_cost_unknown", {"part of the spend is unknown, so a spend ceiling cannot be kept"});
     if (!hold.cost) return fail("budget_cost_unknown", {"this model has no known price, so a spend ceiling cannot be kept"});
-    if (cost_ + held_cost_ + *hold.cost > limits_.cost_micro_usd)
-      return fail("budget_cost", {"the next request could pass the spend ceiling of $",
-                                  unum(limits_.cost_micro_usd / 1000000), ".",
-                                  unum(1000000 + limits_.cost_micro_usd % 1000000).substr(1, 4)});
+    u64 counted = plus(cost_, held_cost_);
+    if (counted >= limits_.cost_micro_usd || plus(counted, *hold.cost) > limits_.cost_micro_usd)
+      return fail("budget_cost", {"the next request could pass the spend ceiling of ",
+                                  dollars(limits_.cost_micro_usd, Digits::exact)});
   }
   return parent_ != nullptr ? parent_->room(hold) : ok();
 }
@@ -33,27 +34,33 @@ Status Budget::admit(const Hold &hold) {
   SOLO_CHECK(room(hold));
   for (Budget *b = this; b != nullptr; b = b->parent_.get()) {
     b->requests_++;
-    b->held_tokens_ += hold.tokens;
-    b->held_cost_ += hold.cost.value_or(0);
+    b->held_tokens_ = plus(b->held_tokens_, hold.tokens);
+    b->held_cost_ = plus(b->held_cost_, hold.cost.value_or(0));
   }
   return ok();
 }
 
-void Budget::settle(const Hold &hold, std::optional<u64> tokens, std::optional<u64> cost) {
+Spent Budget::Hold::spent(std::optional<u64> tokens_used, std::optional<u64> cost_used) const {
+  return {tokens_used.value_or(tokens), cost_used.value_or(cost.value_or(0)), tokens_used.has_value(), cost_used || cost};
+}
+
+Spent Budget::settle(const Hold &hold, std::optional<u64> tokens, std::optional<u64> cost) {
+  Spent spent = hold.spent(tokens, cost);
   for (Budget *b = this; b != nullptr; b = b->parent_.get()) {
     b->held_tokens_ -= std::min(b->held_tokens_, hold.tokens);
     b->held_cost_ -= std::min(b->held_cost_, hold.cost.value_or(0));
-    b->tokens_ += tokens.value_or(hold.tokens);
-    b->cost_ += cost.value_or(hold.cost.value_or(0));
-    b->exact_ &= tokens.has_value();
-    b->bounded_ &= cost.has_value() || hold.cost.has_value();
+    b->tokens_ = plus(b->tokens_, spent.tokens);
+    b->cost_ = plus(b->cost_, spent.cost);
+    b->exact_ &= spent.exact && b->tokens_ != ~u64{0};  // at the largest number it stands for more
+    b->bounded_ &= spent.cost_bounded;
   }
+  return spent;
 }
 
 void Budget::restore(u64 requests, u64 tokens, u64 cost, bool exact, bool bounded) {
   requests_ += requests;
-  tokens_ += tokens;
-  cost_ += cost;
+  tokens_ = plus(tokens_, tokens);
+  cost_ = plus(cost_, cost);
   exact_ &= exact;
   bounded_ &= bounded;
 }
@@ -104,6 +111,7 @@ std::string ModelOutcome::code() const {
     case Kind::rate_limited: return "rate_limited";
     case Kind::overflow: return "context_overflow";
     case Kind::refused: return "refused";
+    case Kind::unrecorded: return "error";
     case Kind::unknown: break;
   }
   return "unknown_outcome";
@@ -111,18 +119,23 @@ std::string ModelOutcome::code() const {
 
 namespace {
 
-// Milliseconds the provider asked for, or 0.
-u64 retry_after_ms(const HttpReply &reply) {
-  u64 value = 0;
-  if (parse_u64(reply.header("retry-after-ms"), value)) return value;
-  if (parse_u64(reply.header("retry-after"), value)) return value * 1000;
-  return 0;
+constexpr u64 kLongestWait = 120000;  // a provider that asks for more is not waited for
+
+// `text` times `scale`, rounded up: digits, perhaps with a fraction. Nothing else is a number here,
+// such as the date that retry-after may also hold.
+std::optional<u64> scaled(sv text, double scale) {
+  if (text.empty() || text.find_first_not_of("0123456789.") != sv::npos) return std::nullopt;
+  std::string held(text);
+  char *end = nullptr;
+  double value = std::ceil(strtod(held.c_str(), &end) * scale);
+  if (*end != '\0' || end == held.c_str()) return std::nullopt;
+  return value < 1e18 ? static_cast<u64>(value) : ~u64{0};
 }
 
-// Doubling from half a second to half a minute, with jitter so that agents spread out.
-u64 backoff_ms(int attempt) {
-  u64 base = std::min<u64>(500u << std::min(attempt, 6), 30000);
-  return base / 2 + mono_ns() / 1000 % (base / 2 + 1);
+// Milliseconds the provider asked for, or 0.
+u64 retry_after_ms(const HttpReply &reply) {
+  if (auto wait = scaled(trim(reply.header("retry-after-ms")), 1)) return *wait;
+  return scaled(trim(reply.header("retry-after")), 1000).value_or(0);
 }
 
 std::string error_text(const HttpReply &reply) {
@@ -135,17 +148,23 @@ std::string error_text(const HttpReply &reply) {
 }
 
 bool is_overflow(int status, sv text) {
-  if (status != 400 && status != 413) return false;
+  if (status != 400 && status != 413 && status != 422) return false;
   std::string low = lower(text);
   for (sv sign : {sv("prompt is too long"), sv("context_length"), sv("context length"), sv("context window"),
-                  sv("maximum context"), sv("input is too long"), sv("exceeds the limit of"), sv("too many tokens")}) {
+                  sv("maximum context"), sv("input is too long"), sv("input context too long"), sv("exceeds the limit of"),
+                  sv("too many tokens"), sv("exceeds the maximum number of tokens")}) {
     if (low.find(sign) != std::string::npos) return true;
   }
   return false;
 }
 
-// A plan or a balance that is used up does not come back in a minute.
-bool is_exhausted(sv body) { return body.find("insufficient_quota") != sv::npos || body.find("billing") != sv::npos; }
+// A balance or a spend limit that is used up does not come back in a minute. The codes say so; the
+// words do not, because Gemini sends the same ones for a limit per minute.
+bool is_exhausted(sv body) {
+  return body.find("insufficient_quota") != sv::npos || body.find("enforced_spend_limit_reached") != sv::npos;
+}
+
+bool is_busy(int status) { return status == 429 || status >= 500; }
 
 struct Attempt {
   HttpReply http;
@@ -176,16 +195,7 @@ Task<Attempt> attempt_once(const ModelRequest &request, const std::function<void
     if (out.first_text == 0) out.first_text = mono_ms();
     if (on_text) on_text(text);
   };
-  SseParser events([&](sv data) {
-    if (data == "[DONE]") return true;
-    auto parsed = json_parse(data);
-    if (!parsed) {
-      out.reply.error = "the provider sent an event that is not JSON";
-      return false;
-    }
-    decoder->event(*parsed, out.reply, show);
-    return out.reply.error.empty();
-  });
+  SseParser events([&](sv data) { return read_event(data, *decoder, out.reply, show); });
   OnBody feed = [&events](sv bytes) { return events.feed(bytes); };
   out.http = co_await http(std::move(http_request), std::move(feed), cancel);
   if (out.http.good()) events.finish();
@@ -193,6 +203,20 @@ Task<Attempt> attempt_once(const ModelRequest &request, const std::function<void
 }
 
 }  // namespace
+
+// Doubling from half a second to half a minute, with jitter so that agents spread out.
+u64 backoff_ms(int attempt) {
+  u64 base = std::min<u64>(500u << std::min(attempt, 6), 30000);
+  return base / 2 + mono_ns() / 1000 % (base / 2 + 1);
+}
+
+Refusal read_refusal(const HttpReply &reply) {
+  using Then = Refusal::Then;
+  u64 wait = retry_after_ms(reply);
+  if (is_overflow(reply.status, reply.body)) return {Then::too_long, wait};
+  bool again = is_busy(reply.status) && lower(trim(reply.header("x-should-retry"))) != "false" && !is_exhausted(reply.body);
+  return {again && wait <= kLongestWait ? Then::again : Then::stop, wait};
+}
 
 Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budget, std::function<void(sv)> on_text,
                              std::function<void(sv)> on_notice, Cancel *cancel) {
@@ -207,7 +231,7 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
     out.total_ms = mono_ms() - started;
     return std::move(out);
   };
-  Budget::Hold hold{request.input_bound + request.max_output,
+  Budget::Hold hold{plus(request.input_bound, request.max_output),
                     worst_cost_micro_usd(model, request.input_bound, request.max_output)};
   for (int retries = 0;;) {
     while (mono_ms() < limits.blocked_until) {
@@ -220,7 +244,10 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
       co_return done(Kind::over_budget, room.error().message);
     }
     out.attempts++;
-    Attempt attempt = co_await attempt_once(request, on_text, cancel);
+    Status recorded = co_await request.before(hold);
+    Attempt attempt;
+    attempt.http.cancelled = cancel != nullptr && cancel->fired();  // meanwhile, so it is not sent
+    if (recorded && !attempt.http.cancelled) attempt = co_await attempt_once(request, on_text, cancel);
     limits.slots.release();
     HttpReply &http = attempt.http;
     ModelReply &reply = attempt.reply;
@@ -230,14 +257,16 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
     // Certainly no work done: it never arrived whole, or it was turned away before a reply began.
     bool unbilled = !http.sent || (status != 0 && !answered);
     std::optional<u64> cost = cost_micro_usd(model, reply.usage), tokens;
-    if (reply.usage.prompt() && reply.usage.output) tokens = *reply.usage.prompt() + *reply.usage.output;
+    if (reply.usage.prompt() && reply.usage.output) tokens = plus(*reply.usage.prompt(), *reply.usage.output);
     if (!reply.complete) cost = tokens = std::nullopt;  // counts from half a reply are not the bill
     if (unbilled) cost = tokens = 0;
-    budget->settle(hold, tokens, cost);
-    out.tokens += tokens.value_or(hold.tokens);
-    out.cost += cost.value_or(hold.cost.value_or(0));
-    out.exact &= tokens.has_value();
-    out.cost_bounded &= cost.has_value() || hold.cost.has_value();
+    Spent spent = budget->settle(hold, tokens, cost);
+    request.after(spent);
+    out.tokens = plus(out.tokens, spent.tokens);
+    out.cost = plus(out.cost, spent.cost);
+    out.exact &= spent.exact;
+    out.cost_bounded &= spent.cost_bounded;
+    if (!recorded) co_return done(Kind::unrecorded, cat({"not sent: ", recorded.error().message}));
     if (out.first_text_ms == 0 && attempt.first_text != 0) out.first_text_ms = attempt.first_text - started;
 
     if (answered && reply.complete && reply.error.empty()) {
@@ -252,15 +281,13 @@ Task<ModelOutcome> ask_model(ModelRequest request, std::shared_ptr<Budget> budge
 
     if (unbilled) {
       std::string text = status == 0 ? http.error : cat({"HTTP ", num(status), ": ", error_text(http)});
-      if (is_overflow(status, http.body)) co_return done(Kind::overflow, text);
-      bool turned_away = status == 429 || status == 529 || status >= 500;
-      bool again = (status == 0 || turned_away) && http.header("x-should-retry") != "false" && !is_exhausted(http.body);
-      u64 asked = retry_after_ms(http);
-      if (!again || asked > 120000 || retries >= request.max_retries) {
-        Kind kind = status == 0 ? Kind::unreachable : turned_away ? Kind::rate_limited : Kind::refused;
+      Refusal refusal = status == 0 ? Refusal{Refusal::Then::again, 0} : read_refusal(http);
+      if (refusal.then == Refusal::Then::too_long) co_return done(Kind::overflow, text);
+      if (refusal.then == Refusal::Then::stop || retries >= request.max_retries) {
+        Kind kind = status == 0 ? Kind::unreachable : is_busy(status) ? Kind::rate_limited : Kind::refused;
         co_return done(kind, text);
       }
-      u64 wait = std::max(asked, backoff_ms(retries++));
+      u64 wait = std::max(refusal.wait_ms, backoff_ms(retries++));
       if (status == 429 || status == 529) note_rate_limit(limits, wait);
       if (on_notice) on_notice(cat({text, "; trying again in ", unum(wait), " ms"}));
       if (co_await loop().sleep(wait, cancel) == Woke::cancelled) co_return done(Kind::cancelled, "cancelled");

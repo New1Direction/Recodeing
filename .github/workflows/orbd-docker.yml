@@ -1,0 +1,72 @@
+name: orbd-docker
+
+# A fresh GitHub-hosted VM owns these containers. No repository secrets or saved Git credentials.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/orbd-docker.yml'
+      - 'orbd/**'
+      - 'packaging/orb/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      ORBD_ISOLATION_DISPOSABLE: '1'
+      RUST_TEST_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the disposable Docker host
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          test "$(id -u)" -ne 0
+          docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 jq libcap2-bin
+          sudo modprobe br_netfilter
+          test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1
+          df -h /
+      - name: Test the workspace host, runner and containers
+        shell: bash
+        run: |
+          # Only the platform fixture binds port 443. Keep the process non-root and
+          # leave the host's port policy intact. Identify the binary from this build.
+          mkdir -p orbd/target
+          platform=$(cargo build --locked -p orbd -p orbd-runner --tests --message-format=json-render-diagnostics |
+            python3 -IB orbd/scripts/platform_binary.py)
+          printf 'Checked port fixture %s\n' "$platform"
+          if (( $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) > 443 )); then
+            sudo setcap cap_net_bind_service=ep "$platform"
+            trap 'sudo setcap -r "$platform"' EXIT
+          fi
+          orbd/scripts/check.sh --full
+      - name: Show the failure scenarios exercised
+        if: always()
+        run: |
+          if test -f orbd/target/failure-matrix.log; then
+            sed -n '1,120p' orbd/target/failure-matrix.log
+          fi

@@ -1,9 +1,12 @@
-//! The API-key choice of `recode setup`: save one key to the lockbox.
+//! `recode setup`: what the command starts, and its API-key choice, which saves one key to the
+//! lockbox.
 
-use crate::{ProviderArg, hidden_input};
-use anyhow::Result;
+use crate::optional::Feature;
+use crate::setup_report::{format_setup_report, probe_loopback_models};
+use crate::{ProviderArg, hidden_input, sign_in};
+use anyhow::{Context, Result};
 use recode_core::paths::Dirs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 pub async fn prompt_and_store_secret(dirs: &Dirs, key_name: &str) -> Result<bool> {
     let prompt = format!("Paste {key_name} (hidden, press Enter to skip): ");
@@ -55,7 +58,11 @@ pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<Option<ProviderArg
         let saved_gemini = prompt_and_store_secret(dirs, "GEMINI_API_KEY").await?;
         if saved_claude || saved_gemini {
             println!(
-                "Next: run `recode --pair opus+neon` (terminal) or `recode open --pair opus+neon` (desktop app)."
+                "{}",
+                Feature::Dashboard.advice(
+                    "Next: run `recode --pair opus+neon` (terminal) or `recode open --pair opus+neon` (desktop app).",
+                    "Next: run `recode --pair opus+neon`."
+                )
             );
         }
         return Ok(None);
@@ -76,4 +83,33 @@ pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<Option<ProviderArg
         println!("Next: run `recode --provider openrouter --model <model-id>`.");
     }
     Ok(Some(provider))
+}
+
+pub(crate) async fn run_setup(check: bool, auto: bool) -> Result<()> {
+    if auto {
+        let dirs = Dirs::from_env().context("cannot find the user directories")?;
+        let cwd = std::env::current_dir().context("cannot read the current folder")?;
+        if !sign_in::auto(&dirs, &cwd, &sign_in::Tools::default()).await? {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if !check
+        && io::stdin().is_terminal()
+        && let Ok(dirs) = Dirs::from_env()
+    {
+        let cwd = std::env::current_dir().context("cannot read the current folder")?;
+        return sign_in::setup(&dirs, &cwd, &sign_in::Tools::default()).await;
+    }
+    let dirs = Dirs::from_env().ok();
+    let (ollama, lmstudio) = tokio::join!(
+        probe_loopback_models("127.0.0.1:11434", "/api/tags", "models", "name"),
+        probe_loopback_models("127.0.0.1:1234", "/v1/models", "data", "id"),
+    );
+    println!(
+        "{}",
+        format_setup_report(dirs.as_ref(), ollama.as_deref(), lmstudio.as_deref())
+    );
+
+    Ok(())
 }

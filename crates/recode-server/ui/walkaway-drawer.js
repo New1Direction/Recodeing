@@ -3,10 +3,9 @@
 // Exported as UMD so Node.js unit tests can verify filtering, spend fuse math, and virtualization.
 
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === "object" && module.exports) module.exports = api;
-  else root.RecodeWalkAwayDrawer = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, () => {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./dollars.js"));
+  else root.RecodeWalkAwayDrawer = factory(root.RecodeDollars);
+})(typeof globalThis !== "undefined" ? globalThis : this, (dollars) => {
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -15,13 +14,8 @@
       .replace(/"/g, "&quot;");
   }
 
-  function formatMicroUsd(micro) {
-    if (typeof micro !== "number" || !Number.isFinite(micro)) return "unknown";
-    const centsTotal = Math.floor(Math.max(0, micro) / 10000);
-    const dollars = Math.floor(centsTotal / 100);
-    const cents = centsTotal % 100;
-    return `$${dollars}.${String(cents).padStart(2, "0")}`;
-  }
+  const formatMicroUsd = (micro) => dollars.text(micro);
+  const formatCap = (micro) => dollars.text(micro, "exact");
 
   function spendPct(fuse) {
     if (!fuse || !fuse.cap_micro_usd || typeof fuse.spent_micro_usd !== "number") return 0;
@@ -29,8 +23,8 @@
   }
 
   function formatFuseHeader(fuse) {
-    if (!fuse) return "$0.00 / $0.00 HARD CAP";
-    return `${formatMicroUsd(fuse.spent_micro_usd)} / ${formatMicroUsd(fuse.cap_micro_usd)} HARD CAP`;
+    const { spent_micro_usd: spent, cap_micro_usd: cap } = fuse || {};
+    return `${formatMicroUsd(spent)} / ${formatCap(cap)} HARD CAP`;
   }
 
   function formatEgressPill(run) {
@@ -85,7 +79,7 @@
   }
 
   function renderSparklineSvg(ticks, capMicroUsd, tripped) {
-    const pts = Array.isArray(ticks) && ticks.length > 0 ? ticks : [0];
+    const pts = Array.isArray(ticks) ? ticks : [];
     const maxVal = Math.max(capMicroUsd || 1, ...pts, 1);
     const w = 88;
     const h = 22;
@@ -96,7 +90,7 @@
     });
     const stroke = tripped ? "#f59e0b" : "#4ade80";
     return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="Spend burn sparkline">
-      <polyline fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(" ")}" />
+      ${coords.length ? `<polyline fill="none" stroke="${stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${coords.join(" ")}" />` : ""}
     </svg>`;
   }
 
@@ -132,12 +126,12 @@
       race_arms: [
         {
           provider: "claude",
-          model: "claude-sonnet-4-5",
+          model: "sonnet",
           fixture: { scenario: "race_arm", total_steps: 3, step_cost_micro_usd: 25000, step_delay_ms: 260, climb_score_hint: 95.5 },
         },
         {
           provider: "codex",
-          model: "gpt-5.2-codex",
+          model: "gpt-6.2-sol",
           fixture: { scenario: "race_arm", total_steps: 3, step_cost_micro_usd: 40000, step_delay_ms: 380, climb_score_hint: 83.0 },
         },
       ],
@@ -227,7 +221,7 @@
                     <option value="claude">claude</option>
                     <option value="opencode">opencode</option>
                   </select>
-                  <input class="wa-input wa-input-grow" id="wa-race-model-b" value="${esc(cfg.raceModelB)}" />
+                  <input class="wa-input wa-input-grow" id="wa-race-model-b" placeholder="Model ID" />
                 </div>
                 <div class="wa-error-banner" id="wa-launch-error"></div>
               </form>
@@ -259,15 +253,14 @@
     const running = all.filter((r) => r.state === "RUNNING" || r.state === "RESUMED").length;
     const blown = all.filter((r) => r.state === "FUSE_BLOWN").length;
     const done = all.filter((r) => r.state === "COMPLETED").length;
-    const totalMicro = all.reduce(
-      (acc, r) => acc + (r.fuse && typeof r.fuse.spent_micro_usd === "number" ? r.fuse.spent_micro_usd : 0),
-      0
-    );
+    const known = all.map((r) => r.fuse && r.fuse.spent_micro_usd).filter((spent) => typeof spent === "number");
+    const unknown = all.length - known.length;
+    const total = unknown && !known.length ? null : known.reduce((sum, spent) => sum + spent, 0);
     return `
       <span><strong>${running}</strong> running</span>
       <span><strong>${blown}</strong> fuse tripped</span>
       <span><strong>${done}</strong> ready</span>
-      <span>Total spend <strong>${esc(formatMicroUsd(totalMicro))}</strong></span>
+      <span>Total spend <strong>${esc(formatMicroUsd(total))}</strong>${unknown && known.length ? ` + ${unknown} unknown` : ""}</span>
     `;
   }
 
@@ -275,6 +268,7 @@
     const fuse = r.fuse || {};
     const pct = spendPct(fuse);
     const blown = r.state === "FUSE_BLOWN";
+    const canGoOn = blown && typeof fuse.spent_micro_usd === "number";
     const alertEgress = (r.egress_blocked || 0) > 0 || (r.gate_blocked || 0) > 0;
     const diffStat = r.proof_card ? `+${r.proof_card.diff_added} / -${r.proof_card.diff_removed}` : "";
     return `<article class="wa-fleet-card ${blown ? "blown" : ""}" data-open-run="${esc(r.id)}">
@@ -288,14 +282,14 @@
         ${diffStat ? `<span class="wa-mono">${esc(diffStat)}</span>` : ""}
       </div>
       <div class="wa-fuse-row">
-        <span class="wa-fuse-num" data-role="card-fuse-num">${esc(formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${esc(formatMicroUsd(fuse.cap_micro_usd))}</span></span>
+        <span class="wa-fuse-num" data-role="card-fuse-num">${esc(formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${esc(formatCap(fuse.cap_micro_usd))}</span></span>
         <progress class="wa-fuse-progress" data-role="card-fuse-bar" max="100" value="${pct}"></progress>
         <span data-role="card-fuse-spark">${renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown)}</span>
       </div>
       <div class="wa-card-foot">
         <button type="button" class="wa-egress-pill ${alertEgress ? "alert" : ""}" data-card-audit="${esc(r.id)}" data-role="card-egress">${esc(formatEgressPill(r))}</button>
         ${
-          blown
+          canGoOn
             ? `<button type="button" class="wa-btn warn sm" data-quick-bump="${esc(r.id)}">+$2 &amp; Resume</button>`
             : `<span class="wa-muted">Inspect →</span>`
         }
@@ -401,6 +395,7 @@
     esc,
     spendPct,
     formatMicroUsd,
+    formatCap,
     formatFuseHeader,
     formatEgressPill,
     filterAuditEntries,

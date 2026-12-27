@@ -16,6 +16,8 @@ else
   # Workbench/API and stored-goal controls need no Docker or model credentials.
   cargo test -p orbd --test platform workbench
   cargo test -p orbd --test platform goals_
+  # The rules shared with the coding agent. No Docker, no model.
+  cargo test -p orbd --test shared_rules
 fi
 (cd orbd/agent && bun test)
 (cd orbd/worker && bun test)

@@ -3,7 +3,7 @@
 use super::{Controller, backoff, day_start};
 use crate::agent::{self, Isolation, Role};
 use crate::backend::{WorkerRequest, submission_key};
-use crate::cloud_model::WorkerBackendKind;
+use crate::cloud_model::{DEFAULT_WORKER_CAP_MICRO_USD, WorkerBackendKind};
 use crate::db::immediate;
 use crate::error::{BotsError, Result};
 use crate::git;
@@ -11,6 +11,8 @@ use crate::model::{Bot, Task, TaskState, new_id};
 use crate::proc::{self, Launch};
 use crate::store::artifacts::{self, Owner};
 use crate::store::{events, inbox, runs, tasks};
+use recode_core::dollars::{Digits, dollars};
+use recode_core::spend_ceiling::{self, MAX_COST_ENV};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -107,20 +109,63 @@ impl Controller {
                 epoch: self.epoch,
                 cursor: upto,
                 reserved_requests: i64::from(want),
+                spend_cap_micro_usd: None,
                 deadline_at_ms: now + self.cfg.lead_runtime_ms,
             },
             Some(&run_id),
         )?;
-        self.launch(&run.id, argv, Path::new(&bot.project_path), &dir)?;
+        self.launch(&run.id, argv, Path::new(&bot.project_path), &dir, None)?;
         Ok(())
     }
 
+    /// What [`MAX_COST_ENV`] says for the runs this controller starts.
+    fn outer_ceiling(&self) -> Option<OsString> {
+        self.cfg
+            .extra_env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == MAX_COST_ENV)
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os(MAX_COST_ENV))
+    }
+
+    /// The most a worker of `bot` may cost: its cap, or the ceiling over this controller when that
+    /// is lower. A ceiling that cannot be read is passed on to a local worker, whose `recode`
+    /// refuses it. `orbd` does not read it, so no cloud worker starts under one.
+    fn worker_cap(&self, bot: &Bot) -> Result<Option<u64>> {
+        let own = bot.cloud.worker_cap_micro_usd();
+        match spend_ceiling::lowered_by(own, self.outer_ceiling().as_deref()) {
+            Err(e) if bot.cloud.backend == WorkerBackendKind::Orbd => {
+                Err(BotsError::Invalid(e.to_string()))
+            }
+            cap => Ok(cap.unwrap_or(own)),
+        }
+    }
+
+    /// The environment of a run that may cost `cap` micro-USD: the ceiling its `recode` keeps, on
+    /// top of what every run gets.
+    fn run_env(&self, cap: Option<u64>) -> Vec<(String, OsString)> {
+        let own = &self.cfg.extra_env;
+        let ceiling = cap.map(|cap| {
+            let value = spend_ceiling::for_child(cap, self.outer_ceiling().as_deref());
+            (MAX_COST_ENV.to_owned(), value)
+        });
+        own.iter().cloned().chain(ceiling).collect()
+    }
+
     /// Spawn a run's process and record its pid. A spawn failure closes the run.
-    fn launch(&mut self, run_id: &str, argv: Vec<OsString>, cwd: &Path, dir: &Path) -> Result<()> {
+    fn launch(
+        &mut self,
+        run_id: &str,
+        argv: Vec<OsString>,
+        cwd: &Path,
+        dir: &Path,
+        cap: Option<u64>,
+    ) -> Result<()> {
         let launch = Launch {
             argv,
             cwd: cwd.to_path_buf(),
-            env: self.cfg.extra_env.clone(),
+            env: self.run_env(cap),
             dir: dir.to_path_buf(),
             token: run_id.to_owned(),
         };
@@ -140,6 +185,7 @@ impl Controller {
                         state: "lost",
                         note: Some(&text),
                         used_requests: Some(0),
+                        cost_micro_usd: Some(0),
                         ..runs::RunEnd::default()
                     },
                 )?;
@@ -176,16 +222,15 @@ impl Controller {
             if !self.budget_allows(bot, task.max_requests, now)? {
                 return self.budget_blocked(bot);
             }
-            if bot.cloud.backend == WorkerBackendKind::Orbd
-                && let Some(day_cap) = bot.cloud.orbd.max_micro_usd_per_day
-            {
-                let spent = runs::cost_micro_usd_since(&self.conn, &bot.id, day_start(now))?;
-                let task_cap = bot.cloud.orbd.max_micro_usd_per_task.unwrap_or(2_000_000);
-                if spent.saturating_add(task_cap) > day_cap {
-                    return self.usd_budget_blocked(bot, spent, day_cap);
+            // Checked again when the run is recorded. This saves preparing a workspace for nothing.
+            let cap = self.worker_cap(bot)?;
+            if let (Some(day), Some(task_cap)) = (day_cap(bot, now), cap) {
+                let spend = runs::worker_spend_since(&self.conn, &bot.id, day.since_ms)?;
+                if !spend.leaves_room_for(task_cap, day.micro_usd) {
+                    return self.usd_budget_blocked(bot, spend, task_cap, day.micro_usd);
                 }
             }
-            self.start_task(bot, &task, now)?;
+            self.start_task(bot, &task, cap, now)?;
         }
         Ok(())
     }
@@ -240,8 +285,38 @@ impl Controller {
         format!("recode-bot/{}/{}", bot.id, task.id)
     }
 
-    fn usd_budget_blocked(&self, bot: &Bot, spent: u64, day_cap: u64) -> Result<()> {
-        let title = "Daily cloud USD limit reached";
+    /// Ask what to do about a daily cap that keeps workers from starting. The two reasons have a
+    /// title each, so an open question about one does not hide the other.
+    fn usd_budget_blocked(
+        &self,
+        bot: &Bot,
+        spend: runs::WorkerSpend,
+        task_cap: u64,
+        day_cap: u64,
+    ) -> Result<()> {
+        // To the last digit, so the amounts add up to more than the cap for the reader too.
+        let usd = |micro_usd: u64| dollars(micro_usd, Digits::Exact);
+        let (title, why, recommendation) = match spend.unbounded_runs {
+            0 => (
+                "Daily cloud USD limit reached",
+                format!(
+                    "Today (UTC) the bot's workers spent {}, and {} more is held at the caps of runs that are live or ended with an unknown cost. The next task may cost {}, which does not fit under the daily cap of {}.",
+                    usd(spend.measured_micro_usd),
+                    usd(spend.held_micro_usd),
+                    usd(task_cap),
+                    usd(day_cap),
+                ),
+                "Wait for the live runs to end or for UTC midnight, or raise orbd.max_micro_usd_per_day.",
+            ),
+            runs => (
+                "Daily cloud USD limit cannot be checked",
+                format!(
+                    "{runs} of today's worker runs (UTC) had no cap, and what they cost is unknown. So what is left of the daily cap of {} is unknown too, and no more workers start.",
+                    usd(day_cap),
+                ),
+                "Wait until UTC midnight, and for those runs to end if they are live, or remove orbd.max_micro_usd_per_day. No higher cap helps.",
+            ),
+        };
         if inbox::has_pending(&self.conn, &bot.id, "budget", title)? {
             return Ok(());
         }
@@ -251,12 +326,8 @@ impl Controller {
                 bot_id: &bot.id,
                 kind: "budget",
                 title,
-                why: &format!(
-                    "The bot spent ${:.2} of its ${:.2} daily orbd USD cap (UTC). Raise the cap in Cloud Settings or wait until tomorrow.",
-                    (spent as f64) / 1_000_000.0,
-                    (day_cap as f64) / 1_000_000.0,
-                ),
-                recommendation: "Wait until UTC midnight or raise orbd.max_micro_usd_per_day.",
+                why: &why,
+                recommendation,
                 ..inbox::NewItem::default()
             },
         )?;
@@ -264,9 +335,38 @@ impl Controller {
         Ok(())
     }
 
-    /// Provision a worktree and start the worker (local jail or colocated `orbd`). Environment
-    /// failures retry with backoff.
-    fn start_task(&mut self, bot: &Bot, task: &Task, now: i64) -> Result<()> {
+    /// Record the run of a worker, or put its task back when it may not start after all: another
+    /// run took the room in the day's cap meanwhile, or another controller took over (an error).
+    fn record_worker(
+        &mut self,
+        bot: &Bot,
+        new: &runs::NewRun<'_>,
+        run_id: &str,
+        submission_key: Option<&str>,
+        now: i64,
+    ) -> Result<bool> {
+        let day = day_cap(bot, now);
+        let admission = runs::create_worker(&mut self.conn, new, run_id, submission_key, day);
+        if matches!(admission, Ok(runs::Admission::Recorded)) {
+            return Ok(true);
+        }
+        if let Some(task_id) = new.task_id {
+            // Nothing was tried, so this does not use up an attempt.
+            immediate(&mut self.conn, |tx| {
+                tasks::set_workspace_attempt(tx, task_id, new.attempt.saturating_sub(1))?;
+                tasks::transition(tx, task_id, TaskState::Provisioning, TaskState::Queued)
+            })?;
+        }
+        if let runs::Admission::NoRoom(spend) = admission? {
+            let (cap, day_cap) = (new.spend_cap_micro_usd, day.map(|day| day.micro_usd));
+            self.usd_budget_blocked(bot, spend, cap.unwrap_or(0), day_cap.unwrap_or(0))?;
+        }
+        Ok(false)
+    }
+
+    /// Provision a worktree and start the worker (local jail or colocated `orbd`), which may cost
+    /// `cap`. Environment failures retry with backoff.
+    fn start_task(&mut self, bot: &Bot, task: &Task, cap: Option<u64>, now: i64) -> Result<()> {
         tasks::transition(
             &self.conn,
             &task.id,
@@ -297,26 +397,25 @@ impl Controller {
         let dir = self.task_dir(&bot.id, &task.id).join("runs").join(&run_id);
         std::fs::create_dir_all(&dir)?;
         let prompt = agent::worker_prompt(bot, &task);
+        let dir_text = dir.to_string_lossy().into_owned();
+        let new_run = runs::NewRun {
+            bot_id: &bot.id,
+            task_id: Some(&task.id),
+            kind: "worker",
+            attempt,
+            dir: &dir_text,
+            epoch: self.epoch,
+            cursor: 0,
+            reserved_requests: i64::from(task.max_requests),
+            spend_cap_micro_usd: cap,
+            deadline_at_ms: now + task.max_runtime_ms,
+        };
 
         if bot.cloud.backend == WorkerBackendKind::Orbd {
             let key = submission_key(&bot.id, &task.id, attempt);
-            runs::create_with_backend(
-                &self.conn,
-                &runs::NewRun {
-                    bot_id: &bot.id,
-                    task_id: Some(&task.id),
-                    kind: "worker",
-                    attempt,
-                    dir: &dir.to_string_lossy(),
-                    epoch: self.epoch,
-                    cursor: 0,
-                    reserved_requests: i64::from(task.max_requests),
-                    deadline_at_ms: now + task.max_runtime_ms,
-                },
-                Some(&run_id),
-                "orbd",
-                Some(&key),
-            )?;
+            if !self.record_worker(bot, &new_run, &run_id, Some(&key), now)? {
+                return Ok(());
+            }
             let req = WorkerRequest {
                 submission_key: key,
                 bot: bot.clone(),
@@ -326,6 +425,7 @@ impl Controller {
                 branch: branch.clone(),
                 worktree,
                 run_dir: dir,
+                spend_cap_micro_usd: cap.unwrap_or(DEFAULT_WORKER_CAP_MICRO_USD),
             };
             match self.orbd.submit(&req) {
                 Ok(sub) => {
@@ -364,6 +464,8 @@ impl Controller {
                 }
                 Err(e) => {
                     let msg = e.to_string();
+                    let nothing_ran =
+                        matches!(e, BotsError::Invalid(_) | BotsError::Environment(_));
                     runs::end(
                         &self.conn,
                         &run_id,
@@ -371,6 +473,7 @@ impl Controller {
                             state: "lost",
                             note: Some(&msg),
                             used_requests: Some(0),
+                            cost_micro_usd: nothing_ran.then_some(0),
                             ..runs::RunEnd::default()
                         },
                     )?;
@@ -393,22 +496,10 @@ impl Controller {
             None,
             task.max_requests,
         );
-        runs::create(
-            &self.conn,
-            &runs::NewRun {
-                bot_id: &bot.id,
-                task_id: Some(&task.id),
-                kind: "worker",
-                attempt,
-                dir: &dir.to_string_lossy(),
-                epoch: self.epoch,
-                cursor: 0,
-                reserved_requests: i64::from(task.max_requests),
-                deadline_at_ms: now + task.max_runtime_ms,
-            },
-            Some(&run_id),
-        )?;
-        if let Err(e) = self.launch(&run_id, argv, &worktree, &dir) {
+        if !self.record_worker(bot, &new_run, &run_id, None, now)? {
+            return Ok(());
+        }
+        if let Err(e) = self.launch(&run_id, argv, &worktree, &dir, cap) {
             return self.provision_failed(bot, &task, attempt, &e.to_string(), now);
         }
         tasks::transition(
@@ -600,12 +691,22 @@ impl Controller {
                 epoch: self.epoch,
                 cursor: 0,
                 reserved_requests: 0,
+                spend_cap_micro_usd: None,
                 deadline_at_ms: now + bot.limits.max_verify_runtime_ms,
             },
             Some(&run_id),
         )?;
-        self.launch(&run_id, argv, &worktree, &dir)
+        self.launch(&run_id, argv, &worktree, &dir, None)
     }
+}
+
+/// The daily cap of `bot` for the UTC day containing `now`.
+fn day_cap(bot: &Bot, now: i64) -> Option<runs::DayCap> {
+    let micro_usd = bot.cloud.orbd.max_micro_usd_per_day?;
+    Some(runs::DayCap {
+        since_ms: day_start(now),
+        micro_usd,
+    })
 }
 
 enum Deps {

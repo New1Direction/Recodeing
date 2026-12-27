@@ -10,12 +10,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["riff-tools"]
+# What the tools of riffs do: charts, diagrams, scenes, pictures, page checks, research, trials and web reading.
+# Without it their names are answered with `feature_not_built`.
+riff-tools = ["dep:recode-studio"]
+
 [dependencies]
 recode-core.workspace = true
 recode-kernel.workspace = true
 recode-llm.workspace = true
 recode-tape.workspace = true
-recode-studio.workspace = true
+recode-studio = { workspace = true, optional = true }
 recode-store.workspace = true
 recode-gate.workspace = true
 recode-ext.workspace = true
@@ -38,6 +44,17 @@ which.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+recode-tools = { workspace = true, features = ["vm-room"] }
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 hegeltest.workspace = true
+
+# Tests of the tools need a build that has them.
+
+[[test]]
+name = "riff_engine"
+required-features = ["riff-tools"]
+
+[[test]]
+name = "riff_tools"
+required-features = ["riff-tools"]

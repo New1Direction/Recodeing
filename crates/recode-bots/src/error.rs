@@ -34,6 +34,15 @@ pub enum BotsError {
     LeaseHeld { epoch: i64 },
     #[error("git failed: {0}")]
     Git(String),
+    #[error("{0}")]
+    BaseInUse(String),
+    /// The work of a task that could not be committed.
+    #[error(
+        "{why}. The work stays in {folder}: commit it there by hand, or copy what you need and delete the folder"
+    )]
+    Kept { why: String, folder: String },
+    #[error(transparent)]
+    Outgoing(#[from] recode_tape::outgoing::OutgoingError),
     #[error("GitHub request failed: {0}")]
     GitHub(String),
     #[error("Linear request failed: {0}")]
@@ -61,12 +70,19 @@ impl Coded for BotsError {
             Self::Limit(_) => "bots_limit",
             Self::LeaseHeld { .. } => "bots_lease_held",
             Self::Git(_) => "bots_git",
+            Self::BaseInUse(_) => "bots_base_in_use",
+            Self::Kept { .. } => "bots_not_committed",
+            Self::Outgoing(refused) => refused.code(),
             Self::GitHub(_) => "bots_github",
             Self::Linear(_) => "bots_linear",
             Self::Slack(_) => "bots_slack",
             Self::Environment(_) => "bots_environment",
             Self::Process(_) => "bots_process",
         }
+    }
+
+    fn retryable(&self) -> bool {
+        matches!(self, Self::Outgoing(refused) if refused.retryable())
     }
 }
 
@@ -98,11 +114,26 @@ mod tests {
             BotsError::LeaseHeld { epoch: 2 },
             BotsError::Linear("l".into()),
             BotsError::Slack("s".into()),
+            BotsError::BaseInUse("b".into()),
         ];
         for error in errors {
             let code = error.code();
             assert!(code.starts_with("bots_"), "{code}");
             assert!(code.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
         }
+    }
+
+    #[test]
+    fn a_check_that_took_too_long_can_be_tried_again_and_a_credential_cannot() {
+        use recode_tape::outgoing::OutgoingError;
+        let late = BotsError::from(OutgoingError::TooLong(120));
+        assert_eq!(late.code(), "outgoing_not_checked");
+        assert!(late.retryable());
+        let found = BotsError::from(OutgoingError::Credential {
+            places: vec!["a.js".into()],
+            whole: None,
+        });
+        assert_eq!(found.code(), "outgoing_credential");
+        assert!(!found.retryable());
     }
 }

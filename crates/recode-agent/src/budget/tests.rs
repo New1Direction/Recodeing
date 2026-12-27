@@ -225,6 +225,29 @@ fn spend_from_earlier_in_the_take_counts_toward_the_ceiling() {
 }
 
 #[test]
+fn what_the_take_spent_before_the_run_is_not_what_the_run_cost() {
+    let costs = |before: Option<u64>| {
+        let budget = Arc::new(RunBudget::new(ten_requests()).unwrap());
+        budget.record_spend(before).unwrap();
+        budget.reserve().unwrap();
+        budget.finish(Some(&reported()), Some(20)).unwrap();
+        budget.record_elsewhere(None, Some(3)).unwrap();
+        let usage = budget.usage().unwrap();
+        (usage.spent_micro_usd, usage.take_spent_micro_usd)
+    };
+    assert_eq!(costs(Some(300_000)), (Some(23), Some(Some(300_023))));
+    // Nobody knows what the take has cost, and yet everybody knows what this run did.
+    assert_eq!(costs(None), (Some(23), Some(None)));
+
+    let fresh = RunBudget::new(ten_requests()).unwrap();
+    fresh.reserve().unwrap();
+    fresh.finish(Some(&reported()), None).unwrap();
+    let usage = fresh.usage().unwrap();
+    assert_eq!(usage.spent_micro_usd, None, "a request of unknown cost");
+    assert_eq!(usage.take_spent_micro_usd, None, "it is the whole take");
+}
+
+#[test]
 fn a_failed_request_that_provably_cost_nothing_does_not_stop_a_spend_ceiling() {
     let budget = RunBudget::new(ten_requests())
         .unwrap()
@@ -586,6 +609,22 @@ fn a_resumed_take_counts_what_its_helpers_and_summaries_spent_before_on_its_firs
         None,
         "an earlier helper request of unknown cost"
     );
+}
+
+#[test]
+fn of_a_take_that_is_opened_again_only_what_came_since_is_new() {
+    let settled = recode_store::SettledSpend {
+        known_cost_micro_usd: 5,
+        unknown_costs: 1,
+    };
+    let before = TakeSpend::of(&spent(400, 1, None), &spent(30, 0, None), &settled);
+    assert_eq!(before.since(TakeSpend::default()), None);
+    assert_eq!(before.since(before), Some(0), "it was unknown before too");
+
+    let after =
+        |unpriced| TakeSpend::of(&spent(420, 1, None), &spent(33, unpriced, None), &settled);
+    assert_eq!(after(0).since(before), Some(23));
+    assert_eq!(after(1).since(before), None, "one more of unknown cost");
 }
 
 #[test]

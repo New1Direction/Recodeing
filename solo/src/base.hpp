@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+struct stat;
+
 namespace solo {
 
 using sv = std::string_view;
@@ -77,6 +79,7 @@ bool next_line(sv &rest, sv &line);
 size_t utf8_floor(sv text, size_t limit);
 // Bytes that are not UTF-8 become U+FFFD, so the result can go into JSON.
 std::string to_utf8(sv bytes);
+bool is_utf8(sv bytes);
 std::string sha256_hex(sv data);
 
 // --- time and ids --------------------------------------------------------------------------------
@@ -135,6 +138,9 @@ void remove_tree(const std::string &path);
 sv dir_name(sv path);
 sv base_name(sv path);
 std::vector<std::string> list_dir(const std::string &path);
+// When a file was last written, and when it last changed in any way. As exact as the system keeps it.
+i64 mtime_ns(const struct stat &info);
+i64 ctime_ns(const struct stat &info);
 std::string env(const char *name);
 
 // Where solo keeps its data: $RECODE_HOME/data/solo, else the XDG data folder.

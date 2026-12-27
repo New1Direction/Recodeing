@@ -1,12 +1,12 @@
 //! Built-in `swarm` tool bridging an agent session to the local dashboard's Swarm runtime
 //! over strictly validated `http://127.0.0.1:<port>` loopback HTTP.
 
-use crate::{Agent, AgentError, ApprovalRequest, clean_text, gate_blocked};
+use crate::{Agent, AgentError, ApprovalRequest, clean_text};
 use recode_core::{
     Answer, CallFacts, CancellationToken, Effect, ImageSource, Part, Question, ToolCall,
     ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, GateRequest};
+use recode_gate::GateRequest;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -168,7 +168,7 @@ pub(crate) async fn loopback_post_json(
             .map_err(|e| format!("flush swarm request: {e}"))?;
 
         let mut buf = Vec::with_capacity(8192);
-        let mut chunk = [0_u8; 4096];
+        let mut chunk = vec![0_u8; 4096];
         loop {
             let n = stream
                 .read(&mut chunk)
@@ -343,27 +343,12 @@ impl Agent {
         }
         let facts = CallFacts::default();
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, &check_spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error("approval is not available for swarm"));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error("modified swarm calls are not supported"));
-            }
+        let request = GateRequest::new(call, &check_spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         let Ok(origin) = std::env::var("RECODE_SWARM_API_URL") else {

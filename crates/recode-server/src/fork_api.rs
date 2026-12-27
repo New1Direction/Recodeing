@@ -106,11 +106,11 @@ async fn fork_saved(
         refusal(StatusCode::INTERNAL_SERVER_ERROR, "fork_failed", message)
     };
     let (original, made) = made.map_err(lost)??.ok_or_else(nothing)?;
-    let opened = manager.resume_take(state, made.take_id.clone(), made.replay_lines);
+    let opened = manager.resume_take(state, made.take_id.clone(), made.history);
     if let Err(message) = opened.await {
         // The page still shows the original, so that is what the next message must go to. Nobody asked
         // for a copy that they are not in.
-        let back = manager.resume_take(state, original.take_id, original.replay_lines);
+        let back = manager.resume_take(state, original.take_id, original.history);
         let _ = back.await;
         let shelve = move || {
             let store = Store::open(file).ok()?;
@@ -121,7 +121,10 @@ async fn fork_saved(
         let status = StatusCode::INTERNAL_SERVER_ERROR;
         return Err(refusal(status, "fork_failed", message));
     }
-    Ok(json!({ "take": made.summary, "messages": made.messages, "forked_from": source }))
+    let (messages, start_missing) = (made.messages, made.start_missing);
+    Ok(json!({
+        "take": made.summary, "messages": messages, "start_missing": start_missing, "forked_from": source,
+    }))
 }
 
 /// Copy the conversation. Returns the original and the copy as the page shows them, or `None` when
@@ -280,6 +283,27 @@ mod tests {
         );
         assert_eq!(last_in_copy(&[], None).unwrap(), None);
         assert!(last_in_copy(&stored, Some("elsewhere")).is_err());
+    }
+
+    #[test]
+    fn a_conversation_that_is_too_long_to_open_whole_says_that_its_beginning_is_missing() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("recode.db");
+        let store = Store::open(&file).unwrap();
+        let place = folder.path().display().to_string();
+        let model = ModelRef::new("anthropic", "test-model");
+        let take = NewTake::new(&place, &place, Gain::default(), model);
+        let id = store.create_take(&take).unwrap().id;
+        let load =
+            || load_take_sync(&file, folder.path(), id.as_str()).unwrap_or_else(|_| panic!());
+        store.append_message(&id, &Message::user("first")).unwrap();
+        assert!(!load().start_missing);
+        for _ in 0..400 {
+            store.append_message(&id, &Message::user("more")).unwrap();
+        }
+        let loaded = load();
+        assert!(loaded.start_missing && loaded.history.start_missing());
+        assert_eq!(loaded.messages.len(), 400);
     }
 
     #[tokio::test]

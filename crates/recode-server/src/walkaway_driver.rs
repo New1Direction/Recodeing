@@ -1,82 +1,44 @@
-use super::cost;
+//! Choose the agent before making a worktree or starting a billable run.
 
-/// The program and arguments for `provider`, which may spend `limit` millionths of a dollar.
-pub(super) fn build_provider_command(
-    provider: &str,
-    model: &str,
-    prompt: &str,
-    limit: u64,
-) -> (String, Vec<String>) {
-    let mut limit = cost::limit_args(provider, limit);
-    match provider {
-        "claude" => {
-            let mut args = vec![
-                "-p".to_string(),
-                prompt.to_string(),
-                "--output-format".to_string(),
-                "stream-json".to_string(),
-                "--verbose".to_string(),
-            ];
-            args.append(&mut limit);
-            if !model.trim().is_empty() {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            ("claude".to_string(), args)
-        }
-        "codex" => {
-            let mut args = vec!["exec".to_string(), "--json".to_string()];
-            if !model.trim().is_empty() {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            args.push(prompt.to_string());
-            ("codex".to_string(), args)
-        }
-        "opencode" => {
-            let mut args = vec![
-                "run".to_string(),
-                "--format".to_string(),
-                "json".to_string(),
-            ];
-            if !model.trim().is_empty() && model != "opencode/default" {
-                args.push("--model".to_string());
-                args.push(model.to_string());
-            }
-            args.push(prompt.to_string());
-            ("opencode".to_string(), args)
-        }
-        _ => {
-            let mut args = vec![
-                "--stream-json".to_string(),
-                "--full-auto".into(),
-                "--booth-network=deny".into(),
-                "--no-push".into(),
-            ];
-            if !model.trim().is_empty() {
-                args.push(format!("--model={model}"));
-            }
-            args.append(&mut limit);
-            args.push(format!("--prompt={prompt}"));
-            ("recode".to_string(), args)
-        }
+use super::super::cli::{DriverError, check_driver};
+use super::{LaunchSpec, WalkAwayManager};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+impl WalkAwayManager {
+    /// Open a manager with the dashboard's own executable for built-in runs and checks.
+    /// A relative path is refused. The lookup must never depend on the worktree or PATH.
+    pub fn open_with_launcher(data_dir: Option<PathBuf>, executable: &Path) -> Self {
+        let mut manager = Self::open(data_dir);
+        manager.launcher = executable.is_absolute().then(|| executable.to_path_buf());
+        manager
     }
-}
 
-#[test]
-fn guarded_driver_keeps_prompt_data_and_enforces_budget() {
-    let (_, args) = build_provider_command("recode", "", "--booth=off", 42);
-    assert_eq!(
-        args,
-        [
-            "--stream-json",
-            "--full-auto",
-            "--booth-network=deny",
-            "--no-push",
-            "--max-cost",
-            "0.000042",
-            "--prompt=--booth=off"
-        ]
-    );
-    assert!(super::check_driver("unknown").is_err());
+    pub(super) async fn prepare_drivers(
+        &self,
+        specs: &mut [LaunchSpec],
+    ) -> Result<(), DriverError> {
+        // Before anything is made for them.
+        for spec in specs.iter_mut().filter(|spec| spec.fixture.is_none()) {
+            spec.provider = spec.provider.trim().to_ascii_lowercase();
+            check_driver(&spec.provider)?;
+            if spec.provider == "recode" && self.launcher.is_none() {
+                return Err(DriverError::MissingExecutable);
+            }
+        }
+        if specs
+            .iter()
+            .any(|s| s.fixture.is_none() && s.provider != "recode" && s.model.trim().is_empty())
+        {
+            let detector = Arc::clone(&self.detector);
+            let detected = tokio::task::spawn_blocking(move || detector.report(false)).await?;
+            for spec in specs.iter_mut().filter(|s| {
+                s.fixture.is_none() && s.provider != "recode" && s.model.trim().is_empty()
+            }) {
+                spec.model = detected.model_of(&spec.provider);
+            }
+        }
+
+        Ok(())
+    }
 }

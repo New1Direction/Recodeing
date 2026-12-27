@@ -37,7 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 
 | Goal | Guide |
 | --- | --- |
-| Look up every CLI flag (`--full-auto`, `--until`, `--on-refusal`, `--effort`), slash command, and JSON setting | [CLI Reference](REFERENCE.md) |
+| See what acts differently after an update from 1.31.0 | [Upgrading](UPGRADING.md) |
+| Look up every CLI flag (`--full-auto`, `--until`, `--on-refusal`, `--effort`) and slash command | [CLI Reference](REFERENCE.md) |
+| Look up a setting, its default, or a `RECODE_*` environment variable | [Settings and environment variables](SETTINGS.md) |
 | Run Recodeing inside **Zed**, **VS Code**, **Neovim**, or **T3 Code** | [Editor Integrations (ACP)](ACP.md) |
 | Connect external **MCP** tool servers or publish versioned pages with **Pressings** | [MCP Guide](MCP_GUIDE.md) · [Pressings](PRESSINGS.md) |
 | Run frontier models in minimal single-tool **Unplugged** mode | [Unplugged Mode](UNPLUGGED.md) |

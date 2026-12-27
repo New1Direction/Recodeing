@@ -20,7 +20,7 @@ private let confTemplate = """
     # otherwise opens the offline demo.
     #
     # project   the folder to work in
-    # provider  anthropic, claude-agent, chatgpt, openai, gemini, gemini-agent, openrouter or local
+    # provider  anthropic, claude-agent, chatgpt, openai, gemini, gemini-agent, deepseek, openrouter or local
     # model     a model id your account can use
     # bots      on or off. On by default. Set bots=off to disable Bots.
     # ui_dir    live UI: a checkout's crates/recode-server/ui folder. The page is read from it on

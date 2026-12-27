@@ -50,6 +50,16 @@
     return setIco(b, iconName, label, 13);
   }
 
+  // What an undo could not bring back. A name that ends with "/" is a folder nobody could look at.
+  function notPutBack(names) {
+    const isFolder = (name) => name.endsWith("/");
+    const said = (names, before) => (names.length ? [`${before}: ${names.join(", ")}`] : []);
+    return [
+      ...said(names.filter((name) => !isFolder(name)), "Not put back, because there is no copy"),
+      ...said(names.filter(isFolder), "Could not be looked at, so what changed there is not known"),
+    ].join(". ");
+  }
+
   function buildReceiptCard(changes, verification, pinsReport) {
     const files = Array.isArray(changes?.files) ? changes.files : [];
     const added = files.reduce((s, f) => s + Number(f?.added || 0), 0);
@@ -106,6 +116,7 @@
     const acts = make("div", "wr-actions");
     if (files.length > 0) {
       let undone = false;
+      const stays = make("p", "wr-stays");
       acts.append(
         icoBtn("compass", "Tour Changes", "button secondary btn-xs", () => {
           globalThis.RecodeFileTour?.open?.("working");
@@ -114,17 +125,19 @@
           b.disabled = true;
           try {
             if (!undone) {
-              await api("POST", "/api/undo/apply", {});
+              const done = await api("POST", "/api/undo/apply", {});
               undone = true;
+              stays.textContent = notPutBack(done?.outcome?.missed || []);
               setIco(b, "redo", "Redo Turn", 13);
             } else {
               await api("POST", "/api/undo/redo", {});
               undone = false;
+              stays.textContent = "";
               setIco(b, "undo", "Undo Turn", 13);
             }
             globalThis.RecodeAppCreator?.reloadPreview?.();
-          } catch {
-            b.textContent = "Nothing to undo";
+          } catch (err) {
+            b.textContent = err.message || "Nothing to undo";
           } finally {
             b.disabled = false;
           }
@@ -136,6 +149,7 @@
             setIco(b, "check", "Saved", 13);
           } catch { b.textContent = "Retry"; b.disabled = false; }
         }, "Create a non-destructive Git checkpoint you can rewind to in 1 click"),
+        stays,
       );
     }
     acts.append(
@@ -233,97 +247,117 @@
     await renderLessonsBody(body);
   }
 
+  // The lessons and the compaction setting are in two files, so one that cannot be read does not hide
+  // the other.
   async function renderLessonsBody(body) {
     body.replaceChildren(make("div", "rebot-empty", "Loading memory & compaction settings…"));
-    try {
-      const [lRes, bRes] = await Promise.all([
-        api("GET", "/api/memory/lessons"),
-        api("GET", "/api/memory/bounce"),
-      ]);
-      body.replaceChildren();
-      const bounce = bRes.bounce || { enabled: true, threshold_percent: 85, mode: "deterministic" };
+    const asked = (path) => api("GET", path).catch((failed) => ({ failed }));
+    const [lessons, bounce] = await Promise.all([asked("/api/memory/lessons"), asked("/api/memory/bounce")]);
+    body.replaceChildren(
+      bounce.failed ? make("div", "rebot-empty", bounce.failed.message) : bounceForm(bounce.bounce),
+      ...(lessons.failed
+        ? [make("div", "rebot-empty", lessons.failed.message)]
+        : [addLessonForm(body), lessonList(body, lessons.lessons)]),
+    );
+  }
 
-      const bBox = make("form", "rebot-card");
-      bBox.append(
-        make("strong", null, "Automatic Context Bounce (Zero-Cliff Long Runs)"),
-        make("div", "rebot-card-meta", "Automatically compacts older turns when context reaches your threshold while keeping user goals and verified lessons pinned."),
-      );
-      const bRow = make("div", "orb-form-row");
-      const pctSel = make("select", "rebot-input");
-      for (const pct of [65, 80, 85, 90]) {
-        const o = make("option", null, `Compact at ${pct}% window`);
-        o.value = String(pct);
-        if (Number(bounce.threshold_percent) === pct) o.selected = true;
-        pctSel.append(o);
-      }
-      const modeSel = make("select", "rebot-input");
-      for (const [v, t] of [
-        ["deterministic", "Deterministic chapters (instant, $0)"],
-        ["llm", "LLM distilled summary"],
-      ]) {
-        const o = make("option", null, t);
-        o.value = v;
-        if (bounce.mode === v) o.selected = true;
-        modeSel.append(o);
-      }
-      const saveB = btn("Save Bounce", "button primary btn-xs", null);
-      saveB.type = "submit";
-      bRow.append(pctSel, modeSel, saveB);
-      bBox.append(bRow);
-      bBox.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
+  /** Does `work` and shows under `box` what went wrong, when something did. */
+  async function attempt(box, work) {
+    box.querySelector(".rc-went-wrong")?.remove();
+    try {
+      await work();
+    } catch (error) {
+      box.append(make("div", "rebot-card-meta rc-went-wrong", error.message));
+    }
+  }
+
+  function choice(options, chosen) {
+    const select = make("select", "rebot-input");
+    for (const [value, label] of options) {
+      const option = make("option", null, label);
+      option.value = value;
+      option.selected = value === chosen;
+      select.append(option);
+    }
+    return select;
+  }
+
+  function bounceForm(saved) {
+    const bounce = saved || { enabled: true, threshold_percent: 85, mode: "deterministic" };
+    const box = make("form", "rebot-card");
+    box.append(
+      make("strong", null, "Automatic Context Bounce (Zero-Cliff Long Runs)"),
+      make("div", "rebot-card-meta", "Automatically compacts older turns when context reaches your threshold while keeping user goals and verified lessons pinned."),
+    );
+    const row = make("div", "orb-form-row");
+    const percent = choice(
+      [65, 80, 85, 90].map((pct) => [String(pct), `Compact at ${pct}% window`]),
+      String(bounce.threshold_percent),
+    );
+    const mode = choice([
+      ["deterministic", "Deterministic chapters (instant, $0)"],
+      ["llm", "LLM distilled summary"],
+    ], bounce.mode);
+    const save = btn("Save Bounce", "button primary btn-xs", null);
+    save.type = "submit";
+    row.append(percent, mode, save);
+    box.append(row);
+    box.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      return attempt(box, async () => {
         await api("POST", "/api/memory/bounce", {
           enabled: true,
-          threshold_percent: Number(pctSel.value),
-          mode: modeSel.value,
+          threshold_percent: Number(percent.value),
+          mode: mode.value,
         });
-        saveB.textContent = "Saved ✓";
+        save.textContent = "Saved ✓";
       });
-      body.append(bBox);
+    });
+    return box;
+  }
 
-      const addForm = make("form", "orb-form-row");
-      const topicIn = make("input", "rebot-input");
-      topicIn.placeholder = "Topic (e.g. cargo-test)";
-      topicIn.style.maxWidth = "160px";
-      const lessonIn = make("input", "rebot-input");
-      lessonIn.placeholder = "Verified rule for this project…";
-      const addB = btn("+ Add Lesson", "button secondary btn-xs", null);
-      addB.type = "submit";
-      addForm.append(topicIn, lessonIn, addB);
-      addForm.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        if (!topicIn.value.trim() || !lessonIn.value.trim()) return;
+  function addLessonForm(body) {
+    const form = make("form", "orb-form-row");
+    const topic = make("input", "rebot-input");
+    topic.placeholder = "Topic (e.g. cargo-test)";
+    topic.style.maxWidth = "160px";
+    const lesson = make("input", "rebot-input");
+    lesson.placeholder = "Verified rule for this project…";
+    const add = btn("+ Add Lesson", "button secondary btn-xs", null);
+    add.type = "submit";
+    form.append(topic, lesson, add);
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (!topic.value.trim() || !lesson.value.trim()) return undefined;
+      return attempt(form, async () => {
         await api("POST", "/api/memory/lessons", {
-          topic: topicIn.value.trim(),
-          lesson: lessonIn.value.trim(),
+          topic: topic.value.trim(),
+          lesson: lesson.value.trim(),
         });
         await renderLessonsBody(body);
       });
-      body.append(addForm);
+    });
+    return form;
+  }
 
-      const lessons = Array.isArray(lRes.lessons) ? lRes.lessons : [];
-      if (lessons.length === 0) {
-        body.append(make("div", "rebot-empty", "No project lessons recorded yet. The agent can also record verified lessons automatically via `record_lesson`."));
-      } else {
-        const list = make("div", "rebot-list");
-        for (const item of lessons) {
-          const c = make("div", "rebot-card");
-          const top = make("div", "rebot-card-top");
-          top.append(
-            make("strong", null, item.topic),
-            btn("Remove", "button quiet tiny", async () => {
-              await api("DELETE", `/api/memory/lessons/${encodeURIComponent(item.id)}`);
-              await renderLessonsBody(body);
-            }),
-          );
-          c.append(top, make("div", "rebot-card-meta", item.lesson));
-          list.append(c);
-        }
-        body.append(list);
-      }
-    } catch (e) {
-      body.replaceChildren(make("div", "rebot-empty", e.message));
+  function lessonList(body, held) {
+    const lessons = Array.isArray(held) ? held : [];
+    if (lessons.length === 0) {
+      return make("div", "rebot-empty", "No project lessons recorded yet. The agent can also record verified lessons automatically via `record_lesson`.");
     }
+    const list = make("div", "rebot-list");
+    for (const item of lessons) {
+      const card = make("div", "rebot-card");
+      const top = make("div", "rebot-card-top");
+      const remove = () => attempt(card, async () => {
+        await api("DELETE", `/api/memory/lessons/${encodeURIComponent(item.id)}`);
+        await renderLessonsBody(body);
+      });
+      top.append(make("strong", null, item.topic), btn("Remove", "button quiet tiny", remove));
+      card.append(top, make("div", "rebot-card-meta", item.lesson));
+      list.append(card);
+    }
+    return list;
   }
 
   function watchTurnCompletions() {

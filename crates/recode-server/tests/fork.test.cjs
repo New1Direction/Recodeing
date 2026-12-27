@@ -6,10 +6,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { dashboardScript } = require("./page_script.cjs");
 
 /** dashboard.js's fork functions, run against fake page parts. `rows` are the reply ids on the page. */
 function forkPage({ rows, live = true, active = false, answer = { ok: true, data: {} } }) {
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const fn = (name) => {
     const start = source.search(new RegExp(`\\n(async )?function ${name}\\(`));
     assert.ok(start > -1, `dashboard.js has ${name}`);
@@ -29,7 +30,10 @@ function forkPage({ rows, live = true, active = false, answer = { ok: true, data
   };
   const page = new Function(
     "ui", "sessionMode", "active", "fetch", "Node", "seen",
-    `const apiHeaders = () => ({}), safe = (text) => String(text);
+    `const apiHeaders = () => ({});
+     ${source.match(/^const \w+_CHAR_RE = .*$/gm).join("\n")}
+     ${fn("safe")}
+     ${fn("asWritten")}
      const setStatus = (title, detail) => { seen.statuses.push([title, detail]); };
      const entry = (...parts) => { seen.entries.push(parts); };
      const showConversation = (data) => { seen.shown = data; };
@@ -103,8 +107,15 @@ test("the demo, which saves nothing, still starts from an excerpt", async () => 
   assert.equal(prompt.value, "- User: hi\nFocus: and then");
 });
 
+test("an excerpt keeps joined emoji, and shows what can steer a terminal", async () => {
+  const answer = { ok: true, data: { seed_prompt: "- User: 👩\u200D💻 \u001b[2J" } };
+  const { fork, prompt } = forkPage({ rows: ["msg_1"], live: false, answer });
+  await fork(null, "");
+  assert.equal(prompt.value, "- User: 👩\u200D💻 \\u{001b}[2J");
+});
+
 test("each saved reply on the page knows its id, and a helper's has none", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const source = dashboardScript();
   const start = source.indexOf("\nfunction renderStoredOrLiveMessage(");
   const body = source.slice(start, source.indexOf("\n}\n", start) + 2);
   const row = () => ({ dataset: {}, classList: { remove() {} }, querySelector: () => null });
@@ -112,7 +123,7 @@ test("each saved reply on the page knows its id, and a helper's has none", () =>
   const streaming = { textEl: null, thinkingEl: null };
   const render = new Function(
     "streaming", "entry",
-    `const safe = String, ralphState = {}, renderMarkdown = () => "";
+    `const safe = String, ralphState = {}, writeReply = () => {};
      const flushStreamingNow = () => {}, resetStreaming = () => {};
      ${body}
      return renderStoredOrLiveMessage;`,

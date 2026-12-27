@@ -12,6 +12,7 @@
 //! - `Stop` hooks run when the agent ends its turn, not when the turn is cancelled, fails, reaches a
 //!   limit, or ends because the person closed a question.
 
+use crate::check_run::cancelled;
 use crate::*;
 use recode_gate::{GateOutcome, HookOutcome, HookScene};
 
@@ -44,16 +45,28 @@ impl Agent {
         }
     }
 
-    /// Ask the gate about a call and keep what its hooks said until the call has a result.
-    pub(crate) async fn check_call(&self, request: GateRequest<'_>) -> GateOutcome {
+    /// Ask the gate about a call and keep what its hooks said until the call has a result. When the turn is cancelled
+    /// while they run, that stops them, and the call does not run.
+    pub(super) async fn check_call(
+        &self,
+        request: GateRequest<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<GateOutcome, AgentError> {
         let id = request.call.id.clone();
-        let mut outcome = self.gate.check(request).await;
+        let mut outcome = tokio::select! {
+            biased;
+            () = cancelled(cancel) => {
+                let why = "the turn was interrupted before the tool ran";
+                return Err(AgentError::Stop(why.into()));
+            }
+            outcome = self.gate.check(request) => outcome,
+        };
         self.note_call(&id, |notes| {
             notes.ran = matches!(outcome.decision, Decision::Allow);
             notes.context.append(&mut outcome.context);
             notes.warnings.append(&mut outcome.warnings);
         });
-        outcome
+        Ok(outcome)
     }
 
     /// Whether a call the gate asked about, or let through, runs after all.

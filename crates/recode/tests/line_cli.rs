@@ -9,7 +9,7 @@ fn execute(home: &Path, project: &Path, script: &Path, prompt: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(project)
         .env_clear()
-        .env("HOME", home)
+        .envs(common::home(home))
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
         .args([
@@ -69,7 +69,7 @@ fn execute_input(home: &Path, script: &Path, input: &[u8], extra: &[&str]) -> Ou
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(home)
         .env_clear()
-        .env("HOME", home)
+        .envs(common::home(home))
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
         .args(["--stream-input", "--stream-json", "--mock"])
@@ -315,7 +315,7 @@ fn queued_json_messages_can_use_normal_text_output() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-input", "--mock"])
         .arg(script)
@@ -347,7 +347,7 @@ fn structured_input_can_use_normal_text_output() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-input", "--mock"])
         .arg(script)
@@ -759,47 +759,6 @@ fn explicitly_reported_zero_usage_is_not_treated_as_unknown() {
 }
 
 #[test]
-fn delegated_requests_are_included_in_fresh_run_usage() {
-    let temp = tempfile::tempdir().unwrap();
-    fs::write(temp.path().join("public.txt"), "example\n").unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate.json");
-    let mut script: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
-    for step in script["steps"].as_array_mut().unwrap() {
-        step["usage"] = json!({"input":10,"output":1});
-    }
-    let path = temp.path().join("script.json");
-    fs::write(&path, script.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
-        .current_dir(temp.path())
-        .env_clear()
-        .env("HOME", temp.path())
-        .env("RECODE_HOME", temp.path().join("recode-home"))
-        .args([
-            "--no-save",
-            "--stream-json",
-            "--delegate-readonly",
-            "--max-requests",
-            "8",
-            "--mock",
-        ])
-        .arg(path)
-        .args(common::pinned_modes(&[]))
-        .args(["-x", "Inspect"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let lines = lines(&output);
-    let usage = &lines.last().unwrap()["usage"];
-    assert_eq!(usage["input_tokens"], 40);
-    assert_eq!(usage["output_tokens"], 4);
-    assert_eq!(lines.last().unwrap()["total_cost_micro_usd"], 120); // At $2 and $10 a million.
-}
-
-#[test]
 fn an_unknown_provider_outcome_makes_the_run_total_unknown() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("visible.txt"), "evidence\n").unwrap();
@@ -841,7 +800,7 @@ fn init_is_readable_before_a_slow_provider_finishes() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-json", "--mock"])
         .arg(&script)
@@ -880,7 +839,7 @@ fn closed_output_stops_a_pending_request_without_running_its_tool() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-json", "--mock"])
         .arg(&script)
@@ -928,7 +887,7 @@ fn interruption_returns_a_cancelled_result() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-json", "--mock"])
         .arg(&script)
@@ -1005,7 +964,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
         Command::new(env!("CARGO_BIN_EXE_recode"))
             .current_dir(&project)
             .env_clear()
-            .env("HOME", temp.path())
+            .envs(common::home(temp.path()))
             .env("RECODE_HOME", temp.path().join("recode-home"))
             .env("PATH", "/usr/bin:/bin")
             .args(["--stream-json", "--mock"])
@@ -1034,7 +993,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
     let rename = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(&project)
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--rename-take", &id, "--title", "Review ticket"])
         .output()
@@ -1106,7 +1065,7 @@ fn an_uncertain_saved_turn_is_not_resumed_or_retried() {
         Command::new(env!("CARGO_BIN_EXE_recode"))
             .current_dir(temp.path())
             .env_clear()
-            .env("HOME", temp.path())
+            .envs(common::home(temp.path()))
             .env("RECODE_HOME", temp.path().join("recode-home"))
             .args(["--stream-json", "--mock"])
             .arg(&script)
@@ -1143,7 +1102,7 @@ fn denied_write_is_reported_in_gate_event_and_final_result() {
     let output = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args(["--no-save", "--stream-json", "--gate", "ask", "--mock"])
         .arg(&script)
@@ -1179,7 +1138,7 @@ fn denied_helper_is_reported_as_a_permission_denial() {
     let output = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .env("HOME", temp.path())
+        .envs(common::home(temp.path()))
         .env("RECODE_HOME", temp.path().join("recode-home"))
         .args([
             "--no-save",

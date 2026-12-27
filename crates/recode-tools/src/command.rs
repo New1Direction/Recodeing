@@ -12,8 +12,8 @@ pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
 use environment::command_environment_with;
 use kept::Kept;
-pub(crate) use kept::{OUTPUT_OMITTED, whole_or_omitted};
-pub use options::{Booth, ExecutionOptions};
+pub(crate) use kept::OUTPUT_OMITTED;
+pub use options::{Booth, ExecutionOptions, TestRoom};
 use recode_core::config::BoothNetwork;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
@@ -57,17 +57,10 @@ pub(crate) fn run_command(
     options: &ExecutionOptions,
 ) -> ToolOutput {
     if options.booth == Booth::Vm {
-        let Some(config) = &options.vm else {
+        let Some(room) = &options.vm else {
             return ToolOutput::error("the VM configuration is unavailable; command did not run");
         };
-        return crate::vm::run(
-            config,
-            root,
-            cwd,
-            command,
-            timeout_ms,
-            options.cancel.as_ref(),
-        );
+        return room.run(root, cwd, command, timeout_ms, options.cancel.as_ref());
     }
     let shell = if Path::new("/bin/bash").is_file() {
         "/bin/bash"
@@ -279,7 +272,7 @@ pub(crate) fn run_command(
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
         .with_data(json!({"booth":confinement,"booth_hint":hinted,"outside_sandbox":options.outside_sandbox_approved,"exit_code":result.exit_code,"timed_out":result.timed_out,
-            "cancelled":result.cancelled,
+            "cancelled":result.cancelled,"group_closed":result.group_closed,
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),

@@ -16,6 +16,9 @@
 
 use crate::*;
 
+/// The stop reason of a reply that came from a model nobody asked for.
+pub(crate) const DIFFERENT_MODEL: &str = "different_model";
+
 /// What the agent does when the provider declines a request.
 pub enum OnRefusal {
     /// Send the request to this model and keep it for the rest of the session.
@@ -45,6 +48,16 @@ impl Agent {
         if let Some(session) = self.session.as_mut() {
             session.model = ModelRef::new(connection, model);
         }
+    }
+
+    /// The connection and model that requests go to now, which a switch changes. `None` when the
+    /// provider answered the last turn with a model nobody asked for: which one is not known.
+    pub fn model_in_use(&self) -> Option<ModelRef> {
+        let substituted = matches!(
+            &self.model_stop,
+            Some(StopReason::Other { name }) if name == DIFFERENT_MODEL
+        );
+        (!substituted).then(|| ModelRef::new(self.provider.connection(), &self.model))
     }
 
     /// What to do when the provider declines a request. `None` ends the turn.

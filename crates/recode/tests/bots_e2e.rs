@@ -3,6 +3,7 @@
 //! no real home: `RECODE_HOME` points into a temporary directory and GitHub is faked.
 
 use recode_bots::agent::Isolation;
+use recode_bots::cloud_model::{CloudConfig, OrbdConfig};
 use recode_bots::commands::{self, Answer, Decision};
 use recode_bots::controller::{Config, Controller};
 use recode_bots::github::FakeGitHub;
@@ -73,6 +74,14 @@ struct Run {
 
 impl Run {
     fn start(isolation: Isolation) -> Self {
+        Self::start_with(isolation, &worker_mock(), None)
+    }
+
+    fn start_with(
+        isolation: Isolation,
+        worker_script: &serde_json::Value,
+        cloud: Option<CloudConfig>,
+    ) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("proj");
         std::fs::create_dir_all(&project).unwrap();
@@ -86,7 +95,7 @@ impl Run {
         let lead = mocks.join("lead.json");
         let worker = mocks.join("worker.json");
         std::fs::write(&lead, lead_mock().to_string()).unwrap();
-        std::fs::write(&worker, worker_mock().to_string()).unwrap();
+        std::fs::write(&worker, worker_script.to_string()).unwrap();
 
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
@@ -115,6 +124,7 @@ impl Run {
                     worker_mock: Some(worker.display().to_string()),
                     ..BotModel::default()
                 },
+                cloud,
                 ..NewBot::default()
             },
         )
@@ -235,4 +245,77 @@ fn the_same_loop_runs_inside_the_sandbox_jail() {
         Ok(caps) => eprintln!("skipped: no sandbox jail on this host ({})", caps.detail),
         Err(e) => eprintln!("skipped: the sandbox jail probe failed ({e})"),
     }
+}
+
+/// The cap of a task holds for a worker on this machine: the real `recode` refuses the request
+/// that could pass it.
+#[test]
+fn a_local_worker_stops_at_the_cap_of_its_task() {
+    // One reply of the default model could cost more than a cent.
+    let cloud = CloudConfig {
+        orbd: OrbdConfig {
+            max_micro_usd_per_task: Some(10_000),
+            ..OrbdConfig::default()
+        },
+        ..CloudConfig::default()
+    };
+    let mut run = Run::start_with(Isolation::WorktreeOnly, &worker_mock(), Some(cloud));
+    commands::send_message(run.ctl.conn(), &run.bot.id, "Say what this project is.").unwrap();
+    let task = run.until("the worker to end", |run| {
+        tasks::find_by_key(run.ctl.conn(), &run.bot.id, "readme")
+            .unwrap()
+            .filter(|task| {
+                !matches!(
+                    task.state,
+                    TaskState::Queued | TaskState::Provisioning | TaskState::Running
+                )
+            })
+    });
+    assert_eq!(task.state, TaskState::Failed, "{:?}", task.outcomes);
+    let failure = task.failure.unwrap();
+    assert!(failure.contains("spend ceiling of 10000"), "{failure}");
+    run.ctl.shutdown().unwrap();
+}
+
+/// A worker that fails after it spent something counts at what it spent, not at its whole cap.
+#[test]
+fn a_failed_worker_counts_at_its_cost_when_that_is_known() {
+    // Room for the longest reply of the default model.
+    let cap = 50_000_000;
+    let cloud = CloudConfig {
+        orbd: OrbdConfig {
+            max_micro_usd_per_task: Some(cap),
+            ..OrbdConfig::default()
+        },
+        ..CloudConfig::default()
+    };
+    let spend_after = |last_step: serde_json::Value| {
+        let script = serde_json::json!({"format": "recode-mock@v1", "steps": [
+            {"tool_calls": [{"name": "read_file", "input": {"path": "README.md"}}],
+             "usage": {"input": 1_000, "output": 100}},
+            last_step
+        ]});
+        let mut run = Run::start_with(Isolation::WorktreeOnly, &script, Some(cloud.clone()));
+        commands::send_message(run.ctl.conn(), &run.bot.id, "Say what this project is.").unwrap();
+        run.until("the worker to fail", |run| {
+            tasks::find_by_key(run.ctl.conn(), &run.bot.id, "readme")
+                .unwrap()
+                .filter(|task| task.state == TaskState::Failed)
+        });
+        let spend =
+            recode_bots::store::runs::worker_spend_since(run.ctl.conn(), &run.bot.id, 0).unwrap();
+        run.ctl.shutdown().unwrap();
+        spend
+    };
+    // Refused at sign-in, so the second request cost nothing.
+    let known = spend_after(serde_json::json!({"error": {"code": "auth_failed"}}));
+    assert_eq!(known.held_micro_usd, 0, "{known:?}");
+    assert!(
+        known.measured_micro_usd > 0 && known.measured_micro_usd < cap,
+        "{known:?}"
+    );
+    // The second request may have been billed.
+    let unknown = spend_after(serde_json::json!({"error": {"code": "outcome_unknown"}}));
+    assert_eq!(unknown.measured_micro_usd, 0, "{unknown:?}");
+    assert_eq!(unknown.held_micro_usd, cap, "{unknown:?}");
 }

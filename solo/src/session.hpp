@@ -37,11 +37,11 @@ struct Turn {
   u64 n = 0;
   std::string origin;  // user, wake, verify, recovery, swarm
   std::string before, after;
+  std::string unsure;  // of a turn that a crash cut off: see found.hpp
   std::string status;  // empty while it runs
   size_t first_item = 0;
   std::string text;     // how it began, shortened
   std::string receipt;  // JSON
-  bool inexact = false;  // `after` was taken late, after a crash
   bool effects = false;  // something that could change files was begun
 };
 
@@ -52,6 +52,19 @@ struct Wake {
   std::string subject;  // the command, path, or what is watched on GitHub
   std::string detail;   // file: its state when the wait began; command: its log
   u64 at = 0;           // timer: wall_ms
+  std::string due;      // it has happened, and this is what the agent has still to be told
+};
+
+// A message of the person's that is in no item yet: the agent has not read it.
+struct Unread {
+  std::string id;
+  std::string text;
+};
+
+// Going back to before a turn, begun and not done.
+struct GoingBack {
+  u64 to = 0;       // 0 = there is none
+  std::string now;  // the snapshot just before, when the folder is to be exactly as it was
 };
 
 // Everything the journal says, after its last record.
@@ -64,12 +77,16 @@ struct SessionState {
   size_t keep = 0;
   std::vector<Turn> turns;
   std::vector<Wake> wakes;         // still waited for
+  std::vector<Unread> unread;
   std::map<std::string, std::string> started;  // calls begun without a result: id -> name
   std::vector<Call> open_calls;    // of the last assistant item, until their round is closed
   std::map<std::string, std::string> results;  // of the open round: id -> JSON
   u64 requests = 0, tokens = 0, cost = 0;
   bool spend_exact = true, cost_bounded = true;  // see Budget
+  std::optional<Budget::Hold> sent;  // a request that went out, until its outcome is on record
   int wake_turns = 0;
+  GoingBack going_back;
+  bool cut_off = false;  // the last turn was, by a crash, and nothing has been done about it yet
   bool store_items = true;   // off while an agent runs: it keeps the wire form instead
   bool folded_past = false;  // a rewind went back behind a compaction; see fold_journal
 
@@ -79,7 +96,7 @@ struct SessionState {
 };
 
 // Folds a whole journal file. A rewind to before a compaction makes that compaction void, so the
-// file is then folded again without it.
+// file is then folded again without it. A session has the name of its folder.
 Result<SessionState> fold_journal(const std::string &path);
 
 struct SessionFile {
@@ -90,10 +107,15 @@ Result<SessionFile> find_session(sv id);
 
 struct SessionInfo {
   std::string id, workspace, created, model, first_text;
-  u64 turns = 0, modified = 0;
+  u64 turns = 0;
+  i64 modified_ns = 0;
 };
-// Newest first.
+// The last written first.
 std::vector<SessionInfo> list_sessions(size_t limit);
+// Where the session works, from the first line of its journal.
+std::string workspace_of(sv id);
+// The id of the one that was written last in this folder; empty when there is none.
+std::string last_session_in(sv workspace);
 
 // A short deterministic account of items that will no longer be sent whole.
 std::string make_digest(const std::vector<std::string> &items, size_t count, sv earlier, size_t limit);

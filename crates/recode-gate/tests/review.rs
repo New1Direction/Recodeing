@@ -588,11 +588,7 @@ impl ProgramRunner for FakeRunner {
 }
 
 fn exit(code: i32, stdout: &str, stderr: &str) -> Result<RunOutput, RunError> {
-    Ok(RunOutput {
-        exit_code: Some(code),
-        stdout: stdout.to_string(),
-        stderr: stderr.to_string(),
-    })
+    Ok(RunOutput::new(Some(code), stdout, stderr))
 }
 
 struct World {

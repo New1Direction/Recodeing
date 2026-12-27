@@ -1,45 +1,12 @@
 #!/usr/bin/env bash
+# Builds the page's files from their TypeScript: scripts/build-ui.sh [FOLDER]. Without FOLDER they go where the
+# server and the web version take them from. Use the version of bun that .github/workflows/ci.yml names: another
+# one writes other bytes, and scripts/check-ui.sh refuses them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bun build crates/recode-server/ui/src/backdrop.ts \
-  --outfile=crates/recode-server/ui/backdrop.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/commands.ts \
-  --outfile=crates/recode-server/ui/commands.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/webmcp.ts \
-  --outfile=crates/recode-server/ui/webmcp.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/field.ts \
-  --outfile=crates/recode-server/ui/field.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/webgpu.ts \
-  --outfile=crates/recode-server/ui/webgpu.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/browser_linux.ts \
-  --outfile=crates/recode-server/ui/browser_linux.js \
-  --target=browser \
-  --format=iife \
-  --minify
-bun build crates/recode-server/ui/src/browser_os.ts \
-  --outfile=crates/recode-server/ui/browser_os.js \
-  --target=browser \
-  --format=iife \
-  --minify
-node --check crates/recode-server/ui/backdrop.js
-node --check crates/recode-server/ui/commands.js
-node --check crates/recode-server/ui/webmcp.js
-node --check crates/recode-server/ui/field.js
-node --check crates/recode-server/ui/webgpu.js
-node --check crates/recode-server/ui/browser_linux.js
-node --check crates/recode-server/ui/browser_os.js
+ui=crates/recode-server/ui
+out="${1:-$ui}"
+for name in backdrop commands webmcp field webgpu browser_linux browser_os; do
+  bun build "$ui/src/$name.ts" --outfile="$out/$name.js" --target=browser --format=iife --minify
+  node --check "$out/$name.js"
+done

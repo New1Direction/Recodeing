@@ -1,26 +1,32 @@
-//! The ACP connection: the handshake, sessions, prompts and cancel.
+//! The ACP connection: the handshake, sessions, prompts and cancel. Opening a saved session again
+//! is in `load.rs`.
 
+use crate::commands;
 use crate::error::AcpError;
-use crate::session::{self, Running, SessionHandle, rpc_error};
+use crate::mapping::ToolCalls;
+use crate::session::{self, Running, Session, SessionHandle, rpc_error};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodTerminal, AuthenticateRequest,
     AuthenticateResponse, CancelNotification, Implementation, InitializeRequest,
-    InitializeResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    SessionId,
+    InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,
+    NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionNotification,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Agent as AcpAgent, Client, ConnectTo, Error, ErrorCode, Stdio};
 use recode_agent::Agent;
-use recode_core::Coded;
+use recode_core::{Coded, Message};
+use recode_gate::end_signals::EndSignals;
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+mod load;
 
 /// A boxed future that can move between threads.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -42,6 +48,13 @@ pub trait SessionFactory: Send + Sync + 'static {
 
     /// Build an agent for a session whose project root is `cwd`, an absolute path.
     fn open(&self, cwd: PathBuf) -> BoxFuture<Result<OpenedSession, OpenError>>;
+
+    /// Whether sessions are saved, so that one can be opened again.
+    fn can_load(&self) -> bool;
+
+    /// Build an agent that goes on in the saved session `id`, in the project at `cwd`. Nothing
+    /// is sent to a model.
+    fn load(&self, cwd: PathBuf, id: String) -> BoxFuture<Result<ReopenedSession, OpenError>>;
 }
 
 /// A session's agent, ready for its first prompt.
@@ -53,12 +66,25 @@ pub struct OpenedSession {
     pub session_id: String,
 }
 
+/// A saved session, ready for its next prompt.
+pub struct ReopenedSession {
+    pub session: OpenedSession,
+    /// The conversation so far, as the person saw it.
+    pub messages: Vec<Message>,
+}
+
 /// Why a session could not be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     /// No model is set up. The client is told to authenticate, which runs the setup.
     #[error("no model is set up: {0}")]
     NoModel(String),
+    /// No saved session has the ID.
+    #[error("{0}")]
+    Unknown(String),
+    /// The saved session is there and cannot go on here, for the reason that the code names.
+    #[error("{message}")]
+    Refused { code: &'static str, message: String },
     /// Anything else, with Recodeing's error code.
     #[error("{message}")]
     Failed { code: &'static str, message: String },
@@ -68,9 +94,21 @@ impl Coded for OpenError {
     fn code(&self) -> &'static str {
         match self {
             Self::NoModel(_) => "no_model",
-            Self::Failed { code, .. } => code,
+            Self::Unknown(_) => "unknown_session",
+            Self::Refused { code, .. } | Self::Failed { code, .. } => code,
         }
     }
+}
+
+/// How the client is told.
+fn open_error(error: &OpenError) -> Error {
+    let kind = match error {
+        OpenError::NoModel(missing) => return no_model(missing),
+        OpenError::Unknown(_) => ErrorCode::RESOURCE_NOT_FOUND,
+        OpenError::Refused { .. } => ErrorCode::INVALID_REQUEST,
+        OpenError::Failed { .. } => ErrorCode::INTERNAL_ERROR,
+    };
+    rpc_error(kind, error.code(), error.to_string())
 }
 
 struct Server {
@@ -80,50 +118,52 @@ struct Server {
     workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
-/// Serve one ACP connection on stdin and stdout until stdin closes. Nothing else is written to
-/// stdout; diagnostics go to stderr.
+/// Serve one ACP connection on stdin and stdout until stdin closes or this program is asked to end. Nothing else is
+/// written to stdout; diagnostics go to stderr.
 pub async fn serve_stdio(factory: Arc<dyn SessionFactory>, version: &str) -> Result<(), AcpError> {
-    serve(factory, version, Stdio::new()).await
+    let mut ends = EndSignals::listen().map_err(|error| AcpError::Connection(error.to_string()))?;
+    let asked = async move {
+        ends.next().await;
+    };
+    serve(factory, version, Stdio::new(), asked).await
 }
 
 async fn serve(
     factory: Arc<dyn SessionFactory>,
     version: &str,
     transport: impl ConnectTo<AcpAgent> + 'static,
+    asked_to_end: impl Future<Output = ()>,
 ) -> Result<(), AcpError> {
-    let server = Arc::new(Server {
-        factory,
-        version: version.to_owned(),
-        sessions: Mutex::new(HashMap::new()),
-        workers: Mutex::new(Vec::new()),
-    });
-    let (initialize, authenticate, new_session, prompt, cancel) = (
-        server.clone(),
-        server.clone(),
-        server.clone(),
-        server.clone(),
-        server.clone(),
-    );
-    let result = AcpAgent
+    let server = Arc::new(Server::new(factory, version));
+    let [init, auth, new, load, prompt, cancel] = std::array::from_fn(|_| server.clone());
+    let connection = AcpAgent
         .v1()
         .name("recodeing")
         .on_receive_request(
             async move |request: InitializeRequest, responder: Responder<InitializeResponse>, _| {
-                responder.respond(initialize.initialize(&request))
+                responder.respond(init.initialize(&request))
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
             async move |request: AuthenticateRequest,
                         responder: Responder<AuthenticateResponse>,
-                        _| { authenticate.authenticate(&request, responder) },
+                        _| { auth.authenticate(&request, responder) },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
             async move |request: NewSessionRequest,
                         responder: Responder<NewSessionResponse>,
                         connection: ConnectionTo<Client>| {
-                new_session.new_session(request, responder, connection)
+                new.new_session(request, responder, connection)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: LoadSessionRequest,
+                        responder: Responder<LoadSessionResponse>,
+                        connection: ConnectionTo<Client>| {
+                load.load_session(request, responder, connection)
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -138,13 +178,25 @@ async fn serve(
             },
             agent_client_protocol::on_receive_notification!(),
         )
-        .connect_to(transport)
-        .await;
+        .connect_to(transport);
+    let result = tokio::select! {
+        ended = connection => ended,
+        () = asked_to_end => Ok(()),
+    };
     server.shutdown().await;
     result.map_err(|error| AcpError::Connection(error.to_string()))
 }
 
 impl Server {
+    fn new(factory: Arc<dyn SessionFactory>, version: &str) -> Self {
+        Self {
+            factory,
+            version: version.to_owned(),
+            sessions: Mutex::new(HashMap::new()),
+            workers: Mutex::new(Vec::new()),
+        }
+    }
+
     fn initialize(&self, request: &InitializeRequest) -> InitializeResponse {
         // A terminal method may only be offered to a client that said it can run one; others
         // get a method whose `authenticate` checks again after the person ran the setup.
@@ -162,7 +214,7 @@ impl Server {
             )
         };
         InitializeResponse::new(ProtocolVersion::V1)
-            .agent_capabilities(AgentCapabilities::new())
+            .agent_capabilities(AgentCapabilities::new().load_session(self.factory.can_load()))
             .auth_methods(vec![method])
             .agent_info(Implementation::new("recodeing", self.version.clone()).title("Recodeing"))
     }
@@ -191,41 +243,28 @@ impl Server {
         responder: Responder<NewSessionResponse>,
         connection: ConnectionTo<Client>,
     ) -> Result<(), Error> {
-        if !request.cwd.is_absolute() {
-            return responder.respond_with_error(rpc_error(
-                ErrorCode::INVALID_PARAMS,
-                "cwd_not_absolute",
-                "the session's cwd must be an absolute path",
-            ));
+        if let Some(error) = unusable(&request.cwd) {
+            return responder.respond_with_error(error);
         }
-        if !request.mcp_servers.is_empty() {
-            eprintln!(
-                "[acp: the client passed {} MCP server(s); Recodeing does not start client MCP servers yet, so they are not used]",
-                request.mcp_servers.len()
-            );
-        }
-        if !request.additional_directories.is_empty() {
-            eprintln!(
-                "[acp: the client passed {} additional directories; only the session's cwd is used]",
-                request.additional_directories.len()
-            );
-        }
+        say_unused(
+            request.mcp_servers.len(),
+            request.additional_directories.len(),
+        );
         let server = self.clone();
         let worker = tokio::spawn(async move {
-            let opened = server.factory.open(request.cwd).await;
-            let sent = match opened {
+            let sent = match server.factory.open(request.cwd).await {
                 Ok(opened) => {
-                    let id = server.start_session(opened, connection);
-                    responder.respond(NewSessionResponse::new(id))
+                    let id = SessionId::new(opened.session_id.clone());
+                    server.start_session(
+                        opened,
+                        id.clone(),
+                        connection.clone(),
+                        ToolCalls::default(),
+                    );
+                    let sent = responder.respond(NewSessionResponse::new(id.clone()));
+                    sent.and_then(|()| offer_commands(&connection, id))
                 }
-                Err(OpenError::NoModel(missing)) => {
-                    responder.respond_with_error(no_model(&missing))
-                }
-                Err(error) => responder.respond_with_error(rpc_error(
-                    ErrorCode::INTERNAL_ERROR,
-                    error.code(),
-                    error.to_string(),
-                )),
+                Err(error) => responder.respond_with_error(open_error(&error)),
             };
             if sent.is_err() {
                 eprintln!("[acp: the answer to session/new could not be sent]");
@@ -235,32 +274,29 @@ impl Server {
         Ok(())
     }
 
-    fn start_session(&self, opened: OpenedSession, connection: ConnectionTo<Client>) -> SessionId {
-        let OpenedSession {
-            agent,
-            root,
-            session_id,
-        } = opened;
-        let id = SessionId::new(session_id);
+    /// Start taking prompts for a session that the client knows, or is about to know, as `id`.
+    fn start_session(
+        &self,
+        opened: OpenedSession,
+        id: SessionId,
+        connection: ConnectionTo<Client>,
+        calls: ToolCalls,
+    ) {
         let (jobs, receiver) = mpsc::unbounded_channel();
         let running = Arc::new(Running::default());
+        let handle = Arc::new(SessionHandle::new(jobs, running.clone()));
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                id.clone(),
-                Arc::new(SessionHandle::new(jobs, running.clone())),
-            );
-        let worker = tokio::spawn(session::run(
-            agent,
-            root,
-            id.clone(),
+            .insert(id.clone(), handle);
+        let session = Session {
+            agent: opened.agent,
+            root: opened.root,
+            id,
             connection,
-            running,
-            receiver,
-        ));
-        self.keep(worker);
-        id
+            calls,
+        };
+        self.keep(tokio::spawn(session::run(session, running, receiver)));
     }
 
     fn prompt(
@@ -326,6 +362,36 @@ impl Server {
             eprintln!("[acp: a turn did not stop within 10 seconds of the connection closing]");
         }
     }
+}
+
+/// Why a session cannot be in the folder `cwd`, before anything is opened.
+fn unusable(cwd: &Path) -> Option<Error> {
+    (!cwd.is_absolute()).then(|| {
+        rpc_error(
+            ErrorCode::INVALID_PARAMS,
+            "cwd_not_absolute",
+            "the session's cwd must be an absolute path",
+        )
+    })
+}
+
+/// What the client passed for a session and Recodeing does not use goes to stderr.
+fn say_unused(mcp_servers: usize, directories: usize) {
+    if mcp_servers > 0 {
+        eprintln!(
+            "[acp: the client passed {mcp_servers} MCP server(s); Recodeing does not start client MCP servers yet, so they are not used]"
+        );
+    }
+    if directories > 0 {
+        eprintln!(
+            "[acp: the client passed {directories} additional directories; only the session's cwd is used]"
+        );
+    }
+}
+
+/// Sent once the client knows the session.
+fn offer_commands(connection: &ConnectionTo<Client>, id: SessionId) -> Result<(), Error> {
+    connection.send_notification(SessionNotification::new(id, commands::offered()))
 }
 
 fn no_model(missing: &str) -> Error {

@@ -32,7 +32,9 @@ pub mod ids;
 pub mod instance;
 pub mod mcp;
 pub mod ops;
+#[cfg(feature = "labs")]
 pub mod proof_card;
+#[cfg(feature = "labs")]
 pub mod proof_png;
 pub mod publish;
 pub mod read;

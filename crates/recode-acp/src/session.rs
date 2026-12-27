@@ -1,5 +1,6 @@
 //! One ACP session: a Recodeing agent and the turns the client asks it to run.
 
+use crate::commands;
 use crate::mapping::{self, ToolCalls};
 use crate::prompt::{PromptError, prompt_text};
 use agent_client_protocol::v1::schema::{
@@ -88,6 +89,11 @@ impl SessionHandle {
         Ok(())
     }
 
+    pub(crate) fn is_running(&self) -> bool {
+        let running = self.running.0.lock();
+        running.unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
     /// Cancel the running turn, if there is one.
     pub(crate) fn cancel(&self) {
         if let Some(cancel) = &*self
@@ -101,17 +107,30 @@ impl SessionHandle {
     }
 }
 
+/// A session that takes prompts.
+pub(crate) struct Session {
+    pub agent: Agent,
+    pub root: PathBuf,
+    pub id: SessionId,
+    pub connection: ConnectionTo<Client>,
+    /// Kept across turns: a `patch` previewed in one turn may be applied in the next.
+    pub calls: ToolCalls,
+}
+
 /// Run the session's prompts, one at a time, until the connection drops its handle.
 pub(crate) async fn run(
-    mut agent: Agent,
-    root: PathBuf,
-    id: SessionId,
-    connection: ConnectionTo<Client>,
+    session: Session,
     running: Arc<Running>,
     mut jobs: mpsc::UnboundedReceiver<PromptJob>,
 ) {
-    // Kept across turns: a `patch` previewed in one turn may be applied in the next.
-    let calls = Arc::new(Mutex::new(ToolCalls::default()));
+    let Session {
+        mut agent,
+        root,
+        id,
+        connection,
+        calls,
+    } = session;
+    let calls = Arc::new(Mutex::new(calls));
     while let Some(job) = jobs.recv().await {
         let PromptJob {
             blocks,
@@ -124,7 +143,20 @@ pub(crate) async fn run(
             connection: &connection,
             calls: &calls,
         };
-        let outcome = turn(&mut agent, place, &blocks, cancel).await;
+        let outcome = match commands::asked(&blocks) {
+            Some(command) => {
+                let answer = commands::run(agent.recovery(), command).await;
+                // When nobody is listening any more, the response below says so.
+                let _ = connection.send_notification(SessionNotification::new(id.clone(), answer));
+                // All of the files moved or none did, and the answer says which.
+                Ok(if cancel.is_cancelled() {
+                    StopReason::Cancelled
+                } else {
+                    StopReason::EndTurn
+                })
+            }
+            None => turn(&mut agent, place, &blocks, cancel).await,
+        };
         running.finish();
         let sent = match outcome {
             Ok(stop) => responder.respond(PromptResponse::new(stop)),

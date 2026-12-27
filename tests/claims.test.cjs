@@ -188,8 +188,8 @@ test("the README names a published comparison only if the file it names exists",
 // lead with, or a hosting service that was removed in 1.27.0.
 
 test("recode --help opens by saying what the product is", () => {
-  const about = read(path.join("crates", "recode", "src", "main.rs")).match(/\n    about = "([^"]+)",/);
-  assert.ok(about, "main.rs sets the help text's first line");
+  const about = read(path.join("crates", "recode", "src", "args.rs")).match(/\n    about = "([^"]+)",/);
+  assert.ok(about, "args.rs sets the help text's first line");
   assert.equal(about[1], "An open-source coding agent you run on your own machine, with any model or AI plan");
 });
 

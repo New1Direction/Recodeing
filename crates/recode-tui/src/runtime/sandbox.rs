@@ -1,6 +1,8 @@
 //! The `/sandbox` command: start, reset, run in and stop the browser sandbox.
 
 use super::*;
+use crate::state::SandboxCommand;
+use recode_core::paths::Dirs;
 
 pub(super) async fn handle_sandbox_action(
     state: &mut AppState,

@@ -71,6 +71,10 @@ impl fmt::Debug for RiffOptions {
 }
 
 /// What riffs remember during one conversation.
+#[cfg_attr(
+    not(feature = "riff-tools"),
+    allow(dead_code, reason = "for the tools of riffs")
+)]
 pub(crate) struct RiffEngine {
     pub(crate) options: RiffOptions,
     pub(crate) trace: trace::Trace,

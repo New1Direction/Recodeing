@@ -113,6 +113,7 @@ Intent before effect. Hashes are opaque strings the caller makes after redaction
 | `open_tool_calls(Option<&take>)` | `Vec<ToolCallRecord>` | Intent, no result. Includes calls running right now |
 | `run`, `runs`, `model_call`, `model_calls`, `model_calls_with_hash`, `tool_calls` | records | |
 | `recover()` | `Recovery { lost_calls, interrupted_runs, open_tool_calls, unsettled_claims }` | See below |
+| `is_running_in(root)` | `bool`: whether a run of any take of the project at `root` is `running` | Call `recover()` first, or the runs of dead processes count |
 
 States: `RunState` `Running | Finished | Failed | Interrupted`; `ModelCallState`
 `Sent | Completed | Failed | Lost`; `ToolOutcome` `Ok | Error | Retry | Applied | Failed`.

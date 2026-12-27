@@ -7,17 +7,18 @@
 //! captures viewport PNGs into `<project>/.recode/captures/` for inline Chat playback, and flags
 //! uncaught JS/console errors, blank documents, missing expected copy, or forbidden error text.
 
-use crate::{Agent, AgentError, ApprovalRequest, gate_blocked};
+use crate::check_run::cancelled;
+use crate::{Agent, AgentError, ApprovalRequest};
 use recode_core::{
     Answer, CallFacts, CancellationToken, Effect, Question, ToolCall, ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, GateRequest};
+use recode_gate::GateRequest;
+use recode_gate::programs::{Program, RunError, output_unless};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -26,7 +27,10 @@ use tokio::sync::mpsc;
 mod cdp;
 
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(18);
+/// A page can be this long. A longer one is not checked: a text could be in the part that is left out.
+const MOST_OF_A_PAGE: usize = 32 * 1024 * 1024;
 const MAX_ASSERTIONS: usize = 8;
+const CANCELLED: &str = "verify_ui cancelled";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -243,6 +247,34 @@ pub(crate) fn resolve_target(
     ))
 }
 
+/// The page as `browser` shows it, and what the page wrote to the console. An `Err` says why it is not known.
+async fn rendered(
+    browser: &Path,
+    profile: Option<&str>,
+    url: &str,
+) -> Result<(String, String), String> {
+    let mut command = Command::new(browser);
+    command.args([
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--dump-dom",
+    ]);
+    command.args(profile).arg(url);
+    let output = async {
+        let program = Program::listened_to(&mut command)?.whole(MOST_OF_A_PAGE);
+        program.output_within(&[], BROWSER_TIMEOUT).await
+    };
+    let output = output.await.map_err(|error: RunError| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!("the browser failed ({})", output.status));
+    }
+    let said = [output.stdout, output.stderr].map(|said| String::from_utf8_lossy(&said).into());
+    let [page, console] = said;
+    Ok((page, console))
+}
+
 pub(crate) fn evaluate_dom_and_console(
     html: &str,
     stderr_log: &str,
@@ -341,31 +373,12 @@ impl Agent {
         facts.writes.push(captures_dir.clone());
 
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        match self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await
-        {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is required before running verify_ui",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified verify_ui calls are not supported",
-                ));
-            }
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         let viewports: &[(&str, &str)] = match parsed.viewport.as_deref().unwrap_or("desktop") {
@@ -386,6 +399,8 @@ impl Agent {
         let mut cdp_errors: Vec<String> = Vec::new();
         let mut dom_html = String::new();
         let mut stderr_log = String::new();
+        // Why the page as the browser shows it is not known.
+        let mut unread = None;
 
         if let Some(ref bin) = browser {
             if !steps.is_empty() {
@@ -394,9 +409,13 @@ impl Agent {
                 } else {
                     "desktop"
                 };
-                match cdp::execute_cdp_flow(bin, &target_url, primary_vp, &steps, &captures_dir, ts)
-                    .await
-                {
+                let flow =
+                    cdp::execute_cdp_flow(bin, &target_url, primary_vp, &steps, &captures_dir, ts);
+                let flow = tokio::select! {
+                    flow = Box::pin(flow) => flow,
+                    () = cancelled(cancel) => return Ok(ToolOutput::error(CANCELLED)),
+                };
+                match flow {
                     Ok(flow) => {
                         dom_html = flow.dom_html;
                         screenshots = flow.screenshots;
@@ -416,9 +435,6 @@ impl Agent {
                     .map(|d| format!("--user-data-dir={}", d.path().display()));
 
                 for (vp_name, vp_size) in viewports {
-                    if cancel.is_some_and(CancellationToken::is_cancelled) {
-                        return Ok(ToolOutput::error("verify_ui cancelled"));
-                    }
                     let fname = format!("verify-ui-{vp_name}-{ts}.png");
                     let shot_abs = captures_dir.join(&fname);
                     let shot_arg = format!("--screenshot={}", shot_abs.display());
@@ -437,8 +453,12 @@ impl Agent {
                     if let Some(ref p) = profile_arg {
                         cmd.arg(p);
                     }
-                    cmd.arg(&target_url).stdin(Stdio::null());
-                    if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, cmd.output()).await {
+                    cmd.arg(&target_url);
+                    let shot = output_unless(&mut cmd, cancelled(cancel), BROWSER_TIMEOUT).await;
+                    if matches!(shot, Ok(None)) {
+                        return Ok(ToolOutput::error(CANCELLED));
+                    }
+                    if let Ok(Some(out)) = shot {
                         stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
                         if shot_abs.is_file() {
                             screenshots.push(format!(".recode/captures/{fname}"));
@@ -446,23 +466,16 @@ impl Agent {
                     }
                 }
 
-                let mut dump_cmd = Command::new(bin);
-                dump_cmd.args([
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    "--dump-dom",
-                ]);
-                if let Some(ref p) = profile_arg {
-                    dump_cmd.arg(p);
-                }
-                dump_cmd.arg(&target_url).stdin(Stdio::null());
-                if let Ok(Ok(out)) = tokio::time::timeout(BROWSER_TIMEOUT, dump_cmd.output()).await
-                    && out.status.success()
-                {
-                    dom_html = String::from_utf8_lossy(&out.stdout).into_owned();
-                    stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
+                let page = tokio::select! {
+                    page = rendered(bin, profile_arg.as_deref(), &target_url) => page,
+                    () = cancelled(cancel) => return Ok(ToolOutput::error(CANCELLED)),
+                };
+                match page {
+                    Ok((page, console)) => {
+                        dom_html = page;
+                        stderr_log.push_str(&console);
+                    }
+                    Err(why) => unread = Some(why),
                 }
             }
         } else if !steps.is_empty() {
@@ -487,9 +500,17 @@ impl Agent {
         let is_svg = display_target.to_ascii_lowercase().ends_with(".svg");
         let expect_list = parsed.expect_text.unwrap_or_default();
         let forbid_list = parsed.forbid_text.unwrap_or_default();
-        let (mut errors, warnings) =
+        let (mut errors, mut warnings) =
             evaluate_dom_and_console(&dom_html, &stderr_log, is_svg, &expect_list, &forbid_list);
         errors.splice(0..0, cdp_errors);
+        if let Some(why) = unread {
+            let said = format!("The page as the browser shows it was not checked: {why}.");
+            if expect_list.is_empty() && forbid_list.is_empty() {
+                warnings.push(said);
+            } else {
+                errors.push(said);
+            }
+        }
 
         let passed = errors.is_empty();
         let exit_code = if passed { 0 } else { 1 };
@@ -558,6 +579,28 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         assert!(resolve_target(tmp.path(), Some("../secret.html")).is_err());
+    }
+
+    /// A text in the middle of a long page is a text of the page.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_long_page_is_read_whole() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = tempfile::tempdir().unwrap();
+        let browser = folder.path().join("browser");
+        let filler = "head -c 1500000 /dev/zero | tr '\\0' x";
+        let script = format!("#!/bin/sh\n{filler}; printf 'Payment failed'; {filler}\n");
+        fs::write(&browser, script).unwrap();
+        fs::set_permissions(&browser, fs::Permissions::from_mode(0o755)).unwrap();
+        let (page, _) = rendered(&browser, None, "http://127.0.0.1:1/")
+            .await
+            .unwrap();
+        let forbidden = ["Payment failed".to_owned()];
+        let (errors, _) = evaluate_dom_and_console(&page, "", false, &[], &forbidden);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        fs::write(&browser, "#!/bin/sh\nexit 3\n").unwrap();
+        let why = rendered(&browser, None, "http://127.0.0.1:1/").await;
+        assert!(why.unwrap_err().contains("the browser failed"));
     }
 
     #[test]

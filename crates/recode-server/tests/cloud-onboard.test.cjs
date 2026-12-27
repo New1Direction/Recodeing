@@ -24,7 +24,9 @@ test("RecodeCloudOnboard generates private ntfy topics and formats ship modes", 
     globalThis: null,
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(src, sandbox, { filename: "cloud-onboard.js" });
+  const page = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(UI_DIR, "dollars.js"), "utf8"), page, { filename: "dollars.js" });
+  vm.runInContext(src, page, { filename: "cloud-onboard.js" });
 
   const api = sandbox.RecodeCloudOnboard;
   assert.ok(api, "RecodeCloudOnboard must register on globalThis");
@@ -35,6 +37,9 @@ test("RecodeCloudOnboard generates private ntfy topics and formats ship modes", 
   assert.equal(api.formatShipMode("pr_only"), "PR");
   assert.equal(api.formatShipMode("staged_promote"), "Staged → 1-Tap");
   assert.equal(api.formatShipMode("auto_deploy"), "Auto-Deploy");
+  assert.equal(api.formatSpendCap(10), "$10 cap");
+  assert.equal(api.formatSpendCap(0.5), "$0.50 cap");
+  assert.equal(api.formatSpendCap(null), "No spend cap", "a cap nobody set must not be shown");
 });
 
 test("agent-ready ⌘K matches Add Project and Phone Push Alerts in plain English", () => {

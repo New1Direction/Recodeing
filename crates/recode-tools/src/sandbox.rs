@@ -4,6 +4,7 @@
 //! and sensitive paths excluded before mounting read/write inside the guest at `/work`.
 
 mod engine;
+mod worker;
 
 use crate::{private_tempdir, redact_complete_output};
 use ignore::WalkBuilder;
@@ -13,12 +14,12 @@ use recode_core::sandbox::{MountMode, SandboxDistro, SandboxPreset};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use worker::{Life, WorkerProcess};
 
 /// Workspace staging mechanism used to isolate sandbox file modifications from the host repo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,41 +298,6 @@ pub struct SandboxExecResult {
     pub duration_ms: u64,
 }
 
-#[derive(Debug, Deserialize)]
-struct WorkerResponse {
-    ok: bool,
-    #[serde(default)]
-    boot_ms: Option<u64>,
-    #[serde(default)]
-    stdout: Option<String>,
-    #[serde(default)]
-    stderr: Option<String>,
-    #[serde(default)]
-    exit_code: Option<i32>,
-    #[serde(default)]
-    duration_ms: Option<u64>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-struct WorkerProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    next_id: u64,
-    running: bool,
-}
-
-impl Drop for WorkerProcess {
-    fn drop(&mut self) {
-        self.running = false;
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-}
-
 /// Handle to a running (or stopped) `unkernel` sandbox and its temporary workspace copy.
 pub struct SandboxHandle {
     preset: SandboxPreset,
@@ -339,6 +305,7 @@ pub struct SandboxHandle {
     staged_files: usize,
     _staged: Option<StagedWorkspace>,
     worker: Mutex<WorkerProcess>,
+    life: Life,
 }
 
 fn parse_node_major(version_stdout: &str) -> Option<u32> {
@@ -777,22 +744,6 @@ fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeT
     })
 }
 
-fn read_response_line(worker: &mut WorkerProcess) -> Result<WorkerResponse, String> {
-    let mut line = String::new();
-    match worker.stdout.read_line(&mut line) {
-        Ok(0) => {
-            worker.running = false;
-            Err("Sandbox worker stopped unexpectedly.".into())
-        }
-        Ok(_) => serde_json::from_str::<WorkerResponse>(line.trim())
-            .map_err(|err| format!("Unexpected response from sandbox worker: {err}")),
-        Err(err) => {
-            worker.running = false;
-            Err(format!("Failed reading sandbox output: {err}"))
-        }
-    }
-}
-
 impl SandboxHandle {
     /// Start a fresh isolated Linux sandbox for `project_root` using `preset`.
     pub fn start(project_root: &Path, preset: &SandboxPreset) -> Result<Self, String> {
@@ -842,29 +793,13 @@ impl SandboxHandle {
         let mut child = cmd
             .spawn()
             .map_err(|err| format!("Could not start sandbox runtime: {err}"))?;
-        let Some(stdin) = child.stdin.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Sandbox stdin pipe unavailable.".into());
-        };
-        let Some(stdout) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Sandbox stdout pipe unavailable.".into());
-        };
         if let Some(mut stderr) = child.stderr.take() {
             std::thread::spawn(move || {
                 let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             });
         }
 
-        let mut worker = WorkerProcess {
-            child,
-            stdin,
-            stdout: BufReader::new(stdout),
-            next_id: 1,
-            running: true,
-        };
+        let mut worker = WorkerProcess::of(child)?;
 
         let boot_req = json!({
             "op": "boot",
@@ -876,11 +811,11 @@ impl SandboxHandle {
             "cache_dir": cache_dir.display().to_string(),
             "setup_commands": preset.setup_commands,
         });
-        writeln!(worker.stdin, "{boot_req}")
-            .and_then(|_| worker.stdin.flush())
+        worker
+            .tell(&boot_req)
             .map_err(|err| format!("Failed sending boot command to sandbox: {err}"))?;
 
-        let resp = read_response_line(&mut worker)?;
+        let resp = worker.answer()?;
         if !resp.ok {
             let detail = resp.error.unwrap_or_else(|| "Sandbox boot failed.".into());
             return Err(detail);
@@ -891,6 +826,7 @@ impl SandboxHandle {
             boot_ms: resp.boot_ms.unwrap_or(0),
             staged_files,
             _staged: staged_ws,
+            life: worker.life(),
             worker: Mutex::new(worker),
         })
     }
@@ -914,12 +850,11 @@ impl SandboxHandle {
             .worker
             .lock()
             .map_err(|_| "Sandbox worker lock poisoned.".to_string())?;
-        if !guard.running {
+        if !self.life.is_running() {
             return Err("Sandbox has stopped. Start or reset it first.".into());
         }
 
-        let id = guard.next_id;
-        guard.next_id += 1;
+        let id = guard.next_id();
         let req = json!({
             "op": "exec",
             "id": id,
@@ -927,14 +862,12 @@ impl SandboxHandle {
             "workdir": workdir.unwrap_or("/work"),
             "timeout_ms": timeout_ms.clamp(1000, 300_000),
         });
-        writeln!(guard.stdin, "{req}")
-            .and_then(|_| guard.stdin.flush())
-            .map_err(|err| {
-                guard.running = false;
-                format!("Failed sending command to sandbox: {err}")
-            })?;
+        guard.tell(&req).map_err(|err| {
+            self.life.is_over();
+            format!("Failed sending command to sandbox: {err}")
+        })?;
 
-        let resp = read_response_line(&mut guard)?;
+        let resp = guard.answer()?;
         if !resp.ok {
             return Err(resp
                 .error
@@ -949,29 +882,22 @@ impl SandboxHandle {
         })
     }
 
-    /// Stop the sandbox worker cleanly.
+    /// Stops the worker. While a command runs there, it is not asked first: the command holds its pipes.
     pub fn stop(&self) {
-        if let Ok(mut guard) = self.worker.lock()
-            && guard.running
-        {
-            guard.running = false;
-            let _ = writeln!(guard.stdin, r#"{{"op":"stop"}}"#);
-            let _ = guard.stdin.flush();
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_millis(250) {
-                if let Ok(Some(_)) = guard.child.try_wait() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let _ = guard.child.kill();
-            let _ = guard.child.wait();
+        if !self.life.is_over() {
+            return;
         }
+        if let Ok(mut worker) = self.worker.try_lock() {
+            let _ = worker.tell(&json!({ "op": "stop" }));
+            if self.life.has_ended_soon() {
+                return;
+            }
+        }
+        self.life.kill();
     }
 
     /// Snapshot runtime metadata.
     pub fn info(&self) -> SandboxInfo {
-        let running = self.worker.lock().is_ok_and(|g| g.running);
         SandboxInfo {
             preset_id: self.preset.id.clone(),
             preset_name: self.preset.name.clone(),
@@ -979,7 +905,7 @@ impl SandboxHandle {
             network: self.preset.network,
             boot_ms: self.boot_ms,
             staged_files: self.staged_files,
-            running,
+            running: self.life.is_running(),
         }
     }
 }
@@ -1024,7 +950,7 @@ fn evict_stale_pooled(guard: &mut BTreeMap<PoolKey, PooledSandbox>) {
 /// Stop every cached agent-session sandbox.
 pub fn stop_pooled_sandboxes() {
     if let Ok(mut guard) = pool().lock() {
-        for (_, entry) in guard.iter() {
+        for entry in guard.values() {
             entry.handle.stop();
         }
         guard.clear();
@@ -1044,7 +970,7 @@ fn clip_redacted(text: &str) -> String {
 }
 
 /// Added to a `vm_exec` result when the preset came with the project and asked for setup commands.
-const VM_EXEC_HELD_BACK: &str = "this project sandbox preset's setup commands were not run: vm_exec never runs the setup commands of a preset that came with the project. The person can start that preset from the dashboard or the terminal UI once they trust its file.";
+const VM_EXEC_HELD_BACK: &str = "this project sandbox preset's setup commands were not run: vm_exec never runs the setup commands of a preset that came with the project. The person can start that preset themselves once they trust its file, for example from the terminal UI.";
 
 /// Execute `vm_exec` for the AI agent, reusing a warm sandbox for `(root, preset, network)`.
 pub fn run_pooled_exec(

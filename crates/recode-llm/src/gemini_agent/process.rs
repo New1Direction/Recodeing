@@ -5,6 +5,7 @@ use super::GeminiAgentError;
 use super::mcp_bridge::{BridgeNotification, McpBridge};
 use super::protocol::{apply_isolation_env, build_settings_json, build_spawn_args, mcp_tools_list};
 use recode_core::{LlmError, ToolSpec};
+use recode_gate::programs::Program;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -13,7 +14,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -85,7 +86,8 @@ pub struct GeminiProcess {
     mcp_bridge: Option<McpBridge>,
     stderr_tail: Arc<Mutex<String>>,
     _temp_dir: SessionTempDir,
-    _child: Child,
+    /// Dropped, it is killed with everything it started: `gemini` starts itself again as another process.
+    _program: Program,
     _reader_task: JoinHandle<()>,
     _bridge_task: Option<JoinHandle<()>>,
     _stderr_task: JoinHandle<()>,
@@ -183,25 +185,23 @@ impl GeminiProcess {
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|err| {
+        let program = Program::start(&mut cmd, Stdio::piped()).map_err(|err| {
             GeminiAgentError::Spawn {
                 message: err.to_string(),
             }
             .into_llm_error()
         })?;
+        let mut program = program.killed_at_once();
 
-        let mut stdin = child.stdin.take().ok_or_else(|| LlmError::Stream {
+        let mut stdin = program.take_stdin().ok_or_else(|| LlmError::Stream {
             message: "gemini stdin pipe unavailable".to_string(),
         })?;
-        let stdout = child.stdout.take().ok_or_else(|| LlmError::Stream {
+        let stdout = program.take_stdout().ok_or_else(|| LlmError::Stream {
             message: "gemini stdout pipe unavailable".to_string(),
         })?;
-        let stderr = child.stderr.take().ok_or_else(|| LlmError::Stream {
+        let stderr = program.take_stderr().ok_or_else(|| LlmError::Stream {
             message: "gemini stderr pipe unavailable".to_string(),
         })?;
 
@@ -279,7 +279,7 @@ impl GeminiProcess {
             mcp_bridge,
             stderr_tail,
             _temp_dir: temp_dir,
-            _child: child,
+            _program: program,
             _reader_task: reader_task,
             _bridge_task: bridge_task,
             _stderr_task: stderr_task,

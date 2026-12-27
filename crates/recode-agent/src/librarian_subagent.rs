@@ -3,8 +3,9 @@
 //! without polluting the main conversation's context window.
 
 use crate::*;
+use recode_gate::programs::{self, RunError};
+use recode_tape::checkout;
 use std::hash::{Hash, Hasher};
-use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
@@ -200,6 +201,7 @@ async fn ensure_shallow_checkout(
         if dest.exists() {
             let _ = std::fs::remove_dir_all(&dest);
         }
+        // Not `checkout::git`: a server that does not answer is given up after a while, and Git asks nobody.
         let mut cmd = Command::new("git");
         if spec.local_source.is_some() {
             cmd.args(["-c", "protocol.file.allow=always"]);
@@ -216,15 +218,15 @@ async fn ensure_shallow_checkout(
         cmd.arg("--")
             .arg(&spec.clone_source)
             .arg(&dest)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("GIT_TERMINAL_PROMPT", "0");
 
-        let out = tokio::time::timeout(CLONE_TIMEOUT, cmd.output())
+        // Git takes away what it had cloned when it is asked to end, so the next question starts anew.
+        let out = programs::output_within(&mut cmd, CLONE_TIMEOUT)
             .await
-            .map_err(|_| "git clone timed out after 45s".to_string())?
-            .map_err(|e| format!("failed to run git clone: {e}"))?;
+            .map_err(|error| match error {
+                RunError::Timeout { .. } => "git clone timed out after 45s".to_string(),
+                error => format!("failed to run git clone: {error}"),
+            })?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let line = stderr
@@ -246,21 +248,11 @@ async fn ensure_shallow_checkout(
 }
 
 async fn read_head_short(repo_dir: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
-        .arg("rev-parse")
-        .arg("--short")
-        .arg("HEAD")
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!s.is_empty()).then_some(s)
+    let folder = repo_dir.to_path_buf();
+    let ask = move || checkout::git(&folder, &["rev-parse", "--short", "HEAD"]);
+    let head = tokio::task::spawn_blocking(ask).await.ok()?.ok()?;
+    let head = head.trim();
+    (!head.is_empty()).then(|| head.to_owned())
 }
 
 impl Agent {
@@ -347,31 +339,12 @@ impl Agent {
             facts.reads.push(local.clone());
         }
         let (can_ask, approvals) = gate_channels;
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        match self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await
-        {
-            Decision::Allow => {}
-            Decision::Block { code, message, by } => {
-                return Ok(gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is required before running librarian_subagent",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified librarian_subagent calls are not supported",
-                ));
-            }
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
 
         let (repo_root, head_sha) = match ensure_shallow_checkout(&repo_spec, rev.as_deref()).await

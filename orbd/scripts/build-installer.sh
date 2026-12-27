@@ -55,7 +55,7 @@ Package: imorb
 Version: $version
 Architecture: $arch
 Maintainer: ImOrb maintainers
-Depends: libc6 (>= $glibc), libgcc-s1, python3 (>= 3.11), docker.io | docker-ce, nftables, sudo, passwd, kmod, iproute2, git, xdg-utils, pkexec, ca-certificates
+Depends: libc6 (>= $glibc), libgcc-s1, libstdc++6, python3 (>= 3.11), docker.io | docker-ce, nftables, sudo, passwd, kmod, iproute2, git, xdg-utils, pkexec, ca-certificates
 Recommends: systemd-sysv
 Description: Private browser-based coding workbench with isolated Docker workspaces
  Open ImOrb from the applications menu to finish explicitly authorized host

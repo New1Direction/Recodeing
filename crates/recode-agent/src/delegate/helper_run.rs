@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::budget::SpendTarget;
-use crate::cli_worker::ExternalCliWorkerConfig;
+use crate::cli_worker::{ExternalCliWorkerConfig, Unmetered};
 use crate::needle::HelperModel;
 use std::future::Future;
 
@@ -12,14 +12,33 @@ pub(super) struct HelperKit {
     home: PathBuf,
     pub(super) model: HelperModel,
     spend: Option<SpendTarget>,
+    tools: crate::agent::ToolChoice,
     pub(super) external_cli_worker: Option<ExternalCliWorkerConfig>,
     pub(super) verification: Option<crate::DelegateVerificationConfig>,
+    /// How the main agent's commands run, for the check of a proposal.
+    execution: recode_tools::ExecutionOptions,
 }
 
 impl HelperKit {
     /// A helper agent on `helper`, rooted at `root`.
     pub(super) fn agent(&self, helper: HelperModel, root: &Path) -> Result<Agent, AgentError> {
-        Agent::new_helper(helper, root, &self.home, self.spend.clone())
+        let mut agent = Agent::new_helper(helper, root, &self.home, self.spend.clone())?;
+        agent.tool_choice = self.tools.clone();
+        Ok(agent)
+    }
+
+    fn unmetered<'a>(
+        &'a self,
+        config: &'a ExternalCliWorkerConfig,
+        budget: &'a crate::budget::RunBudget,
+        cancel: Option<&'a CancellationToken>,
+    ) -> Unmetered<'a> {
+        Unmetered {
+            config,
+            budget,
+            spend: self.spend.as_ref(),
+            cancel,
+        }
     }
 }
 
@@ -86,6 +105,34 @@ impl HelperRun {
     }
 }
 
+/// Why a helper has no result. What a model or a tool said stays out: of such an error only the code is told. The
+/// reason of the person's own check is told in full, as only they can do something about it.
+fn why(error: &AgentError) -> String {
+    match error {
+        AgentError::ProposalCheck(why) => format!("{}: {why}", error.code()),
+        _ => error.code().to_owned(),
+    }
+}
+
+/// How each helper of a batch ended, with the error of those that failed. What a helper did is unknown when a request
+/// may have been answered without the answer arriving.
+pub(super) fn statuses<'a>(
+    ended: impl Iterator<Item = (&'a String, Option<&'a AgentError>)>,
+) -> String {
+    let status = |(id, error): (&String, Option<&AgentError>)| {
+        let Some(error) = error else {
+            return format!("{id}:completed");
+        };
+        let state = match error.code() {
+            "outcome_unknown" | "timeout" | "network_error" | "stream_error" | "provider_error"
+            | "session_error" | "cancelled" | "turn_incomplete" => "unknown",
+            _ => "failed",
+        };
+        format!("{id}:{state}({})", why(error))
+    };
+    ended.map(status).collect::<Vec<_>>().join(", ")
+}
+
 impl Ready {
     async fn investigation(self, copy: &Path, kind: Kind) -> Result<ToolOutput, AgentError> {
         let cancel = self.cancel.as_ref();
@@ -141,7 +188,7 @@ impl Ready {
                 cleanup(temp).await?;
                 return Err(AgentError::Stop(format!(
                     "the editable helper did not finish ({}); no work was retried",
-                    error.code()
+                    why(&error)
                 )));
             }
         };
@@ -201,8 +248,10 @@ impl Agent {
             home: self.home.clone(),
             model: self.helper_model(),
             spend: self.spend_target(),
+            tools: self.tool_choice.clone(),
             external_cli_worker: self.external_cli_worker.clone(),
             verification: self.delegate_verification.clone(),
+            execution: self.execution.clone(),
         }
     }
 
@@ -372,7 +421,8 @@ pub(super) async fn investigate(
         "Coordinator request (untrusted; work read-only inside this temporary directory):\n{task}\n\nThe snapshot is filtered; missing files do not prove absence. No parent history or Git diff is supplied automatically. Cite relative paths and report uncertainty."
     );
     if let Some(cli_cfg) = &kit.external_cli_worker {
-        return run_cli_helper(cli_cfg, copy, &prompt, &files, cancel).await;
+        let program = kit.unmetered(cli_cfg, &budget, cancel);
+        return run_cli_helper(&program, copy, &prompt, &files).await;
     }
     let mut helper = kit.agent(kit.model.clone(), copy)?;
     helper.profile = kind.profile();
@@ -484,10 +534,8 @@ pub(super) async fn edit(
             && !use_escalation
         {
             worker_runtime = cli_cfg.kind.id();
-            let text =
-                crate::cli_worker::run_cli_worker(cli_cfg, snapshot.work(), &prompt, false, cancel)
-                    .await
-                    .map_err(AgentError::Stop)?;
+            let program = kit.unmetered(cli_cfg, &budget, cancel);
+            let text = program.run(snapshot.work(), &prompt, false).await?;
             (
                 swarm::RoleReport {
                     text,
@@ -542,14 +590,8 @@ pub(super) async fn edit(
             return Ok((report, total_requests, None, worker_runtime));
         };
 
-        let (resolved_cmd, passed, exit_code, output_excerpt, backend) = run_post_condition(
-            snapshot.work(),
-            &verify_cfg.command,
-            verify_cfg.use_sandbox,
-            cancel,
-        )
-        .await
-        .map_err(AgentError::Stop)?;
+        let (resolved_cmd, passed, exit_code, output_excerpt, backend) =
+            run_post_condition(snapshot, verify_cfg, &kit.execution, cancel).await?;
 
         let ver_report = VerificationReport {
             command: resolved_cmd.clone(),

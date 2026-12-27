@@ -74,7 +74,11 @@ def snapshot():
     if tool is None or tool['orb_task_id'] is None or not (barrier / 'starts').exists():
         return None
     task = oc.execute('SELECT * FROM tasks WHERE id=?', (tool['orb_task_id'],)).fetchone()
-    heartbeat = json.loads((state / 'spool/worker/heartbeat.json').read_text())
+    # The Docker worker publishes here on its own tmpfs. A host-side spool
+    # file could be left over from a different boot. Never use it as proof.
+    heartbeat = json.loads(subprocess.check_output(
+        ['docker', 'exec', rec['container_id'], 'head', '-c', '4096',
+         '/run/orb/heartbeat.json'], timeout=10))
     ledger_path = state / 'spool/ledger/executions.log'
     with ledger_path.open() as f:
         ledger = [s for s in f.read().splitlines() if s.split()[0] == str(task['id'])]

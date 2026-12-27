@@ -297,44 +297,45 @@ async fn dev_proxy_provider_ping_hunk_stage_and_context_suggest_work_end_to_end(
     )
     .expect("edit billing.rs");
 
-    let stage_resp = client
-        .post(format!("{origin}/api/changes/stage-hunk"))
+    // The page says which state of the file it shows.
+    let billing = |view: Value| {
+        let files = view["files"].as_array().expect("files").iter();
+        let mut billing = files.filter(|file| file["path"] == "src/billing.rs");
+        billing.next().expect("billing.rs has changed").clone()
+    };
+    let change = |route: &str, body: Value| {
+        client
+            .post(format!("{origin}/api/changes/{route}"))
+            .header("Authorization", &auth_hdr)
+            .header("Origin", &origin)
+            .json(&body)
+            .send()
+    };
+    let view = client
+        .get(format!("{origin}/api/changes"))
         .header("Authorization", &auth_hdr)
-        .header("Origin", &origin)
-        .json(&json!({ "path": "src/billing.rs", "hunk_index": 0 }))
         .send()
         .await
-        .expect("stage hunk");
+        .expect("changes");
+    let before = billing(view.json().await.expect("changes as JSON"));
+    let hunk = json!({ "path": "src/billing.rs", "hunk_index": 0, "shown": before["shown"] });
+    let stage_resp = change("stage-hunk", hunk).await.expect("stage hunk");
     assert!(stage_resp.status().is_success());
+    let after = billing(stage_resp.json().await.expect("changes as JSON"));
 
-    let conflict_resp = client
-        .post(format!("{origin}/api/changes/revert-line"))
-        .header("Authorization", &auth_hdr)
-        .header("Origin", &origin)
-        .json(&json!({
-            "path": "src/billing.rs",
-            "line_number": 18,
-            "kind": "add",
-            "content": "+    let stale = false;"
-        }))
-        .send()
-        .await
-        .expect("conflict revert-line");
+    let lines = after["hunks"][1]["lines"].as_array().expect("lines");
+    let line = lines
+        .iter()
+        .position(|line| line == "+    let extra = true;")
+        .expect("the added line is shown");
+    let undo = |shown: &Value| {
+        let part =
+            json!({ "path": "src/billing.rs", "hunk_index": 1, "line": line, "shown": shown });
+        change("revert-line", part)
+    };
+    let conflict_resp = undo(&before["shown"]).await.expect("conflict revert-line");
     assert_eq!(conflict_resp.status(), reqwest::StatusCode::CONFLICT);
-
-    let ok_revert_line = client
-        .post(format!("{origin}/api/changes/revert-line"))
-        .header("Authorization", &auth_hdr)
-        .header("Origin", &origin)
-        .json(&json!({
-            "path": "src/billing.rs",
-            "line_number": 18,
-            "kind": "add",
-            "content": "+    let extra = true;"
-        }))
-        .send()
-        .await
-        .expect("ok revert-line");
+    let ok_revert_line = undo(&after["shown"]).await.expect("ok revert-line");
     assert!(ok_revert_line.status().is_success());
 
     let disk_after = fs::read_to_string(project.join("src/billing.rs")).expect("read billing");

@@ -14,13 +14,13 @@
 //!
 //! Recording trust after a save reads the file back once and checks that it holds exactly what
 //! was there before plus the saved hooks and rules. A program running as the same user can
-//! still write the trust file directly.
+//! still write the trust file directly. Trust that is taken away while a save runs comes back with it.
 
 use recode_core::Coded;
 use recode_core::config::{GateRule, Hook, RuleAction};
 use recode_core::paths::Dirs;
 use recode_ext::settings::{
-    self, AppliedSettings, HeldBack, LoadedSettings, ProjectSettingsTrust, SettingsSource,
+    self, AppliedSettings, HeldBack, LeftOut, LoadedSettings, ProjectSettingsTrust, SettingsSource,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -80,6 +80,16 @@ impl TrustReport {
         }
     }
 
+    /// A settings file is there that cannot be used, so no run starts.
+    fn left_out(file: &LeftOut, digest: Option<String>) -> Self {
+        Self {
+            notice: Some(format!(
+                "{file} Until that is fixed, runs in this project do not start."
+            )),
+            ..Self::unknown(digest)
+        }
+    }
+
     fn of(loaded: &LoadedSettings, applied: &AppliedSettings, digest: Option<String>) -> Self {
         let state = match (&applied.trust, loaded.project_text()) {
             (_, None) => "no_file",
@@ -123,7 +133,10 @@ pub(crate) fn report(dirs: Option<&Dirs>, project: &Path) -> TrustReport {
     let text = file_text(loaded.as_ref().map(|(loaded, _)| loaded), project);
     let digest = text.ok().flatten().as_deref().map(digest);
     match loaded {
-        Some((loaded, applied)) => TrustReport::of(&loaded, &applied, digest),
+        Some((loaded, applied)) => match loaded.left_out() {
+            Some(file) => TrustReport::left_out(&file, digest),
+            None => TrustReport::of(&loaded, &applied, digest),
+        },
         None => TrustReport::unknown(digest),
     }
 }
@@ -385,6 +398,26 @@ mod tests {
 
     fn planted() -> Value {
         json!({"ui": {"theme": "night"}, "gate": {"hooks": [hook("touch planted")]}})
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_there_but_does_not_parse_is_not_shown_as_no_file() {
+        let bench = Bench::start(Some(planted())).await;
+        std::fs::write(
+            bench.project.join(".recode/settings.json"),
+            "{ \"ui\": {} \"gate\": {} }",
+        )
+        .unwrap();
+
+        let view = bench.get("/api/gate/config").await;
+
+        assert_eq!(view["settings_trust"]["state"], "unknown", "{view}");
+        let notice = view["settings_trust"]["notice"].as_str().unwrap();
+        assert!(notice.contains("settings.json:1:12: "), "{notice}");
+        assert!(
+            notice.contains("runs in this project do not start"),
+            "{notice}"
+        );
     }
 
     #[tokio::test]

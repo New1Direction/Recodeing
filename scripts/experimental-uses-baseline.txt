@@ -1,0 +1,19 @@
+# What stable code uses of experimental parts: from-file crate/module. It may only get shorter.
+crates/recode-core/src/lib.rs recode-core/decision
+crates/recode-ext/src/settings.rs recode-ext/settings::pedals
+crates/recode-llm/src/connect.rs recode-llm/routing
+crates/recode-llm/src/lib.rs recode-llm/routing
+crates/recode-llm/src/routing_tables.rs recode-llm/routing
+crates/recode-server/src/bots_cloud_api.rs recode-bots/store::portals
+crates/recode-server/src/chat_visuals_assets.rs recode-server/bakeoff_api
+crates/recode-server/src/dashboard.rs recode-server/uphill_run
+crates/recode-server/src/field_api.rs recode-server/field_api::webmcp
+crates/recode-server/src/field_api/routine_run.rs recode-server/field_api::webmcp
+crates/recode-server/src/puck_api.rs recode-bots/store::portals
+crates/recode-server/src/routes.rs recode-server/router_api
+crates/recode-server/src/routes.rs recode-server/uphill_api
+crates/recode-server/src/shared.rs recode-server/router_api
+crates/recode-server/src/shared.rs recode-server/uphill_run
+crates/recode-server/src/state_files_api.rs recode-server/bakeoff_api
+crates/recode-server/src/swarm_api.rs recode-server/jam
+crates/recode/src/needle.rs recode-llm/routing

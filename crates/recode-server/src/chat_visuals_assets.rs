@@ -25,13 +25,14 @@ pub(crate) mod dev_proxy_api;
 #[path = "file_tour_api.rs"]
 pub(crate) mod file_tour_api;
 #[path = "hunk_actions_api.rs"]
-pub(crate) mod hunk_actions_api;
+mod hunk_actions_api;
 #[path = "lessons_api.rs"]
 pub(crate) mod lessons_api;
 #[path = "librarian_api.rs"]
 pub(crate) mod librarian_api;
 #[path = "mcp_catalog_api.rs"]
 pub(crate) mod mcp_catalog_api;
+#[cfg(feature = "labs")]
 #[path = "phone_pair_api.rs"]
 pub(crate) mod phone_pair_api;
 #[path = "pins_api.rs"]
@@ -44,6 +45,8 @@ pub(crate) mod provider_connect_api;
 pub(crate) mod runtime_telemetry_api;
 #[path = "ship_api.rs"]
 pub(crate) mod ship_api;
+#[path = "state_files_api.rs"]
+pub(crate) mod state_files_api;
 #[path = "tool_stream_api.rs"]
 pub(crate) mod tool_stream_api;
 #[path = "undo_api.rs"]
@@ -128,6 +131,8 @@ static BUILDER_LAUNCH_CSS: CachedAsset = CachedAsset::new(
     "builder-launch.css",
     include_bytes!("../ui/builder-launch.css"),
 );
+static STATE_FILES_JS: CachedAsset =
+    CachedAsset::new("state-files.js", include_bytes!("../ui/state-files.js"));
 static STUDIO_HUB_JS: CachedAsset =
     CachedAsset::new("studio-hub.js", include_bytes!("../ui/studio-hub.js"));
 static STUDIO_FULLSTACK_CSS: CachedAsset = CachedAsset::new(
@@ -175,6 +180,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/business-starters.js", get(business_starters_js))
         .route("/experience-mode.js", get(experience_mode_js))
         .route("/studio-hub.js", get(studio_hub_js))
+        .route("/state-files.js", get(state_files_js))
         .merge(project_media::routes())
         .merge(provider_connect_api::routes())
         .merge(context_suggest_api::routes())
@@ -193,7 +199,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .merge(app_db_api::routes())
         .merge(pins_api::routes())
         .merge(visual_intake_api::routes())
-        .merge(phone_pair_api::routes())
+        .merge(state_files_api::routes())
         .merge(undo_api::routes())
         .merge(update_api::routes())
         .merge(workspace_bridge_api::routes())
@@ -206,6 +212,10 @@ async fn studio_fullstack_css(State(state): State<Arc<Shared>>, headers: HeaderM
         "text/css; charset=utf-8",
         &STUDIO_FULLSTACK_CSS,
     )
+}
+
+async fn state_files_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &STATE_FILES_JS)
 }
 
 async fn rc_icons_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

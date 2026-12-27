@@ -4,64 +4,168 @@
 // sets (ui, changesState, selectedDiffPath and the diff comment helpers). This file loads just
 // before dashboard.js, so the function exists by the time dashboard.js first runs.
 
-async function stageChangedHunk(path, hunkIndex) {
+const countFiles = (count) => (count === 1 ? "1 file" : `${count} files`);
+
+/** What else has changed in the repository when the project is a folder of it, or "". */
+function outsideSummary(outside) {
+  const count = Number(outside?.count || 0);
+  if (count === 0) return "";
+  const names = (outside.names || []).map((name) => `\`${name}\``);
+  const more = count > names.length ? ` and ${count - names.length} more` : "";
+  const them = count === 1 ? "it" : "them";
+  return `${countFiles(count)} changed outside this folder, in the same repository: ${names.join(", ")}${more}. A commit takes ${them} along.`;
+}
+
+/** The files and folders that could not be read, or "" when there are none. The server names the first ones. */
+function unreadableNames({ count = 0, names = [] } = {}) {
+  const named = names.map((name) => `\`${name}\``).join(", ");
+  return count > names.length ? `${named} and ${count - names.length} more` : named;
+}
+
+/** What to say after a checkpoint was saved: the newest in the list is the one just made. */
+function checkpointSummary(data) {
+  if (data.checkpoints === null) {
+    return "Checkpoint saved. The list could not be read, so it is not known whether files are missing from it.";
+  }
+  const { left_out: leftOut, unreadable } = data.checkpoints?.[0] || {};
+  const others = leftOut
+    ? ` Not in it: ${countFiles(leftOut)} that Git does not track and that look private, are too large or cannot be saved.`
+    : "";
+  const closed = unreadableNames(unreadable);
+  return `Checkpoint saved.${others}${closed && ` Not in it, because it cannot be read: ${closed}.`}`;
+}
+
+/** What a rewind did, what it left alone, and how to undo it. A number that is not known is not zero. */
+function rewindSummary(data) {
+  const { restored = 0, removed = 0, not_in_checkpoint: others, safety_checkpoint: safety, unreadable } = data.rewind || {};
+  const isPart = Boolean(data.rewind?.only_these);
+  let left = " Files the checkpoint does not have were left alone. How many there are is not known.";
+  if (isPart) left = " It has only what that revert changed: every other file was left as it is.";
+  else if (others === 0) left = "";
+  else if (others) left = ` Left alone, because the checkpoint does not have them: ${countFiles(others)}.`;
+  const closed = unreadableNames(unreadable);
+  if (closed) left += ` Left as it is, because it cannot be read: ${closed}.`;
+  if (!restored && !removed) {
+    const which = closed ? "the files the checkpoint has and that can be read" : "the files the checkpoint has";
+    return `Nothing to change: ${which} are as they were then.${left}`;
+  }
+  const gone = removed ? ` Removed, because the change right after it had brought them: ${countFiles(removed)}.` : "";
+  const label = (data.checkpoints || []).find((checkpoint) => checkpoint.id === safety)?.label;
+  const undo = safety ? ` To undo this, rewind to: ${label || safety}` : "";
+  return `${countFiles(restored)} put back as at the checkpoint.${gone}${left}${undo}`;
+}
+
+/** One checkpoint in the list. */
+function checkpointName({ label, changed_count: changed, unfinished }) {
+  const count = Number.isFinite(changed) ? ` (${countFiles(changed)})` : "";
+  return `${unfinished ? "Going back stopped half way. The files before it: " : ""}${label}${count}`;
+}
+
+async function rewindToCheckpoint() {
+  const cpId = ui["checkpoint-select"]?.value || "";
+  if (!cpId) return;
+  const say = (text, kind) => setBanner(ui["changes-feedback"], text, kind);
   try {
-    if (typeof setBanner === "function") {
-      setBanner(ui["changes-feedback"], `Staging hunk #${hunkIndex + 1} in ${path}...`);
-    }
-    const res = await fetch("/api/changes/stage-hunk", {
+    say("Rewinding to checkpoint...");
+    const res = await fetch("/api/changes/rewind", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ path, hunk_index: hunkIndex }),
+      body: JSON.stringify({ checkpoint_id: cpId }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (typeof setBanner === "function") {
-        setBanner(ui["changes-feedback"], data.message || "Could not stage hunk.", "error");
-      }
+      // One that stopped in the middle left a checkpoint of what was there: show it.
+      await loadChanges();
+      say(data.message || "Could not rewind checkpoint.", "error");
       return;
     }
     renderChangesUi(data);
-    if (typeof setBanner === "function") {
-      setBanner(ui["changes-feedback"], `Staged hunk #${hunkIndex + 1} in ${path}.`, "ok");
-    }
+    say(rewindSummary(data), "ok");
   } catch {
-    if (typeof setBanner === "function") {
-      setBanner(ui["changes-feedback"], "Network error while staging hunk.", "error");
-    }
+    await loadChanges();
+    say("The connection was lost. The rewind may still have been done: look at the files before you try again.", "error");
+  } finally {
+    pendingAction = null;
   }
 }
 
-async function revertSingleDiffLine(path, lineNumber, kind, rawLine) {
+/** What a revert did, how to undo it, and what cannot be undone. `what` says it was done. */
+function revertSummary(data, what) {
+  if (!data.revert) return `${what} There is no copy, so this cannot be undone.`;
+  const { safety_checkpoint: copy, still_staged: staged, staged_was_other: stagedWasOther } = data.revert;
+  const label = (data.checkpoints || []).find((checkpoint) => checkpoint.id === copy)?.label;
+  const notes = [what];
+  if (!copy) notes.push("The file itself was as in the last commit.");
+  if (stagedWasOther && !staged) notes.push("Something else was staged of it, and that is not in the copy.");
+  if (staged) notes.push(`It is still staged, because Git could not change that: ${staged}`);
+  if (copy) notes.push(`To undo this, rewind to: ${label || copy}`);
+  return notes.join(" ");
+}
+
+/**
+ * Ask the server to change a part of `file`, and draw what there is then. The request says which state of
+ * the file the page shows, so nothing is done to one that somebody has changed since.
+ */
+async function changeShownFile(url, file, part, doing, summary) {
+  const say = (text, kind) => setBanner(ui["changes-feedback"], text, kind);
   try {
-    const res = await fetch("/api/changes/revert-line", {
+    say(doing);
+    const res = await fetch(url, {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({
-        path,
-        line_number: lineNumber,
-        kind,
-        content: rawLine,
-      }),
+      body: JSON.stringify({ path: file.path, shown: file.shown ?? null, ...part }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (typeof setBanner === "function") {
-        setBanner(ui["changes-feedback"], data.message || "Could not revert line.", "error");
-      }
-      return;
+      // Most often the file is not as the page shows it.
+      await loadChanges();
+      say(data.message || "This could not be done.", "error");
+      return false;
     }
     renderChangesUi(data);
-    if (typeof setBanner === "function") {
-      setBanner(ui["changes-feedback"], `Reverted L${lineNumber} in ${path}.`, "ok");
-    }
+    say(summary(data), "ok");
+    return true;
   } catch {
-    if (typeof setBanner === "function") {
-      setBanner(ui["changes-feedback"], "Network error while reverting line.", "error");
-    }
+    await loadChanges();
+    say("The connection was lost. It may still have been done: look at the file before you try again.", "error");
+    return false;
+  } finally {
+    pendingAction = null;
   }
+}
+
+/** As changeShownFile, for a change of the file itself. */
+async function revertShownFile(url, file, part, doing, what) {
+  const isDone = await changeShownFile(url, file, part, doing, (data) => revertSummary(data, what));
+  if (isDone && typeof currentEditorPath === "string" && currentEditorPath === file.path) {
+    void openEditorFile(file.path, true);
+  }
+}
+
+function revertChangedFile(file) {
+  const [doing, done] = file.untracked ? ["Deleting", "Deleted"] : ["Reverting", "Reverted"];
+  return revertShownFile("/api/changes/revert-file", file, {}, `${doing} ${file.path}...`, `${done} ${file.path}.`);
+}
+
+function revertChangedHunk(file, hunkIndex) {
+  const which = `hunk #${hunkIndex + 1} in ${file.path}`;
+  const part = { hunk_index: hunkIndex };
+  return revertShownFile("/api/changes/revert-hunk", file, part, `Reverting ${which}...`, `Reverted ${which}.`);
+}
+
+/** `lineIndex` counts the lines of the hunk from 0, and `lineNumber` is the one in the file. */
+function revertSingleDiffLine(file, hunkIndex, lineIndex, lineNumber) {
+  const which = `L${lineNumber} in ${file.path}`;
+  const part = { hunk_index: hunkIndex, line: lineIndex };
+  return revertShownFile("/api/changes/revert-line", file, part, `Reverting ${which}...`, `Reverted ${which}.`);
+}
+
+async function stageChangedHunk(file, hunkIndex) {
+  const which = `hunk #${hunkIndex + 1} in ${file.path}`;
+  const part = { hunk_index: hunkIndex };
+  await changeShownFile("/api/changes/stage-hunk", file, part, `Staging ${which}...`, () => `Staged ${which}.`);
 }
 
 function askAboutDiffLineInChat(path, lineNumber, rawLine) {
@@ -126,13 +230,14 @@ function renderChangesUi(data) {
     if (cps.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "No checkpoints saved yet";
+      opt.textContent =
+        data.checkpoints === null ? "The checkpoints could not be read" : "No checkpoints saved yet";
       cpSel.append(opt);
     } else {
       for (const cp of cps) {
         const opt = document.createElement("option");
         opt.value = cp.id;
-        opt.textContent = safe(`${cp.label} (${cp.changed_count} files)`);
+        opt.textContent = safe(checkpointName(cp));
         cpSel.append(opt);
       }
     }
@@ -158,10 +263,20 @@ function renderChangesUi(data) {
     return;
   }
 
+  const outside = outsideSummary(data.outside);
+  if (outside) {
+    const note = document.createElement("li");
+    note.className = "saved-takes-empty";
+    note.textContent = safe(outside);
+    list.append(note);
+  }
+
   if (files.length === 0) {
     const li = document.createElement("li");
     li.className = "saved-takes-empty";
-    li.textContent = "Working tree clean — no uncommitted changes.";
+    li.textContent = outside
+      ? "No uncommitted changes in this folder."
+      : "Working tree clean — no uncommitted changes.";
     list.append(li);
     if (preview) {
       preview.classList.add("is-empty");
@@ -208,7 +323,7 @@ function renderChangesUi(data) {
     revBtn.className = "button quiet tiny";
     revBtn.textContent = file.untracked ? "Delete" : "Revert";
     revBtn.addEventListener("click", () => {
-      pendingAction = revertChangedFile(file.path, Boolean(file.untracked));
+      pendingAction = revertChangedFile(file);
     });
 
     li.append(selBtn, revBtn);
@@ -245,7 +360,7 @@ function renderChangesUi(data) {
         }
         hStageBtn.title = "Stage only this hunk into the Git index";
         hStageBtn.addEventListener("click", () => {
-          pendingAction = stageChangedHunk(activeFile.path, Number(h.index ?? 0));
+          pendingAction = stageChangedHunk(activeFile, Number(h.index ?? 0));
         });
 
         const hRevBtn = document.createElement("button");
@@ -257,7 +372,7 @@ function renderChangesUi(data) {
           hRevBtn.textContent = "Revert hunk";
         }
         hRevBtn.addEventListener("click", () => {
-          pendingAction = revertChangedHunk(activeFile.path, Number(h.index ?? 0));
+          pendingAction = revertChangedHunk(activeFile, Number(h.index ?? 0));
         });
         hunkActs.append(hStageBtn, hRevBtn);
         head.append(hdrSpan, hunkActs);
@@ -267,7 +382,7 @@ function renderChangesUi(data) {
         let approxLine = 1;
         const mHdr = /\+(\d+)/.exec(String(h.header || ""));
         if (mHdr) approxLine = Math.max(1, Number(mHdr[1]) || 1);
-        for (const ln of Array.isArray(h.lines) ? h.lines : []) {
+        for (const [lineIndex, ln] of (Array.isArray(h.lines) ? h.lines : []).entries()) {
           const s = safe(ln);
           const curLine = approxLine;
           if (!s.startsWith("-")) approxLine += 1;
@@ -318,12 +433,7 @@ function renderChangesUi(data) {
             undoLineBtn.textContent = "Undo";
             undoLineBtn.title = `Revert only line ${curLine}`;
             undoLineBtn.addEventListener("click", () => {
-              pendingAction = revertSingleDiffLine(
-                activeFile.path,
-                curLine,
-                isAdd ? "add" : "del",
-                s,
-              );
+              pendingAction = revertSingleDiffLine(activeFile, Number(h.index ?? 0), lineIndex, curLine);
             });
             lineActs.append(undoLineBtn);
           }
@@ -359,5 +469,61 @@ function renderChangesUi(data) {
       preview.classList.remove("has-hunks");
       preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
     }
+  }
+}
+
+/** Save the project's files as they are, under the label `note` or a number. */
+async function createCheckpoint(note) {
+  try {
+    setBanner(ui["changes-feedback"], "Saving checkpoint...");
+    const res = await fetch("/api/changes/checkpoint", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ label: note || null }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], data.message || "Could not create checkpoint.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    setBanner(ui["changes-feedback"], checkpointSummary(data), "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while creating checkpoint.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function commitChangesUi() {
+  const msg = safe(ui["changes-commit-msg"]?.value || "").trim();
+  if (!msg) {
+    setBanner(ui["changes-feedback"], "Enter a commit message first.", "error");
+    ui["changes-commit-msg"]?.focus();
+    return;
+  }
+  try {
+    setBanner(ui["changes-feedback"], "Committing workspace changes...");
+    const res = await fetch("/api/changes/commit", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ message: msg }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], safe(data.message || "Commit failed."), "error");
+      return;
+    }
+    if (ui["changes-commit-msg"]) ui["changes-commit-msg"].value = "";
+    renderChangesUi(data);
+    const sha = data.commit_sha ? ` (${safe(data.commit_sha)})` : "";
+    const leftOut = data.left_out ? `. ${safe(data.left_out)}` : "";
+    setBanner(ui["changes-feedback"], `Committed${sha}: ${safe(msg)}${leftOut}`, leftOut ? "" : "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while committing.", "error");
+  } finally {
+    pendingAction = null;
   }
 }

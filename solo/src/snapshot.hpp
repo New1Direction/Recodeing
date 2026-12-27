@@ -8,7 +8,8 @@
 // Two rules keep people's work safe:
 //   1. What a snapshot did not record - ignored files, very large ones, nested repositories - is
 //      listed as unknown. Unknown is never deleted and never overwritten: a file that was unknown
-//      before a turn and visible after it is not "created by the turn".
+//      before a turn and visible after it is not "created by the turn". And one that was recorded
+//      before and is not after it is named, since nobody knows what the turn did to it.
 //   2. Putting files back is a transaction. The present state is saved first; every new content is
 //      checked and written beside its target; the plan is on disk before the first rename. After a
 //      crash at any point, recover() finishes the plan. A file that is not what the plan expected
@@ -45,7 +46,7 @@ struct Tree {
 
 struct Change {
   std::string path;
-  char status = 'M';  // A, M, D
+  char status = 'M';  // A, M, D, or U: no longer recorded, so what became of it is not known
   u32 added = 0, removed = 0;
   bool binary = false;
 };
@@ -54,6 +55,7 @@ struct Change {
 struct Op {
   std::string path;
   std::optional<Entry> from, to;
+  i64 since = 0;  // of a deletion: a folder it leaves empty goes too if it is younger than this (ns); 0 = any
 };
 
 struct Restored {
@@ -66,6 +68,7 @@ struct Restored {
 // How an agent's turn changed the folder.
 struct TurnSpan {
   std::string before, after;
+  std::string unsure = {};  // a snapshot of just the files that somebody else may have changed; empty = none
 };
 
 struct CloneStats {
@@ -90,14 +93,18 @@ class Workspace {
   Result<std::string> content(const Entry &entry) const;
 
   std::vector<Change> changes(const Tree &from, const Tree &to) const;
+  // Of what is different in `now`, the state of this folder: the files that were changed after `time` (ns), or
+  // got their place then with a folder that was moved. A snapshot of nothing else, or none if there are none.
+  Result<Tree> changed_since(const Tree &from, const Tree &now, i64 time) const;
   // Unified diff, at most `limit` bytes of it.
   std::string diff(const Tree &from, const Tree &to, size_t limit, sv only_path = {}) const;
 
   // Makes the folder equal to `target`, except what is unknown. `only`: just these paths.
   Result<Restored> restore(const Tree &target, const std::vector<std::string> *only = nullptr);
   // Takes back what happened during the turns, newest first. Where a file is not as the turn left
-  // it, somebody changed it since: it stays, and is reported. An edit made while a turn ran cannot
-  // be told from the turn's own.
+  // it, somebody changed it since: it stays, and is reported, unless it is as it was before them.
+  // So this can be done again after a crash. An edit made while a turn ran cannot be told from the
+  // turn's own. What a turn took out of sight is left and reported where it is not as it was.
   Result<Restored> undo(const std::vector<TurnSpan> &turns);
   // Brings the changes between two trees into this folder; a file that is not as `from` has it
   // is a conflict. With `all_or_nothing` a conflict stops everything before it starts.
@@ -136,10 +143,17 @@ class Workspace {
   // What is at a path at this moment.
   struct Now {
     bool absent = false;
-    std::optional<Entry> entry;  // neither: something that is not a file or cannot be read
+    bool misnamed = false;       // what is there has this name in another case
+    std::optional<Entry> entry;  // none of them: something that is not a file or cannot be read
     bool is(const std::optional<Entry> &expected) const;
   };
   Now look(const std::string &path) const;
+  // The path as the disk has it. A file system that does not tell NOTES.txt from notes.txt finds the one by
+  // the name of the other, and git goes on listing the name it knew.
+  std::string name_on_disk(const std::string &path) const;
+  void use_names_on_disk(std::vector<std::string> &paths) const;
+  // When a tree was last seen to be the state of a folder (ns). What is younger was not there then.
+  i64 seen_at(const std::string &tree) const;
   void give_git(const std::string &dest) const;
 
   std::string root_, store_, index_, journal_;

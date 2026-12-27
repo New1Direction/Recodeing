@@ -1,11 +1,128 @@
-//! Reading one reply's stream to its end.
+//! One reply: reading its stream to the end, what it cost, and what the journal keeps of it.
 //!
 //! # Limits
 //!
 //! - A stream that ends without its last event gives `LlmError::Incomplete`. Text and thinking
 //!   already passed on stay shown; nothing takes them back.
 
+use crate::budget::OpenClaim;
 use crate::*;
+use recode_store::ModelCallId;
+
+impl Agent {
+    /// Notes in the journal that a request leaves now. `None` when the turn is not saved.
+    pub(super) async fn note_sent(
+        &self,
+        run: Option<&RunId>,
+        request_hash: String,
+    ) -> Result<Option<ModelCallId>, AgentError> {
+        let (Some(session), Some(run)) = (&self.session, run) else {
+            return Ok(None);
+        };
+        let start = ModelCallStart {
+            channel: Channel::Main,
+            model: session.model.clone(),
+            request_hash,
+        };
+        let run = run.clone();
+        let call = blocking(session.store.clone(), move |db| {
+            Ok(db.model_call_sent(&run, &start)?)
+        })
+        .await?;
+        Ok(Some(call))
+    }
+
+    /// What the request to `model` cost, from its list price. Unknown (never zero) when the model has no
+    /// price, the usage is incomplete, or another model answered. A failure costs zero only when the
+    /// provider provably did no work.
+    pub(super) fn reply_cost(
+        &self,
+        model: &str,
+        tempo: recode_core::Tempo,
+        reply: &Result<recode_core::Completion, LlmError>,
+    ) -> Option<u64> {
+        match reply {
+            Ok(completion) if completion.served_by.is_none() => {
+                recode_llm::caps::request_cost_micro_usd(
+                    model,
+                    self.provider.caps(model).price,
+                    &completion.usage,
+                    tempo,
+                )
+            }
+            Ok(_) => None,
+            Err(error) => error.failure_cost_micro_usd(),
+        }
+    }
+
+    /// Notes in the journal that the request failed, and ends its claim.
+    pub(super) async fn note_failed(
+        &self,
+        call_id: Option<ModelCallId>,
+        error: &LlmError,
+        claim: Option<OpenClaim>,
+        cost: Option<u64>,
+    ) -> Result<(), AgentError> {
+        if let (Some(session), Some(call_id)) = (&self.session, call_id) {
+            let mut failure = ModelCallFailure::from_error(error);
+            failure.message = "model request failed".into();
+            // The claim ends in the same blocking write, so a turn cancelled while it
+            // waits still ends the claim by what the journal holds.
+            blocking(session.store.clone(), move |db| {
+                let journaled = db.model_call_failed(call_id, &failure);
+                let ended = budget::end_journaled_claim(claim, journaled.is_ok());
+                journaled?;
+                ended?;
+                Ok(())
+            })
+            .await?;
+        } else {
+            budget::end_claim(claim, self.session.is_some(), cost).await?;
+        }
+        Ok(())
+    }
+
+    /// Notes in the journal that the request was answered, and ends its claim. The message itself is kept
+    /// only with `keep`; `is_clean` says that nothing in the reply looks like a credential.
+    pub(super) async fn note_completed(
+        &self,
+        call_id: Option<ModelCallId>,
+        completion: &recode_core::Completion,
+        (claim, cost): (Option<OpenClaim>, Option<u64>),
+        is_clean: bool,
+        keep: bool,
+    ) -> Result<(), AgentError> {
+        if let (Some(session), Some(call_id)) = (&self.session, call_id) {
+            let mut done = ModelCallDone::from_completion(completion, cost);
+            if completion.served_by.is_some() {
+                // Provider-supplied model identifiers and stop details are untrusted. Record
+                // that a substitution occurred without persisting the raw name or reply.
+                done.served_by = Some("different model".into());
+                done.stop = StopReason::Other {
+                    name: super::refusal::DIFFERENT_MODEL.into(),
+                };
+            } else if !is_clean {
+                // A provider can put untrusted text in stop details independently of the
+                // assistant message. Do not write those details when the reply is withheld.
+                done.stop = StopReason::Other {
+                    name: "details_withheld".into(),
+                };
+            }
+            let message = keep.then(|| completion.message.clone());
+            blocking(session.store.clone(), move |db| {
+                let journaled = db.model_call_completed(call_id, &done, message.as_ref());
+                let ended = budget::end_journaled_claim(claim, journaled.is_ok());
+                journaled?;
+                ended?;
+                Ok(())
+            })
+            .await?;
+        } else {
+            budget::end_claim(claim, self.session.is_some(), cost).await?;
+        }
+        Ok(())
+    }
+}
 
 /// Read a reply's stream to its end. With `stream_deltas`, its text and thinking are passed on
 /// as they arrive, redacted, and the first event of the reply reports

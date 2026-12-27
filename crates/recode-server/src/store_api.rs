@@ -1,6 +1,9 @@
 //! Authenticated REST endpoints for listing/resuming saved takes and switching live models.
 
-use crate::{Shared, api_authenticated, display_field, json_response, status_response};
+use crate::session::history::History;
+use crate::{
+    Shared, api_authenticated, default_model, display_field, json_response, status_response,
+};
 use axum::{
     body::Bytes,
     extract::{Path as AxumPath, State},
@@ -303,7 +306,8 @@ struct LoadedTake {
     summary: TakeSummary,
     take_id: String,
     messages: Vec<Value>,
-    replay_lines: Vec<String>,
+    start_missing: bool,
+    history: History,
 }
 
 fn load_take_sync(
@@ -328,9 +332,8 @@ fn load_take_sync(
     }
     let summary = take_to_summary(&store, &take);
     let take_id = take.id.to_string();
-    let stored = store
+    let (stored, start_missing) = store
         .recent_messages_bounded(&take.id, MAX_REPLAY_MESSAGES, 4 * 1024 * 1024)
-        .map(|(m, _)| m)
         .map_err(map_lookup_error)?;
 
     let mut messages = Vec::new();
@@ -341,15 +344,14 @@ fn load_take_sync(
         if let Some(v) = view {
             messages.push(v);
         }
-        for line in lines {
-            replay_lines.push(line.to_string());
-        }
+        replay_lines.extend(lines.iter().map(Value::to_string));
     }
     Ok(LoadedTake {
         summary,
         take_id,
         messages,
-        replay_lines,
+        start_missing,
+        history: History::new(replay_lines, start_missing),
     })
 }
 
@@ -413,7 +415,7 @@ pub(crate) async fn get_take(
         Ok(Ok(loaded)) => json_response(
             &state,
             StatusCode::OK,
-            json!({ "take": loaded.summary, "messages": loaded.messages }),
+            json!({ "take": loaded.summary, "messages": loaded.messages, "start_missing": loaded.start_missing }),
         ),
         Ok(Err((status, body))) => json_response(&state, status, body),
         Err(_) => json_response(
@@ -468,7 +470,7 @@ pub(crate) async fn resume_take(
     };
 
     if let Err(msg) = manager
-        .resume_take(&state, loaded.take_id.clone(), loaded.replay_lines)
+        .resume_take(&state, loaded.take_id.clone(), loaded.history)
         .await
     {
         return json_response(
@@ -481,7 +483,7 @@ pub(crate) async fn resume_take(
     json_response(
         &state,
         StatusCode::OK,
-        json!({ "take": loaded.summary, "messages": loaded.messages }),
+        json!({ "take": loaded.summary, "messages": loaded.messages, "start_missing": loaded.start_missing }),
     )
 }
 
@@ -508,14 +510,6 @@ pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMa
             json!({ "error": "new_session_failed", "message": msg }),
         ),
     }
-}
-
-fn persist_default_model(dirs: &recode_core::paths::Dirs, provider: &str, model: &str) {
-    let file = dirs.settings_file();
-    let pv = Value::String(provider.to_string());
-    let mv = Value::String(model.to_string());
-    let _ = recode_ext::settings::write_setting(&file, &["ui", "default_provider"], Some(&pv));
-    let _ = recode_ext::settings::write_setting(&file, &["ui", "default_model"], Some(&mv));
 }
 
 pub(crate) async fn switch_model(
@@ -581,15 +575,12 @@ pub(crate) async fn switch_model(
         .await
     {
         Ok(take_id) => {
-            let dirs_opt = state.resolve_dirs();
-            let persist_provider = provider.clone();
-            let persist_model = model.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Some(dirs) = dirs_opt {
-                    persist_default_model(&dirs, &persist_provider, &persist_model);
-                }
-            })
-            .await;
+            let dirs = state.resolve_dirs();
+            let (kept_provider, kept_model) = (provider.clone(), model.clone());
+            let saving = tokio::task::spawn_blocking(move || {
+                default_model::keep(&dirs?, &kept_provider, &kept_model)
+            });
+            let not_saved = saving.await.ok().flatten();
 
             let safe_model = display_field(&model, 256).map(|m| m.0).unwrap_or(model);
             json_response(
@@ -599,6 +590,7 @@ pub(crate) async fn switch_model(
                     "provider": provider,
                     "model": safe_model,
                     "take_id": take_id,
+                    "not_saved": not_saved,
                 }),
             )
         }
@@ -841,20 +833,13 @@ pub(crate) async fn set_theme(
             let picked = set.get(&lookup_id).map(|d| d.theme.clone());
             let mut saved = false;
             if picked.is_some() && should_save {
-                let settings_file = dirs.settings_file();
-                let theme_val = Value::String(lookup_id.clone());
-                let res_theme = recode_ext::settings::write_setting(
-                    &settings_file,
-                    &["ui", "theme"],
-                    Some(&theme_val),
-                );
-                let font_val = font_for_save.as_ref().map(|f| Value::String(f.clone()));
-                let res_font = recode_ext::settings::write_setting(
-                    &settings_file,
-                    &["ui", "font"],
-                    font_val.as_ref(),
-                );
-                saved = res_theme.is_ok() && res_font.is_ok();
+                saved = recode_ext::settings::change_settings(&dirs.settings_file(), |_| {
+                    vec![
+                        (vec!["ui", "theme"], Some(json!(lookup_id))),
+                        (vec!["ui", "font"], font_for_save.as_ref().map(|f| json!(f))),
+                    ]
+                })
+                .is_ok();
             }
             (picked, saved)
         } else {
@@ -893,30 +878,6 @@ pub(crate) async fn set_theme(
 
 #[cfg(test)]
 mod tests {
-    use super::persist_default_model;
-    use recode_core::paths::Dirs;
-
-    #[test]
-    fn persist_default_model_roundtrips_through_user_settings() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let root = temp.path().to_string_lossy().into_owned();
-        let dirs =
-            Dirs::resolve(|k| (k == "RECODE_HOME").then(|| root.clone())).expect("dirs resolve");
-
-        persist_default_model(&dirs, "claude-agent", "opus");
-
-        let loaded =
-            recode_ext::settings::load(&dirs, None, None).expect("settings load should succeed");
-        assert!(
-            loaded.warnings.is_empty(),
-            "warnings: {:?}",
-            loaded.warnings
-        );
-        let ui = &loaded.merged_untrusted().ui;
-        assert_eq!(ui.default_provider.as_deref(), Some("claude-agent"));
-        assert_eq!(ui.default_model.as_deref(), Some("opus"));
-    }
-
     fn helper_report(seq: u64) -> recode_store::StoredMessage {
         recode_store::StoredMessage {
             seq,

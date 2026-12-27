@@ -5,9 +5,11 @@
 //! bundle (with `localStorage` + `BroadcastChannel` `RecodeDB` fallback) and deploys it in one
 //! click to GitHub Pages (`gh`), Cloudflare Pages (`wrangler`), or Vercel (`vercel`).
 
+use super::ship_consent::{self, KeysInFiles, OpenKey, SDK_FILE};
 use crate::chat_visuals_assets::app_db_api::{
     self, CLOUDFLARE_WORKER_KV_JS, CloudDbConfig, SUPABASE_SCHEMA_SQL,
 };
+use crate::worktree_api::push;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -15,17 +17,17 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
-use recode_tape::redact::redact_string;
+use recode_tape::outgoing::{OutgoingError, check_texts};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::Command;
 
 const MAX_DEPLOY_BODY_BYTES: usize = 32 * 1024;
+/// How long the push of a page may take. It has pictures in it, and the connection can be slow.
+const PUSH_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 #[path = "ship_bundle_json.rs"]
 mod ship_bundle_json;
@@ -45,6 +47,9 @@ pub(crate) struct PublicDeployReq {
     pub cloud_db: Option<CloudDbConfig>,
     #[serde(default)]
     pub allow_secret_override: Option<bool>,
+    /// The `confirm` of a refusal, to agree that everyone can read those keys.
+    #[serde(default)]
+    pub confirm_public_keys: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,17 +72,15 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
 }
 
 pub(crate) fn inject_portable_sdk_into_bundle(
-    state: &Shared,
     files_dir: &Path,
     slug: &str,
-    include_seed: bool,
+    seed: Option<Value>,
     static_only: bool,
     cloud_db: Option<&CloudDbConfig>,
 ) -> Result<(), String> {
-    let sdk =
-        app_db_api::export_portable_sdk_bundle_js(state, slug, include_seed, static_only, cloud_db);
-    fs::write(files_dir.join("recode-app-sdk.js"), sdk).map_err(|e| e.to_string())?;
-    let _ = fs::write(files_dir.join(".nojekyll"), b"");
+    let sdk = app_db_api::build_portable_sdk_bundle(slug, seed, static_only, cloud_db);
+    fs::write(files_dir.join(SDK_FILE), sdk).map_err(|e| e.to_string())?;
+    fs::write(files_dir.join(".nojekyll"), b"").map_err(|e| e.to_string())?;
 
     if let Ok(entries) = fs::read_dir(files_dir) {
         for entry in entries.flatten() {
@@ -103,20 +106,17 @@ pub(crate) fn inject_portable_sdk_into_bundle(
                     patched.insert_str(0, tag);
                 }
             }
-            let _ = fs::write(&path, patched);
+            fs::write(&path, patched).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
 async fn probe_cmd(bin: &str, args: &[&str]) -> bool {
-    let fut = Command::new(bin)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    matches!(tokio::time::timeout(Duration::from_secs(3), fut).await, Ok(Ok(st)) if st.success())
+    matches!(
+        run_cmd_bounded(bin, args, Path::new("."), 3).await,
+        Ok((true, _))
+    )
 }
 
 async fn get_deploy_providers(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -190,27 +190,27 @@ async fn run_cmd_bounded(
     cwd: &Path,
     timeout_secs: u64,
 ) -> Result<(bool, String), String> {
-    let fut = Command::new(bin)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .output();
-    let out = tokio::time::timeout(Duration::from_secs(timeout_secs), fut)
-        .await
-        .map_err(|_| format!("`{bin}` timed out after {timeout_secs}s"))?
-        .map_err(|e| format!("failed to run `{bin}`: {e}"))?;
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout).trim(),
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok((out.status.success(), redact_string(combined.trim()).0))
+    super::ship_run::run_bounded(bin, args, cwd, Duration::from_secs(timeout_secs)).await
 }
 
+/// Run Git in a folder that is about to be sent. What it refuses is an error: the rest would be sent.
+async fn stage_with_git(stage_dir: &Path, args: &[&str]) -> Result<(), String> {
+    let (is_ok, log) = run_cmd_bounded("git", args, stage_dir, 15).await?;
+    if !is_ok {
+        let command = args.first().copied().unwrap_or_default();
+        return Err(format!(
+            "Nothing was published: `git {command}` failed: {log}"
+        ));
+    }
+    Ok(())
+}
+
+/// What is in `public` may be in the page. Anything else that looks like a credential may not.
 async fn deploy_via_github_pages(
     stage_dir: &Path,
     repo_slug: &str,
     title: &str,
+    public: &[(String, String)],
 ) -> Result<(String, String), String> {
     let (ok_user, login_out) =
         run_cmd_bounded("gh", &["api", "user", "--jq", ".login"], stage_dir, 15).await?;
@@ -219,30 +219,10 @@ async fn deploy_via_github_pages(
         return Err("GitHub CLI is not signed in (`gh auth login`).".into());
     }
     let full_repo = format!("{owner}/{repo_slug}");
-    let (exists, _) = run_cmd_bounded("gh", &["repo", "view", &full_repo], stage_dir, 15).await?;
-    if !exists {
-        let (created, create_log) = run_cmd_bounded(
-            "gh",
-            &[
-                "repo",
-                "create",
-                &full_repo,
-                "--public",
-                "--description",
-                title,
-            ],
-            stage_dir,
-            25,
-        )
-        .await?;
-        if !created {
-            return Err(format!("Could not create `{full_repo}`: {create_log}"));
-        }
-    }
-
-    let _ = run_cmd_bounded("git", &["init", "-b", "gh-pages"], stage_dir, 10).await?;
-    let _ = run_cmd_bounded("git", &["checkout", "-B", "gh-pages"], stage_dir, 10).await?;
-    let _ = run_cmd_bounded("git", &["add", "-A"], stage_dir, 10).await?;
+    stage_with_git(stage_dir, &["init"]).await?;
+    let branch = ["symbolic-ref", "HEAD", "refs/heads/gh-pages"];
+    stage_with_git(stage_dir, &branch).await?;
+    stage_with_git(stage_dir, &["add", "-A"]).await?;
     let (committed, commit_log) = run_cmd_bounded(
         "git",
         &[
@@ -263,24 +243,50 @@ async fn deploy_via_github_pages(
     }
 
     let remote_url = format!("https://github.com/{full_repo}.git");
-    let (pushed, push_log) = run_cmd_bounded(
-        "git",
-        &[
-            "push",
-            "--force",
-            &remote_url,
-            "gh-pages:refs/heads/gh-pages",
-        ],
-        stage_dir,
-        45,
-    )
-    .await?;
-    if !pushed {
-        return Err(format!("Failed pushing `gh-pages` branch: {push_log}"));
+    // GitHub shows the title above the repository's files.
+    let texts = check_texts(&[("the title of the app", title)]);
+    let checked = match texts {
+        Ok(()) => push::check_new(stage_dir, "refs/heads/gh-pages", &remote_url, public).await,
+        Err(refused) => Err(refused),
+    };
+    let checked = checked.map_err(|refused| {
+        let advice = match refused {
+            OutgoingError::Credential { .. } => "Take it out of the app's files and publish again",
+            OutgoingError::Unsent { .. } => "Take it out and publish again",
+            _ => "Look at the app's files and publish again",
+        };
+        format!(
+            "Nothing was published, because {}. {advice}.",
+            refused.reason()
+        )
+    })?;
+    // Not before: a refusal would leave an empty repository behind.
+    let (exists, _) = run_cmd_bounded("gh", &["repo", "view", &full_repo], stage_dir, 15).await?;
+    if !exists {
+        let (created, create_log) = run_cmd_bounded(
+            "gh",
+            &[
+                "repo",
+                "create",
+                &full_repo,
+                "--public",
+                "--description",
+                title,
+            ],
+            stage_dir,
+            25,
+        )
+        .await?;
+        if !created {
+            return Err(format!("Could not create `{full_repo}`: {create_log}"));
+        }
     }
+    let pushed = tokio::task::spawn_blocking(move || checked.send_within(PUSH_LIMIT)).await;
+    let pushed = pushed.map_err(|e| format!("The push of `gh-pages` stopped: {e}"))?;
+    pushed.map_err(|e| format!("The push of `gh-pages` did not go well: {e}"))?;
 
     let pages_endpoint = format!("repos/{full_repo}/pages");
-    let (_, pages_log) = run_cmd_bounded(
+    let (is_on, pages_log) = run_cmd_bounded(
         "gh",
         &[
             "api",
@@ -297,11 +303,37 @@ async fn deploy_via_github_pages(
     )
     .await?;
 
+    // GitHub answers so when an earlier time turned it on.
+    if !is_on && !pages_log.contains("409") {
+        return Err(format!(
+            "The files are in `{full_repo}@gh-pages`, but GitHub Pages could not be turned on, so there may be no page: {pages_log}"
+        ));
+    }
+
     let public_url = format!("https://{owner}.github.io/{repo_slug}/");
-    let summary = format!(
-        "Pushed static bundle + portable RecodeDB to `{full_repo}@gh-pages`.\n{push_log}\n{pages_log}"
-    );
+    let summary =
+        format!("Pushed static bundle + portable RecodeDB to `{full_repo}@gh-pages`.\n{pages_log}");
     Ok((public_url, summary.trim().to_owned()))
+}
+
+/// The keys that a page may have, each with the one file that may have it.
+fn public_texts(
+    project: &Path,
+    web_root: &Path,
+    keys: &KeysInFiles,
+    database: Option<&CloudDbConfig>,
+) -> Vec<(String, String)> {
+    let mut texts = Vec::new();
+    for (key, files) in keys {
+        for file in files {
+            let file = project.join(file);
+            let file = file.strip_prefix(web_root).unwrap_or(&file);
+            texts.push((file.to_string_lossy().into_owned(), key.clone()));
+        }
+    }
+    let token = database.and_then(|database| database.token.as_ref());
+    texts.extend(token.map(|key| (SDK_FILE.to_owned(), format!("\"token\":{}", json!(key)))));
+    texts
 }
 
 async fn deploy_public_app(
@@ -344,16 +376,9 @@ async fn deploy_public_app(
 
     let project = state.current_project();
     let rep = super::ship_preflight::compute_preflight(&project).await;
-    if !rep.secret_scan_clean && !req.allow_secret_override.unwrap_or(false) {
-        return json_response(
-            &state,
-            StatusCode::CONFLICT,
-            json!({
-                "error": "secrets_detected",
-                "message": "Pre-flight secret scan flagged potential credentials. Clean them before public deployment.",
-                "findings": rep.secret_findings,
-            }),
-        );
+    let is_overridden = req.allow_secret_override.unwrap_or(false);
+    if !is_overridden && let Some(refused) = super::flagged(&state, &rep) {
+        return refused;
     }
 
     let Some(web_root) = super::ship_preflight::detect_web_root(&project) else {
@@ -377,6 +402,38 @@ async fn deploy_public_app(
         .unwrap_or(&rep.project_name)
         .to_owned();
 
+    let database = match req.cloud_db.as_ref().map(CloudDbConfig::validate) {
+        Some(Err(message)) => {
+            let answer = json!({ "error": "invalid_cloud_db", "message": message });
+            return json_response(&state, StatusCode::BAD_REQUEST, answer);
+        }
+        Some(Ok(database)) => Some(database),
+        None => None,
+    };
+    let is_on_github = provider == "github_pages";
+    let mut keys = Vec::new();
+    if is_on_github || !is_overridden {
+        keys.extend(OpenKey::in_files(&rep.public_keys));
+    }
+    if is_on_github {
+        keys.extend(database.as_ref().and_then(OpenKey::of_database));
+    }
+    let agreed = &req.confirm_public_keys;
+    if let Some(refused) = ship_consent::refusal(&state, &project, &keys, agreed) {
+        return refused;
+    }
+    let public = public_texts(&project, &web_root, &rep.public_keys, database.as_ref());
+
+    // Read first: an app whose data cannot be read is not put online without it.
+    let seed = if req.include_db_seed.unwrap_or(true) {
+        match app_db_api::workspace_seed(&state) {
+            Ok(seed) => Some(seed),
+            Err(refusal) => return refusal.answer(&state),
+        }
+    } else {
+        None
+    };
+
     let stage_parent = std::env::temp_dir().join(format!(
         "recode-public-deploy-{}-{}",
         slug,
@@ -390,7 +447,7 @@ async fn deploy_public_app(
         );
     }
 
-    let copied = match super::copy_static_release(&web_root, &web_root, &stage_parent) {
+    let (copied, left_out) = match super::copy_static_release(&web_root, &stage_parent) {
         Ok(n) => n,
         Err(e) => {
             let _ = fs::remove_dir_all(&stage_parent);
@@ -402,29 +459,9 @@ async fn deploy_public_app(
         }
     };
 
-    let validated_cloud_db = match req.cloud_db.as_ref() {
-        Some(cfg) => match cfg.validate() {
-            Ok(valid) => Some(valid),
-            Err(msg) => {
-                let _ = fs::remove_dir_all(&stage_parent);
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "invalid_cloud_db", "message": msg }),
-                );
-            }
-        },
-        None => None,
-    };
-
-    if let Err(e) = inject_portable_sdk_into_bundle(
-        &state,
-        &stage_parent,
-        &slug,
-        req.include_db_seed.unwrap_or(true),
-        true,
-        validated_cloud_db.as_ref(),
-    ) {
+    if let Err(e) =
+        inject_portable_sdk_into_bundle(&stage_parent, &slug, seed, true, database.as_ref())
+    {
         let _ = fs::remove_dir_all(&stage_parent);
         return json_response(
             &state,
@@ -434,7 +471,7 @@ async fn deploy_public_app(
     }
 
     let outcome = match provider.as_str() {
-        "github_pages" => deploy_via_github_pages(&stage_parent, &repo_slug, &title).await,
+        "github_pages" => deploy_via_github_pages(&stage_parent, &repo_slug, &title, &public).await,
         "cloudflare_pages" => {
             match run_cmd_bounded(
                 "wrangler",
@@ -490,8 +527,9 @@ async fn deploy_public_app(
                 "provider": provider,
                 "slug": slug,
                 "files_copied": copied + 1,
+                "left_out": left_out,
                 "portable_recode_db": true,
-                "cloud_db_active": validated_cloud_db.is_some(),
+                "cloud_db_active": database.is_some(),
                 "public_url": public_url,
                 "logs": logs,
             }),
@@ -585,18 +623,25 @@ async fn provision_cloud_db(
         slug,
         super::random_hex(6)
     ));
-    if let Err(e) = fs::create_dir_all(&work_dir) {
-        return json_response(
+    // What cannot be written would be deployed as it was before, or without its database.
+    let write_settings = |kv_id: &str| {
+        let settings = render_wrangler_toml(&worker_name, kv_id);
+        fs::write(work_dir.join("wrangler.toml"), settings)
+    };
+    let not_written = |e: std::io::Error| {
+        let _ = fs::remove_dir_all(&work_dir);
+        json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": "temp_dir_failed", "message": e.to_string() }),
-        );
+        )
+    };
+    let written = fs::create_dir_all(&work_dir)
+        .and_then(|()| fs::write(work_dir.join("worker.js"), CLOUDFLARE_WORKER_KV_JS))
+        .and_then(|()| write_settings("00000000000000000000000000000000"));
+    if let Err(e) = written {
+        return not_written(e);
     }
-    let _ = fs::write(work_dir.join("worker.js"), CLOUDFLARE_WORKER_KV_JS);
-    let _ = fs::write(
-        work_dir.join("wrangler.toml"),
-        render_wrangler_toml(&worker_name, "00000000000000000000000000000000"),
-    );
 
     let kv_res = run_cmd_bounded(
         "wrangler",
@@ -621,10 +666,9 @@ async fn provision_cloud_db(
             }),
         );
     };
-    let _ = fs::write(
-        work_dir.join("wrangler.toml"),
-        render_wrangler_toml(&worker_name, &kv_id),
-    );
+    if let Err(e) = write_settings(&kv_id) {
+        return not_written(e);
+    }
     let deploy_res = run_cmd_bounded("wrangler", &["deploy"], &work_dir, 90).await;
     let _ = fs::remove_dir_all(&work_dir);
 

@@ -128,6 +128,62 @@ between; median of 3 runs of 400 requests (`bench/loop-latency/growth.py`):
 What still grows is copying the conversation into the request and writing it as JSON for the provider. A model takes
 seconds to answer, so in one conversation this is hardly felt. It counts where many agents share a machine.
 
+### One short turn
+
+Measured on 26 December 2026, local research snapshot `96f1abc3` against `be89c6e3`: `recode -x` with one question and a scripted model
+that answers at once. What was merged since is not in these figures. An open conversation adds only a little for each
+further turn, so nearly all of this is paid once by every run, which counts for scripts, helpers and swarms.
+
+Instructions of the program itself, without the kernel, in a small project whose database exists:
+
+| Part of the run | Before | After |
+| --- | ---: | ---: |
+| Compiling the list of guarded paths, twice | 51.8 M | 7.3 M |
+| Compiling the redaction rules | 12.1 M | 3.9 M |
+| Loading the guidance files | 5.7 M | 0.0 M |
+| Scanning for credentials | 3.6 M | 3.6 M |
+| Checking and hashing the request | 4.5 M | 4.6 M |
+| Database | 6.4 M | 6.3 M |
+| Everything else | 11.9 M | 11.4 M |
+| **All** | **96.0 M** | **37.1 M** |
+
+The parts after the changes come from a build that also skipped files in the second look for `/undo`, which was taken out
+again (see [below](#what-was-left-alone-and-why)). Both looks together are 0.3 M here, before and after.
+
+With a provider reached over HTTP the client adds 14.8 M, before and after. `recode --version` takes 4.6 M, before
+and after.
+
+What each change brought. CPU time includes the kernel. Median of 40 runs, the programs taking turns; in brackets the
+middle half of the runs:
+
+| After the change | Instructions, small project | CPU, small project | CPU, 3,000 files |
+| --- | ---: | ---: | ---: |
+| Before | 96.0 M | 19.4 ms (19.1 to 19.9) | 56.4 ms (55.5 to 57.4) |
+| The guarded list is compiled when the first path is compared, one set for each category, and in lower case instead of ignoring case (`recode-gate/src/guarded/patterns.rs`) | 51.0 M | 15.6 ms | 52.7 ms |
+| A redaction rule is compiled when the set of all rules says it matched (`recode-tape/src/redact.rs`) | 42.8 M | 14.6 ms | 52.1 ms |
+| Guidance files use the shared list of secret-looking files instead of compiling it again (`recode-ext/src/charts.rs`) | 37.2 M | 14.3 ms | 51.3 ms |
+| The two looks for `/undo` compare files and hash only what changed (`recode-ext/src/turn_undo.rs`) | not counted | 14.2 ms (13.7 to 14.6) | 49.3 ms (48.9 to 50.3) |
+
+- Wall time fell by a few milliseconds too: 103.3 to 97.8 ms in the small project, 139.7 to 131.7 ms with 3,000
+  files. The rest is the disk: 11 `fsync` calls, before and after.
+- `read_file` and `list_files` did not get cheaper by themselves: about 2 ms of CPU time per call. On macOS five
+  sixths of the instructions of such a step are the database's, which writes 34 pages for it, 12 of them for the search
+  index.
+
+**What stays the same.** The set of redaction rules is still compiled for the first text, and it alone decides what is
+found. The guarded list blocks the same paths, compared in tests with a copy that compiles everything first, and
+blocks every path if it cannot be compiled. Both looks for `/undo` read every file they read before. The same writes wait
+for the disk.
+
+**How it was counted.** The server (16 threads, Linux 6.8, x86-64) allows no hardware counters and has no `valgrind`.
+The instructions were counted by stepping through the program with `ptrace`, once for each number. For the table of
+parts, every 10,007th was noted with its call stack, in builds with symbols. The CPU and wall times are from the release
+build at full speed.
+
+**Not known.** The new program has not been run on macOS. There the parts were measured alone, and the guarded list costs
+more, because letter case does not count: 43.0 M instructions for one list before, 3.0 M after, and 8.2 M once a path is
+compared. `bench/loop-latency/short.py` compares two programs on a quiet Mac.
+
 ## What was left alone, and why
 
 - **Most walks and starts were already right.** `find_files`, `search_code`, `symbols`, the graph
@@ -140,6 +196,9 @@ seconds to answer, so in one conversation this is hardly felt. It counts where m
   45 MB program: 4.0 to 4.3 ms with `/bin/true`, against 2.3 to 2.5 ms for the same launcher code in a small
   program. A separate launcher would save about 1.8 ms per command. It would be a second program to
   sign, install and trust, so it is a decision for the maintainers.
+- **The second look for `/undo` reads every file.** Opening only files whose size, times or identity changed took
+  another 9 ms of CPU time off a turn in a project of 3,000 files. It was built and taken out again: a write through a
+  memory mapping that stays open during the whole turn need not change any of them, and undo would miss it.
 - **No persistent shell.** A shell kept open between commands would save its start, about 2 ms, and
   would carry variables, background jobs and open files from one command to the next. The sandbox cannot
   be loosened once applied, so a kept shell could not follow a change of what is allowed, and
@@ -150,15 +209,20 @@ seconds to answer, so in one conversation this is hardly felt. It counts where m
 
 ## What is next in line
 
-- **The undo snapshot.** `crates/recode-ext/src/turn_undo.rs:96` reads and hashes the project at the start of
-  each turn and again at its end: about 20 ms per turn with 3,000 small files, and it is
-  held in memory meanwhile. The second pass could skip files whose size and times did not change.
+- **The undo snapshot.** Each of the two looks reads up to 1,500 files, and both copies are in memory when the turn
+  ends: most of what a large project adds to a short turn. The size is known before a file is opened, so one buffer
+  that is used again could take it with one read, and the second look could compare without a copy. Every file would
+  still be read. What that saves is not measured.
+- **Three syncs before the first request.** The conversation, the run and your message are each synced, and then the
+  request, whose sync covers them all. They could wait for it as read-only calls do.
+- **The tool descriptions** are copied for every request.
 - **The guarded path check** in `search_code` was the largest single cost of a search in the profile:
   every file's path is matched against every guarded pattern.
 
 ## Limits
 
-- One machine: 4 virtual cores, Linux 6.18, ext4 on a virtual disk. Nothing was measured on macOS.
+- One machine: 4 virtual cores, Linux 6.18, ext4 on a virtual disk. Nothing was measured on macOS. The short turn was
+  measured on another, named there.
 - macOS still uses `fork` in the native layer, as the child there has to wait for its parent.
 - Real builds, tests and model replies take far longer than anything on this page.
 - Four threads help only where four cores are free.

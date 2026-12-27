@@ -39,7 +39,7 @@ pub enum WalkAwayRunState {
     Resumed,
     /// Finished normally; Proof Card and finish-line diff are ready.
     Completed,
-    /// Stopped on an error or fail-closed containment fault.
+    /// Stopped on an error or fail-closed containment fault, or cut off when its dashboard stopped.
     Failed,
     /// Stopped explicitly by the operator.
     Cancelled,
@@ -279,7 +279,10 @@ pub struct RunCheckpoint {
     pub branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_commit: Option<String>,
-    pub spent_micro_usd: u64,
+    /// Measured spend in micro-dollars. `None` when unknown. Older versions wrote 0 for that, so the
+    /// spend of a saved run is read from the run and not from here.
+    #[serde(default)]
+    pub spent_micro_usd: Option<u64>,
     pub cap_micro_usd: u64,
     pub completed_requests: u32,
     pub failed_requests: u32,
@@ -634,14 +637,6 @@ pub fn deterministic_branch_name(prompt: &str, suffix: &str) -> String {
     format!("recode/{slug}-{clean_suffix}")
 }
 
-/// Format micro-dollars into a USD string with exact cent precision (e.g. `$1.84`).
-pub fn format_micro_usd(micro_usd: u64) -> String {
-    let cents_total = micro_usd / 10_000;
-    let dollars = cents_total / 100;
-    let cents = cents_total % 100;
-    format!("${dollars}.{cents:02}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,7 +694,5 @@ mod tests {
         assert_eq!(parsed, event);
         assert_eq!(parsed.kind(), "spend_tick");
         assert_eq!(parsed.seq(), 7);
-        assert_eq!(format_micro_usd(1_840_000), "$1.84");
-        assert_eq!(format_micro_usd(100_000), "$0.10");
     }
 }

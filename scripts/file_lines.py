@@ -23,7 +23,7 @@ from pathlib import Path
 LIMIT = 800
 SOURCE_SUFFIXES = frozenset(
     {".rs", ".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".c", ".h", ".cc", ".cpp", ".hpp", ".sh",
-     ".swift", ".go"}
+     ".swift", ".go", ".css", ".html"}
 )
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = Path(__file__).resolve().parent / "file-lines-baseline.txt"

@@ -1,0 +1,31 @@
+{
+  "policy": "recode-prices@v1",
+  "note": "What one model request costs, in millionths of a dollar, from the counts a provider reports. null: not known. The models are made up; prices are millionths of a dollar for a million tokens, and at is the time in unix seconds. The prices of real models are not in here: solo/tools/models.py writes Solo's list from Rust's and make -C solo test checks it. Read by crates/recode-llm/tests/it/shared_rules.rs and solo/tests/test_rules.cpp. why: needed wherever the two differ.",
+  "models": {
+    "plain": {"price": {"input": 1000000, "output": 5000000, "cache_read": 100000, "cache_write": 1250000}},
+    "long": {"price": {"input": 1000000, "output": 5000000, "cache_read": 100000, "cache_write": 1250000}, "long_from": 200000, "long_price": {"input": 2000000, "output": 10000000, "cache_read": 200000, "cache_write": 2500000}},
+    "changing": {"price": {"input": 1000000, "output": 5000000, "cache_read": 100000, "cache_write": 1250000}, "changes_at": 1800000000, "new_price": {"input": 3000000, "output": 15000000, "cache_read": 300000, "cache_write": 3750000}},
+    "both": {"price": {"input": 1000000, "output": 5000000, "cache_read": 100000, "cache_write": 1250000}, "long_from": 200000, "long_price": {"input": 2000000, "output": 10000000, "cache_read": 200000, "cache_write": 2500000}, "changes_at": 1800000000, "new_price": {"input": 3000000, "output": 15000000, "cache_read": 300000, "cache_write": 3750000}}
+  },
+  "cases": [
+    {"name": "Fresh input and output", "model": "plain", "at": 1799999999, "usage": {"input": 1000, "output": 200}, "rust": 2000, "solo": 2000},
+    {"name": "Reads and writes of the cache cost their own rates", "model": "plain", "at": 1799999999, "usage": {"input": 100, "output": 10, "cache_read": 1000, "cache_write": 800}, "rust": 1250, "solo": 1250},
+    {"name": "Counts that are not whole micro-dollars", "model": "plain", "at": 1799999999, "usage": {"input": 1, "output": 0, "cache_read": 1}, "rust": 1, "solo": 2, "why": "Solo rounds each part up, so that many small requests cannot add up to something unseen; Rust rounds the sum down"},
+    {"name": "Less than a micro-dollar", "model": "plain", "at": 1799999999, "usage": {"input": 0, "output": 0, "cache_read": 5}, "rust": 0, "solo": 1, "why": "Solo rounds each part up, so that many small requests cannot add up to something unseen; Rust rounds the sum down"},
+    {"name": "Nothing used costs nothing", "model": "plain", "at": 1799999999, "usage": {"input": 0, "output": 0}, "rust": 0, "solo": 0},
+    {"name": "No count of the input: not known, never zero", "model": "plain", "at": 1799999999, "usage": {"output": 5}, "rust": null, "solo": null},
+    {"name": "No count of the output", "model": "plain", "at": 1799999999, "usage": {"input": 5, "cache_read": 5}, "rust": null, "solo": null},
+    {"name": "The largest cost that fits", "model": "plain", "at": 1799999999, "usage": {"input": 18446744073709551615, "output": 0}, "rust": 18446744073709551615, "solo": 18446744073709551615},
+    {"name": "A sum that does not fit is not known", "model": "plain", "at": 1799999999, "usage": {"input": 18446744073709551615, "output": 1}, "rust": null, "solo": null},
+    {"name": "Nor is a product that does not fit", "model": "plain", "at": 1799999999, "usage": {"input": 1, "output": 18446744073709551615}, "rust": null, "solo": null},
+    {"name": "A prompt at the threshold", "model": "long", "at": 1799999999, "usage": {"input": 200000, "output": 0}, "rust": 200000, "solo": 200000},
+    {"name": "One token more: all of it costs the long rate", "model": "long", "at": 1799999999, "usage": {"input": 200001, "output": 0}, "rust": 400002, "solo": 400002},
+    {"name": "What came from the cache counts to the threshold", "model": "long", "at": 1799999999, "usage": {"input": 1, "output": 0, "cache_read": 200000}, "rust": 40002, "solo": 40002},
+    {"name": "The output does not", "model": "long", "at": 1799999999, "usage": {"input": 0, "output": 201000}, "rust": 1005000, "solo": 1005000},
+    {"name": "A prompt too large to add up", "model": "long", "at": 1799999999, "usage": {"input": 18446744073709551615, "output": 0, "cache_read": 2}, "rust": null, "solo": null},
+    {"name": "The second before a new price", "model": "changing", "at": 1799999999, "usage": {"input": 1000, "output": 0}, "rust": 1000, "solo": 1000},
+    {"name": "From that second on", "model": "changing", "at": 1800000000, "usage": {"input": 1000, "output": 0}, "rust": 3000, "solo": 3000},
+    {"name": "A long prompt keeps the long rate after a new price", "model": "both", "at": 1800000001, "usage": {"input": 200001, "output": 0}, "rust": 400002, "solo": 400002},
+    {"name": "A short one takes the new price", "model": "both", "at": 1800000001, "usage": {"input": 1000, "output": 0}, "rust": 3000, "solo": 3000}
+  ]
+}

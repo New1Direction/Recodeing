@@ -66,7 +66,7 @@
 
 use crate::frontmatter;
 use crate::fsutil::{self, ReadError};
-use crate::guard::SECRET_GLOBS;
+use crate::guard::looks_like_a_secret;
 use crate::warning::Warning;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use recode_core::names::{CHART_FALLBACKS, CHART_FILE};
@@ -476,6 +476,7 @@ pub struct ChartBook {
     options: ChartOptions,
     ignore_all: bool,
     ignore: GlobSet,
+    /// [`ChartOptions::deny`]. The built-in list is [`looks_like_a_secret`].
     deny: GlobSet,
     /// Real paths of every file loaded or waiting. A file is never taken twice.
     seen: HashSet<PathBuf>,
@@ -499,13 +500,8 @@ impl ChartBook {
         let mut warnings = Vec::new();
         let ignore_all = options.ignore.iter().any(|pattern| pattern.trim() == "*");
         let ignore = pattern_set(&options.ignore, &dirs.home, "ignore", false, &mut warnings);
-        let mut deny_patterns: Vec<String> = SECRET_GLOBS
-            .iter()
-            .map(|pattern| pattern.to_string())
-            .collect();
-        deny_patterns.extend(options.deny.iter().cloned());
         // Letter case is ignored: on macOS and Windows `.ENV` opens the file named `.env`.
-        let deny = pattern_set(&deny_patterns, &dirs.home, "deny", true, &mut warnings);
+        let deny = pattern_set(&options.deny, &dirs.home, "deny", true, &mut warnings);
         let mut book = ChartBook {
             home: dirs.home.clone(),
             cwd_real: fsutil::canonical(&cwd),
@@ -770,7 +766,11 @@ impl ChartBook {
     /// Whether a file may not be shown to the model: it is on the deny list under either
     /// spelling of its path, or it sits in the data directory (takes, tapes, the lockbox).
     fn guarded(&self, path: &Path, real: &Path) -> bool {
-        self.deny.is_match(path) || self.deny.is_match(real) || real.starts_with(&self.data_real)
+        looks_like_a_secret(path)
+            || looks_like_a_secret(real)
+            || self.deny.is_match(path)
+            || self.deny.is_match(real)
+            || real.starts_with(&self.data_real)
     }
 
     /// Read one chart file. With `may_wait`, a mentioned file that has `globs` is parked until a

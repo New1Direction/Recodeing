@@ -15,8 +15,20 @@ namespace solo {
 
 namespace {
 
-constexpr size_t kMaxLine = 8u << 20;
+constexpr size_t kMaxLine = 6 * kMaxMessage + (1u << 20);  // a letter can be escaped as \u and four digits
 constexpr size_t kMaxQueued = 8u << 20;
+
+// The id of a request that is not all there, if it stands among the first members, else null.
+std::string id_at_start(sv line) {
+  sv start = line.substr(0, 4096);
+  for (size_t comma = start.find(','); comma != sv::npos; comma = start.find(',', comma + 1)) {
+    std::string so_far = cat({start.substr(0, comma), "}"});
+    auto request = json_parse(so_far);
+    if (!request) continue;  // the comma was inside something
+    if (Json id = (*request)["id"]; id && is_utf8(id.raw())) return std::string(id.raw());
+  }
+  return "null";
+}
 
 struct Client : std::enable_shared_from_this<Client> {
   Engine &engine;
@@ -89,9 +101,18 @@ struct Client : std::enable_shared_from_this<Client> {
     co_return Unit{};
   }
 
+  void refuse_long(sv line) {
+    Out out;
+    out.obj().kraw("id", id_at_start(line)).key("error").obj().kv("code", "too_large");
+    out.kv("message", cat({"a line is at most ", unum(kMaxLine >> 20), " MiB, and this one was longer, so it was skipped"})).end().end();
+    push(std::make_shared<const std::string>(out.take()), false);
+  }
+
   Task<Unit> read_loop() {
     auto self = shared_from_this();
     std::string buffer;
+    size_t looked = 0;      // so much of it holds no line end
+    bool skipping = false;  // what comes is the rest of a line that was too long
     std::vector<char> chunk(16384);
     while (!closed) {
       ssize_t n = ::read(in, chunk.data(), chunk.size());
@@ -103,14 +124,24 @@ struct Client : std::enable_shared_from_this<Client> {
       if (n <= 0) break;
       buffer.append(chunk.data(), static_cast<size_t>(n));
       size_t from = 0;
-      for (size_t end; (end = buffer.find('\n', from)) != std::string::npos; from = end + 1) {
-        std::string line = buffer.substr(from, end - from);
+      for (size_t end; (end = buffer.find('\n', std::max(from, looked))) != std::string::npos; from = end + 1) {
+        if (std::exchange(skipping, false)) continue;
+        sv line = sv(buffer).substr(from, end - from);
         if (trim(line).empty()) continue;
+        if (line.size() > kMaxLine) {
+          refuse_long(line);
+          continue;
+        }
         pending++;
-        loop().spawn(held(shared_from_this(), answer(std::move(line))));
+        loop().spawn(held(shared_from_this(), answer(std::string(line))));
       }
       buffer.erase(0, from);
-      if (buffer.size() > kMaxLine) break;
+      if (!skipping && buffer.size() > kMaxLine) {
+        refuse_long(buffer);
+        skipping = true;
+      }
+      if (skipping) buffer = {};
+      looked = buffer.size();
     }
     input_over = true;
     changed.notify_all();

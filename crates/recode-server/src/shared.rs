@@ -1,0 +1,87 @@
+//! The state that every request handler shares.
+
+use crate::project_switch::RoutingSelectionState;
+use crate::{
+    DashboardConfig, automations_api, bots_api, changes_api, chatgpt_api, claude_agent_api,
+    cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api, router_api, sandbox_api,
+    session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use tokio::sync::Notify;
+
+pub(crate) struct ThemeSelection {
+    pub(crate) theme_id: String,
+    pub(crate) font_override: Option<String>,
+}
+
+pub(crate) struct Shared {
+    pub(crate) host: String,
+    pub(crate) origin: String,
+    pub(crate) cloud_access: cloud_auth::CloudAccess,
+    pub(crate) token: String,
+    pub(crate) protocol: String,
+    pub(crate) config: DashboardConfig,
+    pub(crate) active_client: AtomicBool,
+    pub(crate) session_done: Notify,
+    pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
+    pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
+    pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
+    pub(crate) effort: std::sync::Mutex<String>,
+    pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
+    pub(crate) files_gate: changes_api::FilesGate,
+    pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
+    pub(crate) cli_manager: Arc<cli_api::CliManager>,
+    pub(crate) field_manager: Arc<field_api::FieldManager>,
+    pub(crate) project_dir: std::sync::RwLock<PathBuf>,
+    pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
+    pub(crate) worktree_manager: Arc<worktree_api::WorktreeManager>,
+    pub(crate) labs: crate::labs::Kept,
+    pub(crate) provider_detector: Arc<crate::provider_detect::Detector>,
+    pub(crate) swarm_manager: Arc<swarm_runtime::SwarmManager>,
+    pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
+    pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
+    pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
+    pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
+    pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
+    pub(crate) gemini_agent: Arc<gemini_agent_api::GeminiAgentManager>,
+    pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
+    pub(crate) agent_run_semaphore: Arc<tokio::sync::Semaphore>,
+    pub(crate) http_client: reqwest::Client,
+    /// Present in live sessions unless disabled with `RECODE_BOTS=0`.
+    pub(crate) bots: Option<Arc<bots_api::BotsRuntime>>,
+    /// The Climb panel's `uphill` run, one at a time.
+    pub(crate) uphill_runs: uphill_run::UphillRuns,
+}
+
+pub(crate) fn default_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+pub(crate) fn default_agent_run_semaphore() -> Arc<tokio::sync::Semaphore> {
+    let limit = std::env::var("RECODE_MAX_CONCURRENT_AGENTS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(4)
+        .clamp(1, 32);
+    Arc::new(tokio::sync::Semaphore::new(limit))
+}
+
+impl Shared {
+    pub(crate) fn resolve_dirs(&self) -> Option<recode_core::paths::Dirs> {
+        self.dirs_override
+            .clone()
+            .or_else(|| recode_core::paths::Dirs::from_env().ok())
+    }
+
+    pub(crate) fn current_project(&self) -> PathBuf {
+        self.project_dir
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| self.config.project.clone())
+    }
+}

@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="/studio-fullstack.css" />
     <link rel="stylesheet" href="/builder-launch.css" />
     <link rel="stylesheet" href="/mobile.css" />
+    <script src="/dollars.js" defer></script>
     <script src="/receipt.js" defer></script>
     <script src="/change-review.js" defer></script>
     <script src="/backdrop.js" defer></script>
@@ -90,6 +91,7 @@
     <script src="/business-starters.js" defer></script>
     <script src="/experience-mode.js" defer></script>
     <script src="/studio-hub.js" defer></script>
+    <script src="/state-files.js" defer></script>
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
@@ -103,9 +105,7 @@
           <span class="brand-logo" aria-hidden="true">
             <img class="brand-orb-img" src="/orb.png" width="28" height="28" alt="" />
           </span>
-          <span class="brand-text"
-            >Recodeing<small id="brand-subtitle">Local</small></span
-          >
+          <span class="brand-text">Recodeing<small id="brand-subtitle">Local</small></span>
         </div>
 
         <button
@@ -1001,9 +1001,9 @@
                   >
                     <div class="orch-choice-head">
                       <strong>Plan</strong>
-                      <span>Read-only steps</span>
+                      <span>Asks first</span>
                     </div>
-                    <p>Explores first and maps safe implementation steps.</p>
+                    <p>Read-only helpers, and every change is asked about first.</p>
                   </button>
                   <button
                     type="button"
@@ -1014,10 +1014,11 @@
                   >
                     <div class="orch-choice-head">
                       <strong>Auto</strong>
-                      <span>Mode picker</span>
+                      <span>Mode note</span>
                     </div>
                     <p>
-                      Picks Quick, Standard, Thorough or Plan for each message.
+                      The helpers of Thorough, and a note on which mode would
+                      fit each message.
                     </p>
                   </button>
                   <div class="orch-menu-divider" role="separator"></div>
@@ -1202,7 +1203,6 @@
                         <path d="M10 4.2v11.6M4.2 10h11.6" />
                       </svg>
                     </button>
-                    <button type="button" class="pill-btn" id="composer-annotate" title="Draw on a screenshot before attaching">Annotate</button>
                     <div class="orch-wrap" id="orchestrator-wrap">
                       <button
                         type="button"
@@ -1755,7 +1755,7 @@
                   <label class="threads-wt-pill swarm-sandbox-pill">
                     <input type="checkbox" id="verify-sandbox-toggle" class="threads-wt-input" />
                     <span class="threads-wt-dot" aria-hidden="true"></span>
-                    <span>Prefer Instant Linux Sandbox when available</span>
+                    <span>Run the check in the sandbox</span>
                   </label>
                 </section>
 
@@ -3441,7 +3441,7 @@
                   id="byok-model"
                   type="text"
                   spellcheck="false"
-                  placeholder="anthropic/claude-sonnet-4"
+                  placeholder="anthropic/claude-sonnet-5.6"
                   aria-label="Model ID for the browser key"
                 />
                 <input
@@ -3737,9 +3737,9 @@
       <div class="perm-options" id="perm-options">
         <button
           type="button"
-          class="perm-option active"
+          class="perm-option"
           data-gate="ask"
-          aria-pressed="true"
+          aria-pressed="false"
         >
           <div class="perm-option-head">
             <strong>Guarded (Ask)</strong>
@@ -3763,9 +3763,9 @@
 
         <button
           type="button"
-          class="perm-option"
+          class="perm-option active"
           data-gate="workspace"
-          aria-pressed="false"
+          aria-pressed="true"
         >
           <div class="perm-option-head">
             <strong>Workspace Auto</strong>

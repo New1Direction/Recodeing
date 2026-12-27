@@ -6,8 +6,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { dashboardScript } = require("./page_script.cjs");
 
-const source = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+const source = dashboardScript();
 
 /** dashboard.js's offlineWords, on its own. */
 function offlineWords() {

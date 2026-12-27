@@ -9,6 +9,7 @@
 #include "http.hpp"
 #include "proc.hpp"
 #include "redact.hpp"
+#include "withheld.hpp"
 
 using namespace solo;
 
@@ -22,6 +23,18 @@ static void test_json_accepts_and_refuses() {
   std::string deep(200, '[');
   deep.append(200, ']');
   CHECK(!json_parse(deep));
+}
+
+static void test_json_knows_what_is_named_twice() {
+  auto of = [](sv text, bool any_case = false) { return json_repeated(*json_parse(text), any_case).value_or("-"); };
+  CHECK_EQ(of(R"({"a":1,"b":{"a":2},"c":[{"a":1},{"a":1}],"A":3})"), "-");
+  CHECK_EQ(of(R"({"a":1,"b":2,"a":3})"), "a");
+  CHECK_EQ(of(R"({"a":1,"\u0061":3})"), "a");
+  CHECK_EQ(of(R"({"":1,"":3})"), "");
+  CHECK_EQ(of(R"({"a":1,"A":3})"), "-");
+  CHECK_EQ(of(R"({"Ab":1,"aB":3})", true), "ab");
+  CHECK_EQ(of(R"([1,[{"x":[{"y":"\"y\":1","z":0,"y":2}]}]])"), "y");
+  CHECK_EQ(of(R"("a")"), "-");
 }
 
 static void test_json_reads() {
@@ -54,6 +67,27 @@ static void test_json_writes_what_it_reads() {
   CHECK_EQ((*back)["s"].str(), odd);
   CHECK((*back)["u"].is_null());
   CHECK_EQ(sv((*back)["a"].raw()), sv("[1,\"x\",{}]"));
+}
+
+static void test_what_is_no_character_is_mended() {
+  for (sv fine : {sv(""), sv("plain text of more than eight bytes"), sv("seven..\xC3\xA9"), sv("\xF0\x9F\x98\x80")}) CHECK(is_utf8(fine));
+  for (sv bad : {sv("\xE9"), sv("eight...\xE9"), sv("\xC3"), sv("\xED\xA0\xBD"), sv("\xC0\xAF"), sv("\xF0\x9F\x98")}) CHECK(!is_utf8(bad));
+  Out out;
+  out.arr().val("caf\xE9 \xC3\xA9").end();
+  CHECK_EQ(out.text(), std::string("[\"caf\xEF\xBF\xBD \xC3\xA9\"]"));
+
+  for (sv fine : {sv(R"(["\u00e9 \ud83d\ude00 \\ud83d \\\\ud83d \n"])"), sv("[\"\xC3\xA9\"]")}) {
+    std::string json(fine);
+    CHECK(!json_mend(json));
+    CHECK_EQ(json, std::string(fine));
+  }
+  for (auto [bad, mended] : {std::pair<sv, sv>(R"(["\ud83d"])", R"(["\ufffd"])"), {R"(["\uDE00\ud83d\ude00\uD83Dx"])", R"(["\ufffd\ud83d\ude00\ufffdx"])"},
+                             {R"(["\\\ud83d\ud83d\ude00"])", R"(["\\\ufffd\ud83d\ude00"])"}, {"[\"\xE9\"]", "[\"\xEF\xBF\xBD\"]"}}) {
+    std::string json(bad);
+    CHECK(json_mend(json));
+    CHECK_EQ(json, std::string(mended));
+    CHECK(!json_mend(json));
+  }
 }
 
 static void test_simd_scan_matches_the_plain_one() {
@@ -169,6 +203,87 @@ static void test_redaction_agrees_with_recode() {
     seen++;
   });
   CHECK(seen > 40);
+}
+
+// Text that is shown while it is written comes out as the same text, however it is cut. Returns the
+// most bytes that waited after a piece.
+static size_t check_at_once(sv text, size_t size) {
+  Redactor redactor(false, true);
+  std::string out, whole = redact(text);
+  size_t most = 0;
+  for (size_t at = 0; at < text.size(); at += size) {
+    redactor.feed(text.substr(at, size), out);
+    if (!sv(whole).starts_with(out)) break;  // said below
+    most = std::max(most, whole.size() - std::min(whole.size(), out.size() + (text.size() - std::min(text.size(), at + size))));
+  }
+  redactor.finish(out);
+  if (out != whole) CHECK_EQ(cat({"in pieces of ", unum(size), ": ", out}), cat({"at once: ", whole}));
+  return most;
+}
+
+static void test_redaction_while_it_is_written() {
+  auto file = read_file("../crates/recode-tape/tests/recode-redact-v1.json");
+  std::string text = file ? *file : "";
+  auto doc = json_parse(text);
+  if (doc) (*doc)["cases"].each([&](Json one) {
+    for (size_t size = 1; size < 30; size++) check_at_once(cat({"so ", one["input"].str(), " and\nmore"}), size);
+    for (size_t size = 1; size < 30; size++) check_at_once(one["input"].str(), size);
+  });
+  // Made of what the rules look for, in any order: most of it is nearly a secret.
+  const sv parts[] = {"sk-", "a", "B7", "abcdefghijklmnopqrst", "ABCDEFGHIJKLMNOP", "0123456789", "g", "gh", "ghp_", "github_pat_", "xox", "xoxb-", "AKIA", "AIza",
+                      "eyJ", ".", "eyJhbGciOiJI", ".eyJ", ".eyJzdWIiOiIx", ".SflKxwRJSMeK", "DB_PASSWORD", "API_TOKEN", "TOKEN", "KEY", "=", ":", " ", " ", "\t", "\"", "\"", "'", "\"password\"", "\"token", "\\",
+                      "Bearer ", "bearer", "://", "/", "@", "me", "${", "${NAME}", "}", "process.env.X", "os.environ[\"X\"]", ".trim()", ",", ";", "=", "-", "-----",
+                      "-----BEGIN ", "RSA ", "PRIVATE KEY", "-----", "-----END", "PRIVATE KEY-----", "\n", "\r\n", "é", "_", "12"};
+  u64 state = 20261226;
+  auto pick = [&state](size_t below) {  // the same every time
+    state = state * 6364136223846793005u + 1442695040888963407u;
+    return static_cast<size_t>(state >> 33) % below;
+  };
+  for (int i = 0; i < 60000; i++) {
+    std::string made;
+    for (size_t left = 2 + pick(12); left > 0; left--) made += parts[pick(std::size(parts))];
+    check_at_once(made, 1 + pick(9));
+  }
+  // Ordinary text hardly waits: at most the word that is being written.
+  sv prose = "The gateway starts with `run.sh --port 8080` and reads \"config\" first; see https://host/a/b.\n"
+             "- **HTTP** on GET and POST: a request can fail, so begin again after e.g. 30 s.\n"
+             "  if (x > 0) { return \"token\"; }  // go on\n| a | b |\n|---|---|\n";
+  CHECK(check_at_once(prose, 1) <= 12);
+}
+
+static void test_secrets_that_cannot_be_taken_out() {
+  std::string key = "sk-" + std::string(24, 'a');
+  auto rules = [](const std::string &json) {
+    CHECK(bool(json_parse(json)));
+    std::string out;
+    for (sv rule : secrets_in(Json(json))) out += cat({rule, " "});
+    return out;
+  };
+  CHECK_EQ(rules(R"({"path":"a","content":"x )" + key + R"(","more":[{"b":"MY_TOKEN=abc"}]})"), std::string("provider_api_key env_assignment "));
+  CHECK_EQ(rules(R"({"token":"abc"})"), std::string("json_secret_field "));
+  CHECK_EQ(rules(R"([{"type":"function_call","arguments":"{\"token\":\"abc\"}"}])"), std::string("json_secret_field "));
+  CHECK_EQ(rules(R"({")" + key + R"(":1})"), std::string("provider_api_key "));
+  // How a string is written in JSON does not count, and neither does what was taken out before.
+  for (const char *clean : {R"({"content":"DB_PASSWORD = os.environ[\"DB_PASSWORD\"]\n"})", R"({"arguments":"{\"content\":\"A_TOKEN = os.environ[\\\"A_TOKEN\\\"]\"}"})",
+                            R"({"old":"DB_PASSWORD=[REDACTED:env_assignment]","token":"[REDACTED:json_secret_field]"})", R"({"token":5,"a":null})", "[]"})
+    CHECK_EQ(rules(clean), std::string());
+}
+
+static void test_what_is_said_about_a_credential_is_none_itself() {
+  std::string many(24, 'a');
+  std::vector<std::string> seen;
+  for (const std::string &text : {"sk-" + many, "MY_TOKEN=" + many, "Bearer " + many, "https://me:" + many + "@host", std::string("eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"),
+                                  std::string("{\"password\":\"pw\"}"), std::string("-----BEGIN PRIVATE KEY-----\nx\n")}) {
+    ModelReply reply;
+    Out args;
+    args.obj().kv("content", text).end();
+    reply.calls.push_back({"id", "write_file", args.take()});
+    std::string shapes = shapes_in_calls(reply), message = ask_without(shapes);
+    CHECK(!shapes.empty() && std::find(seen.begin(), seen.end(), shapes) == seen.end());
+    CHECK_EQ(redact(message), message);
+    CHECK(message.find(text) == std::string::npos);
+    seen.push_back(shapes);
+  }
 }
 
 static void test_head_and_tail() {
@@ -368,6 +483,39 @@ static void test_budget() {
   CHECK_EQ(few.admit({}).error().code, std::string("budget_requests"));
 }
 
+static void test_a_request_that_is_not_on_record_is_not_sent() {
+  run_loop([]() -> Task<Unit> {
+    setenv("RECODE_LOCAL_CHAT_URL", "http://127.0.0.1:1", 1);  // where nobody listens: sending would be "unreachable"
+    auto connection = connect("local");
+    CHECK(bool(connection));
+    Cancel cancel;
+    for (bool full_disk : {true, false}) {
+      auto budget = std::make_shared<Budget>();
+      ModelRequest request;
+      request.connection = &*connection;
+      request.head = std::make_shared<const std::string>("{");
+      request.tail = "}";
+      request.model = "claude-haiku-5-5";
+      request.max_output = request.input_bound = 1000;
+      request.max_retries = 0;
+      u64 most = 0;
+      std::optional<Spent> spent;
+      request.before = [&](Budget::Hold hold) -> Task<Status> {
+        most = hold.cost.value_or(0);
+        if (!full_disk) cancel.fire();
+        co_return full_disk ? Status(fail("no_space", {"the disk is full"})) : ok();
+      };
+      request.after = [&](const Spent &one) { spent = one; };
+      ModelOutcome outcome = co_await ask_model(std::move(request), budget, {}, {}, &cancel);
+      CHECK_EQ(outcome.code(), std::string(full_disk ? "error" : "cancelled"));
+      CHECK(!full_disk || outcome.message == "not sent: the disk is full");
+      CHECK(most > 0 && spent && spent->exact && spent->tokens == 0 && spent->cost == 0);  // known to be nothing
+      CHECK(budget->cost() == std::optional<u64>(0));
+    }
+    co_return Unit{};
+  });
+}
+
 static void test_prices() {
   const ModelInfo *haiku = model_info("claude-haiku-5-5");
   CHECK(haiku != nullptr);
@@ -380,13 +528,18 @@ static void test_prices() {
 
 int main() {
   RUN(test_json_accepts_and_refuses);
+  RUN(test_json_knows_what_is_named_twice);
   RUN(test_json_reads);
   RUN(test_json_writes_what_it_reads);
+  RUN(test_what_is_no_character_is_mended);
   RUN(test_simd_scan_matches_the_plain_one);
   RUN(test_events_in_any_pieces);
   RUN(test_replies_in_any_pieces);
   RUN(test_redaction);
   RUN(test_redaction_agrees_with_recode);
+  RUN(test_redaction_while_it_is_written);
+  RUN(test_secrets_that_cannot_be_taken_out);
+  RUN(test_what_is_said_about_a_credential_is_none_itself);
   RUN(test_head_and_tail);
   RUN(test_loop_timers_and_cancel);
   RUN(test_loop_pipes_and_offload);
@@ -394,6 +547,7 @@ int main() {
   RUN(test_processes);
   RUN(test_command_env_holds_no_keys);
   RUN(test_budget);
+  RUN(test_a_request_that_is_not_on_record_is_not_sent);
   RUN(test_prices);
   return check_done("runtime");
 }

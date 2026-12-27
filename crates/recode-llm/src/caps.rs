@@ -1,16 +1,16 @@
 //! What each known model can do and what it costs.
 //!
 //! The table is filled from the provider documentation read on 2026-11-10 (research notes 07,
-//! section 11, for Anthropic; 08 for OpenAI, Google and xAI). A model that is not in the table
-//! has empty caps: every limit is `None`, every flag `false`, no price. Nothing is guessed from
-//! a model's name.
+//! section 11, for Anthropic; 08 for OpenAI, Google and xAI) and checked against the providers' price
+//! pages on 2026-12-26. A model that is not in the table has empty caps: every limit is `None`, every
+//! flag `false`, no price. Nothing is guessed from a model's name.
 //!
 //! Prices are micro-dollars per million tokens (`$1.00` is `1_000_000`).
 //!
 //! | Rule | Where it applies |
 //! | --- | --- |
-//! | A longer prompt moves the whole request to a higher rate | Haiku 5.5 above 100,000 tokens; several OpenAI models above 272,000; Gemini 3.1 Pro above 200,000; xAI from 200,000 |
-//! | The list price changes on a published date | Gemini 4 on 2026-12-01; Gemini 3.8 and 3.6 Flash on 2027-01-01 |
+//! | A longer prompt moves the whole request to a higher rate | Haiku 5.5 above 100,000 tokens; OpenAI's models with a window of 1,050,000 above 272,000; Gemini 3.1 Pro above 200,000; xAI from 200,000 |
+//! | The list price changes on a published date | Gemini 3.8 and 3.6 Flash on 2027-01-01; cache writes on Gemini 4 on 2027-01-12 |
 //! | A fast tier costs more | Not priced here: [`ModelInfo::price`] returns `None` for `Tempo::Brisk` |
 //!
 //! `ModelCaps::price` (what [`Provider::caps`](recode_core::Provider::caps) returns) is the
@@ -89,8 +89,8 @@ impl ModelInfo {
             efforts: self.efforts.to_vec(),
             brisk: self.brisk,
             price: self.short_prompt_price(now_unix),
-            // A model's own trait: the connection that sends its requests sets this.
-            ignores_output_cap: false,
+            // The connection that sends the requests knows what it leaves out of them.
+            ..ModelCaps::default()
         }
     }
 
@@ -128,75 +128,15 @@ const fn price(input: u64, output: u64, cache_read: u64, cache_write: u64) -> Pr
     }
 }
 
-const LOW_TO_MAX: &[Effort] = &[
-    Effort::Low,
-    Effort::Medium,
-    Effort::High,
-    Effort::Xhigh,
-    Effort::Max,
-];
-const NONE_TO_MAX: &[Effort] = &[
-    Effort::None,
-    Effort::Low,
-    Effort::Medium,
-    Effort::High,
-    Effort::Xhigh,
-    Effort::Max,
-];
-const NONE_TO_XHIGH: &[Effort] = &[
-    Effort::None,
-    Effort::Low,
-    Effort::Medium,
-    Effort::High,
-    Effort::Xhigh,
-];
 const LOW_TO_XHIGH: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh];
 const LOW_TO_HIGH: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High];
 const MINIMAL_TO_HIGH: &[Effort] = &[Effort::Minimal, Effort::Low, Effort::Medium, Effort::High];
 const UNLISTED: &[Effort] = &[];
 
-/// 2026-12-01T00:00:00Z.
-const DEC_2026: u64 = 1_796_083_200;
 /// 2027-01-01T00:00:00Z.
 const JAN_2027: u64 = 1_798_761_600;
-
-const fn openai(
-    id: &'static str,
-    context_window: u64,
-    efforts: &'static [Effort],
-    base_price: Price,
-    surcharge: bool,
-) -> ModelInfo {
-    // 08 section 1.2. Above 272K input tokens some models bill 2x input and cache rates and 1.5x
-    // output for the whole request. The 2x fast tier is listed for the priced chat models.
-    let long_prompt = if surcharge {
-        Some((
-            272_000,
-            price(
-                base_price.input * 2,
-                base_price.output * 3 / 2,
-                base_price.cache_read * 2,
-                base_price.cache_write * 2,
-            ),
-        ))
-    } else {
-        None
-    };
-    ModelInfo {
-        id,
-        vendor: Vendor::OpenAi,
-        kind: ModelKind::Chat,
-        context_window: Some(context_window),
-        max_output_tokens: Some(128_000),
-        vision: true,
-        tools: true,
-        efforts,
-        brisk: true,
-        base_price: Some(base_price),
-        long_prompt,
-        price_change: None,
-    }
-}
+/// 2027-01-12T00:00:00Z: from then on Gemini 4 bills a cache write at 1.25 times the input rate.
+const JAN_12_2027: u64 = 1_799_712_000;
 
 const fn gemini(
     id: &'static str,
@@ -205,7 +145,8 @@ const fn gemini(
     long_prompt: Option<(u64, Price)>,
     price_change: Option<(u64, Price)>,
 ) -> ModelInfo {
-    // 08 section 2.2. Gemini bills no separate cache-write rate, so cache_write equals input.
+    // 08 section 2.2. Until JAN_12_2027 no Gemini model has a cache-write rate of its own, so
+    // cache_write equals input.
     ModelInfo {
         id,
         vendor: Vendor::Google,
@@ -269,141 +210,46 @@ const fn image(
     }
 }
 
-/// The models this build knows, besides Claude (`caps_claude`) and DeepSeek (`caps_deepseek`).
+/// The models of Google and xAI. The others are in `caps_claude`, `caps_openai` and `caps_deepseek`.
 pub const MODELS: &[ModelInfo] = &[
-    // ---- OpenAI
-    openai(
-        "gpt-6-astra",
-        1_050_000,
-        LOW_TO_MAX,
-        price(10_000_000, 50_000_000, 1_000_000, 12_500_000),
-        true,
-    ),
-    openai(
-        "gpt-6.1-sol",
-        1_050_000,
-        LOW_TO_MAX,
-        price(2_000_000, 10_000_000, 100_000, 2_500_000),
-        false,
-    ),
-    openai(
-        "gpt-6.1-terra",
-        1_050_000,
-        NONE_TO_MAX,
-        price(1_000_000, 5_000_000, 50_000, 1_250_000),
-        true,
-    ),
-    openai(
-        "gpt-6-sol",
-        1_050_000,
-        NONE_TO_MAX,
-        price(2_000_000, 10_000_000, 200_000, 2_500_000),
-        true,
-    ),
-    openai(
-        "gpt-6-luna",
-        1_050_000,
-        NONE_TO_MAX,
-        price(100_000, 500_000, 10_000, 125_000),
-        true,
-    ),
-    openai(
-        "gpt-5.6-sol",
-        1_050_000,
-        NONE_TO_MAX,
-        price(4_000_000, 20_000_000, 400_000, 5_000_000),
-        false,
-    ),
-    openai(
-        "gpt-5.6",
-        1_050_000,
-        NONE_TO_MAX,
-        price(4_000_000, 20_000_000, 400_000, 5_000_000),
-        false,
-    ),
-    // Efforts for the two smaller 5.6 models were not read.
-    openai(
-        "gpt-5.6-terra",
-        1_050_000,
-        UNLISTED,
-        price(2_000_000, 12_000_000, 200_000, 2_500_000),
-        false,
-    ),
-    openai(
-        "gpt-5.6-luna",
-        1_050_000,
-        UNLISTED,
-        price(200_000, 1_200_000, 20_000, 250_000),
-        false,
-    ),
-    // 5.5 and 5.4 do not bill cache writes apart from input.
-    openai(
-        "gpt-5.5",
-        1_050_000,
-        NONE_TO_XHIGH,
-        price(5_000_000, 30_000_000, 500_000, 5_000_000),
-        false,
-    ),
-    openai(
-        "gpt-5.5-2026-04-23",
-        1_050_000,
-        NONE_TO_XHIGH,
-        price(5_000_000, 30_000_000, 500_000, 5_000_000),
-        false,
-    ),
-    openai(
-        "gpt-5.4",
-        1_050_000,
-        NONE_TO_XHIGH,
-        price(2_500_000, 15_000_000, 250_000, 2_500_000),
-        true,
-    ),
-    openai(
-        "gpt-5.4-2026-03-05",
-        1_050_000,
-        NONE_TO_XHIGH,
-        price(2_500_000, 15_000_000, 250_000, 2_500_000),
-        true,
-    ),
-    openai(
-        "gpt-5.4-mini",
-        400_000,
-        NONE_TO_XHIGH,
-        price(750_000, 4_500_000, 75_000, 750_000),
-        false,
-    ),
-    openai(
-        "gpt-5.4-mini-2026-03-17",
-        400_000,
-        NONE_TO_XHIGH,
-        price(750_000, 4_500_000, 75_000, 750_000),
-        false,
-    ),
-    image("gpt-image-2.6-sunburst", Vendor::OpenAi, None, None),
-    image("gpt-image-2.6-flare", Vendor::OpenAi, None, None),
-    image("gpt-image-2.5-sunburst", Vendor::OpenAi, None, None),
-    image("gpt-image-2.5-flare", Vendor::OpenAi, None, None),
     // ---- Google
     gemini(
         "gemini-4-neon",
         LOW_TO_XHIGH,
         price(3_000_000, 15_000_000, 150_000, 3_000_000),
         None,
+        Some((
+            JAN_12_2027,
+            price(3_000_000, 15_000_000, 150_000, 3_750_000),
+        )),
+    ),
+    gemini(
+        "gemini-4-hydrogen",
+        LOW_TO_XHIGH,
+        price(1_500_000, 7_500_000, 75_000, 1_500_000),
         None,
+        Some((JAN_12_2027, price(1_500_000, 7_500_000, 75_000, 1_875_000))),
     ),
     gemini(
         "gemini-4-carbon",
         LOW_TO_HIGH,
-        price(2_000_000, 10_000_000, 100_000, 2_000_000),
+        price(4_000_000, 20_000_000, 200_000, 4_000_000),
         None,
-        Some((DEC_2026, price(4_000_000, 20_000_000, 200_000, 4_000_000))),
+        Some((
+            JAN_12_2027,
+            price(4_000_000, 20_000_000, 200_000, 5_000_000),
+        )),
     ),
+    // Shut down on 2026-12-15. Google answers it with Carbon, at Carbon's price.
     gemini(
         "gemini-4-argon",
         LOW_TO_HIGH,
-        price(2_000_000, 10_000_000, 100_000, 2_000_000),
+        price(4_000_000, 20_000_000, 200_000, 4_000_000),
         None,
-        Some((DEC_2026, price(4_000_000, 20_000_000, 200_000, 4_000_000))),
+        Some((
+            JAN_12_2027,
+            price(4_000_000, 20_000_000, 200_000, 5_000_000),
+        )),
     ),
     gemini(
         "gemini-3.8-flash",
@@ -493,6 +339,7 @@ pub fn lookup(model: &str) -> Option<&'static ModelInfo> {
         .iter()
         .find(|info| info.id == model)
         .or_else(|| crate::caps_claude::lookup(model))
+        .or_else(|| crate::caps_openai::lookup(model))
         .or_else(|| crate::caps_deepseek::lookup(model))
 }
 
@@ -579,6 +426,14 @@ pub fn clamp_effort(wanted: Effort, accepted: &[Effort]) -> Option<Effort> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOW_TO_MAX: &[Effort] = &[
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
 
     #[test]
     fn unknown_models_have_empty_caps() {
@@ -737,25 +592,32 @@ mod tests {
 
     #[test]
     fn scheduled_price_changes_apply_from_their_date() {
-        let argon = lookup("gemini-4-argon").unwrap();
-        assert_eq!(argon.caps(DEC_2026 - 1).price.unwrap().input, 2_000_000);
-        assert_eq!(argon.caps(DEC_2026).price.unwrap().input, 4_000_000);
+        let flash = lookup("gemini-3.8-flash").unwrap();
+        assert_eq!(flash.caps(JAN_2027 - 1).price.unwrap().input, 750_000);
+        assert_eq!(flash.caps(JAN_2027).price.unwrap().input, 1_500_000);
         assert_eq!(
-            argon
-                .price(&usage(5, 5), Tempo::Steady, DEC_2026 + 10)
+            flash
+                .price(&usage(5, 5), Tempo::Steady, JAN_2027 + 10)
                 .unwrap()
                 .output,
-            20_000_000
+            7_500_000
         );
     }
 
     #[test]
-    fn openai_long_prompt_surcharge() {
-        let astra = lookup("gpt-6-astra").unwrap();
-        let (threshold, long) = astra.long_prompt.unwrap();
-        assert_eq!(threshold, 272_000);
-        assert_eq!(long, price(20_000_000, 75_000_000, 2_000_000, 25_000_000));
-        assert_eq!(lookup("gpt-6.1-sol").unwrap().long_prompt, None);
+    fn a_cache_write_on_gemini_4_costs_a_quarter_more_than_input_from_january_12() {
+        for model in ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"] {
+            let row = lookup(model).unwrap();
+            let before = row.caps(JAN_12_2027 - 1).price.unwrap();
+            let after = row.caps(JAN_12_2027).price.unwrap();
+            assert_eq!(before.cache_write, before.input, "{model}");
+            assert_eq!(after.cache_write, before.input * 5 / 4, "{model}");
+            assert_eq!(
+                (after.input, after.output, after.cache_read),
+                (before.input, before.output, before.cache_read),
+                "{model}"
+            );
+        }
     }
 
     #[test]
@@ -805,7 +667,7 @@ mod tests {
             Some(Effort::High)
         );
         assert_eq!(
-            clamp_effort(Effort::Minimal, NONE_TO_MAX),
+            clamp_effort(Effort::Minimal, &[Effort::None, Effort::Low]),
             Some(Effort::None)
         );
         assert_eq!(clamp_effort(Effort::High, &[]), None);

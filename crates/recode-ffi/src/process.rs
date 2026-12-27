@@ -6,21 +6,25 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 
+use crate::groups::{self, Group, Starting};
 use recode_core::config::BoothNetwork;
 use retained::{KEPT_HEAD, KEPT_TAIL, Retained, split_at_gap};
 
 mod files;
 mod retained;
+mod signals;
 mod staging;
 
 pub use files::{
     DirectoryEntry, DirectoryEntryKind, file_has_acls, file_has_visible_xattrs, list_directory,
     list_directory_prefix, open_child_directory, open_directory, open_regular_beneath,
 };
+pub use signals::is_ignored;
 pub use staging::{register_staged_mount, unregister_staged_mount};
 
 const OK: i32 = 0;
 const SYSTEM_ERROR: i32 = -3;
+const CLOSED: i32 = -6;
 const EV_STDOUT: i32 = 1;
 const EV_STDERR: i32 = 2;
 const EV_EXIT: i32 = 3;
@@ -123,7 +127,9 @@ unsafe extern "C" {
         cap: usize,
         event: *mut PumpEvent,
     ) -> i32;
+    fn rcn_proc_pid(proc: *const c_void) -> i64;
     fn rcn_proc_exit_info(proc: *const c_void, out: *mut ExitInfo) -> i32;
+    fn rcn_proc_signal(proc: *mut c_void, signo: i32) -> i32;
     fn rcn_proc_terminate(proc: *mut c_void) -> i32;
     fn rcn_proc_retained(proc: *const c_void, stream: i32, out: *mut NativeBuf) -> i32;
     fn rcn_proc_free(proc: *mut c_void);
@@ -243,6 +249,9 @@ pub struct ProcessOptions {
 #[derive(Debug)]
 pub struct ProcessResult {
     pub exit_code: Option<i32>,
+    /// The runner confirmed the process group was gone before final cleanup.
+    /// A successful shell can still have children that cleanup must stop.
+    pub group_closed: bool,
     pub signal: Option<i32>,
     pub timed_out: bool,
     pub cancelled: bool,
@@ -344,7 +353,10 @@ fn run_inner(
     is_cancelled: Option<&dyn Fn() -> bool>,
     mut on_chunk: Option<ChunkCallback<'_>>,
 ) -> Result<ProcessResult, NativeError> {
-    if is_cancelled.is_some_and(|check| check()) {
+    let asks = is_cancelled.is_some();
+    // The end of this program is one for its commands too.
+    let is_cancelled = || groups::is_the_end() || is_cancelled.is_some_and(|check| check());
+    if is_cancelled() {
         return Err(NativeError::CancelledBeforeStart);
     }
     if options.argv.is_empty() {
@@ -380,27 +392,29 @@ fn run_inner(
         cap_tail: KEPT_TAIL as u64,
     };
     let mut raw = ptr::null_mut();
-    if is_cancelled.is_some_and(|check| check()) {
+    let Some(starting) = Starting::begin().filter(|_| !is_cancelled()) else {
         return Err(NativeError::CancelledBeforeStart);
-    }
+    };
     // SAFETY: opts matches the C header, strings/arrays outlive the call, raw is a valid out-param.
     checked(unsafe { rcn_proc_spawn(&opts, &mut raw) }, "spawn").map_err(unknown)?;
     let proc =
         Process(NonNull::new(raw).ok_or_else(|| unknown(NativeError::Invalid("process handle")))?);
+    // SAFETY: proc is live, and the call only reads its number.
+    let leader = unsafe { rcn_proc_pid(proc.0.as_ptr()) };
+    // The command leads a group of its own, which whoever ends this program reaches.
+    let _group = Group::led_by(u32::try_from(leader).ok());
+    drop(starting);
+    let is_watched = asks || on_chunk.is_some();
     let mut chunk = [0u8; 4096];
     let mut termination_requested = false;
     loop {
-        if !termination_requested && is_cancelled.is_some_and(|check| check()) {
+        if !termination_requested && is_cancelled() {
             // SAFETY: the handle remains live and the C contract allows termination while pumping.
             checked(unsafe { rcn_proc_terminate(proc.0.as_ptr()) }, "terminate")
                 .map_err(unknown)?;
             termination_requested = true;
         }
-        let wait_ms = if is_cancelled.is_some() || on_chunk.is_some() {
-            80
-        } else {
-            1000
-        };
+        let wait_ms = if is_watched { 80 } else { 1000 };
         let mut event = PumpEvent::default();
         checked(
             // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
@@ -440,6 +454,8 @@ fn run_inner(
     let (stderr, stderr_gap) = retained(&proc, EV_STDERR, info.stderr_dropped).map_err(unknown)?;
     Ok(ProcessResult {
         exit_code: (info.exited != 0).then_some(info.exit_code),
+        // SAFETY: the handle is live after EV_EXIT. Signal zero only queries its group.
+        group_closed: unsafe { rcn_proc_signal(proc.0.as_ptr(), 0) } == CLOSED,
         signal: (info.signaled != 0).then_some(info.term_signal),
         timed_out: info.timed_out != 0,
         cancelled: info.cancelled != 0,

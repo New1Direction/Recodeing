@@ -7,6 +7,9 @@
 //! - `hosted_fleet`: Multi-tenant Hosted Fleet control-plane endpoint (`POST /v1/orbs`).
 //! - `local_orb`: Detached local git-worktree background daemon (zero cloud credentials needed).
 //!
+//! What is saved about them is in `orb_store.rs`, how they are started in `orb_drivers.rs`, what becomes
+//! of one whose dashboard closed in `orb_settle.rs`, and what stopping one can do in `orb_stop.rs`.
+//!
 //! Also wires per-thread triggers from GitHub Issues (`gh`), Linear Issues, and capability-token
 //! Webhooks (`/api/orbs/webhook/{token}`) so each ticket starts its own agent on its own branch.
 
@@ -17,6 +20,9 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
+use recode_core::Coded;
+use recode_core::dollars::{Digits, dollars, micro_usd};
+use recode_core::spend_ceiling::{self, CeilingInvalid, CeilingOutside, Offered};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -30,14 +36,43 @@ use tokio::process::Command;
 
 pub(super) const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_ORBS: usize = 64;
+/// What one remote agent may be allowed to spend.
+const AGENT_CEILING: Offered = Offered {
+    default: 5_000_000,
+    least: 250_000,
+    most: 250_000_000,
+};
 pub(super) const MAX_TRIGGERS: usize = 32;
 
 #[path = "orb_bundle.rs"]
 mod orb_bundle;
+#[path = "orb_config.rs"]
+mod orb_config;
 #[path = "orb_drivers.rs"]
 mod orb_drivers;
+#[path = "orb_events.rs"]
+mod orb_events;
+#[path = "orb_settle.rs"]
+mod orb_settle;
+#[path = "orb_stop.rs"]
+mod orb_stop;
+#[path = "orb_store.rs"]
+mod orb_store;
 #[path = "orb_triggers_api.rs"]
 mod orb_triggers_api;
+
+use orb_config::{
+    FleetConfig, FleetSecrets, bin_exists, clean_token, default_image, detect_drivers, pick_driver,
+    save_fleet_config,
+};
+use orb_drivers::Driver;
+use orb_settle::{settle, settle_stopped, watch_file};
+pub(crate) use orb_store::stores;
+use orb_store::{
+    PROVISIONING, RUNNING, STOPPED, StoreError, UNKNOWN, append_log, change_store, load_secrets,
+    load_store, may_run, update_orb,
+};
+use recode_ext::watch_lock::watch;
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
@@ -49,42 +84,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/api/orbs/{id}/stop", post(stop_orb))
         .route("/api/orbs/{id}/sync", post(sync_orb_branch))
         .merge(orb_triggers_api::routes())
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct FleetConfig {
-    #[serde(default = "default_driver")]
-    pub default_driver: String,
-    #[serde(default)]
-    pub fly_app: String,
-    #[serde(default = "default_region")]
-    pub fly_region: String,
-    #[serde(default)]
-    pub ssh_host: String,
-    #[serde(default)]
-    pub hosted_endpoint: String,
-    #[serde(default = "default_image")]
-    pub orb_image: String,
-}
-
-fn default_driver() -> String {
-    "auto".into()
-}
-fn default_region() -> String {
-    "iad".into()
-}
-fn default_image() -> String {
-    "debian:bookworm-slim".into()
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct FleetSecrets {
-    #[serde(default)]
-    pub fly_api_token: String,
-    #[serde(default)]
-    pub hosted_api_token: String,
-    #[serde(default)]
-    pub linear_api_key: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,10 +99,28 @@ pub(crate) struct OrbRecord {
     pub spend_cap_usd: f64,
     pub close_laptop_safe: bool,
     pub source: String,
+    /// The trigger that started it. `source` is then what that trigger will not start twice.
+    #[serde(default)]
+    pub trigger: Option<String>,
+    /// The folder of the project it works on.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Where it runs: the SSH host, the Fly.io app or the fleet's address. The one under **Connect** can be
+    /// another by the time it is stopped. `None` for one on this computer, and for one of 1.31.0 or earlier.
+    #[serde(default)]
+    pub place: Option<String>,
     pub remote_ref: Option<String>,
     pub worktree_dir: Option<String>,
     pub pid: Option<u32>,
     pub created_unix: u64,
+}
+
+impl OrbRecord {
+    /// The most it may spend. One rule for what the agent is given and for what the page and the log
+    /// say. A saved cap that is no amount lets nothing go.
+    pub(super) fn cap_micro_usd(&self) -> u64 {
+        micro_usd(self.spend_cap_usd).unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,20 +180,6 @@ pub(super) fn mint_token(prefix: &str, bytes_len: usize) -> String {
     format!("{prefix}_{hex}")
 }
 
-fn store_path(state: &Shared) -> PathBuf {
-    state
-        .resolve_dirs()
-        .map(|d| d.data.join("orb-fleet.json"))
-        .unwrap_or_else(|| std::env::temp_dir().join("recode-orb-fleet.json"))
-}
-
-fn secrets_path(state: &Shared) -> PathBuf {
-    state
-        .resolve_dirs()
-        .map(|d| d.data.join("orb-fleet-secrets.json"))
-        .unwrap_or_else(|| std::env::temp_dir().join("recode-orb-fleet-secrets.json"))
-}
-
 fn logs_dir(state: &Shared) -> PathBuf {
     state
         .resolve_dirs()
@@ -184,145 +187,18 @@ fn logs_dir(state: &Shared) -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("recode-orb-logs"))
 }
 
-pub(super) fn load_store(state: &Shared) -> FleetStore {
-    fs::read(store_path(state))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-fn write_private_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(bytes).map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
-}
-
-pub(super) fn save_store(state: &Shared, store: &FleetStore) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
-    write_private_bytes(&store_path(state), &bytes)
-}
-
-fn load_secrets(state: &Shared) -> FleetSecrets {
-    fs::read(secrets_path(state))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-fn save_secrets(state: &Shared, secrets: &FleetSecrets) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(secrets).map_err(|e| e.to_string())?;
-    write_private_bytes(&secrets_path(state), &bytes)
-}
-
-pub(super) async fn bin_exists(name: &str) -> bool {
-    Command::new("which")
-        .arg(name)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await
-        .is_ok_and(|s| s.success())
-}
-
-async fn detect_drivers(store: &FleetStore, secrets: &FleetSecrets) -> serde_json::Value {
-    let has_flyctl = bin_exists("flyctl").await || bin_exists("fly").await;
-    let has_fly_tok = !secrets.fly_api_token.is_empty()
-        || std::env::var_os("FLY_API_TOKEN").is_some_and(|v| !v.is_empty());
-    let fly_ready = (has_flyctl || has_fly_tok) && !store.config.fly_app.trim().is_empty();
-
-    let ssh_ready = !store.config.ssh_host.trim().is_empty();
-    let hosted_ready = !store.config.hosted_endpoint.trim().is_empty()
-        || std::env::var_os("RECODE_FLEET_URL").is_some_and(|v| !v.is_empty());
-    let has_docker = bin_exists("docker").await;
-    let has_gh = bin_exists("gh").await;
-
-    json!({
-        "fly": {
-            "ready": fly_ready,
-            "cli_installed": has_flyctl,
-            "token_configured": has_fly_tok,
-            "app": store.config.fly_app,
-            "region": store.config.fly_region,
-            "close_laptop_safe": true,
-        },
-        "ssh_docker": {
-            "ready": ssh_ready,
-            "host": store.config.ssh_host,
-            "close_laptop_safe": true,
-        },
-        "hosted_fleet": {
-            "ready": hosted_ready,
-            "endpoint": store.config.hosted_endpoint,
-            "token_configured": !secrets.hosted_api_token.is_empty(),
-            "close_laptop_safe": true,
-        },
-        "local_orb": {
-            "ready": true,
-            "docker_available": has_docker,
-            "close_laptop_safe": false,
-        },
-        "integrations": {
-            "gh_cli": has_gh,
-            "linear_key_configured": !secrets.linear_api_key.is_empty()
-                || std::env::var_os("LINEAR_API_KEY").is_some_and(|v| !v.is_empty()),
-        }
-    })
-}
-
-fn pick_driver(requested: Option<&str>, store: &FleetStore, secrets: &FleetSecrets) -> String {
-    let want = requested
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&store.config.default_driver);
-    if matches!(want, "fly" | "ssh_docker" | "hosted_fleet" | "local_orb") {
-        return want.to_owned();
-    }
-    if !store.config.hosted_endpoint.trim().is_empty() {
-        return "hosted_fleet".into();
-    }
-    let has_fly_tok = !secrets.fly_api_token.is_empty()
-        || std::env::var_os("FLY_API_TOKEN").is_some_and(|v| !v.is_empty());
-    if has_fly_tok && !store.config.fly_app.trim().is_empty() {
-        return "fly".into();
-    }
-    if !store.config.ssh_host.trim().is_empty() {
-        return "ssh_docker".into();
-    }
-    "local_orb".into()
-}
-
 async fn fleet_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let store = load_store(&state);
-    let secrets = load_secrets(&state);
+    settle(&state).await;
+    let read = load_store(&state).and_then(|store| Ok((store, load_secrets(&state)?)));
+    let (store, secrets) = match read {
+        Ok(read) => read,
+        Err(error) => return error.answer(&state),
+    };
     let drivers = detect_drivers(&store, &secrets).await;
-    let active_count = store
-        .orbs
-        .iter()
-        .filter(|o| matches!(o.status.as_str(), "PROVISIONING" | "RUNNING"))
-        .count();
+    let active_count = store.orbs.iter().filter(|orb| may_run(&orb.status)).count();
     json_response(
         &state,
         StatusCode::OK,
@@ -336,123 +212,6 @@ async fn fleet_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
     )
 }
 
-#[derive(Debug, Deserialize)]
-struct SaveConfigReq {
-    #[serde(default)]
-    default_driver: Option<String>,
-    #[serde(default)]
-    fly_app: Option<String>,
-    #[serde(default)]
-    fly_region: Option<String>,
-    #[serde(default)]
-    fly_api_token: Option<String>,
-    #[serde(default)]
-    ssh_host: Option<String>,
-    #[serde(default)]
-    hosted_endpoint: Option<String>,
-    #[serde(default)]
-    hosted_api_token: Option<String>,
-    #[serde(default)]
-    linear_api_key: Option<String>,
-}
-
-async fn save_fleet_config(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !api_authenticated(&headers, &state, true) {
-        return status_response(&state, StatusCode::FORBIDDEN);
-    }
-    if body.len() > MAX_BODY_BYTES {
-        return status_response(&state, StatusCode::PAYLOAD_TOO_LARGE);
-    }
-    let Ok(req) = serde_json::from_slice::<SaveConfigReq>(&body) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Invalid fleet config JSON." }),
-        );
-    };
-    let mut store = load_store(&state);
-    if let Some(d) = req.default_driver {
-        let d = d.trim();
-        if matches!(
-            d,
-            "auto" | "fly" | "ssh_docker" | "hosted_fleet" | "local_orb"
-        ) {
-            store.config.default_driver = d.to_owned();
-        }
-    }
-    if let Some(app) = req.fly_app {
-        store.config.fly_app = clean_token(&app);
-    }
-    if let Some(reg) = req.fly_region {
-        let r = clean_token(&reg);
-        if !r.is_empty() {
-            store.config.fly_region = r;
-        }
-    }
-    if let Some(host) = req.ssh_host {
-        store.config.ssh_host = host
-            .trim()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '-' | '_' | ':'))
-            .take(120)
-            .collect();
-    }
-    if let Some(ep) = req.hosted_endpoint {
-        let trimmed = ep.trim();
-        if trimmed.is_empty() || trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-            store.config.hosted_endpoint = trimmed.chars().take(240).collect();
-        }
-    }
-    if let Err(e) = save_store(&state, &store) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "save_failed", "message": e }),
-        );
-    }
-
-    let mut secrets = load_secrets(&state);
-    let mut changed_sec = false;
-    if let Some(t) = req.fly_api_token.filter(|s| !s.trim().is_empty()) {
-        secrets.fly_api_token = t.trim().to_owned();
-        changed_sec = true;
-    }
-    if let Some(t) = req.hosted_api_token.filter(|s| !s.trim().is_empty()) {
-        secrets.hosted_api_token = t.trim().to_owned();
-        changed_sec = true;
-    }
-    if let Some(t) = req.linear_api_key.filter(|s| !s.trim().is_empty()) {
-        secrets.linear_api_key = t.trim().to_owned();
-        changed_sec = true;
-    }
-    if changed_sec && let Err(e) = save_secrets(&state, &secrets) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "secret_save_failed", "message": e }),
-        );
-    }
-
-    let drivers = detect_drivers(&store, &secrets).await;
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "config": store.config, "drivers": drivers }),
-    )
-}
-
-fn clean_token(raw: &str) -> String {
-    raw.trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .take(80)
-        .collect()
-}
-
 async fn list_orbs(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -461,7 +220,11 @@ async fn list_orbs(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let mut store = load_store(&state);
+    settle(&state).await;
+    let mut store = match load_store(&state) {
+        Ok(store) => store,
+        Err(error) => return error.answer(&state),
+    };
     if filter.current_project {
         if !store.orbs.is_empty() {
             let project = state.current_project();
@@ -496,6 +259,8 @@ pub(crate) struct LaunchOrbReq {
     pub region: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
+    #[serde(skip)]
+    pub trigger: Option<String>,
 }
 
 async fn launch_orb(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -514,26 +279,68 @@ async fn launch_orb(State(state): State<Arc<Shared>>, headers: HeaderMap, body: 
     };
     match spawn_orb_internal(&state, req).await {
         Ok(orb) => json_response(&state, StatusCode::OK, json!({ "ok": true, "orb": orb })),
-        Err(msg) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "launch_failed", "message": msg }),
-        ),
+        Err(error) => error.answer(&state),
+    }
+}
+
+/// Why no agent was started. Nothing was listed or run then.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LaunchError {
+    #[error("Remote agent task prompt must be 1..8000 characters.")]
+    Prompt,
+    #[error(transparent)]
+    Ceiling(#[from] CeilingOutside),
+    #[error(transparent)]
+    OwnCeiling(#[from] CeilingInvalid),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl Coded for LaunchError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Prompt => "launch_failed",
+            Self::Ceiling(error) => error.code(),
+            Self::OwnCeiling(error) => error.code(),
+            Self::Store(error) => error.code(),
+        }
+    }
+
+    fn retryable(&self) -> bool {
+        match self {
+            Self::Prompt | Self::Ceiling(_) | Self::OwnCeiling(_) => false,
+            Self::Store(error) => error.retryable(),
+        }
+    }
+}
+
+impl LaunchError {
+    fn answer(&self, state: &Shared) -> Response {
+        match self {
+            Self::Store(error) => error.answer(state),
+            Self::Prompt | Self::Ceiling(_) | Self::OwnCeiling(_) => json_response(
+                state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": self.code(), "message": self.to_string() }),
+            ),
+        }
     }
 }
 
 pub(crate) async fn spawn_orb_internal(
     state: &Arc<Shared>,
     req: LaunchOrbReq,
-) -> Result<OrbRecord, String> {
+) -> Result<OrbRecord, LaunchError> {
     let prompt = req.prompt.trim().to_owned();
     if prompt.is_empty() || prompt.len() > 8000 {
-        return Err("Remote agent task prompt must be 1..8000 characters.".into());
+        return Err(LaunchError::Prompt);
     }
-    let mut store = load_store(state);
-    let secrets = load_secrets(state);
+    let store = load_store(state)?;
+    let secrets = load_secrets(state)?;
     let driver = pick_driver(req.driver.as_deref(), &store, &secrets);
-    let cap = req.spend_cap_usd.unwrap_or(5.0).clamp(0.25, 250.0);
+    // Another machine does not see what this dashboard itself may spend, so the lower of both is the agent's.
+    let asked = AGENT_CEILING.read(req.spend_cap_usd)?;
+    let cap_micro_usd = spend_ceiling::lowered(Some(asked))?.unwrap_or(asked);
     let id = mint_token("orb", 6);
     let short_id = id.strip_prefix("orb_").unwrap_or(&id);
     let branch = format!("orb/{short_id}");
@@ -555,74 +362,65 @@ pub(crate) async fn spawn_orb_internal(
         .filter(|r| !r.is_empty())
         .unwrap_or_else(|| store.config.fly_region.clone());
     let close_laptop_safe = matches!(driver.as_str(), "fly" | "ssh_docker" | "hosted_fleet");
+    let place = match driver.as_str() {
+        "fly" => Some(&store.config.fly_app),
+        "ssh_docker" => Some(&store.config.ssh_host),
+        "hosted_fleet" => Some(&store.config.hosted_endpoint),
+        _ => None,
+    };
 
     let orb = OrbRecord {
         id: id.clone(),
         title,
-        prompt: prompt.clone(),
-        driver: driver.clone(),
-        status: "PROVISIONING".into(),
-        repo: repo_origin.clone(),
-        branch: branch.clone(),
-        region: region.clone(),
-        spend_cap_usd: cap,
+        prompt,
+        driver,
+        status: PROVISIONING.into(),
+        repo: repo_origin,
+        branch,
+        region,
+        spend_cap_usd: cap_micro_usd as f64 / 1_000_000.0,
         close_laptop_safe,
         source: req.source.unwrap_or_else(|| "manual".into()),
+        trigger: req.trigger,
+        project: Some(project.to_string_lossy().into_owned()),
+        place: place.cloned(),
         remote_ref: None,
         worktree_dir: None,
         pid: None,
         created_unix: now_unix(),
     };
-    store.orbs.insert(0, orb.clone());
-    store.orbs.truncate(MAX_ORBS);
-    save_store(state, &store)?;
+    // Before it is listed, so that nobody takes it for one that was left alone.
+    let lock = watch_file(state, &id).ok_or(StoreError::NoStorage)?;
+    let watch = watch(&lock).map_err(StoreError::Watch)?;
+    change_store(state, |store| {
+        store.orbs.insert(0, orb.clone());
+        store.orbs.truncate(MAX_ORBS);
+    })?;
 
     let log_dir = logs_dir(state);
     let _ = fs::create_dir_all(&log_dir);
     let log_file = log_dir.join(format!("{id}.log"));
-    let _ = fs::write(
+    append_log(
         &log_file,
-        format!(
-            "[{}] Provisioning {} ({}) · branch {} · Spend Fuse ${:.2}\n",
-            id, orb.title, driver, branch, cap
+        &format!(
+            "[{id}] Provisioning {} ({}) · branch {} · Spend Fuse {}",
+            orb.title,
+            orb.driver,
+            orb.branch,
+            dollars(orb.cap_micro_usd(), Digits::Exact)
         ),
     );
 
-    let state_bg = Arc::clone(state);
-    let cfg = store.config.clone();
-    tokio::spawn(async move {
-        orb_drivers::run_orb_driver(&state_bg, orb, cfg, secrets, project, log_file).await;
-    });
-
-    Ok(load_store(state)
-        .orbs
-        .into_iter()
-        .find(|o| o.id == id)
-        .unwrap_or_else(|| OrbRecord {
-            id,
-            title: String::new(),
-            prompt,
-            driver,
-            status: "PROVISIONING".into(),
-            repo: repo_origin,
-            branch,
-            region,
-            spend_cap_usd: cap,
-            close_laptop_safe,
-            source: "manual".into(),
-            remote_ref: None,
-            worktree_dir: None,
-            pid: None,
-            created_unix: now_unix(),
-        }))
-}
-
-pub(super) fn update_orb(state: &Shared, id: &str, mut f: impl FnMut(&mut OrbRecord)) {
-    let mut store = load_store(state);
-    if let Some(orb) = store.orbs.iter_mut().find(|o| o.id == id) {
-        f(orb);
-        let _ = save_store(state, &store);
-    }
+    let driver = Driver {
+        state: Arc::clone(state),
+        orb: orb.clone(),
+        config: store.config,
+        secrets,
+        project,
+        log_file,
+    };
+    tokio::spawn(driver.run(watch));
+    Ok(orb)
 }
 
 async fn get_orb_logs(
@@ -634,7 +432,10 @@ async fn get_orb_logs(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let clean_id = clean_token(&id);
-    let store = load_store(&state);
+    let store = match load_store(&state) {
+        Ok(store) => store,
+        Err(error) => return error.answer(&state),
+    };
     let Some(orb) = store.orbs.iter().find(|o| o.id == clean_id) else {
         return status_response(&state, StatusCode::NOT_FOUND);
     };
@@ -656,25 +457,52 @@ async fn stop_orb(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let clean_id = clean_token(&id);
-    let mut store = load_store(&state);
-    let Some(orb) = store.orbs.iter_mut().find(|o| o.id == clean_id) else {
-        return status_response(&state, StatusCode::NOT_FOUND);
+    // One that has not begun yet ends here: its driver looks before it starts anything.
+    let asked = change_store(&state, |store| {
+        let orb = store.orbs.iter_mut().find(|o| o.id == clean_id)?;
+        if orb.status == PROVISIONING {
+            orb.status = STOPPED.into();
+        }
+        Some((orb.clone(), store.config.clone()))
+    });
+    let (orb, config) = match asked {
+        Ok(Some(asked)) => asked,
+        Ok(None) => return status_response(&state, StatusCode::NOT_FOUND),
+        Err(error) => return error.answer(&state),
     };
-    if let Some(pid) = orb.pid.take() {
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(pid.to_string())
-            .status()
-            .await;
+    let is_out_there = |orb: &OrbRecord| matches!(orb.status.as_str(), RUNNING | UNKNOWN);
+    if !is_out_there(&orb) {
+        settle_stopped(&state, &orb).await;
+        return json_response(&state, StatusCode::OK, json!({ "ok": true, "orb": orb }));
     }
-    orb.status = "STOPPED".into();
-    let updated = orb.clone();
-    let _ = save_store(&state, &store);
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "orb": updated }),
-    )
+    let unconfirmed = orb_stop::stop(&orb, &config).await.err();
+    if unconfirmed.is_none() {
+        settle_stopped(&state, &orb).await;
+    }
+    let saved = change_store(&state, |store| {
+        let orb = store.orbs.iter_mut().find(|o| o.id == clean_id)?;
+        // It may have ended by itself in the meantime, and then that is what happened.
+        if is_out_there(orb) {
+            let status = if unconfirmed.is_some() {
+                UNKNOWN
+            } else {
+                STOPPED
+            };
+            orb.status = status.into();
+        }
+        Some(orb.clone())
+    });
+    let orb = match saved {
+        Ok(saved) => saved.unwrap_or(orb),
+        Err(error) => return error.answer(&state),
+    };
+    let answer = match unconfirmed.filter(|_| is_out_there(&orb)) {
+        None => json!({ "ok": true, "orb": orb }),
+        Some(why) => {
+            json!({ "ok": false, "error": "stop_unconfirmed", "message": why, "orb": orb })
+        }
+    };
+    json_response(&state, StatusCode::OK, answer)
 }
 
 async fn sync_orb_branch(
@@ -686,37 +514,51 @@ async fn sync_orb_branch(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let clean_id = clean_token(&id);
-    let store = load_store(&state);
+    let store = match load_store(&state) {
+        Ok(store) => store,
+        Err(error) => return error.answer(&state),
+    };
     let Some(orb) = store.orbs.iter().find(|o| o.id == clean_id).cloned() else {
         return status_response(&state, StatusCode::NOT_FOUND);
     };
     let project = state.current_project();
-    let out_bundle = std::env::temp_dir()
-        .join("recode-orb-bundles")
-        .join(format!("{clean_id}-out.bundle"));
-    let src_path = if out_bundle.is_file() {
-        Some(out_bundle)
-    } else {
-        orb.worktree_dir.as_ref().map(PathBuf::from)
-    };
-    let Some(source) = src_path else {
+    if let Some(its_own) = orb
+        .project
+        .as_deref()
+        .filter(|own| Path::new(own) != project)
+    {
+        let message = format!("This remote agent works on `{its_own}`. Open that project first.");
         return json_response(
             &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "no_bundle", "message": "No completed return bundle or worktree found for this remote agent yet." }),
+            StatusCode::CONFLICT,
+            json!({ "error": "other_project", "message": message }),
         );
+    }
+    let source = match where_its_work_is(&orb).await {
+        Ok(source) => source,
+        Err(why) => {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "no_bundle", "message": format!("There is no work of this remote agent to pull yet: {why}.") }),
+            );
+        }
     };
     match orb_bundle::import_source_into_branch(&project, &source, &orb.branch).await {
-        Ok(sha) => {
-            update_orb(&state, &orb.id, |o| o.remote_ref = Some(sha.clone()));
+        Ok(landed) => {
+            update_orb(&state, &orb.id, |o| {
+                o.remote_ref = Some(landed.commit.clone());
+            });
             json_response(
                 &state,
                 StatusCode::OK,
                 json!({
                     "ok": true,
-                    "branch": orb.branch,
-                    "landed_commit": sha,
-                    "tour_range": format!("HEAD..{}", orb.branch),
+                    "branch": landed.branch,
+                    "landed_commit": landed.commit,
+                    "other_branches": landed.others,
+                    "tour_range": format!("HEAD..{}", landed.branch),
+                    "message": landed.said(),
                 }),
             )
         }
@@ -728,6 +570,27 @@ async fn sync_orb_branch(
     }
 }
 
+/// The folder or the bundle that has the agent's commits.
+async fn where_its_work_is(orb: &OrbRecord) -> Result<PathBuf, String> {
+    let returned = orb_bundle::returned_bundle(&orb.id);
+    if returned.is_file() {
+        return Ok(returned);
+    }
+    if let Some(worktree) = &orb.worktree_dir {
+        return Ok(PathBuf::from(worktree));
+    }
+    match orb.driver.as_str() {
+        // The connection may have ended before it did.
+        "ssh_docker" => match &orb.place {
+            Some(host) => orb_drivers::fetch_from_host(host, &orb.id).await,
+            None => Err("an earlier version started it and did not note on which host".into()),
+        },
+        "local_orb" => Err("it has no folder yet".into()),
+        _ => Err("nothing comes back from there by itself".into()),
+    }
+}
+
+/// Not `worktree_commit::git`: a launch does not wait longer than four seconds for this, which it can do without.
 async fn git_remote_url(project: &Path) -> Option<String> {
     let out = tokio::time::timeout(
         Duration::from_secs(4),

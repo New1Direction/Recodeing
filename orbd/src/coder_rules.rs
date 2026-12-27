@@ -1,8 +1,10 @@
 //! Cached regex-based command classification and test output parsers for `orbd::coder`.
 
+use recode_gate::command::{CommandClass, CommandContext, contains_git_push, inspect};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,8 +28,32 @@ pub(crate) fn re(s: &'static str) -> &'static Regex {
     compiled
 }
 
+/// The home folder and the project of the user that commands run as in an orb.
+const ORB_HOME: &str = "/home/orb";
+const ORB_PROJECT: &str = "/workspace/project";
+
+/// What the shared command guard (`recode_gate::command`) makes of a command in an orb.
+///
+/// It does not look into the orb: no path counts as a link or as one that exists. As in the shared cases, letter
+/// case is ignored. Files that Recodeing guards are none here, as an orb has only a copy of the project.
+fn shared_class(cmd: &str) -> CommandClass {
+    let cx = CommandContext {
+        cwd: Some(Path::new(ORB_PROJECT)),
+        home: Path::new(ORB_HOME),
+        roots: &[PathBuf::from(ORB_PROJECT)],
+        temp_dirs: &[PathBuf::from("/tmp")],
+        case_insensitive: true,
+        exists: &|_| false,
+        resolve: &Path::to_path_buf,
+        guarded: &|_| false,
+    };
+    inspect(cmd, &cx).class
+}
+
 static DESTRUCTIVE: OnceLock<Vec<&'static Regex>> = OnceLock::new();
 
+/// Whether a command loses work: by the patterns below, which also see a program in a quoted text, or by the shared
+/// guard, which also sees one behind another program, a variable or an alias of `git`.
 pub fn is_destructive(cmd: &str) -> bool {
     let pats = DESTRUCTIVE.get_or_init(|| {
         [
@@ -50,14 +76,23 @@ pub fn is_destructive(cmd: &str) -> bool {
         .map(|s| re(s))
         .collect()
     });
-    pats.iter().any(|p| p.is_match(cmd))
+    pats.iter().any(|p| p.is_match(cmd)) || shared_class(cmd) >= CommandClass::Destructive
 }
 
 /// `git push` and `orb-effect` are external effects. They must be standalone
 /// commands so the broker, not the sandbox, performs them.
+///
+/// A command that deletes the whole project, the home folder or the system is an error here, so that it is refused
+/// under every permission: an approval, or `autonomous`, is not meant for it.
 pub fn parse_effect(cmd: &str) -> Option<Result<Effect, String>> {
     let c = cmd.trim();
-    let push_anywhere = re(r"\bgit\s+push\b").is_match(c);
+    if shared_class(c) == CommandClass::Catastrophic {
+        return Some(Err(
+            "this command would destroy the whole project, the home folder or the system; it is never run"
+                .into(),
+        ));
+    }
+    let push_anywhere = re(r"\bgit\s+push\b").is_match(c) || contains_git_push(c);
     let effect_anywhere = re(r"\borb-effect\b").is_match(c);
     if !push_anywhere && !effect_anywhere {
         return None;
@@ -112,13 +147,16 @@ pub fn parse_effect(cmd: &str) -> Option<Result<Effect, String>> {
     }))
 }
 
-/// Commands whose interrupted execution can be retried without changing the outcome.
+/// Commands whose interrupted execution can be retried without changing the outcome. What the person gave as the
+/// check of the run is one, whatever it does.
 pub fn safe_to_retry(cmd: &str, verify: &str) -> bool {
     let c = cmd.trim();
     if c == verify.trim() {
         return true;
     }
-    !re(r"[;&|`$<>]").is_match(c)
+    !re(r"[;&|`$<>\n]").is_match(c)
+        && !re(r"\s-(exec|ok)(dir)?\b").is_match(c)
+        && !is_destructive(c)
         && re(r"^(ls|cat|head|tail|wc|grep|rg|find|pwd|echo|git (status|diff|log|show)|bun test|cargo test|npm test|pytest)(\s|$)")
             .is_match(c)
 }

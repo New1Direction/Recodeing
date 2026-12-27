@@ -16,7 +16,7 @@
 //! | `git_hosting` | `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.gitconfig`, `~/.config/git` |
 //! | `net_credentials` | `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials*`, `~/.gem/credentials`, any `.netrc` or `.htpasswd` |
 //! | `git_internals` | `.git/config` and `.git/hooks` (also under `.git/modules`) |
-//! | `product_settings` | The user settings file, user pedals and rack tools, the data directory (secrets, tapes, the database), and `.recode/settings.json` in any project |
+//! | `product_settings` | The user settings file, `cloud.env` next to it, user pedals and rack tools, the data directory (secrets, tapes, the database), and `.recode/settings.json` in any project |
 //! | `shell_startup` | `~/.bashrc`, `~/.zshrc`, `~/.profile` and their relatives, fish config, `/etc/profile` and friends |
 //!
 //! Settings can add globs (`gate.guarded_files`) and take built-in ones away
@@ -29,23 +29,31 @@
 //! one without any `/` matches that name anywhere, and anything else is taken relative to each
 //! project root.
 //!
-//! Limits: this list guards writes. Reads are refused only with `gate.deny_secret_reads`: the
-//! file tools check every secret category, and a confined command is kept from the credential
-//! stores in [`COMMAND_UNREADABLE_IN_HOME`] and [`COMMAND_UNREADABLE_IN_DATA`] where the booth can
-//! hide a path (macOS). A path is checked as written and with symlinks
-//! followed, so a link into `~/.ssh` and a link named `~/.zshrc` are both caught, but a hard link
-//! is not. Writes made by a program once it is running are invisible here. Only the guarded path
-//! itself is protected: deleting or moving a directory above it is a matter for the command
-//! guard. A command that names files by pattern (`rm ~/.ssh/*`) is checked by the directory the
-//! pattern is in, so a pattern in an unguarded directory (`rm .env*`) is not caught.
+//! Reads: the agent's file tools read nothing on this list, in any mode (`recode-agent` asks
+//! before each of them runs). A command may name most of it, because git, npm and tests read such
+//! files. With `gate.deny_secret_reads` a command line that names a file in a secret category or
+//! in [`SAVED_KEYS`] is refused, and a confined command cannot read the credential stores in
+//! [`COMMAND_UNREADABLE_IN_HOME`] and [`SAVED_KEYS`] where the booth can hide a path (macOS).
+//!
+//! Limits: a path is checked as written and with symlinks followed, so a link into `~/.ssh` and a
+//! link named `~/.zshrc` are both caught, but a hard link is not. Writes made by a program once it
+//! is running are invisible here. Only the guarded path itself is protected: deleting or moving a
+//! directory above it is a matter for the command guard. A command that names files by pattern
+//! (`rm ~/.ssh/*`) is checked by the directory the pattern is in, so a pattern in an unguarded
+//! directory (`rm .env*`) is not caught.
+
+mod saved_keys;
 
 use crate::error::GateError;
 use crate::paths::NormalPath;
-use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
+use globset::{Candidate, GlobSet, GlobSetBuilder};
 use recode_core::config::GateSettings;
-use recode_core::names::{CHATGPT_AUTH_FILE, MCP_LOGINS_DIR, SECRETS_FILE};
+use saved_keys::SAVED_KEYS;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+mod patterns;
+use patterns::{Category, Pattern, compile_glob, expand, fold};
 
 /// The directories guarded patterns are written against. Every list may hold the same place in
 /// more than one form (as given, and with symlinks followed).
@@ -190,6 +198,7 @@ const BUILT_IN: &[BuiltIn] = &[
         what: "Recodeing's own settings, secrets and records",
         patterns: &[
             "{config}/settings.json",
+            "{config}/cloud.env",
             "{config}/pedals",
             "{config}/pedals/**",
             "{config}/rack",
@@ -236,37 +245,26 @@ pub fn category_ids() -> Vec<&'static str> {
     BUILT_IN.iter().map(|category| category.id).collect()
 }
 
-struct Pattern {
-    source: String,
-    matcher: GlobMatcher,
-}
-
-struct Category {
-    id: &'static str,
-    what: &'static str,
-    patterns: Vec<Pattern>,
-    patterns_set: GlobSet,
-    except_set: GlobSet,
-}
-
 /// The compiled list of guarded paths for one gate.
 pub struct GuardedSet {
     categories: Vec<Category>,
+    saved_keys: Category,
+    /// Whether letter case does not count, as on macOS and Windows.
+    case_insensitive: bool,
     /// Built-in categories switched off by name in settings.
     disabled: Vec<&'static str>,
     extra: Vec<Pattern>,
     extra_set: GlobSet,
     unguarded_sources: Vec<String>,
     unguarded_set: GlobSet,
-    /// Where the credential stores of [`COMMAND_UNREADABLE_IN_HOME`] and
-    /// [`COMMAND_UNREADABLE_IN_DATA`] would be, for the categories that are on.
+    /// Where the credential stores of [`COMMAND_UNREADABLE_IN_HOME`] would be, for the categories
+    /// that are on.
     command_unreadable: Vec<PathBuf>,
     /// Project roots that lie inside Recodeing's own settings or data folder, and everything in
     /// them, once [`GuardedSet::letting_project_copies_change_their_files`] was called: see
     /// [`projects_in_product_dirs`]. Empty otherwise.
     projects_in_product_dirs: GlobSet,
-    /// Data directories to look in for copies of saved keys that a save left behind. Empty when
-    /// `product_settings` is off.
+    /// The directories that [`SAVED_KEYS`] are in.
     key_dirs: Vec<PathBuf>,
     /// The home directory, project roots and Recodeing's own folders, which a link target found
     /// in a store must not hold: hiding it would hide them.
@@ -355,8 +353,8 @@ fn projects_in_product_dirs(
 /// Credential stores in the home folder that a confined command may not read when
 /// `gate.deny_secret_reads` is set, with the category that guards each. Only stores that no build
 /// or test reads are listed: git, npm and test suites read `~/.gitconfig`, `~/.npmrc`, and the
-/// `.env` and key files of a project, so commands may still read those. The file tools and the
-/// command check refuse them all the same.
+/// `.env` and key files of a project, so commands may still read those. The file tools do not, and
+/// with the setting a command line that names one is refused.
 const COMMAND_UNREADABLE_IN_HOME: &[(&str, &str)] = &[
     ("ssh", ".ssh"),
     ("gnupg", ".gnupg"),
@@ -375,10 +373,6 @@ const COMMAND_UNREADABLE_IN_HOME: &[(&str, &str)] = &[
     ("net_credentials", ".gem/credentials"),
     ("net_credentials", ".dockercfg"),
 ];
-
-/// What in the product's data directory holds credentials: saved API keys, the ChatGPT plan
-/// sign-in and MCP sign-in tokens. Guarded as `product_settings`.
-const COMMAND_UNREADABLE_IN_DATA: &[&str] = &[SECRETS_FILE, CHATGPT_AUTH_FILE, MCP_LOGINS_DIR];
 
 /// Most entries looked at inside one store, so a large store does not slow every command.
 const MAX_STORE_ENTRIES: usize = 256;
@@ -417,39 +411,10 @@ impl GuardedSet {
         dirs: &GuardDirs,
         case_insensitive: bool,
     ) -> Result<GuardedSet, GateError> {
-        let mut categories = Vec::new();
-        for built_in in BUILT_IN {
-            let mut patterns = Vec::new();
-            let mut pat_builder = GlobSetBuilder::new();
-            for source in built_in.patterns {
-                for expanded in expand(source, dirs) {
-                    let (pattern, glob) = compile_glob(source, &expanded, case_insensitive)?;
-                    pat_builder.add(glob);
-                    patterns.push(pattern);
-                }
-            }
-            let patterns_set = pat_builder.build().map_err(|error| GateError::BadGlob {
-                pattern: built_in.id.to_string(),
-                reason: error.to_string(),
-            })?;
-
-            let mut exc_builder = GlobSetBuilder::new();
-            for source in built_in.except {
-                let (_, glob) = compile_glob(source, source, case_insensitive)?;
-                exc_builder.add(glob);
-            }
-            let except_set = exc_builder.build().map_err(|error| GateError::BadGlob {
-                pattern: built_in.id.to_string(),
-                reason: error.to_string(),
-            })?;
-            categories.push(Category {
-                id: built_in.id,
-                what: built_in.what,
-                patterns,
-                patterns_set,
-                except_set,
-            });
-        }
+        let categories = BUILT_IN
+            .iter()
+            .map(|built_in| Category::new(built_in, dirs, case_insensitive))
+            .collect::<Result<Vec<_>, _>>()?;
 
         let mut extra = Vec::new();
         let mut extra_builder = GlobSetBuilder::new();
@@ -457,6 +422,8 @@ impl GuardedSet {
             for expanded in expand(source, dirs) {
                 let (pattern, glob) = compile_glob(source, &expanded, case_insensitive)?;
                 extra_builder.add(glob);
+                // A pattern from settings has any shape and size, so it is compiled here.
+                pattern.matcher();
                 extra.push(pattern);
             }
         }
@@ -486,23 +453,12 @@ impl GuardedSet {
                 reason: error.to_string(),
             })?;
         let on = |category: &str| !disabled.contains(&category);
-        let in_home = COMMAND_UNREADABLE_IN_HOME
+        let command_unreadable = COMMAND_UNREADABLE_IN_HOME
             .iter()
             .filter(|(category, _)| on(category))
-            .flat_map(|(_, rel)| dirs.home.iter().map(move |home| home.join(rel)));
-        let in_data = COMMAND_UNREADABLE_IN_DATA
-            .iter()
-            .filter(|_| on("product_settings"))
-            .flat_map(|name| dirs.data.iter().map(move |data| data.join(name)));
-        let command_unreadable = in_home
-            .chain(in_data)
+            .flat_map(|(_, rel)| dirs.home.iter().map(move |home| home.join(rel)))
             .filter(|path| !unguarded_set.is_match(path))
             .collect();
-        let key_dirs = if on("product_settings") {
-            dirs.data.clone()
-        } else {
-            Vec::new()
-        };
         let both_forms = |dir: &PathBuf| {
             [
                 dir.clone(),
@@ -521,6 +477,8 @@ impl GuardedSet {
 
         Ok(GuardedSet {
             categories,
+            saved_keys: Category::new(&SAVED_KEYS, dirs, case_insensitive)?,
+            case_insensitive,
             disabled,
             extra,
             extra_set,
@@ -528,20 +486,18 @@ impl GuardedSet {
             unguarded_set,
             command_unreadable,
             projects_in_product_dirs: GlobSet::empty(),
-            key_dirs,
+            key_dirs: dirs.data.iter().chain(&dirs.config).cloned().collect(),
             never_hidden,
             homes,
         })
     }
 
     /// The credential stores a confined command may not read when `gate.deny_secret_reads` is
-    /// set, as real paths: those of [`COMMAND_UNREADABLE_IN_HOME`] and
-    /// [`COMMAND_UNREADABLE_IN_DATA`] that exist now, leaving out what `gate.unguarded_files`
-    /// lifts. A missing path holds no secret, and a dangling link is left out because no rule
+    /// set, as real paths: those of [`COMMAND_UNREADABLE_IN_HOME`] and [`SAVED_KEYS`] that exist
+    /// now, leaving out what `gate.unguarded_files` lifts. A missing path holds no secret, and a dangling link is left out because no rule
     /// written now could cover where it will point.
     ///
-    /// Also hidden: copies of the saved keys that an unfinished save left in the data directory,
-    /// and where links inside a store lead when that is outside it (a key file a dotfiles manager
+    /// Also hidden: where links inside a store lead when that is outside it (a key file a dotfiles manager
     /// keeps elsewhere), because the sandbox matches the path a link resolves to.
     pub fn command_unreadable(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = Vec::new();
@@ -551,7 +507,7 @@ impl GuardedSet {
             }
         };
         let candidates = self.command_unreadable.iter().cloned();
-        for candidate in candidates.chain(self.leftover_key_copies()) {
+        for candidate in candidates.chain(self.saved_key_files()) {
             let Ok(real) = std::fs::canonicalize(&candidate) else {
                 continue;
             };
@@ -571,49 +527,27 @@ impl GuardedSet {
         paths
     }
 
-    /// Copies of the saved keys that a save left behind when it did not finish: `secrets.json.tmp`
-    /// and `.chatgpt-auth.json.<process>.tmp`.
-    fn leftover_key_copies(&self) -> Vec<PathBuf> {
-        let secrets_copy = format!("{SECRETS_FILE}.tmp");
-        let auth_copy = format!(".{CHATGPT_AUTH_FILE}.");
-        let is_copy = |name: &str| {
-            name == secrets_copy || (name.starts_with(&auth_copy) && name.ends_with(".tmp"))
-        };
-        self.key_dirs
-            .iter()
-            .filter_map(|dir| std::fs::read_dir(dir).ok())
-            .flat_map(|entries| entries.flatten())
-            .filter(|entry| entry.file_name().to_str().is_some_and(is_copy))
-            .map(|entry| entry.path())
-            .filter(|path| !self.unguarded_set.is_match(path))
-            .collect()
-    }
-
     /// The first reason `path` may not be written, if there is one. Both forms of the path are
     /// checked, and an unguard entry only excuses the form it matches: a file under an unguarded
     /// name that is really a link into `~/.ssh` stays guarded.
     pub fn check(&self, path: &NormalPath) -> Option<GuardHit> {
-        self.check_with(path, None)
+        self.check_with(path, false)
     }
 
     /// The first secret-category reason `path` may not be read when `deny_secret_reads` is set.
-    /// Covers credential, key, and `.env` categories plus user-added `gate.guarded_files`.
+    /// Covers credential, key, and `.env` categories, [`SAVED_KEYS`] and user-added
+    /// `gate.guarded_files`.
     pub fn check_secret_read(&self, path: &NormalPath) -> Option<GuardHit> {
-        self.check_with(path, Some(SECRET_READ_CATEGORIES))
+        self.check_with(path, true)
     }
 
-    fn check_with(
-        &self,
-        path: &NormalPath,
-        allowed_categories: Option<&[&str]>,
-    ) -> Option<GuardHit> {
+    fn check_with(&self, path: &NormalPath, is_secret_read: bool) -> Option<GuardHit> {
         let forms: [&Path; 2] = [&path.lexical, &path.resolved];
         for (index, form) in forms.iter().enumerate() {
             if index == 1 && path.resolved == path.lexical {
                 break;
             }
-            if let Some((category, what, pattern)) = self.check_form_with(form, allowed_categories)
-            {
+            if let Some((category, what, pattern)) = self.check_form_with(form, is_secret_read) {
                 return Some(GuardHit {
                     path: path.lexical.clone(),
                     category,
@@ -627,19 +561,25 @@ impl GuardedSet {
 
     /// Whether a single path, taken exactly as given, is guarded. No symlinks are followed.
     pub fn is_guarded(&self, path: &Path) -> bool {
-        self.check_form_with(path, None).is_some()
+        self.check_form_with(path, false).is_some()
+    }
+
+    /// `path` as the built-in patterns are compared with it, when that is not as it is written.
+    fn folded(&self, path: &Path) -> Option<PathBuf> {
+        self.case_insensitive.then(|| fold(path))
     }
 
     fn check_form_with(
         &self,
         path: &Path,
-        allowed_categories: Option<&[&str]>,
+        is_secret_read: bool,
     ) -> Option<(String, String, String)> {
-        if self.extra_set.is_match(path)
+        let as_given = Candidate::new(path);
+        if self.extra_set.is_match_candidate(&as_given)
             && let Some(pattern) = self
                 .extra
                 .iter()
-                .find(|pattern| pattern.matcher.is_match(path))
+                .find(|pattern| pattern.matcher().is_match_candidate(&as_given))
         {
             return Some((
                 "settings".to_string(),
@@ -647,32 +587,25 @@ impl GuardedSet {
                 pattern.source.clone(),
             ));
         }
-        if self.unguarded_set.is_match(path) {
+        if self.unguarded_set.is_match_candidate(&as_given) {
             return None;
         }
-        for category in &self.categories {
+        let in_project_copy = self.projects_in_product_dirs.is_match_candidate(&as_given);
+        let lifted = |source: &str| in_project_copy && anchored_to_product_dir(source);
+        let folded = self.folded(path);
+        let candidate = folded.as_deref().map_or(as_given, Candidate::new);
+        let counts =
+            |category: &&Category| !is_secret_read || SECRET_READ_CATEGORIES.contains(&category.id);
+        let saved_keys = is_secret_read.then_some(&self.saved_keys);
+        for category in self.categories.iter().filter(counts).chain(saved_keys) {
             if self.disabled.contains(&category.id) {
                 continue;
             }
-            if let Some(allowed) = allowed_categories
-                && !allowed.contains(&category.id)
-            {
-                continue;
-            }
-            if category.except_set.is_match(path) {
-                continue;
-            }
-            let in_project_copy = self.projects_in_product_dirs.is_match(path);
-            if category.patterns_set.is_match(path)
-                && let Some(pattern) = category.patterns.iter().find(|pattern| {
-                    pattern.matcher.is_match(path)
-                        && !(in_project_copy && anchored_to_product_dir(&pattern.source))
-                })
-            {
+            if let Some(source) = category.guarding(&candidate, lifted) {
                 return Some((
                     category.id.to_string(),
                     category.what.to_string(),
-                    pattern.source.clone(),
+                    source.to_string(),
                 ));
             }
         }
@@ -703,73 +636,6 @@ impl GuardedSet {
         }
         lines
     }
-}
-
-/// Turn a pattern as written into absolute globs, one for each form of the directory it is
-/// anchored to.
-fn expand(source: &str, dirs: &GuardDirs) -> Vec<String> {
-    let source = source.trim();
-    let under = |bases: &[PathBuf], rest: &str| -> Vec<String> {
-        bases
-            .iter()
-            .map(|base| {
-                let base = globset::escape(&base.to_string_lossy());
-                let base = base.trim_end_matches('/');
-                if rest.is_empty() {
-                    base.to_string()
-                } else {
-                    format!("{base}/{rest}")
-                }
-            })
-            .collect()
-    };
-    /// The part of `source` after `prefix` and a slash, when `source` starts with that prefix as
-    /// a whole component.
-    fn after<'a>(source: &'a str, prefix: &str) -> Option<&'a str> {
-        let rest = source.strip_prefix(prefix)?;
-        if rest.is_empty() {
-            Some("")
-        } else {
-            rest.strip_prefix('/')
-        }
-    }
-    if let Some(rest) = after(source, "~") {
-        return under(&dirs.home, rest);
-    }
-    if let Some(rest) = after(source, "{config}") {
-        return under(&dirs.config, rest);
-    }
-    if let Some(rest) = after(source, "{data}") {
-        return under(&dirs.data, rest);
-    }
-    if source.starts_with('/') || source.starts_with("**/") {
-        return vec![source.to_string()];
-    }
-    if !source.contains('/') {
-        // A bare name or `*.ext`: that name in any directory.
-        return vec![format!("**/{source}")];
-    }
-    under(&dirs.roots, source.trim_start_matches("./"))
-}
-
-fn compile_glob(
-    source: &str,
-    expanded: &str,
-    case_insensitive: bool,
-) -> Result<(Pattern, Glob), GateError> {
-    let glob: Glob = GlobBuilder::new(expanded)
-        .literal_separator(true)
-        .case_insensitive(case_insensitive)
-        .build()
-        .map_err(|error| GateError::BadGlob {
-            pattern: source.to_string(),
-            reason: error.kind().to_string(),
-        })?;
-    let pattern = Pattern {
-        source: source.to_string(),
-        matcher: glob.compile_matcher(),
-    };
-    Ok((pattern, glob))
 }
 
 #[cfg(test)]

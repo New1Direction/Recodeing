@@ -47,10 +47,13 @@ async fn steps_are_added_up_and_the_run_is_stopped_at_the_limit() {
     .await;
     assert_eq!(*spent(&done), 400_000, "{:#}", done["fuse"]);
 
-    let script = format!("{step}; {step}; sleep 30; {step}");
-    let (_race, stopped) = run("opencode", "a", &script, 0.3, "FUSE_BLOWN").await;
-    assert_eq!(*spent(&stopped), 400_000, "{:#}", stopped["fuse"]);
-    assert_eq!(stopped["fuse"]["trip_reason"], "spend_limit");
+    // It makes no difference whether the agent ends by itself before it is stopped.
+    for rest in [format!("; sleep 30; {step}"), String::new()] {
+        let script = format!("{step}; {step}{rest}");
+        let (_race, stopped) = run("opencode", "a", &script, 0.3, "FUSE_BLOWN").await;
+        assert_eq!(*spent(&stopped), 400_000, "{:#}", stopped["fuse"]);
+        assert_eq!(stopped["fuse"]["trip_reason"], "spend_limit");
+    }
 }
 
 #[tokio::test]

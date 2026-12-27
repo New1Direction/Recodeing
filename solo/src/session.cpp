@@ -1,8 +1,13 @@
 #include "session.hpp"
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <tuple>
+
+#include "provider.hpp"
 
 namespace solo {
 
@@ -84,6 +89,18 @@ void SessionState::fold(Json record) {
     if (store_items) items.push_back(std::move(item));
     item_count++;
   };
+  auto spend = [&](u64 count, const Spent &spent) {
+    requests = plus(requests, count);
+    tokens = plus(tokens, spent.tokens);
+    cost = plus(cost, spent.cost);
+    spend_exact &= spent.exact && tokens != ~u64{0};  // at the largest number it stands for more
+    cost_bounded &= spent.cost_bounded;
+    sent.reset();
+  };
+  // A request is over before the next one and before its turn is. This one was cut off, and a version
+  // that did not know the record went on without counting it.
+  if (sent && (type.is("send") || type.is("end") || type.is("turn"))) spend(1, sent->spent({}, {}));
+
   if (type.is("session")) {
     id = record["id"].str();
     workspace = record["workspace"].str();
@@ -101,10 +118,17 @@ void SessionState::fold(Json record) {
     if (turn.origin == "wake") wake_turns++;
     if (turn.origin == "user") wake_turns = 0;
     turns.push_back(std::move(turn));
+    cut_off = false;
+    going_back = {};
   } else if (type.is("before")) {
     if (!turns.empty()) turns.back().before = record["id"].str();
   } else if (type.is("item")) {
     Json item = record["item"];
+    if (std::string told = record["wake"].str(); !told.empty()) std::erase_if(wakes, [&](const Wake &wake) { return wake.id == told; });
+    if (std::string read = record["message"].str(); !read.empty()) {
+      std::erase_if(unread, [&](const Unread &message) { return message.id == read; });
+      wake_turns = 0;  // the person spoke, whatever it was that began the turn
+    }
     if (item["role"].is("user") && !turns.empty() && turns.back().text.empty()) {
       std::string text = item["text"].str();
       turns.back().text = text.substr(0, utf8_floor(text, 200));
@@ -126,25 +150,33 @@ void SessionState::fold(Json record) {
     open_calls.clear();
     started.clear();
     results.clear();
+  } else if (type.is("send")) {
+    sent = Budget::Hold{record["tokens"].count().value_or(0), record["cost_micro_usd"].count()};
   } else if (type.is("used")) {
-    requests += record["requests"].count().value_or(0);
-    tokens += record["tokens"].count().value_or(0);
-    cost += record["cost_micro_usd"].count().value_or(0);
-    spend_exact &= record["exact"].boolean(true);
-    cost_bounded &= record["bounded"].boolean(true);
+    spend(record["requests"].count().value_or(0), {record["tokens"].count().value_or(0), record["cost_micro_usd"].count().value_or(0),
+                                                   record["exact"].boolean(true), record["bounded"].boolean(true)});
+  } else if (type.is("found")) {
+    if (turns.empty() || !turns.back().status.empty()) return;
+    turns.back().after = record["after"].str();
+    turns.back().unsure = record["unsure"].str();
   } else if (type.is("end")) {
     if (turns.empty()) return;
     Turn &turn = turns.back();
     turn.status = record["status"].str();
     turn.after = record["after"].str();
-    turn.inexact = record["inexact"].boolean();
+    cut_off = record["inexact"].boolean();  // `after` was then taken late, after the crash
     turn.receipt = record["receipt"].raw();
+  } else if (type.is("rewinding")) {
+    going_back = {record["to"].count().value_or(0), record["now"].str()};
+    if (going_back.to > turns.size()) going_back = {};
   } else if (type.is("rewind")) {
+    going_back = {};
     // Turns from `to` on no longer count. What they cost still does, and so does the journal.
     u64 to = record["to"].count().value_or(0);
     if (to == 0 || to > turns.size()) return;
     size_t first = turns[to - 1].first_item;
     turns.resize(to - 1);
+    cut_off = false;
     open_calls.clear();
     started.clear();
     results.clear();
@@ -171,7 +203,12 @@ void SessionState::fold(Json record) {
     wake.subject = record["subject"].str();
     wake.detail = record["detail"].str();
     wake.at = record["at"].count().value_or(0);
+    wake.due = record["due"].str();
     wakes.push_back(std::move(wake));
+  } else if (type.is("message")) {
+    std::string message_id = record["id"].str();
+    std::erase_if(unread, [&](const Unread &message) { return message.id == message_id; });
+    if (!record["done"].boolean()) unread.push_back({message_id, record["text"].str()});
   }
 }
 
@@ -192,7 +229,9 @@ Result<SessionState> fold_journal(const std::string &path) {
       skip.insert(skip.end(), applied.begin(), applied.end());
       return false;
     }));
-    if (!state.folded_past) return state;
+    if (state.folded_past) continue;
+    state.id = base_name(dir_name(path));  // a copy of its folder still has the original's in it
+    return state;
   }
 }
 
@@ -218,22 +257,43 @@ Result<SessionFile> find_session(sv id) {
   return SessionFile{found, cat({folder, "/journal.jsonl"}), folder};
 }
 
-std::vector<SessionInfo> list_sessions(size_t limit) {
+static std::vector<SessionInfo> newest_first() {
   std::vector<SessionInfo> all;
   for (std::string &name : list_dir(sessions_home())) {
     struct stat info{};
     if (stat(cat({sessions_home(), "/", name, "/journal.jsonl"}).c_str(), &info) != 0) continue;
-#ifdef __APPLE__
-    u64 modified = static_cast<u64>(info.st_mtimespec.tv_sec) * 1000;
-#else
-    u64 modified = static_cast<u64>(info.st_mtim.tv_sec) * 1000;
-#endif
     SessionInfo one;
     one.id = std::move(name);
-    one.modified = modified;
+    one.modified_ns = mtime_ns(info);
     all.push_back(std::move(one));
   }
-  std::sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) { return a.modified > b.modified; });
+  // An id begins with the time it was made, so of two that were written at the same instant the later one comes first.
+  std::sort(all.begin(), all.end(), [](const SessionInfo &a, const SessionInfo &b) { return std::tie(a.modified_ns, a.id) > std::tie(b.modified_ns, b.id); });
+  return all;
+}
+
+std::string workspace_of(sv id) {
+  Fd file(::open(cat({sessions_home(), "/", id, "/journal.jsonl"}).c_str(), O_RDONLY | O_CLOEXEC));
+  std::string text;
+  char part[4096];
+  while (text.find('\n') == std::string::npos) {
+    ssize_t got = file ? ::read(file.get(), part, sizeof part) : 0;
+    if (got <= 0) return {};
+    text.append(part, static_cast<size_t>(got));
+  }
+  text.resize(text.find('\n'));
+  auto record = json_parse(text);
+  return record && (*record)["t"].is("session") ? (*record)["workspace"].str() : std::string();
+}
+
+std::string last_session_in(sv workspace) {
+  for (const SessionInfo &one : newest_first())
+    if (workspace_of(one.id) == workspace) return one.id;
+  return {};
+}
+
+std::vector<SessionInfo> list_sessions(size_t limit) {
+  std::vector<SessionInfo> all = newest_first();
   if (all.size() > limit) all.resize(limit);
   for (SessionInfo &one : all) {
     (void)Journal::read(cat({sessions_home(), "/", one.id, "/journal.jsonl"}), [&](Json record) {

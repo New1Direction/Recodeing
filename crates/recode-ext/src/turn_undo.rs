@@ -10,35 +10,54 @@
 //! created or deleted by a turn, so undo and redo never delete it. Undo and redo write nothing at all
 //! when one of the entry's files was changed since, and put back what they wrote when a write fails.
 //!
-//! [`rewind`] takes back every turn since a message at once.
+//! [`rewind`] takes back every turn since a message at once. [`late`] keeps a turn that ends while the
+//! journal cannot be changed. [`unfinished`] is for a turn whose process is killed, which has no end to
+//! be recorded at. [`opened`] is the lock that lets one program at a time change the journal and move
+//! files, and only while no turn runs.
 //!
 //! # Limits
 //!
-//! - A change to a file that was over a limit before or after the turn is not recorded. Undo does not
-//!   mention it; a rewind does.
+//! - A change to a file that was over a limit before or after the turn, or of which no copy could be
+//!   saved, as on a full disk, cannot be taken back. Undo and rewind name the file.
 //! - What somebody else changed while a turn ran counts as that turn's.
 //! - Each file is replaced in one step, but one after the other: a crash in between leaves some
 //!   restored and some not. The entry is then still there and can be undone again.
-//! - Symlinks are not recorded, nor a change of a file's mode alone.
+//! - A link is only known by name, and so is a file whose name is not Unicode text: one that a turn made,
+//!   changed or removed is named and stays as it is. A change of a file's mode alone is not recorded.
+//! - Folders are not recorded. An empty one that a turn made or removed stays so.
+//! - A turn that ends while neither the journal nor the file beside it can be saved, as on a full disk,
+//!   is entered later from its record, up to its last look, as if it had been cut off.
+//! - After a journal was set aside or emptied by a crash, a rewind past that moment is refused, because
+//!   nobody knows the turns before it. One that was moved or deleted by hand leaves no such trace.
 
+use crate::state_file::StateFileError;
 use recode_core::paths::Dirs;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod late;
+mod look;
+mod nested;
+mod opened;
+mod order;
 mod rewind;
+mod spelling;
+mod unfinished;
 mod write;
-pub use rewind::{RewoundFiles, Since, files_since, rewind_files};
-use write::{Change, State, apply};
+use look::{Earlier, Scan, scan_workspace_files};
+pub use opened::{FilesHeld, HoldError, hold_files, stores};
+use opened::{Opened, Plan, read_journal};
+use order::Moment;
+pub use rewind::{RewoundFiles, Since, files_since, missed_text, rewind_files};
+pub use unfinished::{CutOff, cut_off_text};
+use write::{Change, State};
 
-const MAX_WORKSPACE_FILES: usize = 1500;
-const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024;
-const MAX_TOTAL_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_UNDO_ENTRIES: usize = 100;
-/// Names of uncaptured files kept per look, so that a huge tree cannot fill the memory.
-const MAX_KNOWN_NAMES: usize = 100_000;
+const APP_DB: &str = ".recode/app-db.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnFileDelta {
@@ -66,15 +85,25 @@ impl TurnFileDelta {
 pub struct TurnUndoEntry {
     pub id: String,
     pub created_ms: u64,
+    /// Higher in a later turn, whatever the clock says. 0 in entries of version 1.31.0 and earlier.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub order: u64,
     pub label: String,
     pub files: Vec<TurnFileDelta>,
     pub touches_app_db: bool,
-    /// The message that began the turn. `None` in entries of version 1.29.1 and earlier.
+    /// The message that began the turn. `None` in entries of version 1.31.0 and earlier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     /// For a rewind: the turns it took back, oldest first. Redoing it brings them back as they were.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<TurnUndoEntry>,
+    /// Set when the process was killed in the middle of the turn. `files` can then be empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_off: Option<CutOff>,
+}
+
+fn is_zero(number: &u64) -> bool {
+    *number == 0
 }
 
 /// Files that a turn changed and that were not captured, so nothing can bring them back.
@@ -82,6 +111,9 @@ pub struct TurnUndoEntry {
 struct Missed {
     message: Option<String>,
     created_ms: u64,
+    /// As in [`TurnUndoEntry`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    order: u64,
     files: Vec<String>,
 }
 
@@ -108,6 +140,10 @@ impl TurnUndoJournal {
 
     fn push_undo(&mut self, entry: TurnUndoEntry) {
         self.undo_stack.push(entry);
+        self.drop_oldest();
+    }
+
+    fn drop_oldest(&mut self) {
         let excess = self.undo_stack.len().saturating_sub(MAX_UNDO_ENTRIES);
         for dropped in self.undo_stack.drain(..excess) {
             self.dropped_ms = self.dropped_ms.max(dropped.created_ms);
@@ -125,6 +161,11 @@ impl TurnUndoJournal {
         let excess = self.missed.len().saturating_sub(MAX_UNDO_ENTRIES);
         self.missed.drain(..excess);
     }
+
+    /// Nothing is known about the turns up to `ms`.
+    fn forget_until(&mut self, ms: u64) {
+        self.dropped_ms = self.dropped_ms.max(ms);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +174,12 @@ pub struct TurnUndoOutcome {
     pub label: String,
     pub files_changed: Vec<String>,
     pub touches_app_db: bool,
+    /// Set when the turn was cut off, so that not all it did may be known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_off: Option<CutOff>,
+    /// Files that this turn or one after it changed and that stay as they are: there is no copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,11 +188,17 @@ pub struct TurnUndoStatus {
     pub can_redo: bool,
     pub undo_entries: Vec<TurnUndoEntry>,
     pub redo_entries: Vec<TurnUndoEntry>,
+    /// Files that the newest of these turns or one after it changed, and of which there is no copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<String>,
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    ms_of(SystemTime::now())
+}
+
+fn ms_of(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
@@ -178,176 +231,33 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stat {
-    size: u64,
-    modified: Option<SystemTime>,
-    mode: Option<u32>,
-}
-
-impl Stat {
-    fn of(meta: &fs::Metadata) -> Self {
-        #[cfg(unix)]
-        let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
-        #[cfg(not(unix))]
-        let mode = None;
-        Self {
-            size: meta.len(),
-            modified: meta.modified().ok(),
-            mode,
-        }
-    }
-}
-
-/// What one look at the project found.
-#[derive(Default)]
-struct Scan {
-    /// Files whose content was captured: path, then digest and bytes.
-    files: BTreeMap<String, (String, Vec<u8>)>,
-    /// Files that are there but were not captured, because of a limit or a read error.
-    uncaptured: BTreeSet<String>,
-    /// Size, time and permissions of every file found, captured or not.
-    stats: BTreeMap<String, Stat>,
-    /// The project has more names than are kept here, or a folder could not be read. A path that is
-    /// in neither list may then exist all the same.
-    incomplete: bool,
-}
-
-impl Scan {
-    /// Whether the file certainly was not there. Not having captured a file says nothing.
-    fn lacks(&self, path: &str) -> bool {
-        !self.incomplete && !self.files.contains_key(path) && !self.uncaptured.contains(path)
-    }
-
-    fn mode(&self, path: &str) -> Option<u32> {
-        self.stats.get(path).and_then(|stat| stat.mode)
-    }
-}
-
-fn scan_workspace_files(root: &Path) -> Scan {
-    let mut scan = Scan::default();
-    let mut total_bytes = 0usize;
-    let mut stack = vec![root.to_path_buf()];
-
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            scan.incomplete = true;
-            continue;
-        };
-        let mut children: Vec<_> = entries.flatten().collect();
-        children.sort_by_key(|e| e.file_name());
-        for entry in children {
-            if scan.uncaptured.len() >= MAX_KNOWN_NAMES {
-                scan.incomplete = true;
-                return scan;
-            }
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            if ft.is_symlink() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            let path = entry.path();
-            if ft.is_dir() {
-                if matches!(
-                    name_str.as_ref(),
-                    ".git"
-                        | "target"
-                        | "node_modules"
-                        | ".next"
-                        | "dist"
-                        | ".venv"
-                        | "__pycache__"
-                        | ".turbo"
-                        | "coverage"
-                ) {
-                    continue;
-                }
-                if name_str == ".recode" {
-                    // Explicitly snapshot `.recode/app-db.json` while skipping caches/captures.
-                    let app_db = path.join("app-db.json");
-                    if let Ok(meta) = fs::symlink_metadata(&app_db)
-                        && meta.is_file()
-                    {
-                        scan.stats
-                            .insert(".recode/app-db.json".to_owned(), Stat::of(&meta));
-                        if meta.len() <= MAX_SINGLE_FILE_BYTES
-                            && let Ok(bytes) = fs::read(&app_db)
-                            && total_bytes + bytes.len() <= MAX_TOTAL_SNAPSHOT_BYTES
-                        {
-                            total_bytes += bytes.len();
-                            let hash = sha256_hex(&bytes);
-                            scan.files
-                                .insert(".recode/app-db.json".to_owned(), (hash, bytes));
-                        } else {
-                            scan.uncaptured.insert(".recode/app-db.json".to_owned());
-                        }
-                    }
-                    continue;
-                }
-                stack.push(path);
-            } else if ft.is_file() {
-                let Ok(rel) = path.strip_prefix(root) else {
-                    continue;
-                };
-                let rel_str = rel.to_string_lossy().replace('\\', "/");
-                let meta = entry.metadata();
-                if let Ok(meta) = &meta {
-                    scan.stats.insert(rel_str.clone(), Stat::of(meta));
-                }
-                let fits = scan.files.len() < MAX_WORKSPACE_FILES
-                    && meta.is_ok_and(|meta| meta.len() <= MAX_SINGLE_FILE_BYTES);
-                let captured = if fits { fs::read(&path).ok() } else { None }
-                    .filter(|bytes| total_bytes + bytes.len() <= MAX_TOTAL_SNAPSHOT_BYTES);
-                if let Some(bytes) = captured {
-                    total_bytes += bytes.len();
-                    let hash = sha256_hex(&bytes);
-                    scan.files.insert(rel_str, (hash, bytes));
-                } else {
-                    scan.uncaptured.insert(rel_str);
-                }
-            }
-        }
-    }
-    scan
-}
-
-fn load_journal(bucket: &Path) -> TurnUndoJournal {
-    let file = bucket.join("journal.json");
-    fs::read(&file)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-fn save_journal(bucket: &Path, journal: &TurnUndoJournal) -> Result<(), String> {
-    create_private_dir(bucket).map_err(|e| format!("cannot create undo dir: {e}"))?;
-    let body = serde_json::to_vec_pretty(journal).map_err(|e| e.to_string())?;
-    let tmp = bucket.join(format!("journal.json.tmp.{}", std::process::id()));
-    fs::write(&tmp, body).map_err(|e| format!("cannot write undo journal: {e}"))?;
-    fs::rename(&tmp, bucket.join("journal.json"))
-        .map_err(|e| format!("cannot commit undo journal: {e}"))
+fn blob_name(hash: &str) -> String {
+    format!("{hash}.blob")
 }
 
 fn write_blob(blobs_dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
-    let dest = blobs_dir.join(format!("{hash}.blob"));
-    if dest.is_file() {
+    let dest = blobs_dir.join(blob_name(hash));
+    // One of another length is what a power cut left.
+    let length = |meta: fs::Metadata| usize::try_from(meta.len()).ok();
+    if fs::metadata(&dest).ok().and_then(length) == Some(bytes.len()) {
         return Ok(());
     }
     create_private_dir(blobs_dir).map_err(|e| format!("cannot create blobs dir: {e}"))?;
-    let tmp = blobs_dir.join(format!("{hash}.tmp.{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| format!("cannot write undo blob: {e}"))?;
-    let _ = fs::rename(&tmp, &dest);
-    Ok(())
+    // Two turns that end at once can write the same content, each through a file of its own.
+    let written = tempfile::NamedTempFile::new_in(blobs_dir).and_then(|mut new| {
+        new.write_all(bytes)?;
+        new.persist(&dest).map_err(|error| error.error)
+    });
+    written
+        .map(|_| ())
+        .map_err(|e| format!("cannot write undo blob: {e}"))
 }
 
 fn read_blob(blobs_dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
     if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid blob digest".into());
     }
-    let bytes = fs::read(blobs_dir.join(format!("{hash}.blob")))
+    let bytes = fs::read(blobs_dir.join(blob_name(hash)))
         .map_err(|e| format!("missing undo snapshot blob `{hash}`: {e}"))?;
     // A power cut can leave a file that has its name and not its content.
     if sha256_hex(&bytes) != hash {
@@ -382,12 +292,8 @@ fn safe_project_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-fn apply_entry_direction(
-    root: &Path,
-    blobs_dir: &Path,
-    entry: &TurnUndoEntry,
-    use_before: bool,
-) -> Result<TurnUndoOutcome, String> {
+/// What it takes to bring the files of `entry` to how they were before the turn, or after it.
+fn plan(entry: &TurnUndoEntry, use_before: bool) -> Plan<TurnUndoOutcome> {
     let change = |delta: &TurnFileDelta| {
         let (before, after) = (delta.before(), delta.after());
         let (target, expected) = if use_before {
@@ -401,15 +307,18 @@ fn apply_entry_direction(
             expected,
         }
     };
-    let changes: Vec<Change> = entry.files.iter().map(change).collect();
-    let done = if use_before { "undone" } else { "redone" };
-    apply(root, blobs_dir, &changes, done)?;
-    Ok(TurnUndoOutcome {
-        id: entry.id.clone(),
-        label: entry.label.clone(),
-        files_changed: changes.into_iter().map(|change| change.path).collect(),
-        touches_app_db: entry.touches_app_db,
-    })
+    Plan {
+        changes: entry.files.iter().map(change).collect(),
+        turns: Vec::new(),
+        result: TurnUndoOutcome {
+            id: entry.id.clone(),
+            label: entry.label.clone(),
+            files_changed: entry.files.iter().map(|file| file.path.clone()).collect(),
+            touches_app_db: entry.touches_app_db,
+            cut_off: entry.cut_off.clone(),
+            missed: Vec::new(),
+        },
+    }
 }
 
 /// RAII turn guard that records a new undo checkpoint when dropped if any workspace file or
@@ -419,7 +328,12 @@ pub struct TurnUndoGuard {
     bucket_dir: PathBuf,
     label: String,
     message: Option<String>,
-    before: Scan,
+    started_ms: u64,
+    /// The number of its start, for [`order`].
+    started: u64,
+    before: Arc<Scan>,
+    /// What is on disk about the turn while it runs. `None` when that cannot be written.
+    record: Option<unfinished::Record>,
 }
 
 impl TurnUndoGuard {
@@ -431,16 +345,26 @@ impl TurnUndoGuard {
             .chars()
             .take(80)
             .collect();
+        let bucket_dir = project_bucket_dir(base_undo_dir, project_root);
+        let started_ms = now_ms();
+        let _ = nested::note(&bucket_dir, project_root);
+        // From here on nobody moves files. An undo that does so already is waited for, and a turn that
+        // was cut off is entered before this one.
+        let record = unfinished::Record::new(&bucket_dir, started_ms).ok();
+        let _ = Opened::with_waiting(&bucket_dir);
         Self {
             project_root: project_root.to_path_buf(),
-            bucket_dir: project_bucket_dir(base_undo_dir, project_root),
+            bucket_dir: bucket_dir.clone(),
             label: if clipped_label.is_empty() {
                 "Agent turn".to_owned()
             } else {
                 clipped_label
             },
             message: None,
-            before: scan_workspace_files(project_root),
+            started_ms,
+            started: order::next(&bucket_dir),
+            before: Arc::new(scan_workspace_files(project_root, Earlier::None)),
+            record,
         }
     }
 
@@ -456,94 +380,55 @@ impl TurnUndoGuard {
         self
     }
 
-    /// Files that changed during the turn while one of the two looks did not capture them.
-    fn missed(&self, after: &Scan) -> Vec<String> {
-        let names = self.before.uncaptured.union(&after.uncaptured);
-        let same = |name: &&String| {
-            let looks = [&self.before, after].map(|scan| scan.stats.get(*name));
-            // One that a look cannot have seen is not known to be new or gone.
-            looks[0] == looks[1]
-                || (looks.contains(&None) && (self.before.incomplete || after.incomplete))
-        };
-        names.filter(|name| !same(name)).cloned().collect()
+    fn finalize(&mut self) {
+        let record = self.record.take().map(unfinished::Record::settled);
+        // A record that stays is entered in the journal by the next one who looks there.
+        if self.enter().is_ok()
+            && let Some(record) = record
+        {
+            record.remove();
+        }
     }
 
-    fn finalize(&mut self) {
-        let after = scan_workspace_files(&self.project_root);
+    /// Enter in the journal what the turn changed.
+    fn enter(&self) -> Result<(), String> {
+        let after = scan_workspace_files(&self.project_root, Earlier::Compared(&self.before));
         let blobs_dir = self.bucket_dir.join("blobs");
-        let mut deltas = Vec::new();
-        let mut touches_app_db = false;
-
-        for (path, (before_hash, before_bytes)) in &self.before.files {
-            match after.files.get(path) {
-                Some((after_hash, after_bytes)) if after_hash != before_hash => {
-                    if write_blob(&blobs_dir, before_hash, before_bytes).is_err()
-                        || write_blob(&blobs_dir, after_hash, after_bytes).is_err()
-                    {
-                        continue;
-                    }
-                    if path == ".recode/app-db.json" {
-                        touches_app_db = true;
-                    }
-                    deltas.push(TurnFileDelta {
-                        path: path.clone(),
-                        before_blob: Some(before_hash.clone()),
-                        after_blob: Some(after_hash.clone()),
-                        before_mode: self.before.mode(path),
-                        after_mode: after.mode(path),
-                    });
-                }
-                // Gone from this look because it grew past a limit is not deleted.
-                None if after.lacks(path) => {
-                    if write_blob(&blobs_dir, before_hash, before_bytes).is_err() {
-                        continue;
-                    }
-                    if path == ".recode/app-db.json" {
-                        touches_app_db = true;
-                    }
-                    deltas.push(TurnFileDelta {
-                        path: path.clone(),
-                        before_blob: Some(before_hash.clone()),
-                        after_blob: None,
-                        before_mode: self.before.mode(path),
-                        after_mode: None,
-                    });
-                }
-                _ => {}
-            }
-        }
-
-        for (path, (after_hash, after_bytes)) in &after.files {
-            // New to this look because it now fits a limit is not created: undo would delete it.
-            if self.before.lacks(path) {
-                if write_blob(&blobs_dir, after_hash, after_bytes).is_err() {
-                    continue;
-                }
-                if path == ".recode/app-db.json" {
-                    touches_app_db = true;
-                }
-                deltas.push(TurnFileDelta {
-                    path: path.clone(),
-                    before_blob: None,
-                    after_blob: Some(after_hash.clone()),
-                    before_mode: None,
-                    after_mode: after.mode(path),
-                });
-            }
-        }
-
-        let missed = self.missed(&after);
+        let kept = |delta: &TurnFileDelta| {
+            let (path, before, now) = (&delta.path, &delta.before_blob, &delta.after_blob);
+            // Without this one an undo makes it, from the file that it replaces.
+            after.keep(path, now.as_deref(), &blobs_dir);
+            self.before.keep(path, before.as_deref(), &blobs_dir)
+        };
+        let (deltas, lost): (Vec<_>, Vec<_>) =
+            self.before.changes(&after).into_iter().partition(kept);
+        let mut missed = self.before.missed(&after);
+        missed.extend(lost.into_iter().map(|delta| delta.path));
         if deltas.is_empty() && missed.is_empty() {
-            return;
+            return Ok(());
         }
-        deltas.sort_by(|a, b| a.path.cmp(&b.path));
+        // Doubt alone is no change: a folder that is closed would then fill the list with every turn.
+        missed.extend(self.before.in_doubt(&after));
 
-        let mut journal = load_journal(&self.bucket_dir);
+        let mut ended = TurnUndoJournal::default();
+        self.add_to(&mut ended, deltas, missed);
+        // The turn is over and nothing here can fail it. A journal that is damaged stays as it is, and
+        // says so when somebody asks for undo.
+        late::enter_now(&self.bucket_dir, ended).map_err(|error| error.to_string())
+    }
+
+    fn add_to(
+        &self,
+        journal: &mut TurnUndoJournal,
+        deltas: Vec<TurnFileDelta>,
+        missed: Vec<String>,
+    ) {
         let ts = now_ms();
         if !missed.is_empty() {
             journal.push_missed(Missed {
                 message: self.message.clone(),
                 created_ms: ts,
+                order: 0,
                 files: missed,
             });
         }
@@ -551,15 +436,16 @@ impl TurnUndoGuard {
             journal.push_undo(TurnUndoEntry {
                 id: journal.free_id(ts),
                 created_ms: ts,
+                order: 0,
                 label: self.label.clone(),
+                touches_app_db: deltas.iter().any(|delta| delta.path == APP_DB),
                 files: deltas,
-                touches_app_db,
                 message: self.message.clone(),
                 turns: Vec::new(),
+                cut_off: None,
             });
             journal.redo_stack.clear();
         }
-        let _ = save_journal(&self.bucket_dir, &journal);
     }
 }
 
@@ -569,27 +455,37 @@ impl Drop for TurnUndoGuard {
     }
 }
 
-pub fn status(project_root: &Path, data_dir: Option<&Path>) -> TurnUndoStatus {
+/// The turns that can be undone and redone. A journal that cannot be read is an error, not an empty
+/// list.
+pub fn status(
+    project_root: &Path,
+    data_dir: Option<&Path>,
+) -> Result<TurnUndoStatus, StateFileError> {
     let Some(base) = default_undo_base_dir(data_dir) else {
-        return TurnUndoStatus {
+        return Ok(TurnUndoStatus {
             can_undo: false,
             can_redo: false,
             undo_entries: Vec::new(),
             redo_entries: Vec::new(),
-        };
+            missed: Vec::new(),
+        });
     };
     status_with_base(project_root, &base)
 }
 
-pub fn status_with_base(project_root: &Path, base_undo_dir: &Path) -> TurnUndoStatus {
+pub fn status_with_base(
+    project_root: &Path,
+    base_undo_dir: &Path,
+) -> Result<TurnUndoStatus, StateFileError> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
-    let journal = load_journal(&bucket);
-    TurnUndoStatus {
+    let journal = read_journal(&bucket)?;
+    Ok(TurnUndoStatus {
         can_undo: !journal.undo_stack.is_empty(),
         can_redo: !journal.redo_stack.is_empty(),
+        missed: journal.missed_lately(),
         undo_entries: journal.undo_stack,
         redo_entries: journal.redo_stack,
-    }
+    })
 }
 
 pub fn undo_latest(
@@ -608,26 +504,44 @@ pub fn undo_with_base(
     specific_id: Option<&str>,
 ) -> Result<TurnUndoOutcome, String> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
-    let blobs_dir = bucket.join("blobs");
-    let mut journal = load_journal(&bucket);
-    let entry = match specific_id.filter(|s| !s.trim().is_empty()) {
-        Some(wanted) => {
-            let pos = journal
-                .undo_stack
-                .iter()
-                .rposition(|e| e.id == wanted)
-                .ok_or_else(|| format!("no undo checkpoint `{wanted}` found"))?;
-            journal.undo_stack.remove(pos)
+    let opened = Opened::to_move_files(&bucket, project_root, "undoing")?;
+    // The outer result says whether the journal was changed, the inner one whether files were.
+    opened.move_files(project_root, "undone", |journal| {
+        let entry = match specific_id.filter(|s| !s.trim().is_empty()) {
+            Some(wanted) => {
+                let pos = journal
+                    .undo_stack
+                    .iter()
+                    .rposition(|e| e.id == wanted)
+                    .ok_or_else(|| format!("no undo checkpoint `{wanted}` found"))?;
+                journal.undo_stack.remove(pos)
+            }
+            None => match journal.undo_stack.pop() {
+                Some(newest) => newest,
+                None => return Err(rewind::nothing_to_undo(&journal.missed_lately())),
+            },
+        };
+        if entry.files.is_empty() {
+            // It leaves the list, so that it is not in the way of the turn before it.
+            return Ok(Plan {
+                changes: Vec::new(),
+                turns: Vec::new(),
+                result: Err(unfinished::nothing_known(&entry)),
+            });
         }
-        None => journal
-            .undo_stack
-            .pop()
-            .ok_or_else(|| "Nothing to undo in this project yet.".to_owned())?,
-    };
-    let outcome = apply_entry_direction(project_root, &blobs_dir, &entry, true)?;
-    journal.push_redo(entry);
-    save_journal(&bucket, &journal)?;
-    Ok(outcome)
+        let Plan {
+            changes,
+            mut result,
+            ..
+        } = plan(&entry, true);
+        result.missed = journal.missed_from(Moment::of(&entry));
+        journal.push_redo(entry.clone());
+        Ok(Plan {
+            changes,
+            turns: vec![entry],
+            result: Ok(result),
+        })
+    })?
 }
 
 pub fn redo_latest(
@@ -644,24 +558,26 @@ pub fn redo_with_base(
     base_undo_dir: &Path,
 ) -> Result<TurnUndoOutcome, String> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
-    let blobs_dir = bucket.join("blobs");
-    let mut journal = load_journal(&bucket);
-    let entry = journal
-        .redo_stack
-        .pop()
-        .ok_or_else(|| "Nothing to redo in this project.".to_owned())?;
-    let outcome = apply_entry_direction(project_root, &blobs_dir, &entry, false)?;
-    if entry.turns.is_empty() {
-        journal.push_undo(entry);
-    } else {
-        entry
-            .turns
-            .into_iter()
-            .for_each(|turn| journal.push_undo(turn));
-    }
-    save_journal(&bucket, &journal)?;
-    Ok(outcome)
+    let opened = Opened::to_move_files(&bucket, project_root, "redoing")?;
+    opened.move_files(project_root, "redone", |journal| {
+        let entry = journal
+            .redo_stack
+            .pop()
+            .ok_or_else(|| "Nothing to redo in this project.".to_owned())?;
+        let plan = plan(&entry, false);
+        if entry.turns.is_empty() {
+            journal.push_undo(entry);
+        } else {
+            entry
+                .turns
+                .into_iter()
+                .for_each(|turn| journal.push_undo(turn));
+        }
+        Ok(plan)
+    })
 }
 
+#[cfg(test)]
+mod journal_tests;
 #[cfg(test)]
 mod tests;

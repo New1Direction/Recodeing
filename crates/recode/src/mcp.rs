@@ -266,9 +266,8 @@ pub(super) fn selected_user_hub(
     Ok(hub)
 }
 
-/// Build a hub from explicitly selected project-origin servers after checking project trust.
-pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -> Result<Hub> {
-    validate_selected_names(names)?;
+/// An error unless the person trusts the settings file of the project in `root` as it is now.
+pub(super) fn require_project_trust(dirs: &Dirs, root: &Path) -> Result<()> {
     let trust = ProjectTrust::new(dirs.mcp_project_trust_file());
     let trusted = trust
         .is_trusted(root)
@@ -276,6 +275,14 @@ pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -
     if !trusted {
         bail!("project MCP settings are not trusted; inspect project MCP trust first");
     }
+    Ok(())
+}
+
+/// Build a hub from explicitly selected project-origin servers after checking project trust.
+pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -> Result<Hub> {
+    validate_selected_names(names)?;
+    require_project_trust(dirs, root)?;
+    let trust = ProjectTrust::new(dirs.mcp_project_trust_file());
     // Project settings are read only after trust has been checked. Hub preflight checks again.
     let loaded = load(dirs, root)?;
     let timeout = checked_startup_timeout(&loaded)?;

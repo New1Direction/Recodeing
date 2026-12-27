@@ -10,6 +10,7 @@
 //! | [`store`] | The file on disk: host id, issued client id, tokens. `0600`, written atomically |
 //! | [`oauth`] | The authorize URL, the code exchange, refresh, ID-token checks, revocation |
 //! | [`auth`] | [`ChatGptAuth`]: hands out a valid access token, refreshing one at a time |
+//! | [`callback`] | The local listener the browser comes back to, and the sign-in from a terminal |
 //! | [`provider`] | [`ChatGptProvider`]: the `chatgpt` connection |
 //!
 //! The connection is separate from `openai` (API key). Nothing here ever uses an API key, and
@@ -31,6 +32,7 @@
 //!   on each sign-in.
 
 pub mod auth;
+pub mod callback;
 pub mod oauth;
 pub mod provider;
 pub mod store;
@@ -261,7 +263,9 @@ impl ChatGptError {
             | ChatGptError::SignInEnded { .. }
             | ChatGptError::ScopeMissing => LlmError::NoCredentials {
                 connection,
-                hint: format!("{self}; use Continue with ChatGPT in the dashboard's Models panel"),
+                hint: format!(
+                    "{self}; run `recode setup` and choose ChatGPT plan (Continue with ChatGPT)"
+                ),
             },
             ChatGptError::Network { message, .. } => LlmError::Network {
                 connection,
@@ -356,6 +360,7 @@ mod tests {
         };
         assert_eq!(connection, "chatgpt");
         assert!(hint.contains("Continue with ChatGPT"), "{hint}");
+        assert!(!hint.contains("ashboard"), "not every build has it: {hint}");
         assert_eq!(ChatGptError::ScopeMissing.code(), "chatgpt_scope_missing");
         assert!(!ChatGptError::ScopeMissing.retryable());
     }

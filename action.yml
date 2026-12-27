@@ -70,7 +70,7 @@ outputs:
     description: "Whether the verification command succeeded (true/false)."
     value: ${{ steps.recode_run.outputs.verify_passed }}
   secret_findings:
-    description: "Count of secret findings detected in the diff."
+    description: "Count of secret findings detected in the diff, or `not_checked` when there was no change to look at."
     value: ${{ steps.recode_run.outputs.secret_findings }}
   receipt_json_path:
     description: "Path to the generated machine-readable Proof Receipt JSON file."

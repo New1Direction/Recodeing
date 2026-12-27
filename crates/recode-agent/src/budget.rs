@@ -30,46 +30,30 @@
 //! - The ceiling compares list prices, not a provider's bill. A worst case counts every byte of
 //!   input as a token, so a request is refused well before its likely cost would pass the
 //!   ceiling.
-//! - Server tools such as web search count each use they may make at the search fee; one offered
-//!   with no limit is given [`SERVER_TOOL_USES_UNDER_A_CEILING`] uses. The search results a
-//!   provider reads in are billed as input and are not in the worst case, so with them the total
-//!   can pass the ceiling.
+//! - Server tools such as web search count each use they may make at the search fee and at a whole
+//!   context window of input. A request offers as many as fit, [`SERVER_TOOL_USES_UNDER_A_CEILING`]
+//!   at most, and none when not one fits: see `agent/search_room.rs`.
 //! - Spend this process counted before a take was resumed is read from the store's totals; the
 //!   cost of helpers and summaries from before that is in the store's settled claims, which the
 //!   store's check counts and this budget's own does not.
 
 mod claim;
+mod take_spend;
 
-pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim};
-use recode_core::{Coded, ServerTool, Usage};
+pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim, track};
+use recode_core::{Coded, Usage};
 use recode_kernel::budget::{
     Budget, BumpRefusal, FinishRefusal, FuseStatus, Limits, NothingInFlight, Refusal, Reply,
     Report, Reservation,
 };
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+pub(crate) use take_spend::{TakeSpend, uncounted_spend};
 
 /// The most uses a server tool such as web search is given in one request under a spend
 /// ceiling, when it was offered with no limit of its own: each use is billed, and a worst case
 /// needs a bound.
 pub const SERVER_TOOL_USES_UNDER_A_CEILING: u32 = 5;
-
-/// `tools` as offered under a spend ceiling: each with no use limit of its own gets
-/// [`SERVER_TOOL_USES_UNDER_A_CEILING`], so the request has a worst case.
-pub(crate) fn bounded_server_tools(tools: &[ServerTool]) -> Vec<ServerTool> {
-    let bound = |max_uses: Option<u32>| Some(max_uses.unwrap_or(SERVER_TOOL_USES_UNDER_A_CEILING));
-    tools
-        .iter()
-        .map(|tool| match *tool {
-            ServerTool::WebSearch { max_uses } => ServerTool::WebSearch {
-                max_uses: bound(max_uses),
-            },
-            ServerTool::WebFetch { max_uses } => ServerTool::WebFetch {
-                max_uses: bound(max_uses),
-            },
-        })
-        .collect()
-}
 
 /// Limits shared by every agent in a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +85,7 @@ pub enum BudgetError {
     #[error("the run's model usage meter is unavailable")]
     Unavailable,
     #[error(
-        "the next request could cost more than is left under this take's spend ceiling of {limit} micro-dollars (limits.max_cost_micro_usd)"
+        "the next request could cost more than is left under this take's spend ceiling of {limit} micro-dollars (limits.max_cost_micro_usd, or RECODE_MAX_COST_MICRO_USD when that is lower)"
     )]
     SpendExhausted { limit: u64 },
     #[error(
@@ -203,6 +187,33 @@ pub struct RunBudget {
     /// The worst cases of the summaries in flight, held against the spend ceiling beside the
     /// kernel's estimates. Locked after `state`, never before it.
     summaries: Mutex<u64>,
+    /// What this run cost. The kernel's total is the whole take's, which the ceiling needs. Locked
+    /// after `state` and `summaries`, never before them.
+    run: Mutex<RunSpend>,
+}
+
+/// What this run cost, apart from what its take had cost before it.
+#[derive(Clone, Copy)]
+struct RunSpend {
+    /// `None` once the cost of some of it is unknown.
+    micro_usd: Option<u64>,
+    /// The take was there before this run, and its earlier cost is in the kernel's total.
+    is_continued: bool,
+}
+
+impl RunSpend {
+    const NOTHING: Self = Self {
+        micro_usd: Some(0),
+        is_continued: false,
+    };
+
+    fn add(self, cost_micro_usd: Option<u64>) -> Self {
+        let both = self.micro_usd.zip(cost_micro_usd);
+        Self {
+            micro_usd: both.and_then(|(sum, cost)| sum.checked_add(cost)),
+            ..self
+        }
+    }
 }
 
 /// A running token total for the swarm's report: unknown once any value is missing.
@@ -253,11 +264,24 @@ pub struct RunUsage {
     pub cache_write_tokens: Option<u64>,
     /// Reported reasoning tokens may already be included in output tokens.
     pub reasoning_tokens: Option<u64>,
-    /// Measured provider spend in micro-dollars when every counted request cost is known.
+    /// What this run cost in micro-dollars, when the cost of every request in it is known. What
+    /// its take had cost before is not in it, nor are that take's tokens in the counts above.
     pub spent_micro_usd: Option<u64>,
+    /// What the take has cost with everything before this run, which is what a spend ceiling is
+    /// held against; `Some(None)` when a part of that is unknown. `None` when the run did not go
+    /// on with a saved take, or ended before it looked at what that had cost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_spent_micro_usd: Option<Option<u64>>,
     /// Worst cases held against the spend ceiling for the requests and summaries in flight: the
     /// most they can cost, not charges.
     pub in_flight_estimate_micro_usd: u64,
+}
+
+impl RunUsage {
+    /// What a spend ceiling is held against.
+    pub(crate) fn spent_under_ceiling(&self) -> Option<u64> {
+        self.take_spent_micro_usd.unwrap_or(self.spent_micro_usd)
+    }
 }
 
 impl RunBudget {
@@ -281,6 +305,7 @@ impl RunBudget {
             state: Mutex::new(Budget::new(limits)),
             elsewhere: Mutex::new(Some(Usage::default())),
             summaries: Mutex::new(0),
+            run: Mutex::new(RunSpend::NOTHING),
         })
     }
 
@@ -298,27 +323,35 @@ impl RunBudget {
             state: Mutex::new(budget),
             elsewhere: Mutex::new(Some(Usage::default())),
             summaries: Mutex::new(0),
+            run: Mutex::new(RunSpend::NOTHING),
         })
     }
 
-    /// Count spend that did not go through [`RunBudget::reserve`]: what the take spent before this
-    /// process, or made elsewhere for it. `None` when that cost is not known.
+    /// Count what the take spent before this run against the ceiling, and nowhere else: it is not
+    /// what this run cost. `None` when that cost is not known.
     pub fn record_spend(&self, cost_micro_usd: Option<u64>) -> Result<(), BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        let mut run = self.run.lock().map_err(|_| BudgetError::Unavailable)?;
         *state = state.record_spend(cost_micro_usd);
+        run.is_continued = true;
         Ok(())
     }
 
-    /// Count requests made for the take outside this budget, such as the dashboard's Oracle
-    /// asking a model for it: their cost against the ceiling (`None` when unknown) and their
-    /// tokens in [`RunBudget::usage`] (`None` when some are unknown, which makes the token totals
-    /// unknown from then on). Tokens are added only to totals that are known.
+    /// Count requests made for the take outside this budget while the run lasts, such as the
+    /// dashboard's Oracle asking a model for it: their cost against the ceiling and in what the run
+    /// cost (`None` when unknown) and their tokens in [`RunBudget::usage`] (`None` when some are
+    /// unknown, which makes the token totals unknown from then on). Tokens are added only to totals that are known.
     pub fn record_elsewhere(
         &self,
         usage: Option<&Usage>,
         cost_micro_usd: Option<u64>,
     ) -> Result<(), BudgetError> {
-        self.record_spend(cost_micro_usd)?;
+        {
+            let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+            let mut run = self.run.lock().map_err(|_| BudgetError::Unavailable)?;
+            *state = state.record_spend(cost_micro_usd);
+            *run = run.add(cost_micro_usd);
+        }
         let mut elsewhere = self
             .elsewhere
             .lock()
@@ -401,6 +434,18 @@ impl RunBudget {
             sent: false,
             settled: false,
         })
+    }
+
+    /// Whether a request of at most `worst_case` fits now, with everything in flight in this process.
+    /// Nothing is held: another request can take the room before this one is admitted.
+    pub(crate) fn has_room(&self, worst_case: u64) -> Result<bool, BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        let summaries = *self
+            .summaries
+            .lock()
+            .map_err(|_| BudgetError::Unavailable)?;
+        let all = worst_case.checked_add(summaries);
+        Ok(all.is_some_and(|all| state.check_room(Some(all)).is_ok()))
     }
 
     /// Admit a request as [`RunBudget::admit`] does, after claiming `worst_case` on `target`'s
@@ -487,7 +532,9 @@ impl RunBudget {
         *summaries = summaries
             .checked_sub(worst_case)
             .ok_or(BudgetError::EstimateNotHeld)?;
+        let mut run = self.run.lock().map_err(|_| BudgetError::Unavailable)?;
         *state = state.record_spend(cost_micro_usd);
+        *run = run.add(cost_micro_usd);
         Ok(())
     }
 
@@ -499,7 +546,9 @@ impl RunBudget {
         estimate: Option<u64>,
     ) -> Result<(), BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        let mut run = self.run.lock().map_err(|_| BudgetError::Unavailable)?;
         *state = state.finish_estimated(reply(usage, cost_micro_usd), estimate)?;
+        *run = run.add(cost_micro_usd);
         Ok(())
     }
 
@@ -525,17 +574,15 @@ impl RunBudget {
         usage: Option<&Usage>,
         cost_micro_usd: Option<u64>,
     ) -> Result<(), BudgetError> {
-        let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        *state = state.finish_estimated(reply(usage, cost_micro_usd), Some(TEST_WORST_CASE))?;
-        Ok(())
+        self.settle(usage, cost_micro_usd, Some(TEST_WORST_CASE))
     }
 
     pub fn usage(&self) -> Result<RunUsage, BudgetError> {
-        let usage = self
-            .state
-            .lock()
-            .map_err(|_| BudgetError::Unavailable)?
-            .usage();
+        let (usage, run) = {
+            let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+            let run = *self.run.lock().map_err(|_| BudgetError::Unavailable)?;
+            (state.usage(), run)
+        };
         let elsewhere = *self
             .elsewhere
             .lock()
@@ -561,7 +608,8 @@ impl RunBudget {
             cache_read_tokens: with(usage.cache_read_tokens, |other| other.cache_read),
             cache_write_tokens: with(usage.cache_write_tokens, |other| other.cache_write),
             reasoning_tokens: with(usage.reasoning_tokens, |other| other.reasoning),
-            spent_micro_usd: usage.spent_micro_usd,
+            spent_micro_usd: run.micro_usd,
+            take_spent_micro_usd: run.is_continued.then_some(usage.spent_micro_usd),
             in_flight_estimate_micro_usd: usage
                 .in_flight_estimate_micro_usd
                 .saturating_add(summaries),
@@ -575,54 +623,6 @@ fn add_reported(total: Option<u64>, more: Option<u64>) -> Option<u64> {
         Some(more) => Some(total.unwrap_or(0).saturating_add(more)),
         None => total,
     }
-}
-
-/// What the take spent that the budget has not counted yet, given the take's own totals, its
-/// overdubs' totals, what its requests journaled nowhere else cost (its settled claims), and the
-/// overdub totals counted last time (`None` on a resumed take's first turn). Returns the tokens
-/// to add and the cost, each `None` when some of it is unknown.
-///
-/// On a resumed take's first turn this is everything spent before this process, cost only, as
-/// the budget's token totals cover this process's requests. After that it is what the overdubs
-/// added since the last look: the take's own requests, and its settled claims, are this
-/// process's, counted as they finish.
-pub(crate) fn uncounted_spend(
-    own: &recode_store::Totals,
-    overdubs: &recode_store::Totals,
-    settled: &recode_store::SettledSpend,
-    counted: Option<&recode_store::Totals>,
-) -> (Option<Usage>, Option<u64>) {
-    let Some(counted) = counted else {
-        let known =
-            own.unpriced_calls == 0 && overdubs.unpriced_calls == 0 && settled.unknown_costs == 0;
-        let cost = known.then(|| {
-            own.known_cost_micro_usd
-                .unwrap_or(0)
-                .saturating_add(overdubs.known_cost_micro_usd.unwrap_or(0))
-                .saturating_add(settled.known_cost_micro_usd)
-        });
-        return (Some(Usage::default()), cost);
-    };
-    let since =
-        |now: Option<u64>, then: Option<u64>| now.map(|now| now.saturating_sub(then.unwrap_or(0)));
-    let usage = Usage {
-        input: since(overdubs.usage.input, counted.usage.input),
-        output: since(overdubs.usage.output, counted.usage.output),
-        cache_read: since(overdubs.usage.cache_read, counted.usage.cache_read),
-        cache_write: since(overdubs.usage.cache_write, counted.usage.cache_write),
-        reasoning: since(overdubs.usage.reasoning, counted.usage.reasoning),
-        // A take keeps what searches cost, not how many there were.
-        web_searches: None,
-    };
-    // A request of unknown cost may have failed or been lost, so its tokens are unknown too.
-    let known = overdubs.unpriced_calls <= counted.unpriced_calls;
-    let cost = known.then(|| {
-        overdubs
-            .known_cost_micro_usd
-            .unwrap_or(0)
-            .saturating_sub(counted.known_cost_micro_usd.unwrap_or(0))
-    });
-    (known.then_some(usage), cost)
 }
 
 /// The kernel's reply for a response (`usage` is `Some`) or a failure, and what it cost.

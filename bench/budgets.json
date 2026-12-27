@@ -1,0 +1,41 @@
+{
+  "linux-x86_64": {
+    "recode": {
+      "first_request_bytes": 26518,
+      "requests": 1,
+      "size_bytes": 54316440,
+      "start_ms": 2.1,
+      "turn_peak_kib": 28780
+    },
+    "recode-minimal": {
+      "first_request_bytes": 26518,
+      "requests": 1,
+      "size_bytes": 30687896,
+      "start_ms": 1.7,
+      "turn_peak_kib": 24472
+    },
+    "recode-solo": {
+      "first_request_bytes": 6249,
+      "requests": 1,
+      "size_bytes": 1004544,
+      "start_ms": 0.4,
+      "turn_peak_kib": 4352
+    },
+    "recode-standard": {
+      "first_request_bytes": 26518,
+      "requests": 1,
+      "size_bytes": 51703064,
+      "start_ms": 2.0,
+      "turn_peak_kib": 27372
+    }
+  },
+  "macos-arm64": {
+    "recode-solo": {
+      "first_request_bytes": 6184,
+      "requests": 1,
+      "size_bytes": 909416,
+      "start_ms": 2.7,
+      "turn_peak_kib": 4240
+    }
+  }
+}

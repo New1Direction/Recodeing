@@ -86,6 +86,15 @@ inline bool parent_is_link(const std::string &root, sv path) {
   return false;
 }
 
+// Whether two paths are one but for the case of their letters. Outside ASCII any two letters of the same
+// length will do: this is asked only of names that a file system has found by each other.
+inline bool same_but_case(sv a, sv b) {
+  return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) {
+    auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+    return fold(x) == fold(y) || (static_cast<u8>(x) >= 0x80 && static_cast<u8>(y) >= 0x80);
+  });
+}
+
 // Calls fn(i) for each i below `count`, on several threads when there is enough to do.
 template <class Fn>
 void in_parallel(size_t count, Fn fn) {

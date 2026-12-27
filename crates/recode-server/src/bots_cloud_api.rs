@@ -12,7 +12,7 @@ use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{any, delete, get, post};
+use axum::routing::{delete, get, post};
 use recode_bots::commands;
 use recode_bots::store::{bots, boxes, notifications, portals, releases};
 use serde::Deserialize;
@@ -28,12 +28,16 @@ pub(crate) mod boxes_api;
 pub(crate) mod cloud_alerts_api;
 #[path = "cloud_projects_api.rs"]
 pub(crate) mod cloud_projects_api;
+#[cfg(feature = "labs")]
 #[path = "multiplayer_api.rs"]
 pub(crate) mod multiplayer_api;
+#[cfg(feature = "labs")]
 #[path = "orb_fleet_api.rs"]
 pub(crate) mod orb_fleet_api;
+#[cfg(feature = "labs")]
 #[path = "portal_proxy.rs"]
 pub(crate) mod portal_proxy;
+#[cfg(feature = "labs")]
 #[path = "portal_session.rs"]
 pub(crate) mod portal_session;
 #[path = "puck_api.rs"]
@@ -43,6 +47,20 @@ pub(crate) mod satellites_api;
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
+        .merge(page_routes())
+        .merge(cloud_routes())
+        .merge(bot_routes())
+        .merge(release_routes())
+        .merge(app_creator_api::routes())
+}
+
+/// The files of the bots pages.
+fn page_routes() -> Router<Arc<Shared>> {
+    Router::new()
+        .route("/bots.js", get(bots_assets::bots_js))
+        .route("/bots-panels.js", get(bots_assets::bots_panels_js))
+        .route("/bots-settings.js", get(bots_assets::bots_settings_js))
+        .route("/bots.css", get(bots_assets::bots_css))
         .route("/bots-cloud.js", get(bots_assets::bots_cloud_js))
         .route("/portal-overlay.js", get(bots_assets::portal_overlay_js))
         .route("/mobile.css", get(bots_assets::mobile_css))
@@ -52,12 +70,11 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/agent-ready.css", get(bots_assets::agent_ready_css))
         .route("/agent-ready.js", get(bots_assets::agent_ready_js))
         .route("/cloud-onboard.js", get(bots_assets::cloud_onboard_js))
-        .route("/portal/{id}", any(portal_proxy::proxy_portal_root))
-        .route("/portal/{id}/", any(portal_proxy::proxy_portal_root))
-        .route("/portal/{id}/{*rest}", any(portal_proxy::proxy_portal_path))
-        .route("/box/{slug}", any(portal_proxy::proxy_box_root))
-        .route("/box/{slug}/", any(portal_proxy::proxy_box_root))
-        .route("/box/{slug}/{*rest}", any(portal_proxy::proxy_box_path))
+}
+
+/// The cloud that the bots run in: projects, alerts, boxes and satellites.
+fn cloud_routes() -> Router<Arc<Shared>> {
+    Router::new()
         .route("/api/bots/status", get(bots_api::status))
         .route("/api/bots/cloud/status", get(cloud_status))
         .route("/api/bots/cloud/home", get(puck_api::cloud_home))
@@ -83,7 +100,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/api/bots/cloud/alerts/test",
             post(cloud_alerts_api::test_alerts),
         )
-        .route("/api/bots/cloud/ports", get(portal_proxy::discover_ports))
         .route("/api/bots/cloud/boxes", get(boxes_api::list_all_boxes))
         .route(
             "/api/bots/cloud/boxes/{slug}",
@@ -125,6 +141,11 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/api/bots/cloud/satellites/{runner}/revoke",
             post(satellites_api::revoke_satellite),
         )
+}
+
+/// The bots, their inbox, memory, schedules and triggers.
+fn bot_routes() -> Router<Arc<Shared>> {
+    Router::new()
         .route("/api/bots", get(bots_api::list).post(bots_api::create))
         .route("/api/bots/inbox", get(bots_api::list_inbox))
         .route("/api/bots/inbox/{item}/answer", post(bots_api::answer))
@@ -185,6 +206,11 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/api/bots/{id}/triggers/{trig}",
             post(bots_config_api::change_trigger),
         )
+}
+
+/// A bot's releases and boxes.
+fn release_routes() -> Router<Arc<Shared>> {
+    Router::new()
         .route("/api/bots/{id}/releases", get(list_releases))
         .route(
             "/api/bots/{id}/releases/{rel}/promote",
@@ -196,28 +222,9 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
         .route("/api/bots/{id}/notifications", get(list_notifications))
         .route(
-            "/api/bots/{id}/portals",
-            get(portal_proxy::list_portals).post(portal_proxy::create_portal),
-        )
-        .route(
-            "/api/bots/{id}/portals/{portal_id}/stop",
-            post(portal_proxy::stop_portal),
-        )
-        .route(
-            "/api/bots/{id}/portals/{portal_id}",
-            delete(portal_proxy::delete_portal),
-        )
-        .route(
-            "/api/bots/{id}/portal-feedback",
-            post(portal_proxy::submit_portal_feedback),
-        )
-        .route(
             "/api/bots/{id}/boxes",
             get(boxes_api::list_bot_boxes).post(boxes_api::create_box),
         )
-        .merge(orb_fleet_api::routes())
-        .merge(multiplayer_api::routes())
-        .merge(app_creator_api::routes())
 }
 
 pub(crate) fn detect_orbd_home() -> Option<PathBuf> {

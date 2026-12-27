@@ -1,4 +1,5 @@
 // From what a person types after "/" to a request of the protocol.
+#include "provider.hpp"
 #include "tui.hpp"
 
 namespace solo {
@@ -160,9 +161,9 @@ SlashRequest parse_slash(sv line, sv session, sv approval) {
     // Dollars as people write them; the protocol counts in millionths.
     std::string text(w[1].starts_with('$') ? w[1].substr(1) : w[1]);
     if (text.empty()) return usage("/budget DOLLARS");
-    double dollars = strtod(text.c_str(), nullptr);
-    if (!(dollars > 0) || dollars > 1e6) return usage("/budget DOLLARS");
-    return change("max_cost_micro_usd", unum(static_cast<u64>(dollars * 1e6)), "/budget DOLLARS");
+    double usd = strtod(text.c_str(), nullptr);
+    if (!(usd > 0) || usd > 1e6) return usage("/budget DOLLARS");
+    return change("max_cost_micro_usd", unum(micro_usd(usd)), "/budget DOLLARS");
   }
   if (name == "/set") return change(w[1], trim(w.rest.substr(std::min(w.rest.size(), w[1].size()))), "/set NAME VALUE (/status shows the names)");
   return {{}, {}, cat({"there is no command ", name, "; /help lists them"})};

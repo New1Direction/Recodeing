@@ -311,6 +311,7 @@ fn drive(ctx: &Arc<Ctx>, id: &str) -> Result<()> {
             .as_array()
             .filter(|a| !a.is_empty())
             .map(|a| Value::Array(a.clone()));
+        let cost = reply_cost(&resp["usage"], || gateway::pricing(&s.model));
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         pmsg(
@@ -322,9 +323,32 @@ fn drive(ctx: &Arc<Ctx>, id: &str) -> Result<()> {
             None,
         )?;
         tx.execute("UPDATE pilot_sessions SET turns = turns + 1, cost_usd = cost_usd + ?1, updated_at = ?2 WHERE id = ?3",
-            params![gateway::cost(&resp["usage"]), now_ms(), id])?;
+            params![cost.unwrap_or(0.0), now_ms(), id])?;
+        if cost.is_none() {
+            set_session(&tx, id, "Failed", Some(UNKNOWN_COST))?;
+        }
         tx.commit()?;
+        if cost.is_none() {
+            return Ok(());
+        }
     }
+}
+
+const UNKNOWN_COST: &str = "the last model reply does not say what it cost, so the spending limit cannot be kept; \
+                            the cost shown is without that reply";
+
+/// What a reply cost in USD, by the provider's own figure or else by its tokens and `prices` for one token of the
+/// prompt and of the reply. `None` when that cannot be told: it is never taken for nothing.
+fn reply_cost(usage: &Value, prices: impl FnOnce() -> Option<(f64, f64)>) -> Option<f64> {
+    if let Some(cost) = usage.get("cost") {
+        return cost
+            .as_f64()
+            .filter(|cost| cost.is_finite() && *cost >= 0.0);
+    }
+    let tokens = |name: &str| usage[name].as_u64().map(|tokens| tokens as f64);
+    let (prompt, reply) = (tokens("prompt_tokens")?, tokens("completion_tokens")?);
+    let (prompt_price, reply_price) = prices()?;
+    Some(prompt * prompt_price + reply * reply_price)
 }
 
 /// Execute one model tool call exactly once (journaled by session + call id).
@@ -745,4 +769,31 @@ pub fn render(v: &Value) -> String {
         ));
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_that_does_not_say_its_cost_is_not_free() {
+        let prices = || Some((1e-6, 5e-6));
+        let tokens = json!({ "prompt_tokens": 1000, "completion_tokens": 100 });
+        assert_eq!(reply_cost(&json!({ "cost": 0.25 }), || None), Some(0.25));
+        assert_eq!(reply_cost(&json!({ "cost": 0 }), || None), Some(0.0));
+        let by_tokens = reply_cost(&tokens, prices).unwrap();
+        assert!((by_tokens - 0.0015).abs() < 1e-12, "{by_tokens}");
+
+        assert_eq!(reply_cost(&tokens, || None), None);
+        for unknown in [
+            Value::Null,
+            json!({}),
+            json!({ "cost": null, "prompt_tokens": 1000, "completion_tokens": 100 }),
+            json!({ "cost": -1 }),
+            json!({ "prompt_tokens": 1000 }),
+            json!({ "prompt_tokens": -1000, "completion_tokens": 100 }),
+        ] {
+            assert_eq!(reply_cost(&unknown, prices), None, "{unknown}");
+        }
+    }
 }

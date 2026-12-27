@@ -240,7 +240,7 @@ async fn lock_tests_restores_tampered_verifier_and_forces_real_fix() {
         command: "sh tests/verify.sh".into(),
         limit: TEN_MINUTES,
         lock_tests: true,
-        sandboxed: true,
+        sandboxed: false,
     }));
 
     let mut notices = Vec::new();

@@ -33,8 +33,8 @@ recode dashboard --demo
 Open the private link printed in the terminal, choose **Try the demo**, and send the suggested
 task. Answer the question to see the scripted result. This uses a temporary project and no AI
 provider; it exercises the interface rather than model quality. Keep the terminal open while
-the dashboard is in use, then press Ctrl-C to stop the listener. An abrupt termination may leave
-the temporary project behind. See the [dashboard guide](DASHBOARD.md) for permissions, editor
+the dashboard is in use, then press Ctrl-C to stop the listener. If it is killed (`SIGKILL`), the
+temporary project stays behind. See the [dashboard guide](DASHBOARD.md) for permissions, editor
 launchers, and receipt limits.
 
 ## 2. Try the swarm without an account
@@ -156,8 +156,8 @@ Inspect the workspace before applying anything to the original project.
 
 ## Limits
 
-Normal mode asks before changes and commands and runs commands in the OS sandbox by default, but
-the sandbox restricts writes and network, not reads, and does not confine MCP servers. A
+Unless you choose otherwise, `recode` works inside the project without asking (`--gate ask` makes it
+ask) and runs commands in the OS sandbox, but the sandbox restricts writes and network, not reads, and does not confine MCP servers. A
 project's gate rules can still allow a tool without asking. Model requests send conversation and relevant project information to the
 provider. Copies can omit files, redaction does not catch every secret, and no model review or
 check guarantees correctness. The detailed [reference](REFERENCE.md#limits) describes the

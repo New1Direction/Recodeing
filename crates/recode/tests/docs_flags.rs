@@ -5,7 +5,10 @@
 //! code spans that start with `recode`, after any `$ ` prompt and `NAME=value` settings. Only
 //! long flags are checked, not their values, and a flag is accepted when the help of the
 //! command or of any command above it lists it. Subcommands are read from the help's
-//! `Commands:` list, aliases included.
+//! `Commands:` list, aliases included. The docs describe the full program, so a build that leaves
+//! parts out is not compared with them; what it says about a missing part is in `build_features.rs`.
+
+#![cfg(feature = "full")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -228,4 +231,133 @@ fn commands_are_found_in_code_blocks_spans_and_continued_lines() {
         BTreeSet::from(["--json".to_owned()])
     );
     assert_eq!(found.len(), 2);
+}
+
+/// Sentences that were wrong about the permission mode of someone who has chosen none, in lower case
+/// and without backticks. `safe_default.rs` tests the mode itself, which is `workspace`.
+const WRONG_DEFAULTS: [&str; 15] = [
+    "default ask mode",
+    "the default ask",
+    "ask, the default",
+    "ask (the default",
+    "(ask and required",
+    "default gate mode is free",
+    "default gate mode is ask",
+    "in ask permission mode",
+    "starts at guarded",
+    "asks before changes and commands",
+    "by default it asks before each change",
+    "then ask: each",
+    "then ask and required",
+    "has not chosen a mode is asked",
+    "runs default to ask",
+];
+
+/// `text` in lower case and on one line, without backticks and the marks of a comment.
+fn plain(text: &str) -> String {
+    let lines = text.lines().map(|line| {
+        let line = line.trim_start();
+        let comment = ["//!", "///", "//"]
+            .iter()
+            .find_map(|mark| line.strip_prefix(mark));
+        comment.unwrap_or(line)
+    });
+    let words: Vec<&str> = lines.flat_map(str::split_whitespace).collect();
+    words.join(" ").replace('`', "").to_lowercase()
+}
+
+fn assert_no_wrong_default(text: &str, place: &str) {
+    let text = plain(text);
+    for wrong in WRONG_DEFAULTS {
+        assert!(!text.contains(wrong), "{place}: \"{wrong}\"");
+    }
+}
+
+fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|kind| kind == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn help_page_and_documents_name_the_default_permission_mode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let help = Cli::default()
+        .help(&[])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        help.contains("Permissions: workspace (the default"),
+        "{help}"
+    );
+    assert!(
+        help.contains("required (fail closed; the default)"),
+        "{help}"
+    );
+
+    let page = fs::read_to_string(root.join("crates/recode-server/ui/index.html")).unwrap();
+    let (before, _) = page.split_once("perm-tier-tag\">Default<").unwrap();
+    let (_, option) = before.rsplit_once("data-gate=\"").unwrap();
+    assert!(option.starts_with("workspace\""), "{option}");
+
+    let mut texts = doc_files(&root);
+    texts.push(root.join("SECURITY.md"));
+    for path in texts {
+        let text = fs::read_to_string(&path).unwrap();
+        assert_no_wrong_default(&text, &path.display().to_string());
+    }
+}
+
+/// The list of flags in ACP.md said `ask`, and so did `recode acp --help`: the main help page and the
+/// sentences above do not reach a table, the help of another command or a comment.
+#[test]
+fn tables_other_help_pages_and_comments_name_no_other_default_permission_mode() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut rows = 0;
+    for path in doc_files(&root) {
+        for line in fs::read_to_string(&path).unwrap().lines() {
+            if let Some(cells) = line.strip_prefix("| `--gate` |") {
+                rows += 1;
+                assert!(
+                    cells.starts_with(" `workspace` |"),
+                    "{}: {line}",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(rows > 0, "no table of flags has `--gate`");
+
+    let mut cli = Cli::default();
+    let mut pages = 0;
+    for command in cli.subcommands(&[]) {
+        if cli.flags(std::slice::from_ref(&command)).contains("--gate") {
+            pages += 1;
+            let help = cli.help(std::slice::from_ref(&command)).to_owned();
+            assert_no_wrong_default(&help, &format!("recode {command} --help"));
+            let help = plain(&help);
+            let names_it = ["then workspace", "workspace (the default"];
+            assert!(names_it.iter().any(|name| help.contains(name)), "{help}");
+        }
+    }
+    assert!(pages > 0, "no other command has `--gate`");
+
+    let mut sources = Vec::new();
+    for entry in fs::read_dir(root.join("crates")).unwrap() {
+        let source = entry.unwrap().path().join("src");
+        if source.is_dir() {
+            rust_files(&source, &mut sources);
+        }
+    }
+    assert!(sources.len() > 100, "only {} files", sources.len());
+    for path in sources {
+        let text = fs::read_to_string(&path).unwrap();
+        assert_no_wrong_default(&text, &path.display().to_string());
+    }
 }

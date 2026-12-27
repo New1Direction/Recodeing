@@ -37,7 +37,9 @@ recode config status --json
 ```
 
 - `recode config init` writes/updates a hardened `.gitignore` (`*.key`, `*.pem`, `.env*`, `*secret*`, `*token*`, `*auth*`, `*.db*`, etc.).
-- `recode config push` scans all tracked and unignored files for forbidden credential filenames and secret token patterns (`recode_tape::redact::redact_string`) before committing or pushing—and refuses immediately without printing secret bytes if any match is found. Pass `--dry-run` to audit without committing.
+- `recode config push` scans all tracked and unignored files for forbidden credential filenames and secret token patterns before committing or pushing—and refuses immediately without printing secret bytes if any match is found. Of a link it looks at where it leads, which is what Git sends. Before the push it also looks at every commit that the remote does not have ([how](SAFETY.md#before-anything-is-pushed)). Pass `--dry-run` to audit without committing. What could not be looked at, such as a file over 100 MB, is listed by `--dry-run` and `status`; if Git cannot list the files at all, that is an error. In `status --json`, `secret_check` is `clean`, `found`, `incomplete` or `not_run`, and `not_scanned` has the files.
+- `recode config init --remote` with another address than before forgets the branches that the old one had (`refs/remotes/origin/*`). The next push asks the new one what it has. An address for pushes alone (`remote.origin.pushurl`) goes with the old one, and `init` says where pushes went before and go now. If you set such an address yourself later, `recode config status` shows it as `Pushes go to`, and as `push_remote` with `--json`.
+- The first `recode config pull` into a folder that already has a branch of that name with commits of its own stops, and does not move that branch.
 
 ## Limits
 

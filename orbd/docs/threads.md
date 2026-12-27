@@ -28,10 +28,14 @@ back to the authoritative record.
 thread's watermarks and upserts `search_docs`. It is idempotent and runs for every known run
 on each `agentd` reconcile pass, so the index stays current without a separate daemon.
 
-**Secrets are never indexed.** All text passes through `redact` first, which masks Anthropic,
-OpenRouter, OpenAI, GitHub, Slack and AWS key shapes, JWTs, PEM private keys, `key=value`
-credential pairs, `Bearer` tokens, and long hex blobs. A unit test checks that a command whose
-output contains a key leaves nothing searchable.
+**Known shapes of secrets are not indexed.** All text passes through `redact` first. It uses the coding
+agent's shared rules in their strict form (`crates/recode-tape/src/redact/strict.rs`): keys of the common
+providers and services, JWTs, whole PEM blocks, values beside names such as `password`, `Bearer` tokens and
+logins in addresses. For the index alone it also masks any value of twelve characters beside such a name,
+and long hex blobs, commit ids among them. A text is cut to its excerpt only after that. Tests check that a
+command whose output contains a key leaves nothing searchable, and the shared cases
+(`orbd/tests/shared_rules.rs`). Limits: a secret of no known shape that stands beside no such name is
+indexed, and text that was indexed by an older version stays as it was.
 
 ## CLI
 

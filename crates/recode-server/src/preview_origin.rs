@@ -28,6 +28,7 @@ const DASHBOARD_HOST_NAME: &str = "127.0.0.1";
 
 /// Paths that belong to a previewed app. The phone bridge uses this to forward them as the
 /// preview origin.
+#[cfg(feature = "labs")]
 const PREVIEW_PATHS: [&str; 5] = [
     "/app-preview",
     "/dev-proxy",
@@ -126,6 +127,7 @@ pub(crate) fn dashboard_frame_sources(state: &Shared, pressings: Option<&str>) -
 }
 
 /// Whether `path` is one a previewed app is served from or calls.
+#[cfg(feature = "labs")]
 pub(crate) fn is_preview_path(path: &str) -> bool {
     PREVIEW_PATHS.iter().any(|root| {
         path.strip_prefix(root)
@@ -255,6 +257,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "labs")]
     #[test]
     fn preview_paths_are_matched_by_whole_segments() {
         for path in [

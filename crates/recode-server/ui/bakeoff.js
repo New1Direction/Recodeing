@@ -1,7 +1,7 @@
 "use strict";
 // `⚡ 2x Parallel Bake-Off` UI (`bakeoff.js`) — Forks two isolated Git worktrees concurrently
 // (e.g. Claude vs Gemini, or two design/architecture directions), renders live side-by-side
-// interactive App Previews + verification/diff receipts, and applies the chosen winner in 1 click.
+// interactive App Previews + verification/diff receipts, and brings what the chosen winner changed into the project.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -19,7 +19,7 @@
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.message || data.error || `HTTP ${res.status}`), { data });
     return data;
   }
 
@@ -40,7 +40,6 @@
 
   let modalEl = null;
   let pollTimer = null;
-  let activeId = null;
 
   function closeModal() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
@@ -55,6 +54,50 @@
     return el;
   }
 
+  function say(statusBanner, ...what) {
+    statusBanner.replaceChildren(...what);
+    statusBanner.hidden = false;
+  }
+
+  /** What came into the project, what did not, and how to undo it. */
+  function keptSummary(name, done) {
+    const files = (count) => `${count} file${count === 1 ? "" : "s"}`;
+    const { files_applied: written = 0, files_removed: removed = 0, not_applied: left, safety_checkpoint: copy } = done;
+    const came = [written && `${files(written)} written`, removed && `${files(removed)} deleted`].filter(Boolean);
+    const notes = [`Kept ${name}: ${came.join(", ") || "your files already have all that it changed"}.`];
+    if (left?.count) {
+      const named = left.names.map((file) => `\`${file}\``).join(", ");
+      const more = left.count - left.names.length;
+      notes.push(`Not taken over: ${named}${more > 0 ? ` and ${more} more` : ""}.`);
+    }
+    if (copy) notes.push(`To undo this, rewind to: ${done.safety_label || copy}`);
+    return notes.join(" ");
+  }
+
+  /** `anyway` is what the server's answer called the files that the person changed as well. */
+  async function keepVariant(bake, variant, statusBanner, arenaGrid, anyway) {
+    const name = `Variant ${variant.side.toUpperCase()}`;
+    try {
+      const done = await api("POST", `/api/bakeoff/${encodeURIComponent(bake.id)}/apply`, { winner: variant.side, anyway });
+      say(statusBanner, keptSummary(name, done));
+    } catch (err) {
+      if (!err.data?.applied) {
+        say(statusBanner, `${name} was not kept: ${err.message}`);
+        if (err.data?.anyway) {
+          const replace = btn("Apply anyway", "button secondary btn-xs", async (b) => {
+            b.disabled = true;
+            await keepVariant(bake, variant, statusBanner, arenaGrid, err.data.anyway);
+          }, "Replaces the files named here. Your versions are saved in a checkpoint first.");
+          statusBanner.append(replace);
+        }
+        return;
+      }
+      say(statusBanner, `${keptSummary(name, err.data)} That it was kept could not be noted: ${err.message}`);
+    }
+    globalThis.RecodeAppCreator?.reloadPreview?.();
+    await refreshBakeoff(bake.id, arenaGrid, statusBanner);
+  }
+
   function buildVariantCard(bake, variant, statusBanner) {
     const card = make("div", "rc-bake-col");
     const head = make("div", "rc-bake-col-head");
@@ -64,7 +107,7 @@
       make(
         "div",
         "rebot-card-meta",
-        `${variant.files_changed?.length || 0} file(s) · +${variant.insertions || 0} / -${variant.deletions || 0}${
+        `${variant.changes_unknown ? "Git cannot tell what changed. Seen last: " : ""}${variant.files_changed?.length || 0} file(s) · +${variant.insertions || 0} / -${variant.deletions || 0}${
           variant.duration_ms ? ` · ${(variant.duration_ms / 1000).toFixed(1)}s` : ""
         }`,
       ),
@@ -100,6 +143,7 @@
         "pre",
         "rc-bake-log",
         variant.log_tail
+          || variant.changes_unknown
           || (variant.files_changed?.length
             ? `Changed files:\n• ${variant.files_changed.join("\n• ")}`
             : variant.status === "RUNNING"
@@ -116,20 +160,8 @@
       isApplied ? "button secondary btn-xs" : "button primary btn-xs",
       async (b) => {
         b.disabled = true;
-        try {
-          const res = await api("POST", `/api/bakeoff/${encodeURIComponent(bake.id)}/apply`, {
-            winner: variant.side,
-          });
-          statusBanner.textContent = `✓ Applied Variant ${variant.side.toUpperCase()} (${res.files_applied} file(s)) to workspace!`;
-          statusBanner.hidden = false;
-          globalThis.RecodeAppCreator?.reloadPreview?.();
-          await refreshBakeoff(bake.id, card.parentElement, statusBanner);
-        } catch (err) {
-          statusBanner.textContent = `Apply failed: ${err.message}`;
-          statusBanner.hidden = false;
-        } finally {
-          b.disabled = false;
-        }
+        await keepVariant(bake, variant, statusBanner, card.parentElement);
+        b.disabled = false;
       },
     );
     keepBtn.disabled = variant.status === "RUNNING";
@@ -140,18 +172,29 @@
     });
     setIco(tourBtn, "compass", "Tour Branch", 13);
 
-    foot.append(keepBtn, tourBtn);
+    const isElsewhere = bake.is_of_open_project === false;
+    const elsewhere = make("span", "rebot-card-meta", `Of another project: ${bake.project_path}. Open that one to keep a variant.`);
+    foot.append(isElsewhere ? elsewhere : keepBtn, tourBtn);
     card.append(head, body, foot);
     return card;
   }
 
   async function refreshBakeoff(id, arenaGrid, statusBanner) {
     if (!id || !arenaGrid) return;
-    const data = await api("GET", `/api/bakeoff/${encodeURIComponent(id)}`).catch(() => null);
+    const data = await api("GET", `/api/bakeoff/${encodeURIComponent(id)}`).catch((err) => {
+      statusBanner.textContent = `Bake-off error: ${err.message}`;
+      statusBanner.hidden = false;
+      statusBanner.dataset.refresh = "failed";
+      return null;
+    });
     if (!data || !data.bakeoff) return;
+    if (statusBanner.dataset.refresh) {
+      delete statusBanner.dataset.refresh;
+      statusBanner.hidden = true;
+    }
     const bake = data.bakeoff;
     // Avoid resetting live iframes while nothing changed in status
-    const sig = `${bake.variant_a.status}:${bake.variant_a.files_changed.length}:${bake.variant_b.status}:${bake.variant_b.files_changed.length}:${bake.applied_winner || ""}`;
+    const sig = `${bake.variant_a.changes_unknown || ""}:${bake.variant_b.changes_unknown || ""}:${bake.variant_a.status}:${bake.variant_a.files_changed.length}:${bake.variant_b.status}:${bake.variant_b.files_changed.length}:${bake.applied_winner || ""}:${bake.is_of_open_project}`;
     if (arenaGrid.dataset.sig === sig) return;
     arenaGrid.dataset.sig = sig;
     arenaGrid.replaceChildren(
@@ -229,6 +272,20 @@
     statusBanner.hidden = true;
     const arenaGrid = make("div", "rc-bake-grid");
 
+    let shownId = null;
+    async function show(bake) {
+      shownId = bake.id;
+      arenaGrid.dataset.sig = "";
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+      if ([bake.variant_a, bake.variant_b].some((variant) => variant?.status === "RUNNING")) {
+        pollTimer = setInterval(() => {
+          void refreshBakeoff(bake.id, arenaGrid, statusBanner);
+        }, 1800);
+      }
+      await refreshBakeoff(bake.id, arenaGrid, statusBanner);
+    }
+
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       runBtn.disabled = true;
@@ -247,13 +304,7 @@
             style_hint: "Prioritize rich interactive polish, tactile micro-interactions, and visual depth.",
           },
         });
-        activeId = res.bakeoff.id;
-        arenaGrid.dataset.sig = "";
-        await refreshBakeoff(activeId, arenaGrid, statusBanner);
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(() => {
-          void refreshBakeoff(activeId, arenaGrid, statusBanner);
-        }, 1800);
+        await show(res.bakeoff);
       } catch (err) {
         statusBanner.textContent = `Bake-off error: ${err.message}`;
         statusBanner.hidden = false;
@@ -269,13 +320,15 @@
     modalEl = wrap;
     promptIn.focus();
 
-    // Load latest existing bake-off if one was recently run
+    // The newest one of the open project, or else of any, unless one was started meanwhile.
     void api("GET", "/api/bakeoff").then((d) => {
-      if (d?.bakeoffs?.length && !activeId) {
-        activeId = d.bakeoffs[0].id;
-        void refreshBakeoff(activeId, arenaGrid, statusBanner);
-      }
-    }).catch(() => {});
+      const listed = d?.bakeoffs || [];
+      const newest = listed.find((bake) => bake.is_of_open_project !== false) || listed[0];
+      if (newest && !shownId) return show(newest);
+    }).catch((err) => {
+      statusBanner.textContent = `Earlier bake-offs could not be shown: ${err.message}`;
+      statusBanner.hidden = false;
+    });
   }
 
   function mountTopbarButton() {

@@ -6,7 +6,7 @@ use recode_core::config::GateSettings;
 use recode_core::{
     Answer, CallFacts, CancellationToken, Coded, Effect, Question, ToolCall, ToolOutput, ToolSpec,
 };
-use recode_gate::{Decision, GateRequest, GuardDirs, GuardedSet};
+use recode_gate::{GateRequest, GuardDirs, GuardedSet};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
@@ -139,36 +139,12 @@ impl Agent {
             writes: vec![scratch],
             ..CallFacts::default()
         };
-        let outcome = self
-            .check_call(
-                GateRequest::new(call, spec, &facts)
-                    .cwd(&self.root)
-                    .can_ask(can_ask || approvals.is_some()),
-            )
-            .await;
-        let decision = self
-            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
-            .await;
-        match decision {
-            Decision::Block { code, message, by } => {
-                return Ok(crate::gate_blocked(code.as_str(), &message, &by));
-            }
-            Decision::Ask { .. } => {
-                return Ok(ToolOutput::error(
-                    "approval is not available in this version",
-                ));
-            }
-            Decision::AllowModified { .. } => {
-                return Ok(ToolOutput::error(
-                    "modified tool calls are not supported in this version",
-                ));
-            }
-            Decision::Allow => {}
-        }
-        if cancel.is_some_and(CancellationToken::is_cancelled) {
-            return Err(AgentError::Stop(
-                "the turn was interrupted before the tool ran".into(),
-            ));
+        let request = GateRequest::new(call, spec, &facts);
+        let refused = self
+            .admit(request, (can_ask, approvals), ask, cancel)
+            .await?;
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
         // Wait for the coordinator before honoring cancellation. Timed-out worker reads can
         // continue after the coordinator returns, as documented by the dispatcher.

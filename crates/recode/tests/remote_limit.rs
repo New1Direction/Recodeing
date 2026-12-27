@@ -12,8 +12,14 @@ use std::time::{Duration, Instant};
 /// Start an agent with a limit of `cap` dollars and wait until it has ended. Its first reply calls a
 /// tool and costs $10.
 async fn run(cap: f64) -> (Dashboard, Value, String) {
+    run_under(cap, &[]).await
+}
+
+/// Like `run`, and the dashboard was started with these variables as well.
+async fn run_under(cap: f64, variables: &[(&str, &str)]) -> (Dashboard, Value, String) {
     let dash = Dashboard::with(|top, command| {
         command.env("RECODE_MODEL", "claude-sonnet-5-5");
+        command.envs(variables.iter().copied());
         let project = top.join("project");
         for args in [
             &["init", "-q"][..],
@@ -60,4 +66,13 @@ async fn an_agent_stops_at_the_limit_it_was_started_with() {
     let (dash, orb, log) = run(20.0).await;
     assert_eq!(dash.asked().len(), 2, "{log}");
     assert_eq!(orb["status"], "COMPLETED", "{log}");
+}
+
+/// Its limit is written down where it is started, and every place that can run it goes by that.
+#[tokio::test]
+async fn an_agent_gets_no_more_than_the_dashboard_may_spend() {
+    let ceiling = [("RECODE_MAX_COST_MICRO_USD", "1000000")];
+    let (dash, orb, log) = run_under(20.0, &ceiling).await;
+    assert_eq!(orb["spend_cap_usd"], 1.0, "{orb:#}");
+    assert_eq!(dash.asked().len(), 1, "a second request was sent: {log}");
 }

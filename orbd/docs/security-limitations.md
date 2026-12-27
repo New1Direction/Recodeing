@@ -60,7 +60,9 @@ runtime bind mount, never image environment or durable tool payloads. Commands r
 the runtime file at execution time. A fresh verifier has a different endpoint and
 credential, limited to its parent's run grants and a 960-second lifetime; its
 credential is supplied through `docker exec`, not a new filesystem mount. Verifier
-cleanup removes both the credential and the disposable container.
+cleanup removes both the credential and the disposable container. Each CONNECT checks
+current network membership with Docker because a verifier can start and leave
+between requests. A failed inspection or unknown endpoint denies the request.
 
 For an authorized setup download, start `orbd host egress serve`, then use:
 

@@ -11,6 +11,8 @@
 
 namespace solo {
 
+struct HttpReply;
+
 // What a run may use. Limits of 0 are "none". A budget under another needs room in both, so a
 // swarm's agents share one ceiling however many there are.
 struct BudgetLimits {
@@ -18,6 +20,12 @@ struct BudgetLimits {
   u64 tokens = 0;  // read and written together
   u64 cost_micro_usd = 0;
   u64 wall_ms = 0;
+};
+// What one request came to. With `exact` false it is the most it can have used; `cost_bounded` false
+// means that even that is not known, because the model has no price.
+struct Spent {
+  u64 tokens = 0, cost = 0;
+  bool exact = true, cost_bounded = true;
 };
 class Budget {
  public:
@@ -28,12 +36,14 @@ class Budget {
   struct Hold {
     u64 tokens = 0;
     std::optional<u64> cost;
+    // What a request with this hold counts as: whatever was not reported counts as all of the hold.
+    Spent spent(std::optional<u64> tokens_used, std::optional<u64> cost_used) const;
   };
   // Takes room for the most a request can use. The error says which limit has no room.
   Status admit(const Hold &hold);
   // Replaces the hold with what was used. When that is unknown the whole hold counts as spent: the
   // ceiling still holds, and the total is from then on "at most", no longer exact.
-  void settle(const Hold &hold, std::optional<u64> tokens, std::optional<u64> cost);
+  Spent settle(const Hold &hold, std::optional<u64> tokens, std::optional<u64> cost);
 
   void set_limits(Limits limits) { limits_ = limits; }
   const Limits &limits() const { return limits_; }
@@ -56,6 +66,20 @@ class Budget {
   bool bounded_ = true;  // cost_ is at least an upper bound
 };
 
+// What becomes of a request that was answered with an error before any of the reply.
+struct Refusal {
+  enum class Then : u8 {
+    again,     // nothing was done and it may go through later
+    too_long,  // the conversation has to become shorter first
+    stop,
+  };
+  Then then;
+  u64 wait_ms;  // the wait the answer names, or 0
+};
+Refusal read_refusal(const HttpReply &reply);
+// The wait before try number `attempt` + 1, when the provider names none.
+u64 backoff_ms(int attempt);
+
 struct ModelRequest {
   const Connection *connection;
   std::shared_ptr<const std::string> head;
@@ -66,6 +90,10 @@ struct ModelRequest {
   u64 input_bound = 0;  // the most tokens the input can count as
   int max_retries = 5;
   int resend_unknown = 0;
+  // Around every request, a repeated one included. `before` puts on record that it is going out and
+  // the most it can use, so that a crash cannot hide it. If that fails, it is not sent.
+  std::function<Task<Status>(Budget::Hold)> before;
+  std::function<void(const Spent &)> after;
 };
 
 struct ModelOutcome {
@@ -78,6 +106,7 @@ struct ModelOutcome {
     overflow,      // the conversation is too long for the model
     refused,       // the provider rejected the request itself
     unknown,       // it broke off, and was not or no longer sent again
+    unrecorded,    // not sent: `before` failed
   };
   Kind kind = Kind::unknown;
   ModelReply reply;

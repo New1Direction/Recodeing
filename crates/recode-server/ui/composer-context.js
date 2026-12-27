@@ -2,6 +2,35 @@
 // Fuzzy @file & @symbol Context Autocomplete (backed by recode_ffi::fuzzy_rank_indices via
 // /api/context/suggest) + Smart Stack-Trace / Compiler-Diagnostic Paste Chips above #prompt.
 // Pure DOM construction only.
+// First, for dashboard.js: a message the server refuses goes back into #prompt.
+
+/** The last messages that were sent. The server may still refuse one, while files are being put back. */
+let sentMessages = [];
+const MOST_SENT_MESSAGES = 8;
+
+/** `sent` is the text as it went out, `typed` and `images` are what the composer had. */
+function rememberSent(message) {
+  sentMessages = [...sentMessages, message].slice(-MOST_SENT_MESSAGES);
+}
+
+/** Put a refused message back into the box, before what was typed since. */
+function putBackRefused(text) {
+  if (typeof text !== "string") return;
+  // A page that was loaded again since does not know it. Its text names its images, which were uploaded.
+  const unknown = { typed: text, images: [], startedTurn: false };
+  const message = sentMessages.findLast(({ sent }) => sent === text) || unknown;
+  sentMessages = sentMessages.filter((other) => other !== message);
+  ui.prompt.value = [message.typed, ui.prompt.value].filter((part) => part.trim()).join("\n\n");
+  pendingAttachments = [...message.images, ...pendingAttachments];
+  if (message.startedTurn) {
+    active = false;
+    firstSent = message.firstSent;
+    setStatus("Ready", "Your message was not sent");
+  }
+  syncBangShellState();
+  renderComposerAttachments();
+}
+
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
