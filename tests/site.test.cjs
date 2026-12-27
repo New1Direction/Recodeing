@@ -13,7 +13,7 @@ const { dashboardScript } = require("../crates/recode-server/tests/page_script.c
 const ROOT = path.join(__dirname, "..");
 const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
-const HEADLINE = "The frontier coding agent you actually own.";
+const HEADLINE = "Give your coding agent a task and walk away.";
 
 let built;
 function site() {
@@ -87,14 +87,19 @@ test("the landing page loads nothing from other sites", () => {
   assert.match(landing, /http-equiv="Content-Security-Policy"/);
 });
 
-test("the landing page's one picture is the terminal, and it is in the site", () => {
+test("the landing page's hero media is the live walk-away video and its poster, both in the site", () => {
   const landing = fs.readFileSync(path.join(site(), "index.html"), "utf8");
-  const pictures = [...landing.matchAll(/<(?:img|video)\b[^>]*\bsrc="([^"]+)"/g)]
+  const media = [...landing.matchAll(/<(?:img|video)\b[^>]*\bsrc="([^"]+)"/g)]
     .map((m) => m[1])
     .filter((src) => src !== "orb.png");
+  const poster = landing.match(/<video\b[^>]*\bposter="([^"]+)"/);
 
-  assert.deepEqual(pictures, ["terminal-ui.png"]);
-  assert.ok(fs.existsSync(path.join(site(), "terminal-ui.png")));
+  assert.deepEqual(media, ["walkaway-proof.mp4"]);
+  assert.ok(poster, "hero video sets a poster image");
+  assert.equal(poster[1], "walkaway-proof-receipt.png");
+  assert.match(landing, /media-src 'self'/);
+  assert.ok(fs.existsSync(path.join(site(), "walkaway-proof.mp4")));
+  assert.ok(fs.existsSync(path.join(site(), "walkaway-proof-receipt.png")));
 });
 
 // Runs landing.js against a small stand-in for the page.

@@ -2,9 +2,9 @@
 
 # Recodeing
 
-**The frontier coding agent you actually own.**
+**Give your coding agent a task and walk away.**
 
-Give it a task and walk away. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model. Open source, written in Rust, for macOS and Linux.
+Open-source Rust coding agent for macOS and Linux. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model.
 
 [![Release v1.32.0](https://img.shields.io/badge/Release-v1.32.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.32.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
