@@ -81,9 +81,11 @@ test("the landing page and the README lead with the same sentence", () => {
 test("the landing page loads nothing from other sites", () => {
   const landing = fs.readFileSync(path.join(site(), "index.html"), "utf8");
   const css = fs.readFileSync(path.join(site(), "landing.css"), "utf8");
+  const proofsCss = fs.readFileSync(path.join(site(), "landing-proofs.css"), "utf8");
 
   assert.doesNotMatch(landing, /(?:src|href)="https?:\/\/(?!github\.com\/New1Direction\/Recodeing)/);
   assert.doesNotMatch(css, /url\(\s*["']?https?:/);
+  assert.doesNotMatch(proofsCss, /url\(\s*["']?https?:/);
   assert.match(landing, /http-equiv="Content-Security-Policy"/);
 });
 

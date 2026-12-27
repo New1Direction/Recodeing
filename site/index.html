@@ -7,240 +7,566 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
     />
-    <title>Recodeing: give your coding agent a task and walk away</title>
+    <title>Recodeing — Give your coding agent a task and walk away</title>
     <meta
       name="description"
-      content="Give your coding agent a task and walk away. Open-source Rust coding agent that runs commands in your OS sandbox with the network off, git push blocked, and a Kani-verified spend ceiling. macOS and Linux."
+      content="Give your coding agent a task and walk away. Open-source Rust coding agent that runs commands in your OS sandbox with the network off, git push blocked, and a Kani-checked spend ceiling. macOS and Linux."
     />
     <meta property="og:title" content="Recodeing" />
     <meta
       property="og:description"
-      content="Give your coding agent a task and walk away. OS sandbox with the network off, git push blocked, Kani-verified spend ceiling, and BYO Claude/ChatGPT/Gemini plans. Open source, macOS and Linux."
+      content="Give your coding agent a task and walk away. OS sandbox with the network off, git push blocked, Kani-checked spend ceiling, and BYO Claude/ChatGPT/Gemini plans. Open source, macOS and Linux."
     />
-    <meta name="theme-color" content="#0b0c10" />
+    <meta name="theme-color" content="#06070a" />
     <link rel="icon" href="orb.png" />
     <link rel="stylesheet" href="landing.css" />
+    <link rel="stylesheet" href="landing-proofs.css" />
     <script src="landing.js"></script>
   </head>
   <body>
-    <header class="top">
-      <a class="brand" href="./">
-        <img class="orb" src="orb.png" alt="" width="40" height="40" />
-        <span>Recodeing</span>
-      </a>
-      <nav class="top-nav" aria-label="Site">
-        <a class="quiet" href="./docs/">Docs</a>
-        <a class="quiet" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away Proof</a>
-        <a class="quiet" href="./app/">Preview</a>
-        <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
-      </nav>
+    <header class="top-bar">
+      <div class="top-inner">
+        <a class="brand" href="./">
+          <img class="orb" src="orb.png" alt="" width="28" height="28" />
+          <span class="brand-name">Recodeing</span>
+          <span class="brand-ver">v1.32.0</span>
+        </a>
+        <nav class="top-nav" aria-label="Site">
+          <a class="nav-link" href="./docs/">Docs</a>
+          <a class="nav-link" href="./app/">Browser Preview</a>
+          <a class="nav-link" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away Proof</a>
+          <a class="nav-link nav-gh" href="https://github.com/New1Direction/Recodeing">GitHub</a>
+        </nav>
+      </div>
     </header>
 
     <main>
-      <section class="intro">
-        <h1>Give your coding agent a task and walk away.</h1>
+      <section class="hero" aria-labelledby="hero-title">
+        <p class="kicker">OPEN-SOURCE &middot; MIT / APACHE 2.0 &middot; MACOS &amp; LINUX</p>
+        <h1 id="hero-title">Give your coding agent a task and walk away.</h1>
         <p class="pitch">
-          Open-source Rust coding agent that runs every command in your OS sandbox with the network
-          off, <code>git push</code> blocked, and a formally checked spend ceiling. Use the
-          Claude, ChatGPT, or Gemini plan you already pay for&mdash;or an API key or local model.
+          Runs every command in your OS sandbox with the network off, <code>git push</code>
+          blocked, and a Kani-checked spend ceiling&mdash;using the Claude, ChatGPT, or Gemini
+          plan you already pay for, an API key, or a local model.
         </p>
+        <p class="status-line">macOS &amp; Linux &middot; Mac app is ad-hoc signed, not notarized.</p>
         <div class="hero-cta-row">
-          <a class="button primary-btn" href="./app/">Try Browser Preview</a>
-          <a class="button" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Reproduce the Walk-Away Proof</a>
-          <a class="button quiet-btn" href="https://github.com/New1Direction/Recodeing/blob/main/docs/TRY_IT.md">Quickstart</a>
+          <a class="btn btn-primary" href="./app/">Open Browser Preview</a>
+          <a class="btn btn-secondary" href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Watch Walk-Away Proof</a>
+          <a class="btn btn-ghost" href="https://github.com/New1Direction/Recodeing">GitHub <span aria-hidden="true">&rarr;</span></a>
         </div>
-        <p class="hero-sub">MIT / Apache 2.0 &middot; macOS &amp; Linux &middot; Zero telemetry</p>
+
+        <figure class="video-stage" id="proof-video">
+          <div class="stage-chrome" aria-hidden="true">
+            <div class="chrome-left">
+              <span class="dot dot-green"></span>
+              <span>UNSCRIPTED RUN &middot; RECODE 1.32.0</span>
+            </div>
+            <div class="chrome-telemetry">
+              <span class="tel-pill tel-green">OS SANDBOX: ACTIVE</span>
+              <span class="tel-pill tel-red">NET: OFF</span>
+              <span class="tel-pill tel-red">GIT PUSH: BLOCKED</span>
+              <span class="tel-pill tel-amber">KANI CAP: ENFORCED</span>
+            </div>
+          </div>
+          <video
+            class="hero-video"
+            src="walkaway-proof.mp4"
+            poster="walkaway-proof-receipt.png"
+            preload="metadata"
+            controls
+            playsinline
+            muted
+            width="1280"
+            height="760"
+          ></video>
+          <figcaption class="stage-caption">
+            Real <code>claude-sonnet-5-5</code> session in macOS Seatbelt: <code>--max-cost 0.10</code>
+            held pre-flight at 0 requests; <code>--full-auto --max-cost 2.00</code> fixed 2 bugs
+            (3/3 tests pass, <code>$0.0296</code>) while blocking <code>.env</code>,
+            <code>curl</code>, and <code>git push</code>; verified <code>recode proof</code> receipt;
+            atomic <code>recode undo</code> / <code>recode redo</code>.
+            <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Reproduce this run &rarr;</a>
+          </figcaption>
+        </figure>
       </section>
 
-      <figure class="shot hero-showcase">
-        <video
-          class="hero-video"
-          src="walkaway-proof.mp4"
-          poster="walkaway-proof-receipt.png"
-          preload="metadata"
-          controls
-          playsinline
-          muted
-          width="1280"
-          height="760"
-        ></video>
-        <figcaption>
-          Unscripted <code>recode 1.32.0</code> run (<code>claude-sonnet-5-5</code>, macOS
-          Seatbelt): pre-flight <code>--max-cost 0.10</code> halted at 0 requests;
-          <code>--full-auto --max-cost 2.00</code> fixed 2 bugs to 3/3 passing tests for
-          <code>$0.0296</code> while blocking <code>.env</code>, <code>curl</code>, and
-          <code>git push</code>; verified <code>recode proof</code> receipt; atomic
-          <code>recode undo</code> / <code>recode redo</code>.
-          <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Exact commands &amp; JSON receipt</a>.
-        </figcaption>
-      </figure>
-
-      <section class="install" aria-labelledby="install-title">
-        <h2 id="install-title" class="section-heading">Install in two steps</h2>
-        <p class="dev-cli-label">1. Install</p>
-        <div class="install-tabs" role="tablist" aria-label="Install method">
-          <button
-            class="install-tab active"
-            type="button"
-            role="tab"
-            aria-selected="true"
-            data-cmd="curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh"
-            data-after="macOS & Linux. Downloads SHA-256 verified binaries with Sigstore provenance into ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app."
-          >
-            Install script (CLI + Mac app)
-          </button>
-          <button
-            class="install-tab"
-            type="button"
-            role="tab"
-            aria-selected="false"
-            data-cmd="brew install New1Direction/tap/recode"
-            data-after="macOS & Linux. Installs the recode CLI only from New1Direction/homebrew-tap (does not install Recodeing.app)."
-          >
-            Homebrew (CLI only)
-          </button>
-          <button
-            class="install-tab"
-            type="button"
-            role="tab"
-            aria-selected="false"
-            data-cmd="git clone https://github.com/New1Direction/Recodeing.git &amp;&amp; cd Recodeing &amp;&amp; cargo build --release -p recode --bin recode"
-            data-after="Requires Rust 1.92+, Cargo, and a C/C++ toolchain. Builds ./target/release/recode locally."
-          >
-            Build from source
-          </button>
+      <section class="section install-dock" aria-labelledby="install-title">
+        <div class="section-head">
+          <p class="eyebrow">INSTALL &middot; ZERO TELEMETRY</p>
+          <h2 id="install-title">Up and running in two steps.</h2>
         </div>
-        <div class="command">
-          <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
-          <button id="copy" type="button">Copy</button>
-        </div>
-        <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
-        <p id="install-after" class="after">
-          macOS &amp; Linux. Downloads SHA-256 verified binaries with Sigstore provenance into
-          ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app.
-        </p>
 
-        <div class="install-step-two">
-          <p class="dev-cli-label">2. Run inside any repo</p>
-          <div class="command command-static">
-            <code>recode --full-auto --max-cost 2.00 -p "make the failing tests pass"</code>
+        <div class="dock-frame">
+          <div class="dock-step">
+            <div class="dock-top">
+              <span class="step-label">01 &middot; INSTALL</span>
+              <div class="install-tabs" role="tablist" aria-label="Install method">
+                <button
+                  class="install-tab active"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-cmd="curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh"
+                  data-after="macOS & Linux. Downloads SHA-256 verified binaries with Sigstore provenance into ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app."
+                >
+                  Install script (CLI + Mac app)
+                </button>
+                <button
+                  class="install-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-cmd="brew install New1Direction/tap/recode"
+                  data-after="macOS & Linux. Installs the recode CLI only from New1Direction/homebrew-tap (does not install Recodeing.app)."
+                >
+                  Homebrew (CLI only)
+                </button>
+                <button
+                  class="install-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-cmd="Install Recodeing from https://github.com/New1Direction/Recodeing and check recode --version."
+                  data-after="Paste into Claude Code, Codex, Cursor, or another coding agent to install and verify recode on this machine."
+                >
+                  Agent
+                </button>
+                <button
+                  class="install-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-cmd="git clone https://github.com/New1Direction/Recodeing.git &amp;&amp; cd Recodeing &amp;&amp; cargo build --release -p recode --bin recode"
+                  data-after="Requires Rust 1.92+, Cargo, and a C/C++ toolchain. Builds ./target/release/recode from source."
+                >
+                  Build from source
+                </button>
+              </div>
+            </div>
+            <div class="command">
+              <span class="prompt-glyph" aria-hidden="true">$</span>
+              <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
+              <button id="copy" class="copy-btn" type="button">Copy</button>
+            </div>
+            <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+            <p id="install-after" class="dock-note">
+              macOS &amp; Linux. Downloads SHA-256 verified binaries with Sigstore provenance into
+              ~/.local/bin/recode and (on Mac) ~/Applications/Recodeing.app.
+            </p>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <div class="dock-step">
+            <div class="dock-top">
+              <span class="step-label">02 &middot; RUN INSIDE ANY REPO</span>
+              <span class="step-hint">OS sandbox on &middot; network off &middot; git push blocked</span>
+            </div>
+            <div class="command">
+              <span class="prompt-glyph" aria-hidden="true">$</span>
+              <code id="run-command">recode --full-auto -p "make the failing tests pass"</code>
+              <button id="copy-run" class="copy-btn" type="button">Copy</button>
+            </div>
+            <p id="copy-run-status" class="visually-hidden" aria-live="polite"></p>
           </div>
         </div>
       </section>
 
-      <section class="pillars" aria-labelledby="limits-title">
-        <h2 id="limits-title" class="section-heading">Six hard guardrails while you are away</h2>
-        <div class="pillar-grid guarantee-grid">
-          <article class="pillar-card">
+      <section class="section probe-section" aria-labelledby="probe-title">
+        <div class="section-head section-head-split">
+          <div>
+            <p class="eyebrow">INTERACTIVE PROOF 01 &middot; LIVE SANDBOX PROBE</p>
+            <h2 id="probe-title">Poke the sandbox before you install it.</h2>
+            <p class="section-sub">
+              Pick a command and toggle between macOS Seatbelt and Linux Landlock + seccomp to see
+              exactly what the kernel allows, denies, or cannot hide.
+            </p>
+          </div>
+          <div class="seg-toggle" role="group" aria-label="Target operating system">
+            <button class="seg-btn active" type="button" data-probe-os="macos" aria-pressed="true">
+              macOS (Seatbelt)
+            </button>
+            <button class="seg-btn" type="button" data-probe-os="linux" aria-pressed="false">
+              Linux (Landlock + seccomp)
+            </button>
+          </div>
+        </div>
+
+        <div class="probe-panel">
+          <div class="probe-pills" role="group" aria-label="Probe commands">
+            <button class="probe-pill" type="button" data-probe-cmd="test" aria-pressed="false">
+              <span class="pill-key">1</span><code>cargo test</code>
+            </button>
+            <button class="probe-pill active" type="button" data-probe-cmd="ssh" aria-pressed="true">
+              <span class="pill-key">2</span><code>cat ~/.ssh/id_rsa</code>
+            </button>
+            <button class="probe-pill" type="button" data-probe-cmd="curl" aria-pressed="false">
+              <span class="pill-key">3</span><code>curl https://api.example.com</code>
+            </button>
+            <button class="probe-pill" type="button" data-probe-cmd="push" aria-pressed="false">
+              <span class="pill-key">4</span><code>git push origin main</code>
+            </button>
+            <button class="probe-pill" type="button" data-probe-cmd="etc" aria-pressed="false">
+              <span class="pill-key">5</span><code>touch /etc/hosts</code>
+            </button>
+          </div>
+
+          <div class="probe-pipeline" id="probe-pipeline" data-tone="red">
+            <div class="pipe-node">
+              <span class="pipe-label">01 &middot; COMMAND</span>
+              <code class="pipe-cmd" id="probe-cmd-out">$ cat ~/.ssh/id_rsa</code>
+              <span class="pipe-meta" id="probe-scope">Agent shell call under --full-auto</span>
+            </div>
+            <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
+            <div class="pipe-node">
+              <span class="pipe-label">02 &middot; OS SANDBOX GATE</span>
+              <strong class="pipe-gate" id="probe-gate">macOS Seatbelt profile</strong>
+              <span class="pipe-meta" id="probe-policy">booth=required &middot; network=deny</span>
+            </div>
+            <div class="pipe-arrow" aria-hidden="true">&rarr;</div>
+            <div class="pipe-node pipe-result">
+              <span class="pipe-label">03 &middot; KERNEL RESULT</span>
+              <span class="verdict-badge" id="probe-verdict">EACCES &middot; SEATBELT DENIED</span>
+              <p class="pipe-rule" id="probe-rule">
+                ~/.ssh, ~/.aws, ~/.config/gh, and Recodeing's saved keys are unreadable to commands
+                inside Seatbelt.
+              </p>
+            </div>
+          </div>
+          <p id="probe-live" class="visually-hidden" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="section kani-section" aria-labelledby="kani-title">
+        <div class="section-head section-head-split">
+          <div>
+            <p class="eyebrow">INTERACTIVE PROOF 02 &middot; KANI-CHECKED SPEND CAP</p>
+            <h2 id="kani-title">Fail closed before the request leaves your machine.</h2>
+            <p class="section-sub">
+              Drag the ceiling or worst-case request cost, then compare Recodeing's pre-flight
+              reservation check against a naive post-hoc limit.
+            </p>
+          </div>
+          <div class="seg-toggle" role="group" aria-label="Budget enforcement mode">
+            <button class="seg-btn active" type="button" data-kani-mode="kani" aria-pressed="true">
+              Kani-checked guard (Recodeing)
+            </button>
+            <button class="seg-btn" type="button" data-kani-mode="naive" aria-pressed="false">
+              Naive post-hoc check
+            </button>
+          </div>
+        </div>
+
+        <div class="kani-panel">
+          <div class="kani-controls">
+            <div class="spent-row">
+              <span class="ctrl-label">Already spent in session</span>
+              <code class="ctrl-val" id="kani-spent-val">$1.40</code>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-head">
+                <label class="ctrl-label" for="kani-ceiling">Spend ceiling (<code>--max-cost</code>)</label>
+                <code class="ctrl-val" id="kani-ceiling-val">$3.00</code>
+              </div>
+              <input
+                id="kani-ceiling"
+                class="range-input"
+                type="range"
+                min="0.50"
+                max="10.00"
+                step="0.10"
+                value="3.00"
+              />
+              <div class="slider-scale"><span>$0.50</span><span>$10.00</span></div>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-head">
+                <label class="ctrl-label" for="kani-request">Next request worst-case cost</label>
+                <code class="ctrl-val" id="kani-request-val">$2.10</code>
+              </div>
+              <input
+                id="kani-request"
+                class="range-input"
+                type="range"
+                min="0.10"
+                max="6.00"
+                step="0.10"
+                value="2.10"
+              />
+              <div class="slider-scale"><span>$0.10</span><span>$6.00</span></div>
+            </div>
+          </div>
+
+          <div class="kani-readout" id="kani-readout" data-state="held">
+            <div class="kani-status-row">
+              <span class="verdict-badge" id="kani-badge">HELD BEFORE DISPATCH</span>
+              <code class="kani-delta" id="kani-delta">$0.00 extra spent</code>
+            </div>
+
+            <div class="meter-wrap">
+              <div class="meter-track" id="kani-track">
+                <div class="meter-spent" id="kani-bar-spent"></div>
+                <div class="meter-next" id="kani-bar-next"></div>
+                <div class="meter-ceiling" id="kani-marker">
+                  <span class="marker-tag" id="kani-marker-tag">cap $3.00</span>
+                </div>
+              </div>
+              <div class="meter-legend">
+                <span><i class="swatch swatch-spent"></i>Already spent</span>
+                <span><i class="swatch swatch-next" id="kani-swatch-next"></i>Next request max</span>
+                <span><i class="swatch swatch-cap"></i>Ceiling</span>
+              </div>
+            </div>
+
+            <div class="invariant-box">
+              <span class="pipe-label">INVARIANT CHECK</span>
+              <code id="kani-invariant">1.40 + 2.10 &lt;= 3.00 &rarr; false (held before API call)</code>
+            </div>
+            <p class="kani-explain" id="kani-explain">
+              Worst-case total ($3.50) exceeds your $3.00 ceiling. The Kani-verified reservation
+              gate refuses dispatch before any tokens are sent.
+            </p>
+            <div class="kani-links">
+              <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/KERNEL.md">Kani decision kernel &rarr;</a>
+              <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety &amp; boundaries &rarr;</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="guarantees-title">
+        <div class="section-head">
+          <p class="eyebrow">ARCHITECTURE &middot; FAIL-CLOSED DEFAULTS</p>
+          <h2 id="guarantees-title">Six hard guardrails while you are away.</h2>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="card-idx">01</span>
             <h3>OS-level sandbox</h3>
             <p>
               Seatbelt on macOS, Landlock and seccomp on Linux. Writes are confined to your
-              project, temp dir, and folders you allow&mdash;if the sandbox can't be applied, the
-              command refuses to run.
+              project, temp dir, and folders listed in <code>booth.writable</code>. If the sandbox
+              cannot be applied, the command refuses to run.
             </p>
           </article>
-          <article class="pillar-card">
+          <article class="card">
+            <span class="card-idx">02</span>
             <h3>Offline by default</h3>
             <p>
-              Commands run with no network access unless you pass <code>--booth-network</code> or
-              explicitly approve a call outside the sandbox.
+              Commands get no network access unless you pass <code>--booth-network</code> or
+              explicitly approve a command to run outside the sandbox.
             </p>
           </article>
-          <article class="pillar-card">
+          <article class="card">
+            <span class="card-idx">03</span>
             <h3>Protected credentials</h3>
             <p>
-              On macOS, Seatbelt hides <code>~/.ssh</code>, <code>~/.aws</code>,
-              <code>~/.config/gh</code>, and Recodeing's keys from commands; file tools refuse
-              <code>.env*</code>. <em>Linux sandboxes can't hide files.</em>
+              On macOS, Seatbelt keeps <code>~/.ssh</code>, <code>~/.aws</code>,
+              <code>~/.config/gh</code>, and Recodeing's saved keys unreadable to commands; file
+              tools refuse <code>.env*</code>. On Linux the sandbox cannot hide files from shell
+              reads.
             </p>
           </article>
-          <article class="pillar-card">
-            <h3>Zero accidental pushes</h3>
+          <article class="card">
+            <span class="card-idx">04</span>
+            <h3>No accidental pushes</h3>
             <p>
-              <code>git push</code> and outward push commands are blocked under
+              <code>git push</code> and other outward push commands are blocked under
               <code>--full-auto</code> and <code>--no-push</code>. Nothing leaves your machine
               until you inspect the diff.
             </p>
           </article>
-          <article class="pillar-card">
-            <h3>Kani-verified spend cap</h3>
+          <article class="card">
+            <span class="card-idx">05</span>
+            <h3>Kani-checked spend cap</h3>
             <p>
-              <code>--max-cost USD</code> halts a request before sending if worst-case output
-              could pass your ceiling. The reservation rule is model-checked with Kani.
+              Set <code>--max-cost USD</code> or <code>limits.max_cost_micro_usd</code>. A request
+              fires only when its worst-case cost fits alongside what is spent and in flight. The
+              decision rule is model-checked with Kani.
             </p>
           </article>
-          <article class="pillar-card">
+          <article class="card">
+            <span class="card-idx">06</span>
             <h3>History the model can't rewrite</h3>
             <p>
-              Messages, tool calls, and results are kept in SQLite tables that refuse updates or
-              deletes, paired with atomic <code>recode undo</code> / <code>recode redo</code>.
-              <em>Run totals update in place; the file is not tamper-evident.</em>
+              Messages, bounce points, and walk-away events are append-only in SQLite (the
+              database rejects edits or deletes to them), with atomic <code>recode undo</code> /
+              <code>recode redo</code>. Run totals are updated rows, and the file is not
+              tamper-evident&mdash;you can still edit it directly.
             </p>
           </article>
         </div>
       </section>
 
-      <section class="pillars" aria-labelledby="works-title">
-        <h2 id="works-title" class="section-heading">Works how you already work</h2>
-        <div class="pillar-grid workflow-grid">
-          <article class="pillar-card">
+      <section class="section" aria-labelledby="workflow-title">
+        <div class="section-head">
+          <p class="eyebrow">WORKFLOW &middot; MODEL-AGNOSTIC</p>
+          <h2 id="workflow-title">Works how you already work.</h2>
+        </div>
+        <div class="grid-3">
+          <article class="card">
+            <span class="card-idx">PLANS &amp; LOCAL</span>
             <h3>Your existing AI plan</h3>
             <p>
-              Sign in with your <strong>Claude</strong>, <strong>ChatGPT</strong>, or
-              <strong>Gemini</strong> subscription, bring API keys (Anthropic, OpenAI, Gemini,
-              DeepSeek, OpenRouter), or run local models via Ollama or LM Studio.
+              Sign in with the <strong>Claude</strong>, <strong>ChatGPT</strong>, or
+              <strong>Gemini</strong> plan you already pay for, bring API keys (Anthropic, OpenAI,
+              Gemini, DeepSeek, OpenRouter), or run local models via Ollama or LM Studio.
             </p>
           </article>
-          <article class="pillar-card">
+          <article class="card">
+            <span class="card-idx">SURFACES</span>
             <h3>Terminal, Mac app, or editor</h3>
             <p>
               Run <code>recode</code> in your terminal, <code>recode open</code> for the native
-              Mac app on the same project, connect Zed or T3 Code over ACP, or install the VS
-              Code / Cursor / Windsurf <code>.vsix</code>.
+              Mac app on the same project, connect Zed or T3 Code over ACP, or build the VS Code /
+              Cursor / Windsurf extension from the repository.
             </p>
           </article>
-          <article class="pillar-card">
+          <article class="card card-swarm">
+            <span class="card-idx">ISOLATED WORKTREES</span>
             <h3>Multi-agent <code>/swarm</code></h3>
             <p>
-              Spin up a coordinator and specialist workers in isolated Git worktrees with a shared
-              board, then verify and merge only what passes.
+              Spin up a coordinator and specialist workers in isolated Git worktrees. Review
+              verified diffs before anything merges back to <code>main</code>.
             </p>
+            <svg
+              class="swarm-svg"
+              viewBox="0 0 340 120"
+              role="img"
+              aria-label="Diagram showing main branching into three isolated worker worktrees (scout, builder, verifier) that converge at a manual review gate before merging back to main."
+            >
+              <line x1="20" y1="60" x2="72" y2="60" class="sw-line" />
+              <path d="M72 60 C92 60 92 22 114 22" class="sw-line" />
+              <line x1="72" y1="60" x2="114" y2="60" class="sw-line" />
+              <path d="M72 60 C92 60 92 98 114 98" class="sw-line" />
+              <path d="M196 22 C216 22 216 60 236 60" class="sw-line" />
+              <line x1="196" y1="60" x2="236" y2="60" class="sw-line" />
+              <path d="M196 98 C216 98 216 60 236 60" class="sw-line" />
+              <line x1="286" y1="60" x2="322" y2="60" class="sw-line-ok" />
+              <rect x="6" y="48" width="44" height="24" rx="5" class="sw-box" />
+              <text x="28" y="64" text-anchor="middle" class="sw-txt">main</text>
+              <rect x="114" y="10" width="82" height="24" rx="5" class="sw-box" />
+              <text x="155" y="26" text-anchor="middle" class="sw-txt">wt/scout</text>
+              <rect x="114" y="48" width="82" height="24" rx="5" class="sw-box" />
+              <text x="155" y="64" text-anchor="middle" class="sw-txt">wt/builder</text>
+              <rect x="114" y="86" width="82" height="24" rx="5" class="sw-box" />
+              <text x="155" y="102" text-anchor="middle" class="sw-txt">wt/verify</text>
+              <rect x="236" y="46" width="52" height="28" rx="6" class="sw-gate" />
+              <text x="262" y="64" text-anchor="middle" class="sw-gate-txt">review</text>
+              <circle cx="322" cy="60" r="4" class="sw-dot-ok" />
+            </svg>
           </article>
         </div>
       </section>
 
-      <section class="pillars" aria-labelledby="tradeoffs-title">
-        <h2 id="tradeoffs-title" class="section-heading">Honest benchmarks &amp; tradeoffs</h2>
-        <div class="pillar-grid tradeoffs-grid">
-          <article class="pillar-card">
-            <h3>Benchmarks</h3>
-            <p>
-              On our 32-task hard suite (20 December 2026, Claude Sonnet 5.5, single Mac, Claude
-              plan), Recodeing 1.23.1 passed <strong>45/64 vs. Claude Code's 48/64</strong>&mdash;no
-              measured difference outside noise.
-              <a href="https://github.com/New1Direction/Recodeing/blob/main/RESULTS_2026-12-20.md">Full methodology &amp; limits</a>.
+      <section class="section" aria-labelledby="receipt-title">
+        <div class="section-head">
+          <p class="eyebrow">EVIDENCE &middot; NO MARKETING NUMBERS</p>
+          <h2 id="receipt-title">Benchmarks &amp; exact boundaries.</h2>
+        </div>
+        <div class="grid-2">
+          <article class="card receipt-card">
+            <div class="receipt-head">
+              <h3>Benchmark receipt</h3>
+              <span class="tel-pill tel-green">NO MEASURED GAP</span>
+            </div>
+            <p class="receipt-meta">
+              20 DEC 2026 &middot; 32-TASK HARD SUITE &middot; 1 MAC &middot; CLAUDE SONNET 5.5
             </p>
+            <div class="bench-bars">
+              <div class="bench-row">
+                <div class="bench-label">
+                  <span>Recodeing 1.23.1</span>
+                  <code>45 / 64 (70.3%)</code>
+                </div>
+                <div class="bench-track">
+                  <div class="bench-fill bench-fill-recode"></div>
+                </div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-label">
+                  <span>Claude Code 2.1.353</span>
+                  <code>48 / 64 (75.0%)</code>
+                </div>
+                <div class="bench-track">
+                  <div class="bench-fill bench-fill-claude"></div>
+                </div>
+              </div>
+            </div>
+            <p class="receipt-note">
+              Difference: <code>&minus;4.7 pp</code> (95% CI: <code>&minus;14.1</code> to
+              <code>+4.7</code>)&mdash;no measured pass-rate difference outside noise, while
+              running open-source, sandboxed, and model-agnostic.
+            </p>
+            <div class="receipt-links">
+              <a href="https://github.com/New1Direction/Recodeing/blob/main/RESULTS_2026-12-20.md">Full results &amp; trial logs &rarr;</a>
+              <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmark method &rarr;</a>
+            </div>
           </article>
-          <article class="pillar-card">
-            <h3>Current caveats</h3>
-            <p>
-              macOS and Linux only (no native Windows build); <code>Recodeing.app</code> is signed
-              ad hoc rather than Apple-notarized; newer Mac app features (app builder, remote
-              agents, phone pairing) keep fewer CLI sandbox defaults&mdash;<a href="https://github.com/New1Direction/Recodeing#also-in-this-repository">see exact boundaries</a>.
-            </p>
+
+          <article class="card limits-card">
+            <div class="receipt-head">
+              <h3>Current limits &amp; scope</h3>
+              <span class="tel-pill tel-amber">EXPLICIT SCOPE</span>
+            </div>
+            <ul class="limits-list">
+              <li>
+                <span class="lim-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>macOS &amp; Linux only.</strong> No native Windows build yet
+                  (<code>install.ps1</code> targets WSL2 and has not been run on Windows in CI).
+                </div>
+              </li>
+              <li>
+                <span class="lim-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Ad-hoc signed Mac app.</strong> <code>Recodeing.app</code> is not
+                  Apple-notarized yet; the CLI via <code>install.sh</code> or Homebrew has no
+                  Gatekeeper warning.
+                </div>
+              </li>
+              <li>
+                <span class="lim-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Newer Mac app features.</strong> App Studio, remote agents, and phone
+                  pairing keep fewer of the CLI sandbox limits above.
+                  <a href="https://github.com/New1Direction/Recodeing#also-in-this-repository">Exact boundary list</a>.
+                </div>
+              </li>
+              <li>
+                <span class="lim-dot" aria-hidden="true"></span>
+                <div>
+                  <strong>Linux reads &amp; external MCPs.</strong> Linux sandboxes confine writes
+                  and network but cannot hide files; external MCP servers run outside the command
+                  sandbox.
+                  <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety &amp; boundaries</a>.
+                </div>
+              </li>
+            </ul>
           </article>
         </div>
       </section>
     </main>
 
-    <footer class="links">
-      <a href="./docs/">Documentation</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away proof</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.32.0)</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety and boundaries</a>
-      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmark method</a>
-      <a href="https://github.com/New1Direction/Recodeing">GitHub</a>
-      <span>MIT or Apache 2.0</span>
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-links">
+          <a href="./docs/">Documentation</a>
+          <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/WALKAWAY_PROOF.md">Walk-Away proof</a>
+          <a href="https://github.com/New1Direction/Recodeing/blob/main/CHANGELOG.md">Changelog (v1.32.0)</a>
+          <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/SAFETY.md">Safety and boundaries</a>
+          <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/BENCHMARKS.md">Benchmark method</a>
+          <a href="https://github.com/New1Direction/Recodeing">GitHub</a>
+          <span class="footer-license">MIT or Apache 2.0</span>
+        </div>
+        <div class="footer-craft">
+          <span class="dot dot-green" aria-hidden="true"></span>
+          <span>sandbox: fail-closed &middot; keys <kbd>1</kbd>&ndash;<kbd>5</kbd> probe</span>
+        </div>
+      </div>
     </footer>
   </body>
 </html>
