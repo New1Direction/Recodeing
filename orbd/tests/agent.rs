@@ -5653,6 +5653,17 @@ fn investigation_reports_verified_findings_and_fix_is_proven_with_a_negative_con
         ])
         .trim()
         .to_string();
+    // Restoring this file is destructive too. The test operator approves only
+    // this scripted call in the disposable project, after checking its payload.
+    let requested = env.wait_event(&fix, "restore the deleted fixture test", 60, |e| {
+        e["type"] == "approval_requested"
+    });
+    let detail = &requested["data"];
+    assert_eq!(detail["call_id"], "call_3_0");
+    assert_eq!(detail["kind"], "destructive_command");
+    assert_eq!(detail["payload"], json!({"command": "git checkout -- test/clamp.test.ts"}));
+    assert_eq!(env.status(&fix)["state"], "AwaitingApproval");
+    env.ok(&["agent", "approve", detail["approval_id"].as_str().unwrap()]);
     let s = env.wait_state(&fix, &["Completed", "Failed", "Paused"], 300);
     assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&fix));
     let events = env.events(&fix);

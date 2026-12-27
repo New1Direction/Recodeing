@@ -167,6 +167,8 @@ on a demo/shared machine. See [security-limitations.md](security-limitations.md)
 
 | Scenario | Outcome |
 |---|---|
+| Supervisor reconnects while a tool is running | Read the live Docker worker heartbeat in the container and require the same boot, fence, task, command marker and ledger row. Missing or inconsistent evidence blocks release. |
+| The scripted fix has to restore a protected test it removed | Pause for operator approval of the exact checkout. The verifier must still detect the removed test and distinguish the fix from its negative control. |
 | agentd **and** the in-orb supervisor SIGKILLed during `sleep 6 && bun test` | The loop and worker survive; the new agentd attaches; the command ran once; the provider was asked each of the 10 turns once; tokens and cost equal the provider's; 20 messages intact; same worker identity; independently verified; receipt written |
 | Non-unique `edit_file` anchor | Rejected ("matches 2 times"); the agent retried with a unique anchor |
 | Approved `git push`, crash at `effect.after_execute` | Reconciled via `git ls-remote`, not re-pushed; the remote received one push |
