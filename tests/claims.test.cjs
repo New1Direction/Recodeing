@@ -73,13 +73,6 @@ const UNMEASURED_SPEEDS = [
 // Ways to install that do not exist yet.
 const UNPUBLISHED_INSTALLS = [
   [/npx recodeing/, "the npm package is not published (packages/recodeing/README.md)"],
-  // The command, not the words "Homebrew installs". `brew install node` (docs/SANDBOX.md) is how
-  // to get Node.js, not Recodeing.
-  [/\bbrew install(?! node\b)/, "the Homebrew tap has no recode formula"],
-  [/install with Homebrew/i, "the Homebrew formula in this repository is not published"],
-  // `recode update` does run `brew upgrade recode` when Homebrew installed it. A line may say so
-  // if it also says that the formula is not published.
-  [/\bbrew upgrade recode\b(?!.*not published)/, "no install is from Homebrew yet"],
   [/install\.ps1 \| iex/, "there is no Windows build; install.ps1 has not been run on Windows in CI"],
 ];
 

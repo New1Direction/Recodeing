@@ -2,7 +2,7 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.32.0] - 2026-12-27
 
 **Before updating from 1.31.0, bot users should [copy their bots database](https://github.com/New1Direction/Recodeing/blob/main/docs/BOTS.md#storage).** Opening it upgrades `bots.db` from schema 4 to 5. Version 1.31.0 cannot reopen the upgraded file. See the [upgrade guide](https://github.com/New1Direction/Recodeing/blob/main/docs/UPGRADING.md) for rollback instructions and changes affecting scripts.
 
