@@ -46,7 +46,7 @@ jobs:
           test "$(id -u)" -ne 0
           docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
           sudo apt-get update
-          sudo apt-get install -y nftables iproute2 libcap2-bin
+          sudo apt-get install -y nftables iproute2 jq libcap2-bin
           sudo modprobe br_netfilter
           test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1
           df -h /
@@ -58,6 +58,7 @@ jobs:
           mkdir -p orbd/target
           platform=$(cargo build --locked -p orbd -p orbd-runner --tests --message-format=json-render-diagnostics |
             python3 -IB orbd/scripts/platform_binary.py)
+          printf 'Checked port fixture %s\n' "$platform"
           if (( $(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) > 443 )); then
             sudo setcap cap_net_bind_service=ep "$platform"
             trap 'sudo setcap -r "$platform"' EXIT
