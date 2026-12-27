@@ -139,6 +139,27 @@ async fn work_on_another_branch_comes_back_too() {
 }
 
 #[tokio::test]
+async fn pulling_a_worktree_preserves_another_fetch_in_progress() {
+    let (top, project) = project();
+    // Pause a pull after it fetched the previous commit and before it has read its temporary ref.
+    sh(
+        &project,
+        "git fetch -q . HEAD; git update-ref refs/recode-orb-back/orb/1/head HEAD; \
+         git worktree add -qb orb/1 ../agent; cd ../agent; echo b > b; git add b; git commit -qm two",
+    );
+    let pending = || sh(&project, "git for-each-ref refs/recode-orb-back");
+    let before = pending();
+    assert!(!before.is_empty());
+    let landed = import_source_into_branch(&project, &top.path().join("agent"), "orb/1")
+        .await
+        .unwrap();
+    assert_eq!(landed.branch, "orb/1");
+    assert_eq!(landed.commit, sh(&project, "git rev-parse --short orb/1"));
+    assert_eq!(pending(), before, "the first pull must still see its commit");
+    assert_eq!(sh(&project, "git log -1 --format=%s FETCH_HEAD"), "one");
+}
+
+#[tokio::test]
 async fn pulling_again_does_not_take_your_commits_off_the_branch() {
     let (top, project) = project();
     let source = returned(top.path());

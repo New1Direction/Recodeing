@@ -283,12 +283,16 @@ pub(super) async fn import_source_into_branch(
     if !source.exists() {
         return Err("The remote agent's bundle or worktree does not exist on disk.".into());
     }
-    let kept = format!("refs/recode-orb-back/{branch}");
+    // Saving the agent's last commit and a dashboard pull can overlap, even across worktrees.
+    // Each fetch needs its own refs so that one pull cannot delete what the other just fetched.
+    let pull = super::mint_token("pull", 12);
+    let kept = format!("refs/recode-orb-back/{branch}/{pull}");
     let (its_head, its_branches) = (format!("{kept}/head"), format!("{kept}/branches/"));
     let from = source.to_string_lossy().into_owned();
     let mut fetch = vec![
         "fetch".into(),
         "-q".into(),
+        "--no-write-fetch-head".into(),
         from,
         format!("+HEAD:{its_head}"),
     ];
