@@ -101,7 +101,7 @@ jobs:
 
   build-macos:
     needs: plan
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
