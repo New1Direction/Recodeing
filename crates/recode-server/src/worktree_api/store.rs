@@ -136,8 +136,11 @@ impl WorktreeStore {
     ) -> Result<Vec<WorktreeThread>, WorktreeStoreError> {
         let cap = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
         let mut out = Vec::new();
-        let mut push_row = |json_str: String| {
+        let mut push_row = |proj_root: String, json_str: String| {
             if let Ok(mut thr) = serde_json::from_str::<WorktreeThread>(&json_str) {
+                if !proj_root.is_empty() {
+                    thr.project_root = PathBuf::from(proj_root);
+                }
                 // A thread left in `running` from a previous process is no longer live.
                 if thr.status == "running" {
                     thr.status = "interrupted".to_owned();
@@ -149,21 +152,25 @@ impl WorktreeStore {
         };
         if let Some(root) = project_root {
             let mut stmt = self.conn.prepare(
-                "SELECT payload_json FROM worktree_threads
+                "SELECT project_root, payload_json FROM worktree_threads
                  WHERE project_root = ?1
                  ORDER BY updated_ms DESC LIMIT ?2",
             )?;
-            let rows = stmt.query_map(params![root, cap], |row| row.get::<_, String>(0))?;
-            for row in rows.flatten() {
-                push_row(row);
+            let rows = stmt.query_map(params![root, cap], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for (proj, json_str) in rows.flatten() {
+                push_row(proj, json_str);
             }
         } else {
             let mut stmt = self.conn.prepare(
-                "SELECT payload_json FROM worktree_threads ORDER BY updated_ms DESC LIMIT ?1",
+                "SELECT project_root, payload_json FROM worktree_threads ORDER BY updated_ms DESC LIMIT ?1",
             )?;
-            let rows = stmt.query_map(params![cap], |row| row.get::<_, String>(0))?;
-            for row in rows.flatten() {
-                push_row(row);
+            let rows = stmt.query_map(params![cap], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for (proj, json_str) in rows.flatten() {
+                push_row(proj, json_str);
             }
         }
         Ok(out)
@@ -333,6 +340,7 @@ mod tests {
             prompt: "Fix the bug".to_owned(),
             branch: "recode/fix-1".to_owned(),
             worktree_path: "/tmp/wt".to_owned(),
+            project_root: PathBuf::from("/tmp/project"),
             isolated_worktree: true,
             status: status.to_owned(),
             model: "mock".to_owned(),

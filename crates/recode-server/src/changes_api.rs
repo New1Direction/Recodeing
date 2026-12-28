@@ -114,9 +114,9 @@ async fn changes_view_for(
         let wt_dir = PathBuf::from(&thr.worktree_path);
         let allowed_root = project_root.join(crate::worktree_list::IN_PROJECT);
         let contained = thr.isolated_worktree
-            && crate::worktree_list::is_for_a_worktree(&wt_dir)
             && wt_dir.starts_with(&allowed_root)
-            && crate::worktree_list::check_place(&wt_dir).is_ok();
+            && crate::worktree_list::check_place(&wt_dir).is_ok()
+            && recode_tape::checkout::Checkout::open_worktree(&project_root, &wt_dir).is_ok();
         if !contained {
             return (
                 StatusCode::FORBIDDEN,
@@ -128,7 +128,7 @@ async fn changes_view_for(
         }
         (wt_dir, Some(thr.id), thr.base_commit)
     } else {
-        (project_root, None, None)
+        (project_root.clone(), None, None)
     };
     let checkpoints = if resolved_wt_id.is_none() {
         checkpoints::listed(state, &target_dir).await
@@ -160,8 +160,12 @@ async fn changes_view_for(
     if resolved_wt_id.is_some()
         && files.is_empty()
         && let Ok((changed_paths, raw_diff, _, _, _)) =
-            crate::worktree_api::read_worktree_diff_detail(&target_dir, wt_base_commit.as_deref())
-                .await
+            crate::worktree_api::read_worktree_diff_detail(
+                &project_root,
+                &target_dir,
+                wt_base_commit.as_deref(),
+            )
+            .await
         && !changed_paths.is_empty()
     {
         let mut by_file: std::collections::HashMap<String, String> =
