@@ -289,7 +289,8 @@ impl Controller {
     /// from removing the only copy of the work, also after a restart.
     fn commit_or_keep(&self, bot: &Bot, task: &Task, worktree: &Path, message: &str) -> Result<()> {
         let note = self.kept_note(&bot.id, &task.id);
-        let Err(refused) = git::commit_all(worktree, message) else {
+        let project = Path::new(&bot.project_path);
+        let Err(refused) = git::commit_all(project, worktree, message) else {
             return match std::fs::remove_file(&note) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
                 _ => Ok(()),
@@ -304,6 +305,7 @@ impl Controller {
 
     /// Commit what the worker changed and check it against the task's limits.
     fn capture_patch(&mut self, bot: &Bot, task: &Task, run: &Run) -> Result<Capture> {
+        let project = Path::new(&bot.project_path);
         let worktree = self.worktree_dir(&bot.id, &task.id);
         let base = task
             .base_commit
@@ -311,11 +313,11 @@ impl Controller {
             .ok_or_else(|| BotsError::invalid("task has no base commit"))?;
         let message = format!("{}\n\nRecodeing bot task {}", task.title, task.id);
         self.commit_or_keep(bot, task, &worktree, &message)?;
-        let head = git::rev_parse(&worktree, "HEAD")?;
+        let head = git::rev_parse_in(project, &worktree, "HEAD")?;
         if head == base {
             return Ok(Capture::default());
         }
-        let patch = git::patch(&worktree, &base, &head)?;
+        let patch = git::patch(project, &worktree, &base, &head)?;
         if clean(&patch.text) != patch.text {
             return Err(BotsError::Denied(
                 "the patch contains text that looks like a secret; it was not kept".into(),
@@ -494,7 +496,10 @@ impl Controller {
             &path,
             &clean(&log),
         )?;
-        let _ = git::clean_worktree(&self.worktree_dir(&bot.id, &task.id));
+        let _ = git::clean_worktree(
+            Path::new(&bot.project_path),
+            &self.worktree_dir(&bot.id, &task.id),
+        );
         let mut outcomes = task.outcomes.clone();
         outcomes.checks_passed = Some(passed);
         immediate(&mut self.conn, |tx| {
@@ -611,7 +616,7 @@ impl Controller {
         }
         if let Some(diff) = &outcome.diff {
             let worktree = self.worktree_dir(&bot.id, &task.id);
-            if let Err(e) = git::apply_patch(&worktree, diff) {
+            if let Err(e) = git::apply_patch(Path::new(&bot.project_path), &worktree, diff) {
                 let reason = format!("could not apply orbd verified diff locally: {e}");
                 return immediate(&mut self.conn, |tx| {
                     if !runs::end(tx, &run.id, &end)? {

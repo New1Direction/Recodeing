@@ -5,6 +5,7 @@ use super::sent::Sent;
 use super::{
     MAX_SCANNED_BYTES, OutgoingError, Places, TIME_LIMIT, credentials, shown_path, text_of,
 };
+use crate::checkout::Checkout;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,12 +20,21 @@ pub fn check_folder(folder: &Path, remote: Option<&str>) -> Result<(), OutgoingE
     check_within(&Git::new(folder, TIME_LIMIT), remote, text_at)
 }
 
+/// Project-anchored [`check_folder`] for a verified [`Checkout`] (never reads `<worktree>/.git`).
+pub fn check_folder_checkout(
+    checkout: &Checkout,
+    remote: Option<&str>,
+) -> Result<(), OutgoingError> {
+    check_within(&Git::for_checkout(checkout, TIME_LIMIT), remote, text_at)
+}
+
 /// [`check_folder`], with what gives the text of a file at a path below a folder.
 fn check_within(git: &Git, remote: Option<&str>, text_at: TextAt) -> Result<(), OutgoingError> {
     let listed = git.output(&["ls-files", "-z"])?;
     let listed =
         listed.ok_or_else(|| not_checked("Git cannot say which files are in the commit"))?;
-    let root = fs::canonicalize(git.folder).map_err(|error| not_checked(&error.to_string()))?;
+    let root_source = git.real_folder.unwrap_or(git.folder);
+    let root = fs::canonicalize(root_source).map_err(|error| not_checked(&error.to_string()))?;
     let up_to = git.ends();
     // Aside, so that one file that takes long does not take longer than there is time.
     let looked = git.aside(move || look_through(&root, &listed, up_to, text_at))?;

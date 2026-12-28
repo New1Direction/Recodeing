@@ -355,6 +355,9 @@ pub struct Agent {
     provider: Arc<dyn Provider>,
     model: String,
     root: PathBuf,
+    /// Pinned linked-worktree checkout captured before untrusted commands run, so host Git calls
+    /// (`@diff`, `@git`, Second Ear) ignore `<worktree>/.git` even if modified inside a Linux sandbox.
+    pinned_checkout: Option<Arc<recode_tape::checkout::Checkout>>,
     home: PathBuf,
     gate: Gate,
     guarded: Arc<GuardedSet>,

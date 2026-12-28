@@ -1,8 +1,8 @@
 //! Native `git worktree` orchestration for parallel isolated agents and safe branch merging.
 
 use recode_core::CancellationToken;
-use recode_tape::checkout;
-use recode_tools::{HeldFolder, check_in_place};
+use recode_tape::checkout::{self, Checkout, CheckoutError};
+use recode_tools::check_in_place;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -212,16 +212,16 @@ impl WorktreeLease {
     pub fn diff_and_status(&self) -> Result<WorktreeDiff, WorktreeError> {
         let known = ["diff", "--name-only", "-z", "--no-renames", &self.base];
         let new = ["ls-files", "-z", "--others", "--exclude-standard"];
-        let folder = held(&self.path)?;
+        let wt = open_worktree(&self.root, &self.path)?;
         let mut changed_files = Vec::new();
         for list in [&known[..], &new] {
-            let listed = git_in(folder.as_ref(), list)?;
+            let listed = git_in_checkout(&wt, list)?;
             let names = listed.split('\0').filter(|name| !name.is_empty());
             changed_files.extend(names.map(str::to_owned));
         }
         changed_files.sort();
         changed_files.dedup();
-        let diff = git_in(folder.as_ref(), &["diff", &self.base])?;
+        let diff = git_in_checkout(&wt, &["diff", &self.base])?;
         Ok(WorktreeDiff {
             changed_files,
             diff,
@@ -231,25 +231,25 @@ impl WorktreeLease {
     /// Stage all changes and commit them if the worktree has uncommitted modifications.
     /// Returns `Ok(true)` when a new commit was created.
     pub fn commit_if_dirty(&self, message: &str) -> Result<bool, WorktreeError> {
-        let folder = held(&self.path)?;
-        let status = git_in(folder.as_ref(), &["status", "--porcelain"])?;
+        let wt = open_worktree(&self.root, &self.path)?;
+        let status = git_in_checkout(&wt, &["status", "--porcelain"])?;
         if status.trim().is_empty() {
             return Ok(false);
         }
-        git_in(folder.as_ref(), &["add", "-A"])?;
-        git_commit(folder.as_ref(), message)?;
+        git_in_checkout(&wt, &["add", "-A"])?;
+        git_commit_checkout(&wt, message)?;
         Ok(true)
     }
 
     /// Commit everything that is in the worktree. After an `Ok`, its branch has all the work that is there.
     fn commit_all(&self, message: &str) -> Result<(), String> {
-        let folder = HeldFolder::open(&self.path)?;
-        let settings = if has_git_identity(folder.as_ref()) {
+        let wt = Checkout::open_worktree(&self.root, &self.path).map_err(|why| why.to_string())?;
+        let settings = if has_git_identity_checkout(&wt) {
             &[]
         } else {
             checkout::OWN_NAME
         };
-        checkout::commit_all(folder.as_ref(), &self.branch, settings, message)
+        wt.commit_all(&self.branch, settings, message)
             .map_err(|why| why.in_folder(&self.path).to_string())
     }
 
@@ -273,7 +273,8 @@ impl WorktreeLease {
     /// On conflict, runs `git merge --abort` so the root working tree stays clean and keeps
     /// the branch alive for inspection.
     pub fn merge_into_root(&mut self) -> Result<MergeOutcome, WorktreeError> {
-        let held = held(&self.root)?;
+        let held = recode_tools::HeldFolder::open(&self.root)
+            .map_err(|why| WorktreeError::Io(std::io::Error::other(why)))?;
         let root = held.as_ref();
         let ahead = git_output(
             root,
@@ -325,8 +326,7 @@ impl WorktreeLease {
         // Git removes what is at the path, and behind a link that can be the work of another agent. Only the link goes
         // with the folder that it is in.
         if check_in_place(&self.path).is_ok() {
-            let path = self.path.to_string_lossy();
-            let _ = checkout::change_worktrees(&self.root, &["remove", "--force", &path]);
+            let _ = checkout::remove_worktree(&self.root, &self.path);
         }
         if let Some(temp_dir) = self.temp_dir.take() {
             let _ = temp_dir.close();
@@ -496,14 +496,29 @@ fn sanitize_branch_segment(raw: &str) -> String {
     }
 }
 
-/// The folder itself, also when a link takes its place: the commands of another agent can put one there.
-fn held(folder: &Path) -> Result<HeldFolder, WorktreeError> {
-    HeldFolder::open(folder).map_err(|why| WorktreeError::Io(std::io::Error::other(why)))
+/// Resolve the worktree strictly from the project's Git admin directory, ignoring `<wt>/.git`.
+fn open_worktree(root: &Path, worktree: &Path) -> Result<Checkout, WorktreeError> {
+    Checkout::open_worktree(root, worktree).map_err(|err| match err {
+        CheckoutError::Replaced(_) | CheckoutError::Io { .. } => {
+            WorktreeError::Io(std::io::Error::other(err.to_string()))
+        }
+        other => WorktreeError::Git {
+            command: "open worktree".to_string(),
+            message: other.to_string(),
+        },
+    })
 }
 
-/// In a worktree, [at the top](checkout::AT_TOP) of it.
-fn git_in(worktree: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    git_output(worktree, &[&[checkout::AT_TOP], args].concat())
+/// Runs `git` inside a verified linked worktree without reading `<worktree>/.git`.
+fn git_in_checkout(wt: &Checkout, args: &[&str]) -> Result<String, WorktreeError> {
+    let output = wt.git_command().args(args).output()?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    Err(WorktreeError::Git {
+        command: format!("git {}", args.join(" ")),
+        message: checkout::said_by(&output),
+    })
 }
 
 /// Not [`checkout::git`]: the error names the command and has all that Git said.
@@ -537,12 +552,18 @@ fn has_git_identity(dir: &Path) -> bool {
         && git_output(dir, &["config", "--get", "user.email"]).is_ok_and(|s| !s.trim().is_empty())
 }
 
-fn git_commit(dir: &Path, message: &str) -> Result<(), WorktreeError> {
-    if has_git_identity(dir) {
-        git_in(dir, &["commit", "-m", message])?;
+fn has_git_identity_checkout(wt: &Checkout) -> bool {
+    git_in_checkout(wt, &["config", "--get", "user.name"]).is_ok_and(|s| !s.trim().is_empty())
+        && git_in_checkout(wt, &["config", "--get", "user.email"])
+            .is_ok_and(|s| !s.trim().is_empty())
+}
+
+fn git_commit_checkout(wt: &Checkout, message: &str) -> Result<(), WorktreeError> {
+    if has_git_identity_checkout(wt) {
+        git_in_checkout(wt, &["commit", "-m", message])?;
     } else {
-        git_in(
-            dir,
+        git_in_checkout(
+            wt,
             &[
                 "-c",
                 "user.name=Recodeing",

@@ -287,17 +287,24 @@ fn truncate_and_clean(raw: &str, cap: usize, force_truncated: bool) -> Result<St
 }
 
 /// What Git prints about the project. `None` when it cannot tell.
-fn ask_git(root: &Path, args: &[&str]) -> Option<String> {
-    checkout::git(root, args).ok()
+fn ask_git(root: &Path, pinned: Option<&checkout::Checkout>, args: &[&str]) -> Option<String> {
+    match pinned {
+        Some(wt) => wt.git(args).ok(),
+        None => checkout::git(root, args).ok(),
+    }
 }
 
-fn expand_virtual_git_mention(root: &Path, token: &str) -> Option<(String, String)> {
+fn expand_virtual_git_mention(
+    root: &Path,
+    pinned: Option<&checkout::Checkout>,
+    token: &str,
+) -> Option<(String, String)> {
     match token {
         "diff" | "changes" => {
-            let status = ask_git(root, &["status", "-sb"])?;
-            let diff = ask_git(root, &["diff", "HEAD"])
+            let status = ask_git(root, pinned, &["status", "-sb"])?;
+            let diff = ask_git(root, pinned, &["diff", "HEAD"])
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| ask_git(root, &["diff"]))
+                .or_else(|| ask_git(root, pinned, &["diff"]))
                 .unwrap_or_default();
             let body = if diff.trim().is_empty() {
                 format!("{status}\n(no uncommitted tracked diffs)")
@@ -307,9 +314,13 @@ fn expand_virtual_git_mention(root: &Path, token: &str) -> Option<(String, Strin
             Some(("\n\n[Inline @diff: working-tree changes]\n".into(), body))
         }
         "git" | "commits" => {
-            let status = ask_git(root, &["status", "-sb"])?;
-            let log =
-                ask_git(root, &["log", "-n", "10", "--oneline", "--decorate"]).unwrap_or_default();
+            let status = ask_git(root, pinned, &["status", "-sb"])?;
+            let log = ask_git(
+                root,
+                pinned,
+                &["log", "-n", "10", "--oneline", "--decorate"],
+            )
+            .unwrap_or_default();
             Some((
                 "\n\n[Inline @git: branch & recent commits]\n".into(),
                 format!("{status}\n{log}"),
@@ -365,16 +376,18 @@ pub(crate) fn prompt_as_typed(message: &Message) -> String {
 
 pub(crate) async fn expand_prompt_mentions(
     root: PathBuf,
+    pinned: Option<Arc<checkout::Checkout>>,
     guarded: Arc<GuardedSet>,
     blocks: Vec<Block>,
 ) -> Result<ExpandedMentions, AgentError> {
-    tokio::task::spawn_blocking(move || expand_blocking(&root, &guarded, blocks))
+    tokio::task::spawn_blocking(move || expand_blocking(&root, pinned.as_deref(), &guarded, blocks))
         .await
         .map_err(|_| AgentError::Session("the inline mention worker stopped unexpectedly".into()))?
 }
 
 fn expand_blocking(
     root: &Path,
+    pinned: Option<&checkout::Checkout>,
     guarded: &GuardedSet,
     blocks: Vec<Block>,
 ) -> Result<ExpandedMentions, AgentError> {
@@ -399,7 +412,7 @@ fn expand_blocking(
             }
             if mention.slice.is_none()
                 && let Some((header, raw_git)) =
-                    expand_virtual_git_mention(root, &mention.path_token)
+                    expand_virtual_git_mention(root, pinned, &mention.path_token)
             {
                 let avail = text_budget.saturating_sub(header.len());
                 let cap = MAX_VIRTUAL_GIT_BYTES.min(avail);
@@ -555,6 +568,7 @@ mod tests {
         );
         let res = expand_prompt_mentions(
             project.clone(),
+            None,
             guard,
             vec![Block::text(
                 "Check @note.txt, `@note.txt`, ada@note.txt, @../outside.txt, @.env, @missing.txt",
@@ -619,6 +633,7 @@ mod tests {
         );
         let res = expand_prompt_mentions(
             project.clone(),
+            None,
             guard,
             vec![Block::text("Explain @app.rs:50-52 and @diff and @git")],
         )
@@ -668,6 +683,7 @@ mod tests {
         );
         let res = expand_prompt_mentions(
             project.clone(),
+            None,
             guard,
             vec![Block::text("Inspect @.recode/attachments/shot.png")],
         )

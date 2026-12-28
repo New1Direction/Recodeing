@@ -205,12 +205,12 @@ async fn finish(mut command: Command) -> Result<String, String> {
     }
 }
 
-async fn refresh_variant_metrics(wt: &Path, base_sha: &str, v: &mut VariantState) {
+async fn refresh_variant_metrics(project: &Path, wt: &Path, base_sha: &str, v: &mut VariantState) {
     v.has_web_preview = wt.join("index.html").is_file()
         || wt.join("public/index.html").is_file()
         || wt.join("dist/index.html").is_file();
 
-    match read_worktree_diff_detail(wt, Some(base_sha)).await {
+    match read_worktree_diff_detail(project, wt, Some(base_sha)).await {
         Ok((files, _, _, added, removed)) => {
             v.files_changed = files;
             v.insertions = added;
@@ -275,10 +275,11 @@ async fn get_bakeoff(
 /// saved.
 async fn refreshed_record(state: &Shared, id: &str) -> Result<BakeoffRecord, Refusal> {
     let mut seen = find_record(state, id)?;
+    let project = PathBuf::from(&seen.project_path);
     for variant in [&mut seen.variant_a, &mut seen.variant_b] {
         let worktree = PathBuf::from(&variant.worktree_dir);
         if worktree.is_dir() {
-            refresh_variant_metrics(&worktree, &seen.base_sha, variant).await;
+            refresh_variant_metrics(&project, &worktree, &seen.base_sha, variant).await;
         }
     }
     update_record(state, id, |held| {
@@ -409,8 +410,8 @@ async fn start_bakeoff(
         changes_unknown: None,
         log_tail: String::new(),
     };
-    refresh_variant_metrics(&wt_a, &base_sha, &mut var_a).await;
-    refresh_variant_metrics(&wt_b, &base_sha, &mut var_b).await;
+    refresh_variant_metrics(&project, &wt_a, &base_sha, &mut var_a).await;
+    refresh_variant_metrics(&project, &wt_b, &base_sha, &mut var_b).await;
 
     let record = BakeoffRecord {
         id: id.clone(),
@@ -438,12 +439,23 @@ async fn start_bakeoff(
         for (side_is_a, wt, spec) in [(true, wt_a, spec_a), (false, wt_b, spec_b)] {
             let st = state.clone();
             let bid = id.clone();
+            let proj = project.clone();
             let base = base_sha.clone();
             let user_prompt = prompt.clone();
             let verify_cmd = req.verify_command.clone();
             tokio::spawn(async move {
-                run_variant_worker(st, bid, side_is_a, wt, base, spec, user_prompt, verify_cmd)
-                    .await;
+                run_variant_worker(
+                    st,
+                    bid,
+                    proj,
+                    side_is_a,
+                    wt,
+                    base,
+                    spec,
+                    user_prompt,
+                    verify_cmd,
+                )
+                .await;
             });
         }
     }
@@ -492,6 +504,7 @@ async fn run_agent(
 async fn run_variant_worker(
     state: Arc<Shared>,
     bake_id: String,
+    project: PathBuf,
     side_is_a: bool,
     wt: PathBuf,
     base_sha: String,
@@ -534,7 +547,7 @@ async fn run_variant_worker(
     // Commit worktree edits onto its dedicated bakeoff branch so File Tour can inspect it too.
     let side = if side_is_a { "a" } else { "b" };
     let branch = format!("bakeoff/{bake_id}-{side}");
-    let not_committed = commit_variant(&wt, &branch, &spec.label).await;
+    let not_committed = commit_variant(&project, &wt, &branch, &spec.label).await;
     let log_tail = redacted_tail + &not_committed.unwrap_or_default();
 
     let elapsed = started.elapsed().as_millis() as u64;
@@ -557,7 +570,7 @@ async fn run_variant_worker(
         changes_unknown: None,
         log_tail,
     };
-    refresh_variant_metrics(&wt, &base_sha, &mut temp_state).await;
+    refresh_variant_metrics(&project, &wt, &base_sha, &mut temp_state).await;
 
     let saved = update_record(&state, &bake_id, |rec| {
         let target = if side_is_a {
@@ -577,9 +590,14 @@ async fn run_variant_worker(
 }
 
 /// Commits what a variant made. What the page shows below its output when that did not succeed.
-async fn commit_variant(worktree: &Path, branch: &str, label: &str) -> Option<String> {
+async fn commit_variant(
+    project: &Path,
+    worktree: &Path,
+    branch: &str,
+    label: &str,
+) -> Option<String> {
     let message = format!("Bake-off {label}");
-    let committed = commit_all(worktree, branch, OWN_NAME, &message).await;
+    let committed = commit_all(project, worktree, branch, OWN_NAME, &message).await;
     let why = committed.err()?;
     Some(format!("\n\nNot committed on `{branch}`: {why}"))
 }

@@ -109,8 +109,8 @@ pub trait GitHub: Send + Sync {
     /// The pull request whose head is `head`, in any state.
     fn find_pr(&self, repo: &str, head: &str) -> Result<Option<PullRequest>>;
     fn create_pr(&self, repo: &str, request: &PrRequest) -> Result<PullRequest>;
-    /// Push `branch` from `worktree` to `origin`.
-    fn push(&self, worktree: &Path, branch: &str) -> Result<()>;
+    /// Push `branch` from `worktree` (belonging to `project`) to `origin`.
+    fn push(&self, project: &Path, worktree: &Path, branch: &str) -> Result<()>;
     /// Open issues with `label`, newest first, at most 20.
     fn list_issues(&self, repo: &str, label: &str) -> Result<Vec<Issue>>;
     /// Pull request `number`: its state, the checks that failed on its head commit, and what
@@ -122,11 +122,17 @@ pub trait GitHub: Send + Sync {
             "this GitHub client cannot read pull request {number}"
         )))
     }
-    /// Push local `branch` from `worktree` to `remote_branch` on `origin` (a follow-up updates
+    /// Push local `branch` from `worktree` (belonging to `project`) to `remote_branch` on `origin` (a follow-up updates
     /// the pull request it fixes). Never forced.
-    fn push_to(&self, worktree: &Path, branch: &str, remote_branch: &str) -> Result<()> {
+    fn push_to(
+        &self,
+        project: &Path,
+        worktree: &Path,
+        branch: &str,
+        remote_branch: &str,
+    ) -> Result<()> {
         if branch == remote_branch {
-            return self.push(worktree, branch);
+            return self.push(project, worktree, branch);
         }
         Err(BotsError::GitHub(format!(
             "this GitHub client cannot push {branch} to {remote_branch}"
@@ -434,12 +440,18 @@ impl GitHub for GhCli {
         })
     }
 
-    fn push(&self, worktree: &Path, branch: &str) -> Result<()> {
-        crate::git::push(worktree, branch)
+    fn push(&self, project: &Path, worktree: &Path, branch: &str) -> Result<()> {
+        crate::git::push(project, worktree, branch)
     }
 
-    fn push_to(&self, worktree: &Path, branch: &str, remote_branch: &str) -> Result<()> {
-        crate::git::push_to(worktree, branch, remote_branch)
+    fn push_to(
+        &self,
+        project: &Path,
+        worktree: &Path,
+        branch: &str,
+        remote_branch: &str,
+    ) -> Result<()> {
+        crate::git::push_to(project, worktree, branch, remote_branch)
     }
 
     fn list_issues(&self, repo: &str, label: &str) -> Result<Vec<Issue>> {
@@ -662,7 +674,7 @@ impl GitHub for FakeGitHub {
         Ok(pr)
     }
 
-    fn push(&self, _worktree: &Path, branch: &str) -> Result<()> {
+    fn push(&self, _project: &Path, _worktree: &Path, branch: &str) -> Result<()> {
         let mut state = self.lock()?;
         if state.fail_push {
             return Err(BotsError::Git("simulated push failure".into()));
@@ -672,8 +684,14 @@ impl GitHub for FakeGitHub {
     }
 
     /// Records the remote branch, the one a pull request sees.
-    fn push_to(&self, worktree: &Path, _branch: &str, remote_branch: &str) -> Result<()> {
-        self.push(worktree, remote_branch)
+    fn push_to(
+        &self,
+        project: &Path,
+        worktree: &Path,
+        _branch: &str,
+        remote_branch: &str,
+    ) -> Result<()> {
+        self.push(project, worktree, remote_branch)
     }
 
     fn list_issues(&self, repo: &str, _label: &str) -> Result<Vec<Issue>> {

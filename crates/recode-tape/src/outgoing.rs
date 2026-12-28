@@ -48,9 +48,11 @@ mod sent;
 pub(crate) mod shapes;
 
 pub use content::{credentials, text_of};
-pub use folder::check_folder;
+pub use folder::{check_folder, check_folder_checkout};
 pub use found::Found;
-pub use push::{Checked, check, check_as, check_default, check_new};
+pub use push::{
+    Checked, check, check_as, check_as_checkout, check_checkout, check_default, check_new,
+};
 pub use sent::newest_at;
 
 use crate::redact::{is_clean_str, redact_string};

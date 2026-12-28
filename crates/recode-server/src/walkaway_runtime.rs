@@ -589,8 +589,8 @@ impl WalkAwayManager {
                 climb_score_override,
                 checked,
             } => {
-                let diff =
-                    collect_worktree_diff(&handle.worktree_path, handle.base_commit.as_deref());
+                let base = handle.base_commit.as_deref();
+                let diff = collect_worktree_diff(&handle.project_root, &handle.worktree_path, base);
                 let fuse = handle.snapshot_fuse(None);
                 let (egress_blocked, worked_ms) = {
                     let inner = handle.lock_inner();

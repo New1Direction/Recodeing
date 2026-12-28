@@ -72,13 +72,19 @@ pub(crate) async fn verify_thread(
         );
     }
 
-    let changes = match read_worktree_diff_detail(&wt_dir, thr.base_commit.as_deref()).await {
-        Ok(changes) => changes,
-        Err(why) => {
-            let error = format!("Nothing was checked: Git cannot tell what was changed: {why}");
-            return json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": error }));
-        }
+    let project = if thr.project_root.as_os_str().is_empty() {
+        state.current_project()
+    } else {
+        thr.project_root.clone()
     };
+    let changes =
+        match read_worktree_diff_detail(&project, &wt_dir, thr.base_commit.as_deref()).await {
+            Ok(changes) => changes,
+            Err(why) => {
+                let error = format!("Nothing was checked: Git cannot tell what was changed: {why}");
+                return json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": error }));
+            }
+        };
     let (changed_files, diff, files, added, removed) = changes;
     let findings = findings_now(&thr, audit_diff_hygiene(&diff, &changed_files));
     let explicit = req.verify_command.or(thr.verify_command.clone());
@@ -170,10 +176,11 @@ pub(crate) async fn merge_thread(
         Err(refused) => return json_response(&state, StatusCode::CONFLICT, refused.view()),
     };
 
-    let (changed_files, diff, files, added, removed) = changes_or_last_seen(&thr, &wt_dir).await;
+    let (changed_files, diff, files, added, removed) =
+        changes_or_last_seen(&project, &thr, &wt_dir).await;
 
     let message = format!("feat: {}", derive_title(&thr.title));
-    if let Err(why) = commit_all(&wt_dir, &thr.branch, OWN_NAME, &message).await {
+    if let Err(why) = commit_all(&project, &wt_dir, &thr.branch, OWN_NAME, &message).await {
         let what = "Nothing was merged, and the thread's worktree is kept";
         let refused = Refused::uncommitted(what, &why);
         return json_response(&state, StatusCode::BAD_REQUEST, refused.view());
@@ -244,7 +251,8 @@ pub(crate) async fn reject_thread(
 
     let project = state.current_project();
     let wt_dir = PathBuf::from(&thr.worktree_path);
-    let (changed_files, diff, files, added, removed) = changes_or_last_seen(&thr, &wt_dir).await;
+    let (changed_files, diff, files, added, removed) =
+        changes_or_last_seen(&project, &thr, &wt_dir).await;
 
     let candidate = thread_candidate(&thr, diff, changed_files, added, removed);
     let pairs_added = record_rejection(&state, &project, &thr, candidate, req.reason.as_deref());
@@ -302,9 +310,10 @@ pub(super) fn review_status_now(thr: &WorktreeThread, findings: &[ReviewFinding]
 }
 
 /// What the thread changed. When its folder is gone or Git cannot tell, only the numbers it had.
-async fn changes_or_last_seen(thr: &WorktreeThread, folder: &Path) -> Changes {
+async fn changes_or_last_seen(project: &Path, thr: &WorktreeThread, folder: &Path) -> Changes {
     if folder.is_dir()
-        && let Ok(changes) = read_worktree_diff_detail(folder, thr.base_commit.as_deref()).await
+        && let Ok(changes) =
+            read_worktree_diff_detail(project, folder, thr.base_commit.as_deref()).await
     {
         return changes;
     }

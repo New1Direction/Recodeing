@@ -5,7 +5,7 @@ use super::tests::{init_git_repo, sample_member};
 use super::worktrees::create_worker_worktree;
 use super::{MemberState, SwarmManager, WorkspaceMode};
 use crate::Shared;
-use crate::theirs::{NO_GIT, PRIVATE};
+use crate::theirs::PRIVATE;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -396,6 +396,8 @@ async fn a_member_is_checked_and_merged_where_the_data_folder_is_behind_a_link()
 }
 
 /// Recodeing's folder for data can be in a home folder that is a repository itself.
+/// Deleting or tampering `<worktree>/.git` never touches `home` or leaks `PRIVATE`, and an
+/// unregistered worktree directory is refused outright.
 #[tokio::test]
 async fn a_member_whose_worktree_lost_its_git_is_not_taken_for_a_repository_around_it() {
     let swarm = Swarm::new().await;
@@ -403,19 +405,54 @@ async fn a_member_whose_worktree_lost_its_git_is_not_taken_for_a_repository_arou
     init_git_repo(&home);
     fs::write(home.join("shared.txt"), PRIVATE).unwrap();
     fs::write(swarm.folder.join("new.txt"), "work\n").unwrap();
-    fs::remove_file(swarm.folder.join(".git")).unwrap();
+    // Point `<worktree>/.git` at `home/.git`, then remove it: project-anchored resolution ignores `.git`.
+    fs::write(
+        swarm.folder.join(".git"),
+        format!("gitdir: {}\n", home.join(".git").display()),
+    )
+    .unwrap();
     let commits = git(&home, &["for-each-ref"]);
 
     let state = &swarm.state;
+    let shown = swarm
+        .manager
+        .member_diff(state, &swarm.id, "builder")
+        .await
+        .unwrap();
+    assert_eq!(shown["stat"], "?? new.txt");
+    assert!(!shown.to_string().contains(PRIVATE), "{shown}");
+
+    // Delete `<worktree>/.git`: kill without discard still detects unsaved `new.txt`, and `home` stays untouched.
+    fs::remove_file(swarm.folder.join(".git")).unwrap();
+    let kill = json!({ "action": "kill", "name": "builder" });
+    let ended = swarm.action(kill).await.unwrap_err();
+    assert!(
+        ended.contains("builder") && !ended.contains(PRIVATE),
+        "{ended}"
+    );
+    assert_eq!(git(&home, &["for-each-ref"]), commits);
+    assert_eq!(git(&home, &["diff", "--name-only"]), "shared.txt");
+    assert!(swarm.folder.join("new.txt").exists());
+
+    // Unregistering the worktree from `project/.git/worktrees` refuses diff, merge, and kill cleanly.
+    fs::remove_dir_all(
+        swarm
+            .project
+            .join(".git/worktrees")
+            .join(swarm.folder.file_name().unwrap()),
+    )
+    .unwrap();
     let shown = swarm.manager.member_diff(state, &swarm.id, "builder").await;
     let merged = swarm.merge().await;
-    let kill = json!({ "action": "kill", "name": "builder" });
-    let ended = swarm.action(kill).await;
-
+    let ended = swarm
+        .action(json!({ "action": "kill", "name": "builder" }))
+        .await;
     for answer in [shown, merged, ended] {
         let refused = answer.unwrap_err();
-        assert!(refused.contains(NO_GIT), "{refused}");
-        assert!(!refused.contains(PRIVATE), "{refused}");
+        assert!(
+            refused.contains("not a registered worktree") && !refused.contains(PRIVATE),
+            "{refused}"
+        );
     }
     assert_eq!(git(&home, &["for-each-ref"]), commits);
     assert_eq!(git(&home, &["diff", "--name-only"]), "shared.txt");

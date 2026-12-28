@@ -46,6 +46,9 @@ fn a_worktree_that_git_cannot_read_and_commits_that_are_nowhere_else_stay() {
         let [folder, branch] = [folder, branch].map(|text| text.display().to_string());
         git(&repo, &["worktree", "add", "-q", "-b", &branch, &folder]);
     }
+    // An unregistered directory inside `.recode/worktrees` cannot be inspected safely.
+    fs::create_dir_all(root.join("orphan")).unwrap();
+    fs::write(root.join("orphan/new.txt"), "unregistered").unwrap();
     fs::write(root.join("broken/new.txt"), "work in progress").unwrap();
     fs::write(root.join("broken/.git"), "gitdir: nowhere").unwrap();
     fs::write(root.join("alone/new.txt"), "work in progress").unwrap();
@@ -64,18 +67,23 @@ fn a_worktree_that_git_cannot_read_and_commits_that_are_nowhere_else_stay() {
         items.collect::<std::collections::BTreeMap<_, _>>()
     };
     let items = prune(false);
-    assert_eq!(items["broken"], "skipped_unknown");
-    assert_eq!(items["alone"], "skipped_unknown");
+    assert_eq!(items["orphan"], "skipped_unknown");
+    // Registered worktrees whose `.git` was tampered or deleted are resolved from the project side,
+    // so their uncommitted files are still detected without reading `<worktree>/.git`.
+    assert_eq!(items["broken"], "skipped_dirty");
+    assert_eq!(items["alone"], "skipped_dirty");
     assert_eq!(items["hidden"], "skipped_dirty");
     assert_eq!(items["work"], "pruned");
-    for name in ["broken", "alone", "hidden"] {
+    for name in ["orphan", "broken", "alone", "hidden"] {
         assert!(root.join(name).join("new.txt").is_file(), "{name}");
     }
     assert!(!root.join("work").exists());
     let kept = git(&repo, &["show", "recode/work:new.txt"]);
     assert_eq!(kept, "done");
-    assert_eq!(prune(true).len(), 3);
+    assert_eq!(prune(true).len(), 4);
     assert!(!root.join("broken").exists());
+    assert!(!root.join("alone").exists());
+    assert!(!root.join("orphan").exists());
 }
 
 /// A project with a worktree for each of `names`, whose branch is `recode/<name>`.

@@ -67,6 +67,9 @@ pub(crate) struct WorktreeThread {
     pub(crate) prompt: String,
     pub(crate) branch: String,
     pub(crate) worktree_path: String,
+    /// Project root that owns this thread's worktree.
+    #[serde(skip)]
+    pub(crate) project_root: PathBuf,
     pub(crate) isolated_worktree: bool,
     pub(crate) status: String,
     pub(crate) model: String,
@@ -292,14 +295,19 @@ pub(crate) async fn list_threads(State(state): State<Arc<Shared>>, headers: Head
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    let git_available = is_git_repo(&project).await;
+    let git_available = is_git_repo(&project, &project).await;
     let mut threads = state.worktree_manager.snapshot();
     for t in &mut threads {
         let dir = PathBuf::from(&t.worktree_path);
-        if dir.is_dir() && is_git_repo(&dir).await {
+        let owner = if t.project_root.as_os_str().is_empty() {
+            project.as_path()
+        } else {
+            t.project_root.as_path()
+        };
+        if dir.is_dir() && is_git_repo(owner, &dir).await {
             // Where Git cannot tell, what was seen last stays.
             if let Ok((files, added, removed)) =
-                read_diff_shortstat(&dir, t.base_commit.as_deref()).await
+                read_diff_shortstat(owner, &dir, t.base_commit.as_deref()).await
                 && (files > 0 || t.status == "running")
             {
                 t.diff_files = files;
@@ -372,7 +380,12 @@ pub(crate) async fn get_thread_diff(
     };
 
     let wt_dir = PathBuf::from(&thr.worktree_path);
-    if !wt_dir.is_dir() || (!thr.isolated_worktree && !is_git_repo(&wt_dir).await) {
+    let project = if thr.project_root.as_os_str().is_empty() {
+        state.current_project()
+    } else {
+        thr.project_root.clone()
+    };
+    if !wt_dir.is_dir() || (!thr.isolated_worktree && !is_git_repo(&project, &wt_dir).await) {
         return json_response(
             &state,
             StatusCode::OK,
@@ -388,12 +401,13 @@ pub(crate) async fn get_thread_diff(
         );
     }
 
-    let ((files, added, removed), combined) = text_of_changes(&wt_dir, thr.base_commit.as_deref())
-        .await
-        .unwrap_or_else(|why| {
-            let last_seen = (thr.diff_files, thr.diff_added, thr.diff_removed);
-            (last_seen, format!("Git cannot show the changes: {why}"))
-        });
+    let ((files, added, removed), combined) =
+        text_of_changes(&project, &wt_dir, thr.base_commit.as_deref())
+            .await
+            .unwrap_or_else(|why| {
+                let last_seen = (thr.diff_files, thr.diff_added, thr.diff_removed);
+                (last_seen, format!("Git cannot show the changes: {why}"))
+            });
     let clean_diff = bounded_tail(&combined, 32 * 1024);
 
     json_response(

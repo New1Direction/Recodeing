@@ -11,6 +11,7 @@ use crate::worktree_list;
 use recode_core::dollars::{Digits, dollars};
 use recode_core::walkaway::{ProofCardPayload, tests_line};
 use recode_press::proof_card::redact_proof_text;
+use recode_tape::checkout::Checkout;
 use recode_tape::{checkout, outgoing};
 use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
@@ -205,8 +206,8 @@ pub fn provision_worktree_in_repo(
     }
 
     // Phase 2: populate worktree files & private index 100% in parallel across CPU cores!
-    let folder = HeldFolder::open(&wt_path)?;
-    said_by_git_in(folder.as_ref(), &["reset", "--hard", "--quiet", "HEAD"])
+    let wt = Checkout::open_worktree(&ctx.git_root, &wt_path).map_err(String::from)?;
+    said_by_git_checkout(&wt, &["reset", "--hard", "--quiet", "HEAD"])
         .map_err(|e| format!("failed to checkout isolated worktree `{target_branch}`: {e}"))?;
 
     Ok(ProvisionedWorktree {
@@ -313,15 +314,18 @@ fn is_locked(git_root: &Path, folder: &Path) -> bool {
 
 /// Collect a fast, secret-redacted inline diff for a worktree (working changes + commits since base).
 pub fn collect_worktree_diff(
+    project: &Path,
     worktree_path: &Path,
     base_commit: Option<&str>,
 ) -> WorktreeDiffSummary {
     if !worktree_path.exists() {
         return WorktreeDiffSummary::default();
     }
-    read_worktree_diff(worktree_path, base_commit).unwrap_or_else(|why| WorktreeDiffSummary {
-        diff_text: redact_proof_text(&format!("Git cannot show the changes: {why}")),
-        ..WorktreeDiffSummary::default()
+    read_worktree_diff(project, worktree_path, base_commit).unwrap_or_else(|why| {
+        WorktreeDiffSummary {
+            diff_text: redact_proof_text(&format!("Git cannot show the changes: {why}")),
+            ..WorktreeDiffSummary::default()
+        }
     })
 }
 
@@ -348,9 +352,9 @@ fn names_and_patch(printed: &str) -> (Vec<&str>, &str) {
 
 /// What is in the new file `name` of a run, unless it is long or no text. A link has none: a command can make one that
 /// leads to any file of the person.
-fn text_of_new_file(folder: &HeldFolder, name: &str) -> Option<String> {
+fn text_of_new_file(wt: &Checkout, name: &str) -> Option<String> {
     const LONGEST: u64 = 64 * 1024;
-    let file = folder.open_file(Path::new(name)).ok()?;
+    let file = wt.open_work_file(Path::new(name)).ok()?;
     let mut text = String::new();
     // One more, so that a longer file is told from one that ends there.
     file.take(LONGEST + 1).read_to_string(&mut text).ok()?;
@@ -363,6 +367,7 @@ fn text_of_new_file(folder: &HeldFolder, name: &str) -> Option<String> {
 ///
 /// Git cannot tell.
 pub(super) fn read_worktree_diff(
+    project: &Path,
     worktree_path: &Path,
     base_commit: Option<&str>,
 ) -> Result<WorktreeDiffSummary, String> {
@@ -375,8 +380,8 @@ pub(super) fn read_worktree_diff(
     //    counted.
     let base_ref = base_commit.unwrap_or("HEAD");
     let named = ["diff", "--raw", "--patch", "--unified=3", "-z", base_ref];
-    let held = HeldFolder::open(worktree_path)?;
-    let named = said_by_git_in(held.as_ref(), &named)?;
+    let wt = Checkout::open_in_project(project, worktree_path).map_err(String::from)?;
+    let named = said_by_git_checkout(&wt, &named)?;
     let (names, diff_out) = names_and_patch(&named);
     for name in names {
         let clean = redact_proof_text(name);
@@ -395,13 +400,13 @@ pub(super) fn read_worktree_diff(
 
     // 2. Include untracked new files cleanly so newly created artifacts show in inline diff.
     let new = ["ls-files", "--others", "--exclude-standard"];
-    let untracked = said_by_git_in(held.as_ref(), &new)?;
+    let untracked = said_by_git_checkout(&wt, &new)?;
     for rel in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let clean_rel = redact_proof_text(rel);
         if !changed_files.contains(&clean_rel) {
             changed_files.push(clean_rel.clone());
         }
-        if let Some(text) = text_of_new_file(&held, rel) {
+        if let Some(text) = text_of_new_file(&wt, rel) {
             let line_count = text.lines().count() as u64;
             added = added.saturating_add(line_count);
             combined_diff.push_str(&format!(
@@ -469,7 +474,9 @@ pub fn build_finish_receipt(
 }
 
 /// Execute the One-Button Finish Line (`dry_run`, `local_commit_only`, or full Commit -> Push -> PR).
+#[allow(clippy::too_many_arguments)]
 pub fn execute_finish_line(
+    project: &Path,
     worktree_path: &Path,
     branch: &str,
     base_commit: Option<&str>,
@@ -481,9 +488,8 @@ pub fn execute_finish_line(
     if !worktree_path.exists() {
         return Err("worktree directory no longer exists".to_string());
     }
-    let held = HeldFolder::open(worktree_path)?;
-    let folder = held.as_ref();
-    let diff = collect_worktree_diff(worktree_path, base_commit);
+    let wt = Checkout::open_in_project(project, worktree_path).map_err(String::from)?;
+    let diff = collect_worktree_diff(project, worktree_path, base_commit);
     let commit_message = req
         .commit_message
         .clone()
@@ -527,10 +533,10 @@ pub fn execute_finish_line(
         .map_err(|refused| refused.to_string())?;
     }
 
-    checkout::commit_all(folder, branch, OWN_NAME, &commit_message)
+    wt.commit_all(branch, OWN_NAME, &commit_message)
         .map_err(|why| why.in_folder(worktree_path))
         .map_err(|why| format!("nothing was pushed: {why}. The run's folder is as it was"))?;
-    let commit_sha = said_by_git_in(folder, &["rev-parse", "--short", "HEAD"]).ok();
+    let commit_sha = said_by_git_checkout(&wt, &["rev-parse", "--short", "HEAD"]).ok();
 
     if req.local_commit_only {
         return Ok(FinishLineResult {
@@ -549,11 +555,11 @@ pub fn execute_finish_line(
     }
 
     // Push isolated branch to origin.
-    outgoing::check(folder, &format!("refs/heads/{branch}"), "origin")
+    outgoing::check_checkout(&wt, &format!("refs/heads/{branch}"), "origin")
         .and_then(|checked| checked.following().send())
         .map_err(|e| format!("committed locally, but {e}"))?;
 
-    // Open PR using local `gh` auth.
+    // Open PR using local `gh` auth anchored to the verified worktree admin dir.
     let mut gh_args = vec![
         "pr".to_string(),
         "create".to_string(),
@@ -569,9 +575,9 @@ pub fn execute_finish_line(
         gh_args.push(base.to_string());
     }
 
-    let gh_out = checkout::command_with_git("gh")
+    let gh_out = wt
+        .command_with_git("gh")
         .args(&gh_args)
-        .current_dir(folder)
         .output()
         .map_err(|e| format!("branch pushed, but failed to launch `gh`: {e}"))?;
     if !gh_out.status.success() {
@@ -615,10 +621,18 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
     said_by_git(HeldFolder::open(dir)?.as_ref(), args)
 }
 
-/// In a run's own folder, [at the top](checkout::AT_TOP) of it.
-fn said_by_git_in(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let said = said_by_git(folder, &[&[checkout::AT_TOP], args].concat());
-    said.map_err(|why| checkout::why_at_top(folder, why))
+/// Runs `git` inside a project-anchored [`Checkout`] without reading `<worktree>/.git`.
+fn said_by_git_checkout(wt: &Checkout, args: &[&str]) -> Result<String, String> {
+    let out = wt
+        .git_command()
+        .args(args)
+        .output()
+        .map_err(|e| format!("git {:?} failed to start: {e}", args))?;
+    if !out.status.success() {
+        let said = checkout::said_by(&out);
+        return Err(format!("git {args:?} failed: {said}"));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 /// Not [`checkout::git`]: the error names the command and has all that Git said.

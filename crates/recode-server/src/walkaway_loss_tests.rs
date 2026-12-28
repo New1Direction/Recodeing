@@ -35,13 +35,15 @@ pub(super) fn run() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, project, made.worktree_path)
 }
 
-pub(super) fn commit(folder: &Path) -> Result<FinishLineResult, String> {
+pub(super) fn commit(project: &Path, folder: &Path) -> Result<FinishLineResult, String> {
     let request = FinishLineRequest {
         local_commit_only: true,
         ..FinishLineRequest::default()
     };
     let [message, title, body] = ["Add the page", "Add the page", "It is there."].map(String::from);
-    execute_finish_line(folder, BRANCH, None, message, title, body, &request)
+    execute_finish_line(
+        project, folder, BRANCH, None, message, title, body, &request,
+    )
 }
 
 #[test]
@@ -57,14 +59,14 @@ fn a_login_in_what_git_says_is_hidden() {
 
 #[test]
 fn a_run_whose_changes_cannot_be_read_is_not_said_to_be_committed() {
-    let (_temp, _, folder) = run();
+    let (_temp, project, folder) = run();
     // Git stops at this setting when it is asked for the status, and not when it stages files.
     git(
         &folder,
         &["config", "status.showUntrackedFiles", "nonsense"],
     );
 
-    let refused = commit(&folder).expect_err("the page is not committed");
+    let refused = commit(&project, &folder).expect_err("the page is not committed");
 
     assert!(
         refused.contains("Git cannot tell what is uncommitted"),
@@ -78,7 +80,7 @@ fn a_run_that_left_its_branch_is_not_said_to_be_committed_there() {
     let (_temp, project, folder) = run();
     git(&folder, &["checkout", "-q", "--detach"]);
 
-    let refused = commit(&folder).expect_err("the branch lacks the page");
+    let refused = commit(&project, &folder).expect_err("the branch lacks the page");
 
     assert!(refused.contains(&format!("not on `{BRANCH}`")), "{refused}");
     assert_eq!(git(&project, &["ls-tree", "--name-only", BRANCH]), "");
@@ -88,7 +90,7 @@ fn a_run_that_left_its_branch_is_not_said_to_be_committed_there() {
 fn a_run_is_committed_on_its_branch() {
     let (_temp, project, folder) = run();
 
-    assert!(commit(&folder).unwrap().commit_sha.is_some());
+    assert!(commit(&project, &folder).unwrap().commit_sha.is_some());
 
     assert_eq!(
         git(&project, &["ls-tree", "--name-only", BRANCH]),
@@ -98,22 +100,22 @@ fn a_run_is_committed_on_its_branch() {
 
 #[test]
 fn a_diff_that_git_cannot_make_is_not_shown_as_no_changes() {
-    let (_temp, _, folder) = run();
+    let (_temp, project, folder) = run();
     assert_eq!(
-        collect_worktree_diff(&folder, None).changed_files,
+        collect_worktree_diff(&project, &folder, None).changed_files,
         ["page.html"]
     );
     let index = git(&folder, &["rev-parse", "--git-path", "index"]);
     fs::write(folder.join(index), "damaged").unwrap();
 
-    let shown = collect_worktree_diff(&folder, None).diff_text;
+    let shown = collect_worktree_diff(&project, &folder, None).diff_text;
 
     assert!(shown.starts_with("Git cannot show the changes"), "{shown}");
 }
 
 #[test]
 fn every_kind_of_change_is_named() {
-    let (_temp, _, folder) = run();
+    let (_temp, project, folder) = run();
     fs::write(
         folder.join("old name.txt"),
         "a long enough line to be known again\n",
@@ -132,7 +134,7 @@ fn every_kind_of_change_is_named() {
     fs::set_permissions(folder.join("mode é.sh"), mode).unwrap();
     fs::write(folder.join("page.html"), "changed\n").unwrap();
 
-    let mut seen = collect_worktree_diff(&folder, None);
+    let mut seen = collect_worktree_diff(&project, &folder, None);
     seen.changed_files.sort();
     let all = ["gone.txt", "mode é.sh", "new name.txt", "page.html"];
     assert_eq!(seen.changed_files, all);

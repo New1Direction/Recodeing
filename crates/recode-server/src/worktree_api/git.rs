@@ -1,6 +1,6 @@
 //! The Git worktrees of threads: making a branch name, reading what changed, taking a result over, and cleaning up.
 
-use crate::worktree_commit::{OWN_NAME, commit_all, git, look};
+use crate::worktree_commit::{OWN_NAME, commit_all, git, git_in, look_in};
 use crate::worktree_list;
 use std::collections::BTreeSet;
 use std::fs;
@@ -30,9 +30,9 @@ pub(super) fn slugify_branch(raw: &str, max_len: usize) -> String {
     }
 }
 
-pub(super) async fn is_git_repo(dir: &Path) -> bool {
+pub(super) async fn is_git_repo(project: &Path, dir: &Path) -> bool {
     let ask = ["rev-parse", "--is-inside-work-tree"];
-    git(dir, &ask).await.is_ok()
+    git_in(project, dir, &ask).await.is_ok()
 }
 
 pub(super) async fn read_git_head(dir: &Path) -> Option<String> {
@@ -41,25 +41,34 @@ pub(super) async fn read_git_head(dir: &Path) -> Option<String> {
     (!head.is_empty()).then(|| head.to_owned())
 }
 
+async fn read_git_head_in(project: &Path, dir: &Path) -> Option<String> {
+    let head = git_in(project, dir, &["rev-parse", "--verify", "HEAD"])
+        .await
+        .ok()?;
+    let head = head.trim();
+    (!head.is_empty()).then(|| head.to_owned())
+}
+
 /// The commit to compare a worktree with: where its thread began, or else the last one. What an agent has committed
 /// since is a change as well. `None` in a repository without a commit.
-async fn base_of(dir: &Path, base_commit: Option<&str>) -> Option<String> {
+async fn base_of(project: &Path, dir: &Path, base_commit: Option<&str>) -> Option<String> {
     match base_commit {
         Some(base) => Some(base.to_owned()),
-        None => read_git_head(dir).await,
+        None => read_git_head_in(project, dir).await,
     }
 }
 
 /// The files and lines that changed since `base_commit`, without files that Git does not know yet. An `Err` says why
 /// Git cannot tell.
 pub(super) async fn read_diff_shortstat(
+    project: &Path,
     dir: &Path,
     base_commit: Option<&str>,
 ) -> Result<(u64, u64, u64), String> {
-    let base = base_of(dir, base_commit).await;
+    let base = base_of(project, dir, base_commit).await;
     let text = match base.as_deref() {
-        Some(base) => look(dir, &["diff", "--shortstat", base]).await?,
-        None => look(dir, &["diff", "--shortstat"]).await?,
+        Some(base) => look_in(project, dir, &["diff", "--shortstat", base]).await?,
+        None => look_in(project, dir, &["diff", "--shortstat"]).await?,
     };
     let mut files = 0_u64;
     let mut added = 0_u64;
@@ -84,14 +93,15 @@ pub(super) async fn read_diff_shortstat(
 
 /// What the page shows of the changes since `base_commit`, with their number.
 pub(super) async fn text_of_changes(
+    project: &Path,
     dir: &Path,
     base_commit: Option<&str>,
 ) -> Result<((u64, u64, u64), String), String> {
-    let count = read_diff_shortstat(dir, base_commit).await?;
-    let status = look(dir, &["status", "--short"]).await?;
+    let count = read_diff_shortstat(project, dir, base_commit).await?;
+    let status = look_in(project, dir, &["status", "--short"]).await?;
     // A repository without a commit has nothing to compare with.
-    let diff = match base_of(dir, base_commit).await {
-        Some(base) => look(dir, &["diff", &base]).await?,
+    let diff = match base_of(project, dir, base_commit).await {
+        Some(base) => look_in(project, dir, &["diff", &base]).await?,
         None => String::new(),
     };
     let text = match (diff.trim(), status.trim()) {
@@ -107,14 +117,15 @@ pub(crate) type Changes = (Vec<String>, String, u64, u64, u64);
 
 /// What changed since `base_commit`. An `Err` says why Git cannot tell. A folder without Git has no changes.
 pub(crate) async fn read_worktree_diff_detail(
+    project: &Path,
     dir: &Path,
     base_commit: Option<&str>,
 ) -> Result<Changes, String> {
     // Where there is a base commit, there was a repository when the thread started.
-    if !dir.is_dir() || (base_commit.is_none() && !is_git_repo(dir).await) {
+    if !dir.is_dir() || (base_commit.is_none() && !is_git_repo(project, dir).await) {
         return Ok(Changes::default());
     }
-    let status = look(dir, &["status", "--porcelain"]).await?;
+    let status = look_in(project, dir, &["status", "--porcelain"]).await?;
     let mut changed = BTreeSet::new();
     for line in status.lines() {
         if let Some(rel) = line.get(3..) {
@@ -124,20 +135,20 @@ pub(crate) async fn read_worktree_diff_detail(
             }
         }
     }
-    let Some(base) = base_of(dir, base_commit).await else {
+    let Some(base) = base_of(project, dir, base_commit).await else {
         // The repository can be read and has no commit yet.
         let changed: Vec<String> = changed.into_iter().collect();
         let files = changed.len() as u64;
         return Ok((changed, String::new(), files, 0, 0));
     };
-    let names = look(dir, &["diff", "--name-only", &base]).await?;
+    let names = look_in(project, dir, &["diff", "--name-only", &base]).await?;
     for line in names.lines() {
         let trimmed = line.trim();
         if !trimmed.is_empty() {
             changed.insert(trimmed.to_string());
         }
     }
-    let diff = look(dir, &["diff", &base]).await?;
+    let diff = look_in(project, dir, &["diff", &base]).await?;
 
     let mut added = 0u64;
     let mut removed = 0u64;
@@ -156,25 +167,29 @@ pub(crate) async fn read_worktree_diff_detail(
 /// Puts the worktree `target_wt` on the work in `source_wt`, whose branch is `source_branch`. An `Err` says why
 /// the target does not have it.
 pub(super) async fn apply_worktree_branch_snapshot(
+    project: &Path,
     target_wt: &Path,
     source_wt: &Path,
     source_branch: &str,
     base_commit: &str,
 ) -> Result<(), String> {
     let message = "solver candidate snapshot";
-    commit_all(source_wt, source_branch, OWN_NAME, message)
+    commit_all(project, source_wt, source_branch, OWN_NAME, message)
         .await
         .map_err(|why| why.to_string())?;
     // Asked first, because the reset drops what the target has.
     let starts_there = ["merge-base", "--is-ancestor", base_commit, source_branch];
-    git(target_wt, &starts_there).await.map_err(|why| {
-        format!("`{source_branch}` does not start where the thread started: {why}")
-    })?;
-    git(target_wt, &["reset", "--hard", base_commit]).await?;
-    git(target_wt, &["clean", "-fd"]).await?;
-    git(target_wt, &["merge", "--ff-only", source_branch])
+    git_in(project, target_wt, &starts_there)
+        .await
+        .map_err(|why| {
+            format!("`{source_branch}` does not start where the thread started: {why}")
+        })?;
+    git_in(project, target_wt, &["reset", "--hard", base_commit]).await?;
+    git_in(project, target_wt, &["clean", "-fd"]).await?;
+    git_in(project, target_wt, &["merge", "--ff-only", source_branch])
         .await
         .map(drop)
+        .map_err(String::from)
 }
 
 pub(super) async fn cleanup_temp_worktree(project: &Path, wt_dir: &Path, branch: &str) {

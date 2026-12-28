@@ -40,16 +40,24 @@ impl Agent {
             return None;
         }
 
-        // Commands of another agent can put a link in its place. Git would show what that leads to.
-        let project = HeldFolder::open(&self.root).ok()?;
+        // Commands of another agent can put a link in its place, or tamper with `<worktree>/.git`.
         let mut payload = String::new();
         // Not `checkout::git`: a review does not wait longer than five seconds for the diff.
-        let mut cmd = tokio::process::Command::from(git_command());
+        let _held;
+        let mut cmd = if let Some(pinned) = &self.pinned_checkout {
+            _held = None;
+            tokio::process::Command::from(pinned.git_command())
+        } else {
+            let project = HeldFolder::open(&self.root).ok()?;
+            let mut c = tokio::process::Command::from(git_command());
+            c.current_dir(&project);
+            _held = Some(project);
+            c
+        };
         cmd.arg("diff").arg("--no-color").arg("--");
         for path in &files {
             cmd.arg(path);
         }
-        cmd.current_dir(&project);
         if let Ok(out) = output_within(&mut cmd, std::time::Duration::from_secs(5)).await
             && out.status.success()
         {

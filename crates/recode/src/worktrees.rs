@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
-use recode_tape::checkout::{self, AT_TOP, CommitError};
+use recode_tape::checkout::{self, Checkout, CommitError};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -221,25 +221,19 @@ fn is_strict_child_dir(parent_canon: &Path, candidate: &Path) -> Option<PathBuf>
     (canon.starts_with(parent_canon) && canon != parent_canon).then_some(canon)
 }
 
-/// The branch of a worktree, and whether it has changes. `None` when Git cannot say.
-fn git_branch_and_dirty(wt_dir: &Path) -> Option<(Option<String>, bool)> {
-    // Not `checkout::git`: without its own `.git` that would answer for the project around it.
-    let mut status = checkout::git_command();
+/// The branch of a worktree, and whether it has changes. `None` when Git cannot say or the folder
+/// is not a registered linked worktree of `project`.
+fn git_branch_and_dirty(project: &Path, wt_dir: &Path) -> Option<(Option<String>, bool)> {
+    let wt = Checkout::open_worktree(project, wt_dir).ok()?;
     // New files too, whatever the settings say.
-    status.args([
-        "status",
-        "--porcelain=v2",
-        "--branch",
-        "--untracked-files=normal",
-    ]);
-    if let Some(around) = wt_dir.parent() {
-        status.env("GIT_CEILING_DIRECTORIES", around);
-    }
-    let out = status.current_dir(wt_dir).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = wt
+        .git(&[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--untracked-files=normal",
+        ])
+        .ok()?;
     let mut branch = None;
     let mut dirty = false;
     for line in text.lines() {
@@ -307,7 +301,7 @@ pub(crate) fn scan_managed_worktrees(project: &Path) -> Vec<ManagedWorktree> {
             .newest_mtime
             .and_then(|mt| now.duration_since(mt).ok())
             .map(|d| d.as_secs() / 86_400);
-        let state = git_branch_and_dirty(&wt_canon);
+        let state = git_branch_and_dirty(project, &wt_canon);
         let status_known = state.is_some();
         // What cannot be looked at counts as changed, so that nothing unsaved is removed.
         let (branch, dirty) = state.unwrap_or((None, true));
@@ -350,7 +344,7 @@ fn prune_item(wt: ManagedWorktree, status: &str, reason: Option<String>) -> Prun
 }
 
 /// Why a worktree stays unless `--force` is given: it has work that is nowhere else.
-fn reason_to_keep(wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)> {
+fn reason_to_keep(project: &Path, wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)> {
     if !wt.status_known {
         return Some(("skipped_unknown", None));
     }
@@ -358,18 +352,21 @@ fn reason_to_keep(wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)
         return Some(("skipped_dirty", None));
     }
     let folder = Path::new(&wt.path);
-    if is_locked(folder) {
+    let Ok(checkout) = Checkout::open_worktree(project, folder) else {
+        return Some(("skipped_unknown", None));
+    };
+    if checkout.is_locked() {
         return Some(("skipped_locked", None));
     }
-    match checkout::commits_on_no_branch(folder) {
+    match checkout.commits_on_no_branch() {
         Ok(0) => {}
         Ok(count) => {
             let reason = format!("{count} commit(s) are on no branch");
             return Some(("skipped_commits", Some(reason)));
         }
-        Err(why) => return Some(("skipped_unknown", Some(why))),
+        Err(why) => return Some(("skipped_unknown", Some(why.to_string()))),
     }
-    let why = checkout::refuse_inner_work(folder).err()?;
+    let why = checkout.refuse_inner_work().err()?;
     let status = match why {
         CommitError::Git(_) => "skipped_unknown",
         _ => "skipped_repository",
@@ -377,22 +374,19 @@ fn reason_to_keep(wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)
     Some((status, Some(why.to_string())))
 }
 
-/// Whether the person told Git to keep it, with `git worktree lock`.
-fn is_locked(folder: &Path) -> bool {
-    checkout::git(folder, &[AT_TOP, "rev-parse", "--git-path", "locked"])
-        .is_ok_and(|lock| folder.join(lock.trim_end()).exists())
-}
-
 /// Removes a worktree, and its branch when that is one of Recodeing's own. What became of it.
 fn remove_worktree(project: &Path, root: &Path, wt: &ManagedWorktree, force: bool) -> &'static str {
     let Some(verified_wt) = is_strict_child_dir(root, Path::new(&wt.path)) else {
         return "skipped_outside_root";
     };
-    let folder = verified_wt.to_string_lossy();
     // Whether the folder is still there says more than Git.
-    let _ = checkout::change_worktrees(project, &["remove", "--force", &folder]);
-    if verified_wt.exists() {
-        let _ = std::fs::remove_dir_all(&verified_wt);
+    let _ = checkout::remove_worktree(project, &verified_wt);
+    if verified_wt.exists() && (force || is_strict_child_dir(root, &verified_wt).is_some()) {
+        // Re-check symlink before fallback removal (e.g., locked worktree with `--force` or
+        // unregistered directory left under `.recode/worktrees/`).
+        if is_strict_child_dir(root, &verified_wt).is_some() {
+            let _ = std::fs::remove_dir_all(&verified_wt);
+        }
     }
     if verified_wt.exists() {
         return "not_removed";
@@ -445,7 +439,7 @@ pub(crate) fn prune_managed_worktrees(
         if !stale && !is_merged {
             continue;
         }
-        if !force && let Some((status, reason)) = reason_to_keep(&wt) {
+        if !force && let Some((status, reason)) = reason_to_keep(&project_canon, &wt) {
             items.push(prune_item(wt, status, reason));
             continue;
         }

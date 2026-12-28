@@ -44,7 +44,7 @@ pub(crate) async fn delete_thread(
     // Before anything is stopped or taken away.
     if goes_too
         && !query.discard_work
-        && let Err(refused) = refuse_to_lose(&folder, &thread.branch).await
+        && let Err(refused) = refuse_to_lose(&project, &folder, &thread.branch).await
     {
         return json_response(&state, StatusCode::CONFLICT, refused.view());
     }
@@ -68,8 +68,8 @@ pub(crate) async fn delete_thread(
     json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
 }
 
-async fn refuse_to_lose(folder: &Path, branch: &str) -> Result<(), Refused> {
-    let what = match lost_with_branch(folder, branch).await {
+async fn refuse_to_lose(project: &Path, folder: &Path, branch: &str) -> Result<(), Refused> {
+    let what = match lost_with_branch(project, folder, branch).await {
         Ok(lost) if lost.is_empty() => return Ok(()),
         Ok(lost) => format!("the thread has {}", lost.join(" and ")),
         Err(why) => format!("Git cannot tell what the thread has: {why}"),

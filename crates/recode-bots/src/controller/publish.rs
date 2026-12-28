@@ -113,7 +113,10 @@ impl Controller {
         }
         ops::attempt(&self.conn, &op.id)?;
         let worktree = self.worktree_dir(&bot.id, &task.id);
-        if let Err(e) = self.github.push(&worktree, branch) {
+        if let Err(e) = self
+            .github
+            .push(Path::new(&bot.project_path), &worktree, branch)
+        {
             ops::settle(
                 &self.conn,
                 &op.id,
@@ -261,7 +264,10 @@ impl Controller {
         ops::attempt(&self.conn, &op.id)?;
         let worktree = self.worktree_dir(&bot.id, &task.id);
         // Pushing the same commit again is harmless, so a lost reply is settled by pushing again.
-        if let Err(e) = self.github.push_to(&worktree, branch, &target) {
+        if let Err(e) =
+            self.github
+                .push_to(Path::new(&bot.project_path), &worktree, branch, &target)
+        {
             ops::settle(
                 &self.conn,
                 &op.id,

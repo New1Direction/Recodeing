@@ -18,27 +18,12 @@ pub(crate) const OF_ORBS: &str = "recode-orbs";
 pub(crate) const OF_SWARMS: &str = "swarms";
 pub(crate) const OF_MEMBER: &str = "wt-";
 
-/// Whether `folder` is one that Recodeing makes a worktree in. A project can be a part of a repository further up, and a
-/// worktree is none.
-pub(crate) fn is_for_a_worktree(folder: &Path) -> bool {
-    let is_in = |place: &str, above: usize| {
-        let around = folder.ancestors().nth(above);
-        around.is_some_and(|around| around.ends_with(place))
-    };
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    is_in(IN_PROJECT, 1)
-        || is_in(OF_ORBS, 1)
-        || is_in(OF_BAKEOFFS, 2)
-        || (is_in(OF_SWARMS, 2) && name.starts_with(OF_MEMBER))
-}
-
 /// Removes the worktree in `folder` with all that is in it, and takes it off the list. It can be gone already.
 pub(crate) async fn remove(project: &Path, folder: &Path) -> Result<(), String> {
     let (project, folder) = (project.to_path_buf(), folder.to_path_buf());
     aside(move || {
         check_place(&folder)?;
-        let path = folder.to_string_lossy();
-        checkout::change_worktrees(&project, &["remove", "--force", &path]).map(drop)
+        checkout::remove_worktree(&project, &folder).map_err(String::from)
     })
     .await
 }
@@ -77,34 +62,8 @@ pub(crate) async fn drop_unused(project: &Path, branch: &str, folder: &Path) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{add, is_for_a_worktree};
-    use std::path::Path;
+    use super::add;
     use std::process::Command;
-
-    #[test]
-    fn a_folder_for_a_worktree_is_known_by_where_it_is() {
-        for folder in [
-            "/p/.recode/worktrees/w",
-            "/tmp/recode-bakeoffs/bake_1/a",
-            "/data/swarms/sw_1/wt-ada",
-            "/tmp/recode-orbs/orb_1",
-        ] {
-            assert!(is_for_a_worktree(Path::new(folder)), "{folder}");
-        }
-        for folder in [
-            "/",
-            "/p",
-            "/p/.recode/worktrees",
-            "/p/.recode/worktrees/w/app",
-            "/worktrees/w",
-            "/data/swarms/sw_1",
-            "/tmp/recode-orbs",
-            "/tmp/recode-orbs/orb_1/app",
-            "/code/swarms/games/tetris",
-        ] {
-            assert!(!is_for_a_worktree(Path::new(folder)), "{folder}");
-        }
-    }
 
     #[tokio::test]
     async fn worktrees_are_made_one_after_another() {

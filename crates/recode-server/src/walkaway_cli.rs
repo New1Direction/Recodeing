@@ -230,8 +230,13 @@ pub(super) async fn run(
 
 /// The work of the run that is in its folder now, or `None` when Git cannot tell.
 async fn work_of(handle: &WalkAwayRunHandle) -> Option<WorktreeDiffSummary> {
-    let (folder, base) = (handle.worktree_path.clone(), handle.base_commit.clone());
-    let diff = tokio::task::spawn_blocking(move || read_worktree_diff(&folder, base.as_deref()));
+    let (project, folder, base) = (
+        handle.project_root.clone(),
+        handle.worktree_path.clone(),
+        handle.base_commit.clone(),
+    );
+    let diff =
+        tokio::task::spawn_blocking(move || read_worktree_diff(&project, &folder, base.as_deref()));
     diff.await.ok()?.ok()
 }
 

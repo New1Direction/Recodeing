@@ -2,7 +2,7 @@
 
 use super::sent::Sent;
 use super::{MAX_ERROR_CHARS, MAX_SCANNED_BYTES, OutgoingError, shown};
-use crate::checkout::git_command;
+use crate::checkout::{Checkout, git_command};
 use recode_ffi::groups::{self, Group, Signal};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -25,6 +25,9 @@ const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 /// The repository that something is pushed from, and how long there is to look at it.
 pub(super) struct Git<'a> {
     pub(super) folder: &'a Path,
+    pub(super) real_folder: Option<&'a Path>,
+    pub(super) git_dir: Option<&'a Path>,
+    pub(super) work_tree_arg: Option<&'a Path>,
     started: Instant,
     limit: Duration,
     /// Only what is on this computer is looked at. To fetch or ask, Git would run programs that the
@@ -52,6 +55,40 @@ impl<'a> Git<'a> {
         let started = Instant::now();
         Self {
             folder,
+            real_folder: None,
+            git_dir: None,
+            work_tree_arg: None,
+            started,
+            limit,
+            is_local: false,
+        }
+    }
+
+    pub(super) fn for_checkout(checkout: &'a Checkout, limit: Duration) -> Self {
+        let started = Instant::now();
+        Self {
+            folder: checkout.work_tree_cwd(),
+            real_folder: Some(checkout.work_tree_pin().real_path()),
+            git_dir: Some(checkout.git_dir_path()),
+            work_tree_arg: Some(checkout.work_tree_arg()),
+            started,
+            limit,
+            is_local: false,
+        }
+    }
+
+    pub(super) fn with_git_dir(
+        folder: &'a Path,
+        git_dir: Option<&'a Path>,
+        work_tree_arg: Option<&'a Path>,
+        limit: Duration,
+    ) -> Self {
+        let started = Instant::now();
+        Self {
+            folder,
+            real_folder: None,
+            git_dir,
+            work_tree_arg,
             started,
             limit,
             is_local: false,
@@ -70,6 +107,16 @@ impl<'a> Git<'a> {
         let mut command = git_command();
         // A push sends an object itself, not the one that stands in for it (`git replace`).
         command.current_dir(self.folder);
+        if let Some(git_dir) = self.git_dir {
+            command
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
+                .arg("--git-dir")
+                .arg(git_dir)
+                .arg("--work-tree")
+                .arg(self.work_tree_arg.unwrap_or_else(|| Path::new(".")));
+        }
         command.args(["--no-replace-objects", "--literal-pathspecs"]);
         command.args(arguments).env("GIT_TERMINAL_PROMPT", "0");
         if self.is_local {
@@ -84,6 +131,9 @@ impl<'a> Git<'a> {
     /// from the folder that it runs in, and that can be a folder of the repository.
     fn command_at_top(&self, arguments: &[&str]) -> Result<Command, OutgoingError> {
         let up = self.line(&["rev-parse", "--show-cdup"])?;
+        if up.is_empty() {
+            return Ok(self.command(arguments));
+        }
         Ok(self.command(&[&["-C", up.as_str()], arguments].concat()))
     }
 

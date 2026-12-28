@@ -53,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::in_project;
-pub(super) use store::{Store, first_line, git_path, joined, paths};
+pub(super) use store::{Store, first_line, joined, paths};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SnapshotError {

@@ -8,9 +8,8 @@
 //! So only Git itself is stopped then, and a hook that it started can go on.
 
 use recode_gate::programs::{self, RunError};
-use recode_tape::checkout::command_with_git;
+use recode_tape::checkout::{Checkout, command_with_git};
 use recode_tape::redact::redact_string;
-use recode_tools::HeldFolder;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Duration;
@@ -68,9 +67,10 @@ async fn answered(
 /// How long GitHub has for a new pull request.
 const PULL_REQUEST_LIMIT: Duration = Duration::from_secs(60);
 
-/// Opens a pull request for the branch in `folder` with `gh`, and gives its address. An `Err` says why there is none, or
-/// that nobody knows.
+/// Opens a pull request for the branch in `folder` (anchored to `project`) with `gh`, and gives its
+/// address. An `Err` says why there is none, or that nobody knows.
 pub(crate) async fn open_pull_request(
+    project: &Path,
     folder: &Path,
     title: &str,
     body: &str,
@@ -80,9 +80,15 @@ pub(crate) async fn open_pull_request(
     if is_draft {
         arguments.push("--draft");
     }
-    // It can be the folder of an agent, which the commands of another one may have replaced.
-    let held = HeldFolder::open(folder)?;
-    let command = command_in("gh", &arguments, held.as_ref());
+    let wt = Checkout::open_in_project(project, folder).map_err(String::from)?;
+    let mut command = Command::from(wt.command_with_git("gh"));
+    command
+        .args(&arguments)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH");
     let asked = answered(command, "gh", PULL_REQUEST_LIMIT).await;
     let (went_well, said) = asked?;
     if went_well {

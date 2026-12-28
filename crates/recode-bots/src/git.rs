@@ -3,11 +3,11 @@
 
 use crate::error::{BotsError, Result};
 pub use base::advance_base_and_push;
-use recode_tape::checkout::{self, CommitError};
+use recode_tape::checkout::{self, Checkout, CommitError};
 use recode_tape::outgoing::{self, Checked, OutgoingError};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 mod base;
 
@@ -16,19 +16,23 @@ pub const BOT_NAME: &str = "Recodeing bot";
 pub const BOT_EMAIL: &str = "recode-bot@users.noreply.github.com";
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
-    run(cwd, &[], args)
+    let mut cmd = checkout::git_command();
+    cmd.args(args).current_dir(cwd);
+    run_cmd(cmd, args)
 }
 
-/// As [`git`], in the worktree of a task ([`checkout::AT_TOP`]).
-fn git_in(worktree: &Path, args: &[&str]) -> Result<String> {
-    run(worktree, &[checkout::AT_TOP], args)
+fn open_checkout(repo: &Path, worktree: &Path) -> Result<Checkout> {
+    Checkout::open_in_project(repo, worktree).map_err(|e| BotsError::Git(e.to_string()))
 }
 
-fn run(cwd: &Path, at: &[&str], args: &[&str]) -> Result<String> {
-    let out = checkout::git_command()
-        .args(at)
-        .args(args)
-        .current_dir(cwd)
+pub(super) fn git_checkout(checkout: &Checkout, args: &[&str]) -> Result<String> {
+    let mut cmd = checkout.git_command();
+    cmd.args(args);
+    run_cmd(cmd, args)
+}
+
+fn run_cmd(mut cmd: Command, args: &[&str]) -> Result<String> {
+    let out = cmd
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_AUTHOR_NAME", BOT_NAME)
         .env("GIT_AUTHOR_EMAIL", BOT_EMAIL)
@@ -42,12 +46,8 @@ fn run(cwd: &Path, at: &[&str], args: &[&str]) -> Result<String> {
     } else {
         let said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         Err(BotsError::Git(format!(
-            "git {} failed: {}",
-            args.first().copied().unwrap_or(""),
-            match at {
-                [] => said,
-                _ => checkout::why_at_top(cwd, said),
-            }
+            "git {} failed: {said}",
+            args.first().copied().unwrap_or("")
         )))
     }
 }
@@ -56,6 +56,26 @@ fn run(cwd: &Path, at: &[&str], args: &[&str]) -> Result<String> {
 pub fn rev_parse(repo: &Path, rev: &str) -> Result<String> {
     Ok(git(
         repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )?
+    .trim()
+    .to_owned())
+}
+
+/// The commit `rev` points to in `worktree`, resolved from `repo` without reading `<worktree>/.git`.
+pub fn rev_parse_in(repo: &Path, worktree: &Path, rev: &str) -> Result<String> {
+    let wt = open_checkout(repo, worktree)?;
+    rev_parse_checkout(&wt, rev)
+}
+
+pub(super) fn rev_parse_checkout(wt: &Checkout, rev: &str) -> Result<String> {
+    Ok(git_checkout(
+        wt,
         &[
             "rev-parse",
             "--verify",
@@ -91,8 +111,9 @@ pub fn ensure_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Re
     if !valid_branch(branch) {
         return Err(BotsError::Git(format!("unsafe branch name `{branch}`")));
     }
-    if path.join(".git").exists() {
-        let current = git_in(path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if path.symlink_metadata().is_ok() {
+        let wt = Checkout::open_worktree(repo, path).map_err(|e| BotsError::Git(e.to_string()))?;
+        let current = git_checkout(&wt, &["rev-parse", "--abbrev-ref", "HEAD"])?;
         if current.trim() == branch {
             return Ok(());
         }
@@ -119,11 +140,8 @@ pub fn ensure_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Re
 
 /// Remove a worktree folder and its registration (the branch is kept).
 pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
-    if path.exists() {
-        git(
-            repo,
-            &["worktree", "remove", "--force", &path.to_string_lossy()],
-        )?;
+    if path.symlink_metadata().is_ok() {
+        checkout::remove_worktree(repo, path).map_err(|e| BotsError::Git(e.to_string()))?;
     }
     git(repo, &["worktree", "prune"])?;
     Ok(())
@@ -133,21 +151,24 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<()> {
 /// keeping all committed worker changes on `HEAD`. Used after `verify_command` runs so temporary
 /// build outputs or dependency symlinks cannot bleed into a retry attempt's `git add -A`. Repositories that the
 /// command made go too: [`commit_all`] refused any that the worker had made.
-pub fn clean_worktree(worktree: &Path) -> Result<()> {
-    if !worktree.join(".git").exists() {
+pub fn clean_worktree(repo: &Path, worktree: &Path) -> Result<()> {
+    if worktree.symlink_metadata().is_err() {
         return Ok(());
     }
-    git_in(worktree, &["reset", "--hard", "HEAD"])?;
-    git_in(worktree, &["clean", "-ffd"])?;
+    let wt = open_checkout(repo, worktree)?;
+    git_checkout(&wt, &["reset", "--hard", "HEAD"])?;
+    git_checkout(&wt, &["clean", "-ffd"])?;
     // A build writes into submodules too, and the next commit would be refused for it.
-    checkout::clean_submodules(worktree).map_err(BotsError::Git)
+    wt.clean_submodules()
+        .map_err(|e| BotsError::Git(e.to_string()))
 }
 
 /// Commit everything the worker changed (respecting `.gitignore`). Returns the new head, or
 /// `None` when there was nothing to commit. An error when a commit would not have all of it, because a part is in a
 /// repository of its own: the worktree is removed later, and Git would keep only a link.
-pub fn commit_all(worktree: &Path, message: &str) -> Result<Option<String>> {
-    checkout::refuse_inner_work(worktree).map_err(|why| {
+pub fn commit_all(repo: &Path, worktree: &Path, message: &str) -> Result<Option<String>> {
+    let wt = open_checkout(repo, worktree)?;
+    wt.refuse_inner_work().map_err(|why| {
         BotsError::Git(match why {
             CommitError::Repository { names, .. } => {
                 format!("a commit cannot have what is in the Git repository {names}")
@@ -158,13 +179,13 @@ pub fn commit_all(worktree: &Path, message: &str) -> Result<Option<String>> {
             CommitError::Git(why) => why,
         })
     })?;
-    git_in(worktree, &["add", "-A"])?;
-    let staged = git_in(worktree, &["diff", "--cached", "--name-only"])?;
+    git_checkout(&wt, &["add", "-A"])?;
+    let staged = git_checkout(&wt, &["diff", "--cached", "--name-only"])?;
     if staged.trim().is_empty() {
         return Ok(None);
     }
-    git_in(
-        worktree,
+    git_checkout(
+        &wt,
         &[
             "commit",
             "--no-verify",
@@ -174,7 +195,7 @@ pub fn commit_all(worktree: &Path, message: &str) -> Result<Option<String>> {
             message,
         ],
     )?;
-    Ok(Some(rev_parse(worktree, "HEAD")?))
+    Ok(Some(rev_parse_checkout(&wt, "HEAD")?))
 }
 
 /// A patch between two commits and what it touches.
@@ -186,13 +207,14 @@ pub struct Patch {
     pub stat: String,
 }
 
-pub fn patch(worktree: &Path, base: &str, head: &str) -> Result<Patch> {
-    let text = git_in(worktree, &["diff", "--binary", base, head])?;
-    let files = git_in(worktree, &["diff", "--name-only", base, head])?
+pub fn patch(repo: &Path, worktree: &Path, base: &str, head: &str) -> Result<Patch> {
+    let wt = open_checkout(repo, worktree)?;
+    let text = git_checkout(&wt, &["diff", "--binary", base, head])?;
+    let files = git_checkout(&wt, &["diff", "--name-only", base, head])?
         .lines()
         .map(str::to_owned)
         .collect();
-    let stat = git_in(worktree, &["diff", "--stat", base, head])?;
+    let stat = git_checkout(&wt, &["diff", "--stat", base, head])?;
     Ok(Patch {
         sha256: hex::encode(Sha256::digest(text.as_bytes())),
         text,
@@ -235,21 +257,27 @@ pub fn merge_conflicts(repo: &Path, a: &str, b: &str) -> Result<Vec<String>> {
 
 /// Merge `branch` into the worktree's current branch. On conflict the merge is aborted and the
 /// conflicting paths are returned.
-pub fn merge_into(worktree: &Path, branch: &str, message: &str) -> Result<Vec<String>> {
-    match git_in(
-        worktree,
+pub fn merge_into(
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    message: &str,
+) -> Result<Vec<String>> {
+    let wt = open_checkout(repo, worktree)?;
+    match git_checkout(
+        &wt,
         &["merge", "--no-ff", "--no-edit", "-m", message, branch],
     ) {
         Ok(_) => Ok(Vec::new()),
         Err(error) => {
             // `rev-parse --verify` fails exactly when no merge is in progress, e.g. the merge
             // refused to start. Then there is nothing to list or abort.
-            if git_in(worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err() {
+            if git_checkout(&wt, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err() {
                 return Err(error);
             }
-            let listing = git_in(worktree, &["diff", "--name-only", "--diff-filter=U"]);
+            let listing = git_checkout(&wt, &["diff", "--name-only", "--diff-filter=U"]);
             // Leave the worktree clean either way: a half-merged worktree must never be reused.
-            git_in(worktree, &["merge", "--abort"]).map_err(|abort| {
+            git_checkout(&wt, &["merge", "--abort"]).map_err(|abort| {
                 BotsError::Git(format!(
                     "merging {branch} failed ({error}) and the merge could not be aborted: {abort}"
                 ))
@@ -273,21 +301,22 @@ pub fn merge_into(worktree: &Path, branch: &str, message: &str) -> Result<Vec<St
 }
 
 /// Push `branch` to `origin` from `worktree`.
-pub fn push(worktree: &Path, branch: &str) -> Result<()> {
-    push_to(worktree, branch, branch)
+pub fn push(repo: &Path, worktree: &Path, branch: &str) -> Result<()> {
+    push_to(repo, worktree, branch, branch)
 }
 
 /// Push local `branch` to `remote_branch` on `origin`. A plain push, never forced: when the
 /// remote branch has commits the local one lacks, git refuses and nothing is overwritten.
-pub fn push_to(worktree: &Path, branch: &str, remote_branch: &str) -> Result<()> {
+pub fn push_to(repo: &Path, worktree: &Path, branch: &str, remote_branch: &str) -> Result<()> {
     for name in [branch, remote_branch] {
         if !valid_branch(name) {
             return Err(BotsError::Git(format!("unsafe branch name `{name}`")));
         }
     }
+    let wt = open_checkout(repo, worktree)?;
     let local = format!("refs/heads/{branch}");
-    push_checked(&outgoing::check_as(
-        worktree,
+    push_checked(&outgoing::check_as_checkout(
+        &wt,
         &local,
         remote_branch,
         "origin",
@@ -304,25 +333,27 @@ fn push_checked(checked: &Checked) -> Result<()> {
 
 /// Make `worktree` what a program may upload that takes the whole folder: the files of `commit` and
 /// nothing else, such as what a check has left there. An error says why it may not be uploaded.
-pub fn ready_to_upload(worktree: &Path, commit: &str) -> Result<()> {
-    git_in(worktree, &["reset", "--quiet", "--hard", commit])?;
-    git_in(worktree, &["clean", "--quiet", "-ffdx"])?;
+pub fn ready_to_upload(repo: &Path, worktree: &Path, commit: &str) -> Result<()> {
+    let wt = open_checkout(repo, worktree)?;
+    git_checkout(&wt, &["reset", "--quiet", "--hard", commit])?;
+    git_checkout(&wt, &["clean", "--quiet", "-ffdx"])?;
     // Vercel is told this too.
-    let message = git_in(worktree, &["log", "-1", "--format=%B", commit])?;
+    let message = git_checkout(&wt, &["log", "-1", "--format=%B", commit])?;
     outgoing::check_texts(&[("the message of the commit", &message)])?;
-    let origin = has_remote(worktree, "origin").then_some("origin");
-    outgoing::check_folder(worktree, origin)?;
+    let origin = has_remote(repo, "origin").then_some("origin");
+    outgoing::check_folder_checkout(&wt, origin)?;
     Ok(())
 }
 
 /// Apply a unified diff returned by a cloud worker (`orbd`) cleanly inside `worktree`.
-pub fn apply_patch(worktree: &Path, patch_text: &str) -> Result<()> {
+pub fn apply_patch(repo: &Path, worktree: &Path, patch_text: &str) -> Result<()> {
     if patch_text.trim().is_empty() {
         return Ok(());
     }
-    let mut child = checkout::git_command()
-        .args([checkout::AT_TOP, "apply", "--whitespace=nowarn", "-"])
-        .current_dir(worktree)
+    let wt = open_checkout(repo, worktree)?;
+    let mut child = wt
+        .git_command()
+        .args(["apply", "--whitespace=nowarn", "-"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -340,10 +371,7 @@ pub fn apply_patch(worktree: &Path, patch_text: &str) -> Result<()> {
         .map_err(|e| BotsError::Git(format!("git apply failed: {e}")))?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(BotsError::Git(format!(
-            "git apply failed: {}",
-            checkout::why_at_top(worktree, said)
-        )));
+        return Err(BotsError::Git(format!("git apply failed: {said}")));
     }
     Ok(())
 }
@@ -383,6 +411,8 @@ pub(crate) mod tests {
     }
 
     /// The data folder with the worktrees can be in a home folder that is a repository itself.
+    /// Deleting or tampering `<worktree>/.git` neither touches the surrounding `home` repository
+    /// nor lets an unregistered folder operate against `home`.
     #[test]
     fn a_worktree_that_lost_its_git_is_not_taken_for_a_repository_around_it() {
         let (home, project) = (repo(), repo());
@@ -391,31 +421,52 @@ pub(crate) mod tests {
         ensure_worktree(project, &worktree, "recode/bot/task", "main").unwrap();
         std::fs::write(worktree.join("work.txt"), "work\n").unwrap();
         std::fs::write(home.join("README.md"), "not committed\n").unwrap();
-        std::fs::remove_file(worktree.join(".git")).unwrap();
         let is_now = || {
             let status = git(home, &["status", "--porcelain"]).unwrap();
             (status, git(home, &["for-each-ref"]).unwrap())
         };
         let before = is_now();
 
-        let answers = [
-            commit_all(&worktree, "work").map(drop),
-            merge_into(&worktree, "main", "together").map(drop),
-            ready_to_upload(&worktree, "HEAD"),
-            patch(&worktree, "main", "HEAD").map(drop),
-        ];
-        clean_worktree(&worktree).unwrap();
-        // Git needs no repository for this one, and takes the paths from the top of one that it finds.
+        // Tamper `<worktree>/.git` to point directly at `home/.git`, then delete it: project-anchored
+        // resolution ignores `<worktree>/.git` and operates strictly on `project`'s worktree admin dir.
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", home.join(".git").display()),
+        )
+        .unwrap();
         let change = "--- a/work.txt\n+++ b/work.txt\n@@ -1 +1 @@\n-work\n+more\n";
-        apply_patch(&worktree, change).unwrap();
-
+        apply_patch(project, &worktree, change).unwrap();
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        let head = commit_all(project, &worktree, "work").unwrap().unwrap();
+        patch(project, &worktree, "main", &head).unwrap();
+        merge_into(project, &worktree, "main", "together").unwrap();
+        ready_to_upload(project, &worktree, &head).unwrap();
+        clean_worktree(project, &worktree).unwrap();
         assert_eq!(is_now(), before);
-        for (number, answer) in answers.into_iter().enumerate() {
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("work.txt")).unwrap(),
+            "more\n"
+        );
+
+        // An unregistered directory inside `home` is refused outright rather than walking up to `home`.
+        let rogue = home.join("data/task/unregistered");
+        std::fs::create_dir_all(&rogue).unwrap();
+        std::fs::write(rogue.join("work.txt"), "work\n").unwrap();
+        for (number, answer) in [
+            commit_all(project, &rogue, "work").map(drop),
+            merge_into(project, &rogue, "main", "together").map(drop),
+            ready_to_upload(project, &rogue, "HEAD"),
+            patch(project, &rogue, "main", "HEAD").map(drop),
+            clean_worktree(project, &rogue),
+            apply_patch(project, &rogue, change),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let why = answer.expect_err(&number.to_string()).to_string();
-            assert!(why.contains("no `.git`"), "{number}: {why}");
+            assert!(why.contains("not a registered worktree"), "{number}: {why}");
         }
-        let work = std::fs::read_to_string(worktree.join("work.txt"));
-        assert_eq!(work.unwrap(), "more\n");
+        assert_eq!(is_now(), before);
     }
 
     /// The commit of `rev` in a bare repository, which Git uses only when it is named.
@@ -435,12 +486,12 @@ pub(crate) mod tests {
         ensure_worktree(repo.path(), &a, "recode-bot/x/a", &base).unwrap();
         ensure_worktree(repo.path(), &a, "recode-bot/x/a", &base).unwrap();
         ensure_worktree(repo.path(), &b, "recode-bot/x/b", &base).unwrap();
-        assert_eq!(commit_all(&a, "nothing").unwrap(), None);
+        assert_eq!(commit_all(repo.path(), &a, "nothing").unwrap(), None);
         std::fs::write(a.join("README.md"), "hello a\n").unwrap();
         std::fs::write(b.join("README.md"), "hello b\n").unwrap();
-        let head_a = commit_all(&a, "a").unwrap().unwrap();
-        let head_b = commit_all(&b, "b").unwrap().unwrap();
-        let p = patch(&a, &base, &head_a).unwrap();
+        let head_a = commit_all(repo.path(), &a, "a").unwrap().unwrap();
+        let head_b = commit_all(repo.path(), &b, "b").unwrap().unwrap();
+        let p = patch(repo.path(), &a, &base, &head_a).unwrap();
         assert_eq!(p.files, vec!["README.md".to_owned()]);
         assert_eq!(p.sha256.len(), 64);
         let conflicts = merge_conflicts(repo.path(), &head_a, &head_b).unwrap();
@@ -467,8 +518,8 @@ pub(crate) mod tests {
         let wt = wt.path().join("wt");
         ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
         std::fs::write(wt.join("a.txt"), "clean\n").unwrap();
-        let clean = commit_all(&wt, "clean").unwrap().unwrap();
-        push(&wt, "recode-bot/x/a").unwrap();
+        let clean = commit_all(repo.path(), &wt, "clean").unwrap().unwrap();
+        push(repo.path(), &wt, "recode-bot/x/a").unwrap();
         advance_base_and_push(&wt, repo.path(), "main", &clean).unwrap();
         assert_eq!(there("recode-bot/x/a"), Some(clean.clone()));
         assert_eq!(there("main"), Some(clean.clone()));
@@ -476,12 +527,12 @@ pub(crate) mod tests {
         // Added by one commit and removed by the next: both are sent.
         let key = format!("sk-ant-api03-{}", "A".repeat(48));
         std::fs::write(wt.join("config.js"), format!("const k = '{key}';\n")).unwrap();
-        commit_all(&wt, "add").unwrap().unwrap();
+        commit_all(repo.path(), &wt, "add").unwrap().unwrap();
         std::fs::remove_file(wt.join("config.js")).unwrap();
-        let head = commit_all(&wt, "remove").unwrap().unwrap();
+        let head = commit_all(repo.path(), &wt, "remove").unwrap().unwrap();
         for refused in [
-            push(&wt, "recode-bot/x/a"),
-            push_to(&wt, "recode-bot/x/a", "fix"),
+            push(repo.path(), &wt, "recode-bot/x/a"),
+            push_to(repo.path(), &wt, "recode-bot/x/a", "fix"),
             advance_base_and_push(&wt, repo.path(), "main", &head),
         ] {
             let error = refused.unwrap_err();
@@ -508,11 +559,13 @@ pub(crate) mod tests {
         let wt = wt.path().join("wt");
         ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
         std::fs::write(wt.join("a.txt"), "released\n").unwrap();
-        let release = commit_all(&wt, "release").unwrap().unwrap();
+        let release = commit_all(repo.path(), &wt, "release").unwrap().unwrap();
 
         // Someone works on it while the release waits.
         std::fs::write(repo.path().join("own.txt"), "own\n").unwrap();
-        let own = commit_all(repo.path(), "own").unwrap().unwrap();
+        let own = commit_all(repo.path(), repo.path(), "own")
+            .unwrap()
+            .unwrap();
         let moved = || advance_base_and_push(&wt, repo.path(), "main", &release);
         let error = moved().unwrap_err().to_string();
         assert!(error.contains("`main` has commits"), "{error}");
@@ -554,7 +607,7 @@ pub(crate) mod tests {
         let wt = wt.path().join("wt");
         ensure_worktree(repo.path(), &wt, "recode-bot/x/a", &base).unwrap();
         let key = format!("sk-ant-api03-{}", "A".repeat(48));
-        let error = push_to(&wt, "recode-bot/x/a", &key).unwrap_err();
+        let error = push_to(repo.path(), &wt, "recode-bot/x/a", &key).unwrap_err();
         assert_eq!(error.code(), "outgoing_credential", "{error}");
         assert!(!error.to_string().contains(&key), "{error}");
         let refs = ["--git-dir", ".", "for-each-ref"];
@@ -571,26 +624,28 @@ pub(crate) mod tests {
         let key = format!("sk-ant-api03-{}", "A".repeat(48));
         let line = format!("const k = '{key}';\n");
         std::fs::write(wt.join(".gitignore"), "/build\n").unwrap();
-        let clean = commit_all(&wt, "clean").unwrap().unwrap();
+        let clean = commit_all(repo.path(), &wt, "clean").unwrap().unwrap();
 
         // What a check left there, whether Git ignores it or not.
         std::fs::create_dir(wt.join("build")).unwrap();
         for left in ["build/app.js", "report.txt", "README.md"] {
             std::fs::write(wt.join(left), &line).unwrap();
         }
-        ready_to_upload(&wt, &clean).unwrap();
+        ready_to_upload(repo.path(), &wt, &clean).unwrap();
         assert!(!wt.join("build").exists());
         assert!(!wt.join("report.txt").exists());
         let text = std::fs::read_to_string(wt.join("README.md")).unwrap();
         assert_eq!(text, "hello\n");
 
         std::fs::write(wt.join("app.js"), &line).unwrap();
-        let in_file = commit_all(&wt, "app").unwrap().unwrap();
+        let in_file = commit_all(repo.path(), &wt, "app").unwrap().unwrap();
         git(&wt, &["reset", "-q", "--hard", &clean]).unwrap();
         std::fs::write(wt.join("app.js"), "start()\n").unwrap();
-        let in_message = commit_all(&wt, &format!("use {key}")).unwrap().unwrap();
+        let in_message = commit_all(repo.path(), &wt, &format!("use {key}"))
+            .unwrap()
+            .unwrap();
         for (commit, place) in [(in_file, "app.js"), (in_message, "the message")] {
-            let error = ready_to_upload(&wt, &commit).unwrap_err();
+            let error = ready_to_upload(repo.path(), &wt, &commit).unwrap_err();
             assert_eq!(error.code(), "outgoing_credential", "{error}");
             assert!(error.to_string().contains(place), "{error}");
             assert!(!error.to_string().contains(&key), "{error}");
@@ -613,12 +668,14 @@ pub(crate) mod tests {
         let wt = wt_root.path().join("wt");
         ensure_worktree(repo.path(), &wt, "recode-bot/x/clean", &base).unwrap();
         std::fs::write(wt.join("feature.txt"), "committed\n").unwrap();
-        commit_all(&wt, "add feature").unwrap().unwrap();
+        commit_all(repo.path(), &wt, "add feature")
+            .unwrap()
+            .unwrap();
         std::fs::write(wt.join("verify_temp.log"), "junk\n").unwrap();
         std::fs::create_dir(wt.join("fixture")).unwrap();
         git(&wt.join("fixture"), &["init", "-q"]).unwrap();
         std::fs::write(wt.join("README.md"), "dirty\n").unwrap();
-        clean_worktree(&wt).unwrap();
+        clean_worktree(repo.path(), &wt).unwrap();
         assert!(!wt.join("verify_temp.log").exists());
         assert!(!wt.join("fixture").exists());
         assert_eq!(
@@ -629,7 +686,7 @@ pub(crate) mod tests {
             std::fs::read_to_string(wt.join("feature.txt")).unwrap(),
             "committed\n"
         );
-        assert_eq!(commit_all(&wt, "nothing").unwrap(), None);
+        assert_eq!(commit_all(repo.path(), &wt, "nothing").unwrap(), None);
     }
 
     #[test]
@@ -647,8 +704,8 @@ pub(crate) mod tests {
         git(&site, &["add", "-A"]).unwrap();
         let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
         git(&site, &[&who[..], &["commit", "-q", "-m", "page"]].concat()).unwrap();
-        let error = commit_all(&wt, "site").unwrap_err();
+        let error = commit_all(repo.path(), &wt, "site").unwrap_err();
         assert!(error.to_string().contains("site"), "{error}");
-        assert_eq!(rev_parse(&wt, "HEAD").unwrap(), base);
+        assert_eq!(rev_parse_in(repo.path(), &wt, "HEAD").unwrap(), base);
     }
 }

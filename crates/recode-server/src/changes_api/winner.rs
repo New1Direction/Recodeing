@@ -19,6 +19,7 @@ pub(crate) use super::checkpoints::{Answer, to_the_end};
 use super::snapshot::{self, MOST_NAMES, SnapshotError, Store, is_same_file, names};
 use crate::{Shared, project_git, worktree_list};
 use axum::http::StatusCode;
+use recode_tape::checkout::Checkout;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -265,7 +266,7 @@ fn name_of(theirs: &Theirs) -> String {
 /// index and what it stores are gone afterwards, so the repository stays as it is.
 struct Look<'a> {
     store: &'a Store,
-    folder: &'a Path,
+    checkout: Checkout,
     beside: tempfile::TempDir,
 }
 
@@ -274,14 +275,19 @@ impl<'a> Look<'a> {
     /// those that a sparse checkout leaves out do not count as deleted.
     async fn at(store: &'a Store, folder: &'a Path, known: bool) -> Result<Self, SnapshotError> {
         let beside = store.scratch()?;
+        let checkout = Checkout::open_in_project(store.project(), folder)
+            .map_err(|error| SnapshotError::Files(error.to_string()))?;
         let look = Self {
             store,
-            folder,
+            checkout,
             beside,
         };
         if known {
-            let index = snapshot::git_path(folder, "index").await?;
-            let copied = project_git::copy_index(&index, &look.beside.path().join("index"));
+            let index = look
+                .checkout
+                .open_admin_file(Path::new("index"))
+                .map_err(|error| SnapshotError::Files(error.to_string()))?;
+            let copied = project_git::copy_open_index(index, &look.beside.path().join("index"));
             copied.map_err(|error| SnapshotError::Files(error.to_string()))?;
         }
         Ok(look)
@@ -294,7 +300,7 @@ impl<'a> Look<'a> {
     ) -> Result<std::process::Output, SnapshotError> {
         let beside = self.beside.path();
         self.store
-            .git_beside(beside, self.folder, args, input)
+            .git_beside(beside, &self.checkout, args, input)
             .await
     }
 

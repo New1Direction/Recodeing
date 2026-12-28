@@ -288,12 +288,13 @@ impl SwarmManager {
                 .to_string()
                 .into());
         }
+        let project = state.current_project();
         let may_lose = payload.get("discard_work").and_then(Value::as_bool);
         if may_lose != Some(true)
             && let Some(record) = self.get_swarm(state, swarm_id)
         {
             let member = record.members.iter().find(|member| member.name == name);
-            refuse_to_lose(member.map_or(&[], std::slice::from_ref)).await?;
+            refuse_to_lose(&project, member.map_or(&[], std::slice::from_ref)).await?;
         }
 
         if let Ok(mut ctrls) = self.controls.lock()
@@ -303,7 +304,6 @@ impl SwarmManager {
         }
 
         let data_dir = state.resolve_dirs().map(|d| d.data);
-        let project = state.current_project();
         let (wt_to_remove, seq, record_clone) = {
             let mut guard = self
                 .swarms

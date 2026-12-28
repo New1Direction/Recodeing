@@ -129,6 +129,7 @@ impl Controller {
             }
             git::prepare_detached_worktree(project, &wt, &current_base)?;
             let merge_conflicts = git::merge_into(
+                project,
                 &wt,
                 &rel.source_commit,
                 &format!("Release {}\n\nTask {}", task.title, task.id),
@@ -147,7 +148,7 @@ impl Controller {
                     ),
                 );
             }
-            let combined = git::rev_parse(&wt, "HEAD")?;
+            let combined = git::rev_parse_in(project, &wt, "HEAD")?;
             // Critical safety invariant: base moved, so re-verify on the combined revision!
             if !bot.verify_command.trim().is_empty() {
                 let verify_out = run_release_verify(&wt, &bot.verify_command)?;
@@ -205,7 +206,7 @@ impl Controller {
             .clone()
             .unwrap_or_else(|| rel.source_commit.clone());
         // What the deployer uploads leaves this computer here, long before anything is pushed.
-        if let Err(refused) = git::ready_to_upload(&wt, &commit) {
+        if let Err(refused) = git::ready_to_upload(Path::new(&bot.project_path), &wt, &commit) {
             let reason = match &refused {
                 BotsError::Outgoing(refused) => refused.reason(),
                 other => other.to_string(),

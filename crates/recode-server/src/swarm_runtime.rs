@@ -413,12 +413,11 @@ impl SwarmManager {
     ) -> Result<bool, Refused> {
         let data_dir = state.resolve_dirs().map(|d| d.data);
         self.ensure_loaded(data_dir.as_deref());
+        let project = state.current_project();
         if !may_lose && let Some(record) = self.get_swarm(state, swarm_id) {
-            refuse_to_lose(&record.members).await?;
+            refuse_to_lose(&project, &record.members).await?;
         }
         let _ = self.action_stop_swarm(state, swarm_id);
-
-        let project = state.current_project();
         let worktrees: Vec<PathBuf> = self
             .swarms
             .lock()

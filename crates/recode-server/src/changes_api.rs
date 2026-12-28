@@ -413,7 +413,7 @@ pub(crate) async fn create_pr(
             json!({ "error": refused.to_string(), "code": refused.code() }),
         );
     }
-    match open_pull_request(&project, &title, &body_text, req.draft).await {
+    match open_pull_request(&project, &project, &title, &body_text, req.draft).await {
         Ok(url) => json_response(
             &state,
             StatusCode::OK,

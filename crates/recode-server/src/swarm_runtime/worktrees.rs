@@ -5,7 +5,7 @@ use super::disk::save_swarm_to_disk;
 use super::{MAX_DIFF_BYTES, MERGE_CHECK_TIMEOUT, PostKind, SwarmManager, SwarmMember};
 use crate::Shared;
 use crate::worktree_commit::{
-    Refused, commit_all, git, has_open_merge, look, lost_with, undo_merge,
+    Refused, commit_all, git, has_open_merge, look_in, lost_with, undo_merge,
 };
 use crate::worktree_list::{self, OF_MEMBER, OF_SWARMS};
 use recode_tape::checkout::git_command;
@@ -79,7 +79,7 @@ async fn unused_place(
 }
 
 /// Refuses to end `members` when work is lost with their worktrees. The person is asked then, and can say so.
-pub(super) async fn refuse_to_lose(members: &[SwarmMember]) -> Result<(), Refused> {
+pub(super) async fn refuse_to_lose(project: &Path, members: &[SwarmMember]) -> Result<(), Refused> {
     let mut losses = Vec::new();
     for member in members {
         let Some(folder) = member.worktree_path.as_deref().map(real_folder) else {
@@ -88,7 +88,7 @@ pub(super) async fn refuse_to_lose(members: &[SwarmMember]) -> Result<(), Refuse
         if !folder.exists() {
             continue;
         }
-        match lost_with(&folder).await {
+        match lost_with(project, &folder).await {
             Ok(lost) if lost.is_empty() => {}
             Ok(lost) => losses.push(format!("@{} has {}", member.name, lost.join(" and "))),
             Err(why) => losses.push(format!(
@@ -118,12 +118,12 @@ async fn changes_of_member(
     project: &Path,
     branch: Option<&str>,
 ) -> Result<(String, String), String> {
-    let status = look(folder, &["status", "--short"]).await?;
+    let status = look_in(project, folder, &["status", "--short"]).await?;
     let base = match branch {
         Some(branch) => git(project, &["merge-base", "HEAD", branch]).await?,
         None => "HEAD".to_owned(),
     };
-    let diff = look(folder, &["diff", base.trim()]).await?;
+    let diff = look_in(project, folder, &["diff", base.trim()]).await?;
     Ok((status.trim().to_owned(), diff))
 }
 
@@ -209,7 +209,7 @@ impl SwarmManager {
         refuse_unsettled_project(&project, branch).await?;
 
         let message = format!("swarm({swarm_id}): apply @{member_name} changes");
-        commit_all(&wt_path, branch, &[], &message)
+        commit_all(&project, &wt_path, branch, &[], &message)
             .await
             .map_err(|why| {
                 Refused::uncommitted(&format!("Nothing was merged from @{member_name}"), &why)

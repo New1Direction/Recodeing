@@ -12,9 +12,13 @@ impl Agent {
         on_update: &mut impl FnMut(Update<'_>),
     ) -> Result<(Vec<Block>, Vec<PathBuf>), AgentError> {
         let (blocks, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
-            let expanded =
-                mentions::expand_prompt_mentions(self.root.clone(), self.guarded.clone(), blocks)
-                    .await?;
+            let expanded = mentions::expand_prompt_mentions(
+                self.root.clone(),
+                self.pinned_checkout.clone(),
+                self.guarded.clone(),
+                blocks,
+            )
+            .await?;
             for notice in &expanded.notices {
                 on_update(Update::Notice(notice));
             }

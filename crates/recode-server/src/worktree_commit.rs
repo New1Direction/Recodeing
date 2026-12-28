@@ -3,9 +3,8 @@
 //! names, and in no sandbox.
 
 use crate::project_git;
-use crate::worktree_list::is_for_a_worktree;
 use recode_core::Coded;
-use recode_tape::checkout;
+use recode_tape::checkout::{self, Checkout, CheckoutError};
 pub(crate) use recode_tape::checkout::{CommitError, OWN_NAME};
 use recode_tools::HeldFolder;
 use serde_json::{Value, json};
@@ -57,18 +56,21 @@ impl fmt::Display for Refused {
     }
 }
 
-/// [`checkout::commit_all`]
+/// [`Checkout::commit_all`], anchored to `project` so `<worktree>/.git` is never trusted.
 pub(crate) async fn commit_all(
+    project: &Path,
     folder: &Path,
     branch: &str,
     settings: &'static [&'static str],
     message: &str,
 ) -> Result<(), CommitError> {
     let known = folder.to_path_buf();
+    let (project, folder) = (project.to_path_buf(), folder.to_path_buf());
     let [branch, message] = [branch, message].map(str::to_owned);
-    in_place(folder, move |folder| {
-        let committed = checkout::commit_all(folder, &branch, settings, &message);
-        committed.map_err(|why| why.in_folder(&known))
+    aside(move || {
+        let wt = Checkout::open_in_project(&project, &folder)?;
+        wt.commit_all(&branch, settings, &message)
+            .map_err(|why| why.in_folder(&known))
     })
     .await
 }
@@ -84,16 +86,30 @@ pub(crate) async fn has_commit(project: &Path) -> Result<bool, String> {
     aside(move || checkout::has_commit(&project)).await
 }
 
-/// [`checkout::lost_with`]
-pub(crate) async fn lost_with(folder: &Path) -> Result<Vec<String>, String> {
-    in_place(folder, checkout::lost_with).await
+/// [`Checkout::lost_with`], anchored to `project`.
+pub(crate) async fn lost_with(project: &Path, folder: &Path) -> Result<Vec<String>, String> {
+    let (project, folder) = (project.to_path_buf(), folder.to_path_buf());
+    aside(move || {
+        let wt = Checkout::open_in_project(&project, &folder)?;
+        wt.lost_with().map_err(String::from)
+    })
+    .await
 }
 
-/// [`checkout::lost_with_branch`]
-pub(crate) async fn lost_with_branch(folder: &Path, branch: &str) -> Result<Vec<String>, String> {
-    let branch = branch.to_owned();
-    in_place(folder, move |folder| {
-        checkout::lost_with_branch(folder, &branch)
+/// [`Checkout::lost_with_branch`], anchored to `project`.
+pub(crate) async fn lost_with_branch(
+    project: &Path,
+    folder: &Path,
+    branch: &str,
+) -> Result<Vec<String>, String> {
+    let (project, folder, branch) = (
+        project.to_path_buf(),
+        folder.to_path_buf(),
+        branch.to_owned(),
+    );
+    aside(move || {
+        let wt = Checkout::open_in_project(&project, &folder)?;
+        wt.lost_with_branch(&branch).map_err(String::from)
     })
     .await
 }
@@ -119,23 +135,56 @@ pub(crate) async fn undo_merge(project: &Path, branch: &str) -> String {
     }
 }
 
-/// [`checkout::git`], [at the top](checkout::AT_TOP) of a worktree.
+/// [`checkout::git`] in a project repository.
 pub(crate) async fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let at_top = is_for_a_worktree(folder).then_some(&checkout::AT_TOP);
-    let args = at_top.into_iter().chain(args);
-    let args: Vec<String> = args.map(|&arg| arg.to_owned()).collect();
+    let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
     in_place(folder, move |folder| checkout::git(folder, &args)).await
 }
 
-/// What Git prints for a command that only looks at `folder`, as [`project_git::look`] runs it, or
-/// [`project_git::look_at_top`] in a worktree.
+/// [`Checkout::git`] in `folder` anchored to `project` (ignoring `<worktree>/.git`).
+pub(crate) async fn git_in(
+    project: &Path,
+    folder: &Path,
+    args: &[&str],
+) -> Result<String, CheckoutError> {
+    let (project, folder) = (project.to_path_buf(), folder.to_path_buf());
+    let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+    let answer = tokio::task::spawn_blocking(move || {
+        let wt = Checkout::open_in_project(&project, &folder)?;
+        wt.git(&args)
+    })
+    .await;
+    answer.unwrap_or_else(|error| {
+        Err(CheckoutError::Git(format!(
+            "the look at the checkout ended early: {error}"
+        )))
+    })
+}
+
+/// What Git prints for a command that only looks at a project repository, as [`project_git::look`] runs it.
 pub(crate) async fn look(folder: &Path, args: &[&str]) -> Result<String, String> {
     let held = HeldFolder::open(folder).map_err(String::from)?;
-    if !is_for_a_worktree(folder) {
-        return printed(project_git::look(held.as_ref(), args).await).await;
-    }
-    let said = printed(project_git::look_at_top(held.as_ref(), args).await).await;
-    said.map_err(|why| checkout::why_at_top(held.as_ref(), why))
+    printed(project_git::look(held.as_ref(), args).await).await
+}
+
+/// What Git prints for a command that only looks at `folder` anchored to `project`, without reading `<worktree>/.git`.
+pub(crate) async fn look_in(
+    project: &Path,
+    folder: &Path,
+    args: &[&str],
+) -> Result<String, CheckoutError> {
+    let (project, folder) = (project.to_path_buf(), folder.to_path_buf());
+    let checkout =
+        tokio::task::spawn_blocking(move || Checkout::open_in_project(&project, &folder))
+            .await
+            .unwrap_or_else(|error| {
+                Err(CheckoutError::Git(format!(
+                    "the look at the checkout ended early: {error}"
+                )))
+            })?;
+    printed(project_git::look_in_checkout(&checkout, args).await)
+        .await
+        .map_err(CheckoutError::Git)
 }
 
 async fn printed(mut command: Command) -> Result<String, String> {
