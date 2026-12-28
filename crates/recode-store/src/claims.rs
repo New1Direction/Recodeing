@@ -31,6 +31,7 @@ use crate::takes::require_take_exists;
 use recode_core::TakeId;
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// What a request claims: the take whose ceiling it counts against, that ceiling, and the most
 /// the request may cost.
@@ -379,18 +380,26 @@ pub(crate) fn insert_settled_claims(
     Ok(())
 }
 
+/// Who has a claim that is still open. Most dead owners have none.
+pub(crate) fn owners_with_open_claims(tx: &Transaction<'_>) -> Result<HashSet<String>> {
+    let mut statement =
+        tx.prepare("SELECT DISTINCT owner FROM spend_claims WHERE state = 'open'")?;
+    let owners = statement.query_map([], |row| row.get(0))?;
+    Ok(owners.collect::<rusqlite::Result<_>>()?)
+}
+
 /// End every open claim of a process that is gone: release the journaled ones, whose calls
 /// recovery counts as lost, and settle the rest at an unknown cost. Returns how many were settled
 /// at an unknown cost.
 pub(crate) fn recover_claims(tx: &Transaction<'_>, owner: &str, now_ms: u64) -> Result<u64> {
-    tx.execute(
+    let mut release = tx.prepare_cached(
         "DELETE FROM spend_claims WHERE owner = ?1 AND state = 'open' AND journaled = 1",
-        [owner],
     )?;
-    let settled = tx.execute(
+    release.execute([owner])?;
+    let mut settle = tx.prepare_cached(
         "UPDATE spend_claims SET state = 'settled', settled_ms = ?2, cost_micro_usd = NULL \
          WHERE owner = ?1 AND state = 'open'",
-        params![owner, now_ms],
     )?;
+    let settled = settle.execute(params![owner, now_ms])?;
     Ok(u64::try_from(settled).unwrap_or(u64::MAX))
 }

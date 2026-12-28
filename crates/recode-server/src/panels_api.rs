@@ -22,6 +22,9 @@
 //! A sandboxed page can still send its own frame elsewhere, with what it was given in the address. So the
 //! dashboard frames a page of ours, whose policy lets the frame in it go nowhere but to the panel's files.
 //!
+//! Reading the runs takes longer the more there are, so a slow answer is used again for a while. `generated_ms`
+//! says when it was read.
+//!
 //! Limits: the data is of all projects on this computer, except the corrections, which are the open
 //! project's. A panel's scripts run on this computer's processor without a bound. Policies do not cover
 //! every way a browser can reach the network: WebRTC and looking up names are only partly held back.
@@ -48,7 +51,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const FILE: &str = "panels.json";
 const FORMAT: &str = "recode-panel@v1";
@@ -62,6 +65,10 @@ const MAX_OFFERS: usize = 3;
 const MAX_AGENTS: usize = 50;
 const MAX_REMEMBERED: usize = 512;
 const MAX_FIRST_WORDS: usize = 80;
+/// Reading the runs is quick below this.
+const SLOW: Duration = Duration::from_millis(50);
+const REST: u32 = 20;
+const LONGEST_REST: Duration = Duration::from_secs(60);
 
 /// What the person chose.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -361,10 +368,63 @@ async fn undo(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes)
     .await
 }
 
-/// Everything a panel could be given, read once for all of them.
-struct Sources {
+/// What the saved runs say, and when that was read.
+struct Runs {
     snapshot: Option<StoreMonitorSnapshot>,
     models: Vec<ModelSpendSnapshot>,
+    read_at: SystemTime,
+}
+
+impl Runs {
+    fn read(database: &Path) -> Result<Self, recode_store::StoreError> {
+        let read_at = SystemTime::now();
+        let mut snapshot = monitor_snapshot(database, MAX_AGENTS)?;
+        if let Some(all) = &mut snapshot {
+            name_the_untitled(database, all)?;
+        }
+        Ok(Self {
+            snapshot,
+            models: model_spend(database)?,
+            read_at,
+        })
+    }
+
+    /// As [`read`](Self::read), or what was read last when that took long. Home asks every few seconds, and
+    /// with the work of 100,000 agents each answer goes through all of it. So a slow one is used again for
+    /// [`REST`] times as long as it took, and the panels never take more than a small share of a processor.
+    fn recent(database: &Path) -> Result<Arc<Self>, recode_store::StoreError> {
+        type Last = Mutex<Option<(PathBuf, Instant, Arc<Runs>)>>;
+        static LAST: OnceLock<Last> = OnceLock::new();
+        // Held while reading, so that two pages do not both go through everything.
+        let mut last = LAST
+            .get_or_init(Last::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((of, until, runs)) = last.as_ref()
+            && of == database
+            && Instant::now() < *until
+        {
+            return Ok(runs.clone());
+        }
+        let began = Instant::now();
+        let runs = Arc::new(Self::read(database)?);
+        let rest = rest_after(began.elapsed());
+        *last = Some((database.to_owned(), Instant::now() + rest, runs.clone()));
+        Ok(runs)
+    }
+}
+
+/// How long what took `took` to read is used again.
+fn rest_after(took: Duration) -> Duration {
+    if took < SLOW {
+        return Duration::ZERO;
+    }
+    (took * REST).min(LONGEST_REST)
+}
+
+/// Everything a panel could be given, read once for all of them.
+struct Sources {
+    runs: Arc<Runs>,
     corrections: Vec<Correction>,
     project: Option<String>,
 }
@@ -384,13 +444,8 @@ impl Sources {
             Refusal::Other(StatusCode::INTERNAL_SERVER_ERROR, body)
         };
         let project = state.current_project();
-        let mut snapshot = monitor_snapshot(&database, MAX_AGENTS).map_err(unreadable)?;
-        if let Some(all) = &mut snapshot {
-            name_the_untitled(&database, all).map_err(unreadable)?;
-        }
         Ok(Self {
-            snapshot,
-            models: model_spend(&database).map_err(unreadable)?,
+            runs: Runs::recent(&database).map_err(unreadable)?,
             corrections: Corrections::of_project(&dirs.data, &project).read()?,
             project: folder_name(&project),
         })
@@ -398,13 +453,13 @@ impl Sources {
 
     /// The part called `name`. A `null` in it is something nobody knows, and never a zero.
     fn part(&self, name: &str) -> Value {
-        let snapshot = self.snapshot.as_ref();
+        let snapshot = self.runs.snapshot.as_ref();
         match name {
             "agents" => snapshot.map_or(json!([]), agents),
             "costs" => json!({
                 "total_micro_usd": snapshot.and_then(|all| all.cost.total_cost_micro_usd),
                 "last_hour_micro_usd": snapshot.and_then(|all| all.cost.recent_1h_cost_micro_usd),
-                "by_model": self.models,
+                "by_model": self.runs.models,
                 "by_channel": snapshot.map(|all| &all.cost.by_channel).into_iter().flatten()
                     .collect::<Vec<_>>(),
             }),
@@ -518,9 +573,8 @@ fn data_view(state: &Shared) -> Result<Value, Refusal> {
         return Ok(json!({ "panels": {} }));
     };
     let sources = Sources::read(state)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let read_at = sources.runs.read_at.duration_since(UNIX_EPOCH);
+    let read_at = read_at.unwrap_or_default();
     let mut panels = Map::new();
     for pinned in kept.pinned {
         let Ok(id) = PressingId::parse(&pinned.id) else {
@@ -540,7 +594,7 @@ fn data_view(state: &Shared) -> Result<Value, Refusal> {
             .partition(|name| pinned.allowed.contains(name));
         let mut message = json!({
             "format": FORMAT,
-            "generated_ms": u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
+            "generated_ms": u64::try_from(read_at.as_millis()).unwrap_or(u64::MAX),
             "project": sources.project,
             "not_allowed": not_allowed,
         });

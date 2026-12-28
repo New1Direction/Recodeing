@@ -6725,20 +6725,20 @@
     },
     {
       "id": "performance-benches",
-      "name": "Loop latency, MCP cost and Solo against Recodeing benchmarks; uphill metrics",
+      "name": "Loop latency, MCP cost, many subagents and Solo against Recodeing benchmarks; uphill metrics",
       "group": "evaluation",
       "tier": "optional",
       "part": "repo",
       "surfaces": ["ci", "library"],
       "default_state": "opt_in",
-      "files": ["bench/loop-latency/loop.py", "bench/loop-latency/growth.py", "bench/loop-latency/spawn.c", "bench/mcp/bench.py", "bench/mcp/server.py", "solo/bench/bench.py", "solo/bench/run.c", "solo/bench/table.py", ".agents/uphill/metrics/speed.mjs", ".agents/uphill/metrics/footprint.mjs", ".agents/uphill/metrics/correctness.mjs"],
+      "files": ["bench/loop-latency/loop.py", "bench/loop-latency/growth.py", "bench/loop-latency/spawn.c", "bench/subagents/bench.py", "bench/subagents/browser.cjs", "crates/recode-store/examples/subagents.rs", "bench/mcp/bench.py", "bench/mcp/server.py", "solo/bench/bench.py", "solo/bench/run.c", "solo/bench/table.py", ".agents/uphill/metrics/speed.mjs", ".agents/uphill/metrics/footprint.mjs", ".agents/uphill/metrics/correctness.mjs"],
       "tests": ["scripts/test_unbuilt_scripts.py", "scripts/test_engine_table.py"],
       "depends_on": ["mock-provider"],
       "in_solo": "yes",
       "duplicated_in": [],
       "maintenance": "medium",
       "claims": {
-        "bench_folders": ["bench/loop-latency", "bench/mcp", "solo/bench"],
+        "bench_folders": ["bench/loop-latency", "bench/mcp", "bench/subagents", "solo/bench"],
         "uphill_metrics": ["correctness.mjs", "footprint.mjs", "lib.mjs", "speed.mjs"]
       }
     },

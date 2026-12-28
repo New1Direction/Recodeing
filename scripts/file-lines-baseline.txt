@@ -56,7 +56,7 @@
 1398 crates/recode-server/ui/swarms.css
 2420 crates/recode-server/ui/swarms.js
 863 crates/recode-server/ui/walkaway.css
-1228 crates/recode-store/src/journal.rs
+1141 crates/recode-store/src/journal.rs
 896 crates/recode-store/src/messages.rs
 823 crates/recode-store/src/query.rs
 1126 crates/recode-store/src/takes.rs

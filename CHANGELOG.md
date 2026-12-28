@@ -16,6 +16,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Fixed
 
+- Starting after a crash no longer takes longer and longer the more agents were at work. With 10,000 it took 10.7 seconds and takes 0.4; 100,000 take under 4.
 - `recode undo` takes back changes to a project's own commands, presets, rules, themes and toolbox scripts in `.recode`. It passed over them before, so a command that an agent changed could not be put back.
 
 ## [1.32.0] - 2026-12-27

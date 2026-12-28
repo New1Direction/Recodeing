@@ -13,6 +13,7 @@ mod journal;
 mod markdown;
 mod messages;
 mod open;
+mod recovery;
 mod reel;
 mod review;
 mod takes;

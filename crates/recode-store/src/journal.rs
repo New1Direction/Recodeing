@@ -447,7 +447,7 @@ impl RunRow {
 }
 
 fn query_runs(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<RunRecord>> {
-    let mut statement = conn.prepare(sql)?;
+    let mut statement = conn.prepare_cached(sql)?;
     let rows = statement
         .query_map(params, read_run_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -572,7 +572,7 @@ impl CallRow {
 }
 
 fn query_calls(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<ModelCallRecord>> {
-    let mut statement = conn.prepare(sql)?;
+    let mut statement = conn.prepare_cached(sql)?;
     let rows = statement
         .query_map(params, read_call_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -664,35 +664,38 @@ impl ToolRow {
 }
 
 fn query_tools(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<ToolCallRecord>> {
-    let mut statement = conn.prepare(sql)?;
+    let mut statement = conn.prepare_cached(sql)?;
     let rows = statement
         .query_map(params, read_tool_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter().map(ToolRow::into_record).collect()
 }
 
-/// Turn every `sent` call matched by `filter` into `lost`, count each against its take's totals
+/// Turn every `sent` call of `run` into `lost`, count each against its take's totals
 /// as a request of unknown cost, and return them as they now are.
-fn lose_sent_calls(
-    tx: &Transaction<'_>,
-    filter: &str,
-    value: &str,
-    now_ms: u64,
-) -> Result<Vec<ModelCallRecord>> {
+fn lose_sent_calls(tx: &Transaction<'_>, run: &RunId, now_ms: u64) -> Result<Vec<ModelCallRecord>> {
     let sent = query_calls(
         tx,
         &format!(
-            "SELECT {CALL_COLUMNS} FROM model_calls WHERE state = 'sent' AND {filter} = ?1 \
+            "SELECT {CALL_COLUMNS} FROM model_calls WHERE state = 'sent' AND run_id = ?1 \
              ORDER BY id"
         ),
-        [value],
+        [run.as_str()],
     )?;
+    lose_calls(tx, sent, now_ms)
+}
+
+fn lose_calls(
+    tx: &Transaction<'_>,
+    sent: Vec<ModelCallRecord>,
+    now_ms: u64,
+) -> Result<Vec<ModelCallRecord>> {
     let mut lost = Vec::with_capacity(sent.len());
+    let mut lose = tx.prepare_cached(
+        "UPDATE model_calls SET state = 'lost', ended_ms = ?2 WHERE id = ?1 AND state = 'sent'",
+    )?;
     for mut call in sent {
-        tx.execute(
-            "UPDATE model_calls SET state = 'lost', ended_ms = ?2 WHERE id = ?1 AND state = 'sent'",
-            params![call.id.0, now_ms],
-        )?;
+        lose.execute(params![call.id.0, now_ms])?;
         add_to_totals(tx, call.take.as_str(), &Usage::default(), None, true)?;
         call.state = ModelCallState::Lost;
         call.ended_ms = Some(now_ms);
@@ -799,7 +802,7 @@ impl Store {
         let now = self.now_ms();
         self.write(|tx| {
             let record = require_running(tx, run)?;
-            lose_sent_calls(tx, "run_id", run.as_str(), now)?;
+            lose_sent_calls(tx, run, now)?;
             let take_state = match outcome {
                 RunOutcome::Finished { stop } => {
                     tx.execute(
@@ -1131,98 +1134,8 @@ impl Store {
             ),
         })
     }
-
-    /// Find what crashed processes left behind, mark it, and report it.
-    ///
-    /// For every open store that started work and is no longer alive:
-    ///
-    /// - its `sent` model calls become `lost`, and each counts against its take's totals as a
-    ///   request of unknown cost;
-    /// - its `running` runs become `interrupted`, and their takes are set to `error` (unless
-    ///   another run of the take is running);
-    /// - the tool calls of those runs that have an intent and no result are reported, and left
-    ///   open for the caller to resolve;
-    /// - its open spend claims end: a journaled request's claim is released, as its call is
-    ///   counted as lost, and any other is settled at an unknown cost.
-    ///
-    /// Work belonging to a store that is still open, in this process or another, is not touched.
-    /// Calling this again reports nothing new. It is cheap when there is nothing to do, so call
-    /// it at startup and before resuming a take.
-    pub fn recover(&self) -> Result<Recovery> {
-        let owners: Vec<String> = self.read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT owner FROM runs WHERE state = 'running' \
-                 UNION SELECT owner FROM model_calls WHERE state = 'sent' \
-                 UNION SELECT owner FROM spend_claims WHERE state = 'open'",
-            )?;
-            let owners = statement
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<String>>>()?;
-            Ok(owners)
-        })?;
-        // The liveness check touches lock files, so it is done outside any transaction. An owner
-        // name is never reused, so an owner found dead here cannot come back before the write.
-        let dead: Vec<String> = owners
-            .into_iter()
-            .filter(|owner| !self.owner_is_alive(owner))
-            .collect();
-        if dead.is_empty() {
-            return Ok(Recovery::default());
-        }
-
-        let now = self.now_ms();
-        self.write(|tx| {
-            let mut recovery = Recovery::default();
-            for owner in &dead {
-                recovery
-                    .lost_calls
-                    .extend(lose_sent_calls(tx, "owner", owner, now)?);
-                recovery.unsettled_claims = recovery
-                    .unsettled_claims
-                    .saturating_add(crate::claims::recover_claims(tx, owner, now)?);
-
-                let runs = query_runs(
-                    tx,
-                    &format!(
-                        "SELECT {RUN_COLUMNS} FROM runs WHERE state = 'running' AND owner = ?1 \
-                         ORDER BY started_ms, id"
-                    ),
-                    [owner],
-                )?;
-                for mut run in runs {
-                    tx.execute(
-                        "UPDATE runs SET state = 'interrupted', ended_ms = ?2 \
-                         WHERE id = ?1 AND state = 'running'",
-                        params![run.id.as_str(), now],
-                    )?;
-                    run.state = RunState::Interrupted;
-                    run.ended_ms = Some(now);
-                    recovery.open_tool_calls.extend(query_tools(
-                        tx,
-                        &format!(
-                            "SELECT {TOOL_COLUMNS} FROM tool_calls \
-                             WHERE run_id = ?1 AND outcome IS NULL ORDER BY seq"
-                        ),
-                        [run.id.as_str()],
-                    )?);
-                    let still_running = tx
-                        .query_row(
-                            "SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running' LIMIT 1",
-                            [run.take.as_str()],
-                            |_| Ok(()),
-                        )
-                        .optional()?
-                        .is_some();
-                    if !still_running {
-                        touch_state(tx, run.take.as_str(), TakeState::Error, now)?;
-                    }
-                    recovery.interrupted_runs.push(run);
-                }
-            }
-            Ok(recovery)
-        })
-    }
 }
 
+mod recover;
 #[cfg(test)]
 mod tests;

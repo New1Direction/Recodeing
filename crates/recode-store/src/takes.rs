@@ -633,15 +633,15 @@ pub(crate) fn touch_state(
     state: TakeState,
     now_ms: u64,
 ) -> Result<()> {
-    tx.execute(
+    let mut change = tx.prepare_cached(
         "UPDATE takes SET \
            hold_kind = CASE WHEN hold_kind = 'activity' AND state != ?2 AND ?2 != 'running' \
                             THEN NULL ELSE hold_kind END, \
            state = ?2, \
            updated_ms = MAX(updated_ms, ?3) \
          WHERE id = ?1",
-        params![take, state.as_str(), now_ms],
     )?;
+    change.execute(params![take, state.as_str(), now_ms])?;
     Ok(())
 }
 
@@ -654,7 +654,7 @@ pub(crate) fn add_to_totals(
     cost_micro_usd: Option<u64>,
     unpriced: bool,
 ) -> Result<()> {
-    tx.execute(
+    let mut change = tx.prepare_cached(
         "UPDATE takes SET \
            input_tokens = CASE WHEN ?2 IS NULL THEN input_tokens \
                                ELSE COALESCE(input_tokens, 0) + ?2 END, \
@@ -670,17 +670,17 @@ pub(crate) fn add_to_totals(
                                        ELSE COALESCE(known_cost_micro_usd, 0) + ?7 END, \
            unpriced_calls = unpriced_calls + ?8 \
          WHERE id = ?1",
-        params![
-            take,
-            usage.input,
-            usage.output,
-            usage.cache_read,
-            usage.cache_write,
-            usage.reasoning,
-            cost_micro_usd,
-            u64::from(unpriced),
-        ],
     )?;
+    change.execute(params![
+        take,
+        usage.input,
+        usage.output,
+        usage.cache_read,
+        usage.cache_write,
+        usage.reasoning,
+        cost_micro_usd,
+        u64::from(unpriced),
+    ])?;
     Ok(())
 }
 
