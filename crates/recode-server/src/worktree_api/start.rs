@@ -156,6 +156,7 @@ async fn spawn_one_thread(
     state: &Arc<Shared>,
     req: CreateThreadRequest,
 ) -> Result<WorktreeThread, String> {
+    state.worktree_manager.ensure_hydrated(state);
     let prompt = req.prompt.trim().to_string();
     if prompt.is_empty() {
         return Err("Thread prompt cannot be empty".to_string());

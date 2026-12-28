@@ -38,7 +38,9 @@ mod parts;
 #[path = "labs/missing.rs"]
 mod parts;
 
-pub(crate) use parts::{IS_BUILT, Kept, feature_routes, open_saved_runs, stores};
+pub(crate) use parts::{
+    IS_BUILT, Kept, feature_routes, open_saved_runs, stores, walkaway_board_cards,
+};
 
 const CHOICE: &str = "the labs switch";
 const CHOICE_FILE: &str = "labs.json";

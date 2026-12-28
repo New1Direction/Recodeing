@@ -105,3 +105,37 @@ fn portals() -> Router<Arc<Shared>> {
 pub(crate) fn stores(state: &Shared) -> Vec<Store> {
     orb_fleet_api::stores(state)
 }
+
+/// Projects any already-opened Walk Away runs into Coordinator Board Kanban cards.
+pub(crate) fn walkaway_board_cards(state: &Shared) -> Vec<serde_json::Value> {
+    let Some(mgr) = state.labs.walkaway.get() else {
+        return Vec::new();
+    };
+    mgr.runs_for(None)
+        .into_iter()
+        .map(|run| {
+            let status = serde_json::to_value(run.state)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "running".to_owned());
+            let lane = match status.as_str() {
+                "queued" | "starting" => "queued",
+                "running" => "working",
+                "fuse_blown" | "paused" | "needs_approval" => "needs_human",
+                "completed" | "ready" => "ready_review",
+                "merged" => "merged",
+                _ => "rejected",
+            };
+            serde_json::json!({
+                "id": format!("walkaway:{}", run.id),
+                "item_id": run.id,
+                "source": "walkaway",
+                "lane": lane,
+                "title": run.title,
+                "subtitle": format!("{} · {} · {}", run.branch, run.model, status),
+                "status": status,
+                "updated_ms": run.updated_ms,
+            })
+        })
+        .collect()
+}

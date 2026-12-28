@@ -334,6 +334,13 @@ function buildCmdkCatalog() {
       run: () => window.RecodeCoopBrowser?.toggleAgentPause(),
     },
     {
+      title: "Coordinator Board: Unified Worktree Kanban & Inbox",
+      desc: "Inspect all worktrees, swarms, walk away runs, plugin grants & inline diff reviews",
+      cat: "Workspace",
+      keywords: "coordinator kanban board inbox worktree review comments",
+      run: () => void window.RecodeCoordinator?.open(),
+    },
+    {
       title: "Climb: Project Scores",
       desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
       cat: "Project",

@@ -16110,6 +16110,54 @@
           "Pause / Resume Active Agent Turn"
         ]
       }
+    },
+    {
+      "id": "coordinator-kanban-inbox",
+      "name": "Unified Coordinator Rail, SQLite-persisted Worktree Kanban, Human Inbox & Inline Diff Review",
+      "group": "workspace",
+      "tier": "optional",
+      "part": "dashboard",
+      "surfaces": [
+        "dashboard"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-server/src/worktree_api/store.rs",
+        "crates/recode-server/src/coordinator_api.rs",
+        "crates/recode-server/ui/coordinator.js",
+        "crates/recode-server/ui/coordinator.css"
+      ],
+      "tests": [
+        "crates/recode-server/src/worktree_api/store.rs",
+        "crates/recode-server/src/coordinator_api/tests.rs"
+      ],
+      "depends_on": [
+        "worktree-threads",
+        "changes-panel"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "http_routes_dashboard": [
+          "GET /api/coordinator/board",
+          "GET /api/coordinator/stream",
+          "GET /api/inbox",
+          "POST /api/inbox/{id}/resolve",
+          "GET|POST /api/changes/comments",
+          "POST /api/changes/comments/{id}/resolve",
+          "DELETE /api/changes/comments/{id}",
+          "POST /api/threads/{id}/send-back",
+          "GET /coordinator.js",
+          "GET /coordinator.css"
+        ],
+        "palette_items": [
+          "Coordinator Board: Unified Worktree Kanban & Inbox"
+        ],
+        "tabs_and_subtabs": [
+          "nav-board"
+        ]
+      }
     }
   ]
 }

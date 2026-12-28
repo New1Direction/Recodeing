@@ -1,0 +1,179 @@
+.rc-coord-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(6, 9, 14, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.rc-coord-backdrop[hidden] { display: none; }
+.rc-coord-dialog {
+  width: min(1240px, 96vw);
+  height: min(860px, 92vh);
+  background: var(--surface, #11151d);
+  color: var(--text, #e8edf5);
+  border: 1px solid var(--border, #28303e);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+.rc-coord-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border, #28303e);
+}
+.rc-coord-sub {
+  display: block;
+  font-size: 12px;
+  color: var(--muted, #8e9aaf);
+}
+.rc-coord-filters, .rc-coord-actions, .rc-coord-btn-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rc-coord-filters button, .rc-coord-actions button, .rc-coord-btn-row button, .rc-coord-rev-head button, .rc-coord-cmt-form button {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border, #2d3646);
+  background: var(--surface-2, #1a202c);
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rc-coord-filters button.is-active, button.is-primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #fff;
+}
+.rc-coord-inbox {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border, #28303e);
+  background: rgba(245, 158, 11, 0.06);
+}
+.rc-coord-inbox:empty { display: none; }
+.rc-coord-inbox-head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #fbbf24;
+  margin-bottom: 6px;
+}
+.rc-coord-inbox-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.rc-coord-inbox-card {
+  min-width: 260px;
+  max-width: 340px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: var(--surface-2, #171c26);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.rc-coord-lanes {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(190px, 1fr));
+  gap: 10px;
+  padding: 12px;
+  overflow: auto;
+}
+.rc-coord-col {
+  background: var(--bg, #0c0f15);
+  border: 1px solid var(--border, #232a37);
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rc-coord-col-head {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted, #94a3b8);
+  padding: 2px 4px;
+}
+.rc-coord-card {
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #293242);
+  background: var(--surface-2, #161b25);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rc-coord-tag {
+  align-self: flex-start;
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+.rc-coord-card-title { font-size: 13px; font-weight: 600; }
+.rc-coord-meta { font-size: 11px; color: var(--muted, #8e9aaf); }
+.rc-coord-review {
+  position: absolute;
+  inset: 58px 0 0 0;
+  background: var(--surface, #11151d);
+  padding: 14px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rc-coord-review[hidden] { display: none; }
+.rc-coord-rev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rc-coord-cmt-form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rc-coord-cmt-form input, .rc-coord-note {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #2d3646);
+  background: var(--bg, #0b0e14);
+  color: inherit;
+  font-size: 12px;
+}
+.rc-coord-cmt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2, #171c26);
+  font-size: 12px;
+}
+.rc-coord-cmt-row.is-resolved { opacity: 0.55; }
+.rc-coord-diff-files pre {
+  font-size: 11px;
+  background: #0a0d12;
+  padding: 8px;
+  border-radius: 6px;
+  overflow-x: auto;
+}

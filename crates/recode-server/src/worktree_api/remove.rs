@@ -62,6 +62,7 @@ pub(crate) async fn delete_thread(
     if !was_there {
         return not_found();
     }
+    manager.delete_persisted(&id);
     if goes_too {
         cleanup_temp_worktree(&project, &folder, &thread.branch).await;
     }

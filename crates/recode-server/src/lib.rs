@@ -18,6 +18,7 @@ mod claude_agent_api;
 mod cli_api;
 mod closing;
 pub mod cloud_auth;
+mod coordinator_api;
 mod corrections_api;
 mod dashboard;
 mod dashboard_config;

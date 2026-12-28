@@ -219,7 +219,7 @@ impl FieldManager {
             .await
     }
 
-    async fn snapshot_with_global_policy(
+    pub(crate) async fn snapshot_with_global_policy(
         &self,
         client: &reqwest::Client,
         global_policy: &str,

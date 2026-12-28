@@ -5,7 +5,7 @@ use crate::worktree_api::push;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -71,19 +71,55 @@ fn safe_rel_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
-pub(crate) async fn get_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ChangesQuery {
+    #[serde(default)]
+    worktree_id: Option<String>,
+}
+
+pub(crate) async fn get_changes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(query): Query<ChangesQuery>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let (status, view) = changes_view(&state).await;
+    let (status, view) = changes_view_for(&state, query.worktree_id.as_deref()).await;
     json_response(&state, status, view)
 }
 
-/// What the Changes panel shows: the changed files and the checkpoints.
-async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
-    let project = state.current_project();
-    let checkpoints = checkpoints::listed(state, &project).await;
-    let changes = match collect_changes_fast(&project).await {
+/// What the Changes panel shows: the changed files and the checkpoints (for the main workspace
+/// or a named worktree thread when `worktree_id` is supplied).
+async fn changes_view_for(
+    state: &Shared,
+    worktree_id: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let (target_dir, resolved_wt_id) = if let Some(wt_id) =
+        worktree_id.filter(|s| !s.trim().is_empty())
+    {
+        state.worktree_manager.ensure_hydrated(state);
+        let Some(thr) = state
+            .worktree_manager
+            .snapshot()
+            .into_iter()
+            .find(|t| t.id == wt_id)
+        else {
+            return (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "worktree_not_found", "message": "Worktree thread not found." }),
+            );
+        };
+        (PathBuf::from(&thr.worktree_path), Some(thr.id))
+    } else {
+        (state.current_project(), None)
+    };
+    let checkpoints = if resolved_wt_id.is_none() {
+        checkpoints::listed(state, &target_dir).await
+    } else {
+        serde_json::Value::Array(Vec::new())
+    };
+    let changes = match collect_changes_fast(&target_dir).await {
         Ok(changes) => changes,
         Err(msg) => {
             let message = redact_string(&msg).0;
@@ -108,13 +144,18 @@ async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
         json!({
             "is_git_repo": is_git_repo,
             "branch": branch,
-            "project": project.to_string_lossy(),
+            "project": target_dir.to_string_lossy(),
+            "worktree_id": resolved_wt_id,
             "files": files,
             "more_omitted": more_omitted,
             "outside": outside,
             "checkpoints": checkpoints,
         }),
     )
+}
+
+async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
+    changes_view_for(state, None).await
 }
 
 pub(crate) async fn push_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
