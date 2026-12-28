@@ -332,3 +332,11 @@ async fn a_reported_mistake_is_kept_without_its_secrets_and_a_panel_can_show_it(
         .unwrap();
     assert_eq!(left["corrections"], json!([]));
 }
+
+#[test]
+fn what_was_slow_to_read_is_used_again_for_a_while_and_what_was_quick_is_not() {
+    let ms = Duration::from_millis;
+    assert_eq!(rest_after(ms(49)), Duration::ZERO);
+    assert_eq!(rest_after(ms(350)), ms(7_000));
+    assert_eq!(rest_after(ms(60_000)), LONGEST_REST);
+}
