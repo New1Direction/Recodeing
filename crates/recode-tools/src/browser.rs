@@ -39,7 +39,8 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::process::Command;
+use tokio::io::AsyncReadExt;
+use tokio::process::{ChildStderr, Command};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use url::Url;
 
@@ -72,6 +73,7 @@ pub struct Browser {
     /// What names the page to the browser. Without it, the browser itself is meant.
     page: Option<String>,
     last_id: u64,
+    stderr: Option<tokio::task::JoinHandle<String>>,
     // Dropped last, and the program before its folder.
     program: Program,
     _profile: tempfile::TempDir,
@@ -114,7 +116,7 @@ impl Browser {
             ])
             .arg(its_folder)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut program = Program::start(&mut command, Stdio::piped())
             .map_err(|error| {
                 BrowserError::NotStarted(format!("cannot start the browser: {error}"))
@@ -123,12 +125,16 @@ impl Browser {
         let (Some(to), Some(from)) = (program.take_stdin(), program.take_stdout()) else {
             return Err(BrowserError::Lost("cannot talk to the browser".into()));
         };
+        let stderr = program
+            .take_stderr()
+            .map(|stream| tokio::spawn(drain_stderr(stream)));
         let mut browser = Browser {
             errors: Vec::new(),
             pipes: Pipes::new(to, from),
             files,
             page: None,
             last_id: 0,
+            stderr,
             program,
             _profile: profile,
         };
@@ -310,12 +316,28 @@ impl Browser {
 
     /// Why the browser cannot be talked to any more.
     async fn lost(&mut self, error: &std::io::Error) -> BrowserError {
-        BrowserError::Lost(
-            match timeout(Duration::from_secs(1), self.program.wait()).await {
-                Ok(Ok(how)) => format!("the browser has ended ({how})"),
-                _ => format!("cannot talk to the browser: {error}"),
-            },
-        )
+        let how = timeout(Duration::from_secs(1), self.program.wait()).await;
+        let detail = self.stderr_summary().await;
+        BrowserError::Lost(match how {
+            Ok(Ok(how)) if !detail.is_empty() => format!("the browser has ended ({how}): {detail}"),
+            Ok(Ok(how)) => format!("the browser has ended ({how})"),
+            _ if !detail.is_empty() => format!("cannot talk to the browser: {error}: {detail}"),
+            _ => format!("cannot talk to the browser: {error}"),
+        })
+    }
+
+    /// A short line from the browser's stderr after it has ended, or empty if none arrived quickly.
+    async fn stderr_summary(&mut self) -> String {
+        let Some(mut handle) = self.stderr.take() else {
+            return String::new();
+        };
+        tokio::select! {
+            res = &mut handle => res.unwrap_or_default(),
+            () = tokio::time::sleep(Duration::from_millis(200)) => {
+                handle.abort();
+                String::new()
+            }
+        }
     }
 
     /// Does what the browser waits for, and keeps what it says about the page.
@@ -385,6 +407,14 @@ impl Browser {
     fn note(&mut self, error: String) {
         if self.errors.len() < MOST_ERRORS && !self.errors.contains(&error) {
             self.errors.push(error);
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if let Some(handle) = self.stderr.take() {
+            handle.abort();
         }
     }
 }
@@ -488,4 +518,43 @@ fn told(thrown: &Value) -> Option<&str> {
 fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default().trim();
     line.chars().take(180).collect()
+}
+
+/// Drains the browser's stderr so it can never block, keeping a concise reason if it crashes.
+async fn drain_stderr(mut stream: ChildStderr) -> String {
+    const MAX_LINE: usize = 512;
+    let mut partial = Vec::new();
+    let mut fatal: Option<String> = None;
+    let mut last = String::new();
+    let mut record = |raw: &[u8]| {
+        let line = String::from_utf8_lossy(raw);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if fatal.is_none() && (trimmed.contains("FATAL:") || trimmed.contains("Check failed")) {
+            fatal = Some(trimmed.chars().take(240).collect());
+        }
+        last = trimmed.chars().take(240).collect();
+    };
+    let mut buf = [0u8; 1024];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                for &byte in &buf[..n] {
+                    if byte == b'\n' {
+                        record(&partial);
+                        partial.clear();
+                    } else if partial.len() < MAX_LINE {
+                        partial.push(byte);
+                    }
+                }
+            }
+        }
+    }
+    if !partial.is_empty() {
+        record(&partial);
+    }
+    fatal.unwrap_or(last)
 }

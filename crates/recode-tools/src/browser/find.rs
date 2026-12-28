@@ -21,10 +21,11 @@ const APPLICATIONS: [&str; 6] = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
 ];
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 6] = [
+    "google-chrome",
+    "google-chrome-stable",
     "chromium",
     "chromium-browser",
-    "google-chrome",
     "brave-browser",
     "msedge",
 ];
