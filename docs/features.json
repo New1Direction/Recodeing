@@ -1810,7 +1810,7 @@
       "duplicated_in": [],
       "maintenance": "medium",
       "claims": {
-        "builtin_riffs": ["autoresearch", "cinematic", "design", "research", "visualize"],
+        "builtin_riffs": ["autoresearch", "cinematic", "design", "investigate-mistakes", "research", "visualize"],
         "flags": ["recode --builtin-riffs"],
         "model_tools": ["load_riff", "use_riff_tool"],
         "settings": ["riffs.builtin", "riffs.suggest", "riff_dirs"]
@@ -5278,6 +5278,26 @@
       }
     },
     {
+      "id": "investigate-mistakes",
+      "name": "/investigate-mistakes: find what goes wrong more than once, and improve the command itself",
+      "group": "memory",
+      "tier": "optional",
+      "part": "riff-tools",
+      "surfaces": ["cli", "tui", "dashboard", "mac_app"],
+      "default_state": "on",
+      "files": ["crates/recode-ext/riffs/investigate-mistakes/SKILL.md", "crates/recode-agent/src/riff_tools/calls/corrections.rs", "crates/recode-ext/src/corrections.rs"],
+      "tests": ["crates/recode-agent/tests/investigate_mistakes.rs", "crates/recode-gate/tests/own_commands.rs"],
+      "depends_on": ["built-in-riffs", "corrections", "lessons"],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {
+        "riff_tools": ["read_corrections"],
+        "riffs": ["investigate-mistakes"]
+      },
+      "limits": "It runs when the person types it. Grouping the notes and finding a cause is the model's judgement, and no later note does not prove that a fix worked."
+    },
+    {
       "id": "home-panels",
       "name": "Live panels on Home, made by an agent",
       "group": "pressings",
@@ -5313,7 +5333,7 @@
       "claims": {
         "http_routes_dashboard": ["GET|POST /api/corrections", "DELETE /api/corrections/{id}", "GET /corrections.js"]
       },
-      "limits": "The notes are kept and shown. No model is told of them and nothing is concluded from them. The newest 200 of a project are kept."
+      "limits": "The notes are kept and shown. A model reads them only when the person types /investigate-mistakes. The newest 200 of a project are kept."
     },
     {
       "id": "pressings-gallery",

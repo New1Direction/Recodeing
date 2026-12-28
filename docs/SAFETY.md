@@ -9,7 +9,7 @@ the result before relying on it.
 | Part | What it can contain or do |
 | --- | --- |
 | Model provider | Receives the conversation and relevant project information needed for a request. Calls can incur charges. |
-| Normal conversation | Uses the current project. The default `workspace` gate edits files and runs commands inside the project without asking; it asks before writing outside the project and before destructive or outward-facing commands, or refuses those when nobody can be asked. Commands run in the OS sandbox with no network. `--gate ask` asks before every change and command. `--gate free` allows changes and commands without asking, subject to the built-in floor. |
+| Normal conversation | Uses the current project. The default `workspace` gate edits files and runs commands inside the project without asking; it asks before writing outside the project, before [changing one of the project's commands](#changes-to-a-projects-commands) and before destructive or outward-facing commands, or refuses those when nobody can be asked. Commands run in the OS sandbox with no network. `--gate ask` asks before every change and command. `--gate free` allows changes and commands without asking, subject to the built-in floor. |
 | Opt-in read-only helper | Uses a filtered temporary local copy, shares the parent model-request budget, and can send task and file data to the model provider. The copy is not an OS sandbox. |
 | Swarm base and work copies | Hold a filtered snapshot of project files. Investigators read the base; the builder edits the work copy. Copies alone are not a sandbox. |
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
@@ -21,8 +21,8 @@ the result before relying on it.
 
 Someone who has not chosen gets `--gate workspace` and `--booth required`: the agent edits files
 and runs commands inside the project without asking, commands run in the booth with no network,
-and it still asks before writing outside the project and before destructive or outward-facing
-commands. A flag chooses, and so does
+and it still asks before writing outside the project, before changing one of the project's commands
+and before destructive or outward-facing commands. A flag chooses, and so does
 `gate.mode` or `booth.mode` in your own settings file; a project's settings file cannot. The
 first line a run prints says which mode and booth it uses and where each came from.
 
@@ -159,6 +159,25 @@ whose name starts with `-` hands that name to the tool as an option. `cd` is not
 `cd sub && cargo test` is asked about; `cargo test --manifest-path sub/Cargo.toml` and
 `git -C sub status` are not.
 
+
+### Changes to a project's commands
+
+A command (skill) is a file that says what the model does when you type its name later. So in the `ask`, `workspace`
+and `dev` modes an agent that wants to write one asks you first, a new one included, and the question names the file:
+
+| Folder in the project | |
+| --- | --- |
+| `.recode/riffs`, `.recode/skills` | Recodeing's own |
+| `.agents/skills`, `.claude/skills` | Shared with other agents, and read by Recodeing too |
+
+A yes counts for that one change. When nobody can answer, as with `-p` and `-x`, the change is refused and the model
+is told why. `--gate free` and `--full-auto` allow it and note it on the tape. To allow it always, add a rule such as
+`{"tool": "write_file", "matches": {"path": "*/.recode/riffs/*"}, "action": "allow"}` to `gate.rules`.
+`recode undo` takes such a change back like any other.
+
+**Limits:** the gate reads what a call says it will write. A program that a command starts can write these files
+without being seen, as with every other file in the project. Presets, rules, themes and toolbox scripts are not asked
+about; a toolbox script runs only once you [trust it](#trusting-a-toolbox-script-or-sandbox-preset).
 
 ## Leaving the sandbox
 

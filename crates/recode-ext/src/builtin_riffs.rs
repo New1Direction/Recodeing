@@ -37,6 +37,7 @@ pub const BUILTIN_RIFFS: &[BuiltinRiff] = &[
     riff!("autoresearch": "ideas", "measuring", "models"),
     riff!("cinematic": "by-hand", "images", "models", "scene-tool"),
     riff!("design": "checks", "direction", "models", "motion", "type"),
+    riff!("investigate-mistakes":),
     riff!("research": "conflicts", "models", "parallel", "report"),
     riff!("visualize": "charts", "diagrams", "interactive", "models"),
 ];
@@ -88,9 +89,11 @@ mod tests {
         let listed: Vec<&str> = BUILTIN_RIFFS.iter().map(|riff| riff.name).collect();
         assert_eq!(names, listed);
         for riff in BUILTIN_RIFFS {
+            // One without sections has no folder for them.
             let mut sections: Vec<String> =
                 std::fs::read_dir(folder.join(riff.name).join("sections"))
-                    .unwrap()
+                    .into_iter()
+                    .flatten()
                     .map(|entry| entry.unwrap().file_name().into_string().unwrap())
                     .collect();
             sections.sort();

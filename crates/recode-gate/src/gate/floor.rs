@@ -17,6 +17,13 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::Path;
 
+/// Where a project keeps its own commands (skills). `recode_ext::riffs` looks in the same places.
+const COMMAND_FOLDERS: [[&str; 2]; 4] = [
+    [".recode", "riffs"],
+    [".recode", "skills"],
+    [".agents", "skills"],
+    [".claude", "skills"],
+];
 /// How many paths a question names.
 const PATHS_SHOWN: usize = 4;
 
@@ -96,6 +103,7 @@ impl Inner {
         let written = input.facts.writes.iter().chain(visible);
         let writes = each_once(written.map(|path| path.as_path()), base);
         self.workspace_stage(&input.tool, &writes, verdict);
+        self.own_command_stage(&input.tool, &writes, verdict);
         self.guarded_write(&input.tool, &writes)
             .or_else(|| self.guarded_read(input, base))
             .or_else(|| self.command_stage(input, base, report?, verdict))
@@ -149,6 +157,47 @@ impl Inner {
                 format!("`{tool}` writes outside the project ({shown}); free mode allows it");
             verdict.note(EVENT, RecordOutcome::Note, said, data);
         }
+    }
+
+    /// Stage 2, for what is not blocked: the project's own commands.
+    fn own_command_stage(&self, tool: &str, writes: &[NormalPath], verdict: &mut Verdict) {
+        const EVENT: &str = "own_command.guard";
+        let inside = writes.iter().filter(|path| self.world.inside(path));
+        let changed: Vec<String> = inside
+            .filter(|path| {
+                self.is_own_command(&path.lexical) || self.is_own_command(&path.resolved)
+            })
+            .map(|path| path.lexical.display().to_string())
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let shown = list(&changed, PATHS_SHOWN);
+        let data = json!({"paths": changed, "mode": mode_name(self.mode)});
+        if self.asks() {
+            let said = format!("`{tool}` would change a command of the project: {shown}");
+            verdict.note(EVENT, RecordOutcome::Ask, said, data);
+            let text = format!(
+                "it changes a command (skill) of this project, so what runs when you type it later: {shown}"
+            );
+            verdict.ask(AskKind::OwnCommand, EVENT, text);
+        } else {
+            let said =
+                format!("`{tool}` changes a command of the project ({shown}); free mode allows it");
+            verdict.note(EVENT, RecordOutcome::Note, said, data);
+        }
+    }
+
+    fn is_own_command(&self, path: &Path) -> bool {
+        let same = |a: &str, b: &str| match self.world.case_insensitive {
+            true => a.eq_ignore_ascii_case(b),
+            false => a == b,
+        };
+        let parts: Vec<_> = path.iter().filter_map(|part| part.to_str()).collect();
+        parts.windows(2).any(|pair| {
+            let is = |folder: &[&str; 2]| same(pair[0], folder[0]) && same(pair[1], folder[1]);
+            COMMAND_FOLDERS.iter().any(is)
+        })
     }
 
     /// Stage 2: guarded files.

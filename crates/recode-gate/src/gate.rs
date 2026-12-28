@@ -4,13 +4,15 @@
 //!
 //! 1. **Workspace guard.** Writes outside the project roots and the temporary directories are
 //!    asked about in `ask` and `workspace` modes, and allowed (and noted) in `free`.
-//! 2. **Guarded files.** A write to a guarded file is blocked.
+//! 2. **Guarded files.** A write to a guarded file is blocked. A write to one of the project's own
+//!    commands (skills) is asked about in `ask` and `workspace` modes, and noted in `free`: it changes
+//!    what runs when the person types that command later.
 //! 3. **Command guard.** A catastrophic command is blocked. A destructive or outward-facing one
 //!    is asked about in `ask` and `workspace` modes, and allowed (and noted) in `free`.
 //! 4. **Mode.** `ask` asks about every tool that is not read-only. `workspace` asks about tools
 //!    from outside (MCP, rack, pedals) that change things without saying what. `free` allows.
 //! 5. **Rules.** The first matching rule from settings may allow (which waives any ask from
-//!    stages 1, 3 and 4), ask, reject, or hand the decision to a program.
+//!    stages 1 to 4), ask, reject, or hand the decision to a program.
 //! 6. **Hooks.** `PreToolUse` hooks may block, add context for the model, or change the input.
 //!
 //! Then, if anything still wants the person asked: a remembered approval may answer; otherwise
@@ -50,7 +52,7 @@ use crate::outside_sandbox::{self, Leaving, option_allow_outside_sandbox};
 use crate::paths::{
     NormalPath, default_case_insensitive, is_within, normalize, probe_case_insensitive,
 };
-use crate::question::{QuestionParts, build_question, clip, one_line};
+use crate::question::{AskKind, QuestionParts, build_question, clip, one_line};
 use crate::record::{GateRecord, RecordOutcome};
 use crate::rules::{Caller, RuleMatch, RuleSet};
 use crate::runner::{Invocation, ProgramRunner, RunRequest, TokioRunner};
@@ -230,24 +232,6 @@ impl<'a> GateRequest<'a> {
 // ---------------------------------------------------------------------------------------------
 // Outputs
 // ---------------------------------------------------------------------------------------------
-
-/// Which stage wants the person asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AskKind {
-    /// Stage 1: a write outside the project.
-    OutsideWorkspace,
-    /// Stage 3: a destructive or outward-facing command.
-    Command,
-    /// Stage 4: the mode asks about this kind of tool.
-    Mode,
-    /// Stage 5: a rule says ask.
-    Rule,
-    /// Stage 5: a delegate program says ask.
-    Delegate,
-    /// After the stages: the command asks to run outside the sandbox. No mode or rule waives it.
-    OutsideSandbox,
-}
 
 /// One reason the person is being asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -919,7 +903,7 @@ impl Gate {
                     "Gate mode: ask. Tools that change something and all outside tools are asked about first."
                 }
                 GateMode::Workspace => {
-                    "Gate mode: workspace. The agent works freely inside the project roots. It asks before writing outside them, before destructive or outward-facing commands, and before outside tools whose effects cannot be verified."
+                    "Gate mode: workspace. The agent works freely inside the project roots. It asks before writing outside them, before changing one of the project's own commands (skills), before destructive or outward-facing commands, and before outside tools whose effects cannot be verified."
                 }
                 GateMode::Free => {
                     "Gate mode: free. The agent acts without asking. Guarded files and catastrophic commands are still blocked."

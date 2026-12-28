@@ -24,7 +24,7 @@ pub(crate) enum Switch {
 /// Flags of a normal conversation. Each one replaces the setting of the same meaning.
 #[derive(Clone, Debug, Default, Args)]
 pub(crate) struct RiffFlags {
-    /// Built-in riffs (research, design, visualize, cinematic, autoresearch) and their tools.
+    /// Built-in riffs (research, design, visualize, cinematic, autoresearch, investigate-mistakes) and their tools.
     #[arg(long, value_enum, value_name = "ON|OFF")]
     builtin_riffs: Option<Switch>,
     /// Let riff tools read public web pages and search.

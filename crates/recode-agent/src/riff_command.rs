@@ -113,6 +113,28 @@ impl RiffCommands {
 }
 
 impl Agent {
+    /// Whether the person typed `/name` in this conversation, as far as it is still here.
+    #[cfg_attr(
+        not(feature = "riff-tools"),
+        allow(dead_code, reason = "for the tools of riffs")
+    )]
+    pub(crate) fn person_ran(&self, name: &str) -> bool {
+        self.messages.iter().any(|message| {
+            message.role == recode_core::Role::User
+                && message.meta.kind.is_written_by_person()
+                && parse_invocation(&message.text()).is_some_and(|(typed, _)| typed == name)
+        })
+    }
+
+    /// Recodeing's data folder, for the tools of riffs.
+    #[cfg_attr(
+        not(feature = "riff-tools"),
+        allow(dead_code, reason = "for the tools of riffs")
+    )]
+    pub(crate) fn riff_data_dir(&self) -> Option<std::path::PathBuf> {
+        Some(self.riff_commands.as_ref()?.dirs.data.clone())
+    }
+
     /// Lets the person run a riff by typing `/name` or `/name arguments`, looking in `dirs`'s riff
     /// folders, each of `extra_dirs` (the `riff_dirs` setting), and the project.
     pub fn enable_riff_commands(&mut self, dirs: Dirs, extra_dirs: Vec<String>) {

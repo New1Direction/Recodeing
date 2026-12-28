@@ -454,6 +454,7 @@ inner tool's name, effect and paths: a rule about `run_trial` matches it here to
 | `check_page` | Opens a project page or a loopback address in a browser at two sizes, measures it and returns pictures. | `non_idempotent_effect` |
 | `check_sources` | Checks a finished report against the files and pages it names: quotes, sums, numbers and unmentioned corrections. Or checks a list of claims. | `read_only` |
 | `research_parallel` | Sends up to five questions to helpers that read at the same time, and checks their quotes. | `read_only` |
+| `read_corrections` | Gives the mistakes the person reported and the lessons that name them. Only after the person typed `/investigate-mistakes`. | `read_only` |
 | `run_trial` | Starts, tries, reports or finishes a study. Its commands run as `execute_command`. | `non_idempotent_effect` |
 | `search_web` | Searches the web through the service in `web.search`. Only with `riffs.web`. | `idempotent_effect` |
 | `fetch_page` | Reads a public web page as text. Only with `riffs.web`. | `idempotent_effect` |

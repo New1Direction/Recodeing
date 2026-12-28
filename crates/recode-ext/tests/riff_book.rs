@@ -88,7 +88,20 @@ fn built_in_riffs_are_complete_and_only_name_what_exists() {
         assert_eq!(riff.source, RiffSource::Builtin);
         assert_eq!(riff.license.as_deref(), Some("Apache-2.0"));
         let sections = book.sections(riff);
-        assert!(!sections.is_empty() && !sections.contains(&"models".to_string()));
+        assert!(!sections.contains(&"models".to_string()));
+        // A project changes this one by copying its one file, so everything it needs is in there.
+        if riff.name == "investigate-mistakes" {
+            assert!(sections.is_empty() && !riff.metadata.contains_key("recode-sections"));
+            let plan = book.plan(&riff.name, &sections, Reach::Used).unwrap();
+            let text = book.text(&plan.parts[0], None, Reach::Used).unwrap();
+            assert!(
+                plan.parts.len() == 1 && text.len() < 6_000,
+                "{}",
+                text.len()
+            );
+            continue;
+        }
+        assert!(!sections.is_empty());
         for name in ["claude-opus-5-6", "claude-haiku-5-5", "gemini-4-pro"] {
             assert!(
                 book.model_notes(riff, name).is_some(),
