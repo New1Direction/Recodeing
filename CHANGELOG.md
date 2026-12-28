@@ -2,6 +2,14 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.33.1] - 2026-12-28
+
+> **Security update:** please upgrade from 1.33.0 or earlier (closes the remaining Linux linked-worktree `.git` gap).
+
+### Fixed
+
+- **Linked worktree Git operations are anchored directly to the parent project's `.git/worktrees/<entry>` admin directory.** Recodeing resolves each managed worktree's admin directory from the parent repository via open directory descriptors (`HeldFolder`) and pins Git to it rather than reading a worktree's writable `.git` file, closing the remaining Linux linked-worktree gap noted in `v1.33.0`.
+
 ## [1.33.0] - 2026-12-28
 
 ### Added
