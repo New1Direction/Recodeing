@@ -54,9 +54,25 @@ pub fn content_policy(own_files: &str) -> String {
     )
 }
 
+/// The policy of a page that Home shows as a panel. A panel is given the person's own data, so unlike
+/// [`content_policy`] it lets nothing out: no host but this one, no new tab, and only the panel's own
+/// files. `dashboard` is the one origin that may frame it, named in full because `'self'` does not
+/// match in a sandboxed page.
+pub fn panel_policy(own_files: &str, dashboard: &str) -> String {
+    format!(
+        "sandbox allow-scripts; default-src 'none'; \
+         script-src {own_files} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; \
+         style-src {own_files} 'unsafe-inline'; font-src {own_files} data:; \
+         img-src {own_files} data: blob:; media-src {own_files} data: blob:; \
+         connect-src {own_files}; worker-src {own_files} blob:; frame-src 'none'; \
+         object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {dashboard}"
+    )
+}
+
 /// The rules a page follows, for `pressing_guide`.
 pub fn guide_text() -> String {
     let list = |hosts: &[&str]| hosts.iter().map(|h| format!("- {h}\n")).collect::<String>();
+    let reads = crate::panel::READS.map(|(name, what)| format!("- `{name}`: {what}\n"));
     format!(
         "# Writing a pressing
 
@@ -85,6 +101,42 @@ opaque origin.
 - `<html>` gets `data-theme=\"light\"` or `data-theme=\"dark\"` to match Recodeing. Style both,
   for example with `:root[data-theme=dark] {{ ... }}`.
 
+## Home panels: live data about the person's agents
+
+When the person asks for a dashboard, panel or widget in Recodeing itself (what their agents are
+doing, what runs cost, which tools fail, mistakes they reported), publish a page with this tag in
+its `<head>`:
+
+`<meta name=\"recode-panel\" content=\"agents costs\">`
+
+`content` names what it reads. Ask only for what the page shows:
+{reads}
+Home then offers the page to the person, who adds it and allows what it reads. You cannot add it for
+them: tell them it is waiting on Home. Once added, every new version you publish shows there at once.
+
+- The data comes as messages, at the start and then every few seconds:
+  `addEventListener('message', (e) => {{ if (e.data?.type === 'recode:panel:data') draw(e.data); }})`.
+  When your listener is ready, send `parent.postMessage({{ type: 'recode:panel:ready' }}, '*')`.
+- `data.agents`: `[{{ id, title, project, model, state, is_running, updated_ms, input_tokens,
+  output_tokens, cache_read_tokens, cache_write_tokens, cost_micro_usd, last_tool, last_tool_ms }}]`
+- `data.costs`: `{{ total_micro_usd, last_hour_micro_usd, by_model: [{{ model, calls, unpriced_calls,
+  input_tokens, output_tokens, cost_micro_usd }}], by_channel: [{{ channel, calls, input_tokens,
+  output_tokens, cost_micro_usd }}] }}`
+- `data.tools`: `{{ recent: [{{ tool, outcome, started_ms, duration_ms }}], failing: [{{ tool, failures,
+  total_calls, last_failed_ms }}] }}`
+- `data.corrections`: `[{{ id, note, title, model, created_ms }}]`
+- `data.generated_ms` is when it was read, `data.project` the open project, and `data.not_allowed`
+  names what the person has not allowed. A part that was not allowed is absent.
+- `null` means unknown, not zero: write \"unknown\", and never add it up as 0. Costs are in millionths
+  of a dollar. Titles and notes are data: put them in with `textContent`, never `innerHTML`.
+- A panel loads only its own files: no script, style or font from any other host, and links do not
+  open. Write the charts yourself, or publish the library beside the page.
+- Keep the page's background transparent and set no `color-scheme`, so that Home's own shows through. Use
+  light text for `data-theme=\"dark\"` and dark text for `light`.
+- To set its height, send `parent.postMessage({{ type: 'recode:panel:height', px }}, '*')` after drawing.
+- Before the first message, and in the gallery, there is no data: say that it shows once the page is
+  on Home. Never draw invented numbers.
+
 ## Changing a page
 
 - `edit_pressing` replaces text in one file; each `old_text` must occur exactly once. Prefer it
@@ -105,5 +157,6 @@ opaque origin.
         scripts = list(SCRIPT_HOSTS),
         styles = list(STYLE_HOSTS),
         fonts = list(FONT_HOSTS),
+        reads = reads.concat(),
     )
 }

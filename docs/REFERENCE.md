@@ -388,6 +388,11 @@ after it, so what a turn changed there stays and is not named. One that Git does
 other files, and otherwise what changed there is named. Recodeing reads the `.gitignore` files,
 `.git/info/exclude` and your own list of ignored files for all repositories for this, and does not start Git.
 
+Of a `.recode` folder, the files that change how Recodeing works in the project go back too: `riffs`, `skills`,
+`presets`, `rules`, `rules.md`, `themes`, `toolbox` and `sandboxes`, and an app's `app-db.json`. So a command that an
+agent wrote or refined is undone like any other file. The rest of the folder is not recorded: its settings, which an
+agent cannot write, and its caches, captures and worktrees.
+
 The files and the list change together. When the disk is full, or the list cannot be saved for another reason,
 nothing goes back and the message says so. A file that you save in that moment stays as you saved it, and is
 named. If Recodeing is killed while files go back, the turn is still on the

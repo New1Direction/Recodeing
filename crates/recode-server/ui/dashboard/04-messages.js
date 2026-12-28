@@ -515,10 +515,16 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     forkBtn.textContent = "Fork";
     forkBtn.title = "Go on from this reply in a copy of the conversation";
     forkBtn.addEventListener("click", () => void forkThread(row));
+    const reportBtn = document.createElement("button");
+    reportBtn.type = "button";
+    reportBtn.className = "entry-action-btn";
+    reportBtn.textContent = "Report a mistake";
+    reportBtn.title = "Keep a note of what was wrong with this reply";
+    reportBtn.addEventListener("click", () => void reportMistake(row));
     const timeSpan = document.createElement("span");
     timeSpan.className = "entry-time";
     timeSpan.textContent = "just now";
-    footer.append(copyBtn, retryBtn, forkBtn, timeSpan);
+    footer.append(copyBtn, retryBtn, forkBtn, reportBtn, timeSpan);
     body.append(footer);
   }
 

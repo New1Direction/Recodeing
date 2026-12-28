@@ -37,7 +37,7 @@ fn id() -> Value {
 fn publish_def() -> ToolDef {
     ToolDef {
         name: "publish_pressing",
-        description: "Publish a web page as a pressing: a page that stays on this Mac, keeps every version, and opens in Recodeing's Pressings gallery. To create one, give title and either content (one HTML document, served as index.html) or files (each read from an absolute path on this machine and served at its `as` path; index.html is required). To change one, give id and base_version (the live version); files you do not name are kept, and remove drops files. Read pressing_guide before writing your first page.",
+        description: "Publish a web page as a pressing: a page that stays on this Mac, keeps every version, and opens in Recodeing's Pressings gallery. To create one, give title and either content (one HTML document, served as index.html) or files (each read from an absolute path on this machine and served at its `as` path; index.html is required). To change one, give id and base_version (the live version); files you do not name are kept, and remove drops files. A page can also be a live panel on Recodeing's Home, showing what the person's agents do and cost. Read pressing_guide before writing your first page.",
         input_schema: object(
             json!({
                 "id": id(),

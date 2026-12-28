@@ -54,7 +54,7 @@ fn parse_target(raw_path: &str) -> Option<Target> {
 }
 
 /// `?theme=light` or `?theme=dark`; anything else is ignored.
-fn theme_of(query: Option<&str>) -> Option<&'static str> {
+pub fn theme_of(query: Option<&str>) -> Option<&'static str> {
     query?.split('&').find_map(|pair| match pair {
         "theme=light" => Some("light"),
         "theme=dark" => Some("dark"),
@@ -63,7 +63,7 @@ fn theme_of(query: Option<&str>) -> Option<&'static str> {
 }
 
 /// Add `data-theme` to the first `<html` tag, if there is one.
-fn with_theme(mut body: Vec<u8>, theme: &str) -> Vec<u8> {
+pub fn with_theme(mut body: Vec<u8>, theme: &str) -> Vec<u8> {
     let found = body.windows(6).position(|w| {
         w[..5].eq_ignore_ascii_case(b"<html")
             && (w[5].is_ascii_whitespace() || w[5] == b'>' || w[5] == b'/')

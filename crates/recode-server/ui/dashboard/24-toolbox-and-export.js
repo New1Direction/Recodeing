@@ -99,6 +99,33 @@ function savedReplyAt(row) {
   return Array.from(ui.timeline.querySelectorAll("[data-reply-id]")).filter((el) => el.dataset.replyId && before(el)).pop()?.dataset.replyId;
 }
 
+let correctionsLoading = null;
+
+/** Opens the form for what was wrong with a reply. Its script loads the first time. */
+async function reportMistake(row) {
+  correctionsLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "./corrections.js";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      correctionsLoading = null;
+      script.remove();
+      reject(new Error("corrections.js did not load"));
+    };
+    document.head.append(script);
+  });
+  try {
+    await correctionsLoading;
+    globalThis.RecodeCorrections.open(row, {
+      headers: () => apiHeaders(true),
+      reply: writtenText.get(row) || "",
+      said: showMagicToast,
+    });
+  } catch (error) {
+    showMagicToast("The form did not open", error.message, "error");
+  }
+}
+
 async function forkThread(upToEl, noteText = "") {
   const live = sessionMode === "live";
   if (live && active) return setStatus("Working", "Wait for the agent to finish, or stop it, before forking");

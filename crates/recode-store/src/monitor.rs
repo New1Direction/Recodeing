@@ -2,8 +2,10 @@
 //! failed runs in `recode.db`.
 
 use crate::store::Result;
+use recode_core::Message;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -376,6 +378,86 @@ pub fn monitor_snapshot(path: &Path, limit: usize) -> Result<Option<StoreMonitor
         active_runs,
         open_tool_calls,
     }))
+}
+
+/// What one model was asked and what it cost, over all recorded calls.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelSpendSnapshot {
+    /// The model that was asked for.
+    pub model: String,
+    /// Recorded calls.
+    pub calls: u64,
+    /// Calls of which the cost is not known. The cost below leaves them out.
+    pub unpriced_calls: u64,
+    /// Total non-cached input tokens (`None` when unknown).
+    pub input_tokens: Option<i64>,
+    /// Total output tokens (`None` when unknown).
+    pub output_tokens: Option<i64>,
+    /// Total known spend in micro-USD (`None` when no call has a price).
+    pub cost_micro_usd: Option<i64>,
+}
+
+/// Spend by model, the most first, read-only like [`monitor_snapshot`]. Empty when there is no database.
+pub fn model_spend(path: &Path) -> Result<Vec<ModelSpendSnapshot>> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(MONITOR_BUSY_TIMEOUT)?;
+    let mut stmt = conn.prepare(
+        "SELECT model, COUNT(*), SUM(cost_micro_usd IS NULL), SUM(input_tokens), SUM(output_tokens),
+                SUM(cost_micro_usd)
+         FROM model_calls
+         GROUP BY model
+         ORDER BY COALESCE(SUM(cost_micro_usd), 0) DESC, COUNT(*) DESC, model
+         LIMIT 20",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(ModelSpendSnapshot {
+            model: r.get(0)?,
+            calls: r.get(1)?,
+            unpriced_calls: r.get(2)?,
+            input_tokens: r.get(3)?,
+            output_tokens: r.get(4)?,
+            cost_micro_usd: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// How each of `takes` began: the text of its first message by the person, as it is stored. For a list that
+/// has no title to show. A take without one, or whose message cannot be read, is left out.
+pub fn first_messages<'a>(
+    path: &Path,
+    takes: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, String>> {
+    let mut found = HashMap::new();
+    if !path.is_file() {
+        return Ok(found);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(MONITOR_BUSY_TIMEOUT)?;
+    let mut stmt = conn.prepare(
+        "SELECT body FROM messages WHERE take_id = ?1 AND role = 'user' ORDER BY seq LIMIT 8",
+    )?;
+    for take in takes {
+        let bodies = stmt.query_map([take], |r| r.get::<_, String>(0))?;
+        for body in bodies {
+            // What Recodeing itself told the model is a message of this role too.
+            let message = serde_json::from_str::<Message>(&body?).ok();
+            if let Some(message) = message.filter(|m| m.meta.kind.is_written_by_person()) {
+                found.insert(take.to_owned(), message.text());
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

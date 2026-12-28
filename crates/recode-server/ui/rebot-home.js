@@ -562,6 +562,8 @@
     shell.append(bento);
   }
 
+  // Text for the person to finish, sent to the chat and not to a swarm.
+  const compose = (text) => { runMode = "chat"; draftText = text; void refreshHome().then(() => document.querySelector(".rebot-prompt-area")?.focus()); };
   let refreshId = 0;
   const board = globalThis.RecodeProjectTools?.createBoard({
     api, refreshHome, isHomeOpen: () => homeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink,
@@ -719,7 +721,8 @@
     board?.render(shell, data, { cloudMode, home, needsCount, fieldPending, reviews, pending, inbox, trippedRuns });
     if (!cloudMode) renderLocalSections(shell, ws, [], takes, readOpenChangesCount());
     else renderCloudBento(shell, data, home, runs);
-    view.replaceChildren(shell);
+    const place = !cloudMode && globalThis.RecodeProjectTools?.placeHome;
+    if (place) place(view, shell, { api, compose, isOpen: () => homeOpen }); else view.replaceChildren(shell);
     syncAreaHeight();
   }
 

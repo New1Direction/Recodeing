@@ -12,6 +12,8 @@
 mod api;
 mod content;
 
+pub use content::{theme_of, with_theme};
+
 use crate::instance::{self, ServerInfo};
 use crate::{Press, PressError, now_ms};
 use axum::Router;

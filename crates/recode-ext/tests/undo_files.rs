@@ -664,3 +664,44 @@ fn a_file_that_somebody_deleted_since_is_not_brought_back() {
     );
     assert_eq!(place.files(), texts(&[("b", "new")]));
 }
+
+const SKILL: &str = ".recode/riffs/weekly-failures/SKILL.md";
+
+/// What an agent writes to change how Recodeing works here goes back like any other file.
+#[test]
+fn a_changed_command_of_the_project_goes_back() {
+    let place = Place::new(&[(SKILL, "good\n")]);
+    place.turn("refine it", |place| {
+        place.write(SKILL, "bad\n");
+        place.write(".recode/presets/new.md", "made\n");
+        place.write("apps/a/.recode/themes/dusk.json", "{}\n");
+    });
+    let undone = place.undo().unwrap();
+    assert_eq!(undone.files_changed.len(), 3, "{undone:?}");
+    assert_eq!(place.files(), texts(&[(SKILL, "good\n")]));
+    place.redo().unwrap();
+    assert_eq!(
+        fs::read_to_string(place.project.join(SKILL)).unwrap(),
+        "bad\n"
+    );
+}
+
+/// The settings, the caches and the captures in `.recode` are not the turn's to put back.
+#[test]
+fn the_rest_of_the_recode_folder_is_left_alone() {
+    let settings = ".recode/settings.json";
+    let place = Place::new(&[(settings, "{}\n"), ("a.txt", "one\n")]);
+    place.turn("work", |place| {
+        place.write("a.txt", "two\n");
+        place.write(settings, "{\"ui\":{}}\n");
+        place.write(".recode/captures/shot.txt", "picture\n");
+    });
+    let undone = place.undo().unwrap();
+    assert_eq!(undone.files_changed.len(), 1, "{undone:?}");
+    let left = [
+        (".recode/captures/shot.txt", "picture\n"),
+        (settings, "{\"ui\":{}}\n"),
+        ("a.txt", "one\n"),
+    ];
+    assert_eq!(place.files(), texts(&left));
+}

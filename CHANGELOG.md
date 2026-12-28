@@ -2,6 +2,17 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Live panels on Home.** Ask an agent for one, such as "Add a panel showing what my agents are doing". Home offers it with what it could read, and it reads nothing until you add it. It stays after a restart, shows a new version by itself, and has **Undo last change**. See [Panels on Home](docs/PRESSINGS.md#panels-on-home).
+- **Report a mistake** under a reply keeps a note of what was wrong, for each project. A panel can show the notes if you allow it.
+
+### Fixed
+
+- `recode undo` takes back changes to a project's own commands, presets, rules, themes and toolbox scripts in `.recode`. It passed over them before, so a command that an agent changed could not be put back.
+
 ## [1.32.0] - 2026-12-27
 
 **Before updating from 1.31.0, bot users should [copy their bots database](https://github.com/New1Direction/Recodeing/blob/main/docs/BOTS.md#storage).** Opening it upgrades `bots.db` from schema 4 to 5. Version 1.31.0 cannot reopen the upgraded file. See the [upgrade guide](https://github.com/New1Direction/Recodeing/blob/main/docs/UPGRADING.md) for rollback instructions and changes affecting scripts.
