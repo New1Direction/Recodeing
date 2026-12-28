@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "Recodeing",
   "short_name": "Recodeing",
-  "description": "In-browser and local AI coding workspace with an instant Linux sandbox",
+  "description": "Local and remote AI coding workspace with plugins, live co-op browser, worktree Kanban, voice orb, and instant sandbox",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0b0c10",
   "theme_color": "#0b0c10",
@@ -11,7 +13,16 @@
       "src": "./orb.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  }
 }

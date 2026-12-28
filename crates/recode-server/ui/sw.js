@@ -105,6 +105,14 @@ const CORE_ASSETS = [
   "./business-starters.js",
   "./experience-mode.js",
   "./studio-hub.js",
+  "./plugins.js",
+  "./plugins.css",
+  "./coop-browser.js",
+  "./coop-browser.css",
+  "./coordinator.js",
+  "./coordinator.css",
+  "./voice-orb.js",
+  "./voice-orb.css",
   "./state-files.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",
@@ -156,5 +164,36 @@ self.addEventListener("fetch", (event) => {
         return res;
       })
       .catch(() => caches.match(req)),
+  );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = { title: "Recodeing", body: "An agent needs your attention." };
+  try {
+    if (event.data) payload = Object.assign(payload, event.data.json());
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || "Recodeing", {
+      body: payload.body || "",
+      icon: "./orb.png",
+      badge: "./orb.png",
+      data: { url: payload.url || "./" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "./";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ("focus" in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      return undefined;
+    }),
   );
 });

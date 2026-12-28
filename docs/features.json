@@ -16158,6 +16158,84 @@
           "nav-board"
         ]
       }
+    },
+    {
+      "id": "background-computer-use",
+      "name": "Capability-gated Background macOS Computer Use (opt-in CGWindowID capture)",
+      "group": "tools",
+      "tier": "optional",
+      "part": "always",
+      "surfaces": [
+        "library",
+        "dashboard"
+      ],
+      "default_state": "opt_in",
+      "files": [
+        "crates/recode-tools/src/computer_use.rs"
+      ],
+      "tests": [
+        "crates/recode-tools/src/computer_use.rs"
+      ],
+      "depends_on": [],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {}
+    },
+    {
+      "id": "roam-multiplayer-voice-pwa",
+      "name": "Multi-subscriber Session Bus, SQLite RBAC Share Links, Web Push PWA, Local CPU Voice Orb & Computer Use API",
+      "group": "workspace",
+      "tier": "optional",
+      "part": "dashboard",
+      "surfaces": [
+        "dashboard"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-server/src/session/bus.rs",
+        "crates/recode-server/src/rbac.rs",
+        "crates/recode-server/src/push_api.rs",
+        "crates/recode-server/src/voice_api.rs",
+        "crates/recode-server/src/computer_use_api.rs",
+        "crates/recode-server/ui/voice-orb.js",
+        "crates/recode-server/ui/voice-orb.css"
+      ],
+      "tests": [
+        "crates/recode-server/src/session/bus.rs",
+        "crates/recode-server/src/rbac.rs",
+        "crates/recode-server/src/push_api.rs",
+        "crates/recode-server/src/voice_api.rs",
+        "crates/recode-server/src/computer_use_api.rs"
+      ],
+      "depends_on": [
+        "background-computer-use"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "http_routes_dashboard": [
+          "GET|POST /api/shares",
+          "GET /api/shares/whoami",
+          "DELETE /api/shares/{id}",
+          "GET /api/push/config",
+          "POST /api/push/subscribe",
+          "DELETE /api/push/subscribe/{id}",
+          "POST /api/push/notify",
+          "GET /api/voice/status",
+          "POST /api/voice/transcribe",
+          "POST /api/voice/speak",
+          "GET /voice-orb.js",
+          "GET /voice-orb.css",
+          "GET /api/computer-use/status",
+          "POST /api/computer-use/toggle",
+          "POST /api/computer-use/capture"
+        ],
+        "palette_items": [
+          "Voice Orb & Roam Controls (RBAC Shares, Push, Background CU)"
+        ]
+      }
     }
   ]
 }

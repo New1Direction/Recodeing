@@ -13,6 +13,7 @@
 
 pub mod browser;
 mod command;
+pub mod computer_use;
 mod files;
 mod find;
 mod graph;

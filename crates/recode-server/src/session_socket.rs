@@ -1,6 +1,6 @@
 //! The page's socket: its limits, what may pass to the agent, and what the page is told.
 
-use crate::request_auth::{RESUME_PROTOCOL_PREFIX, WsAuth, authenticate_ws};
+use crate::request_auth::authenticate_ws_with_role;
 use crate::{DashboardConfig, Shared, session};
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
@@ -24,24 +24,28 @@ pub(crate) async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some(auth_mode) = authenticate_ws(&headers, &state) else {
+    let Some((_auth_mode, role, selected_protocol)) = authenticate_ws_with_role(&headers, &state)
+    else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    if state
-        .active_client
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return StatusCode::CONFLICT.into_response();
+    // Single-use mock/demo sessions remain single-client (409); live sessions allow concurrent
+    // desktop, phone, and RBAC collaborator subscribers on the multi-subscriber SessionBus.
+    if state.live_manager.is_none() {
+        if role != crate::rbac::ShareRole::Owner {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if state
+            .active_client
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return StatusCode::CONFLICT.into_response();
+        }
     }
-    let selected_protocol = match auth_mode {
-        WsAuth::TokenProtocol => state.protocol.clone(),
-        WsAuth::ResumeProtocol => format!("{RESUME_PROTOCOL_PREFIX}{}", state.token),
-    };
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
         .protocols([selected_protocol])
-        .on_upgrade(move |socket| session::handle_socket(socket, state))
+        .on_upgrade(move |socket| session::handle_socket_with_role(socket, state, role))
 }
 
 pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {

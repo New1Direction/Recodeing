@@ -17,75 +17,12 @@ use tokio::{
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
+pub(crate) mod bus;
 pub(crate) mod choices;
 pub(crate) mod history;
 
+use bus::StreamCheck;
 use history::History;
-
-const MAX_EVENTS: usize = 50_000;
-
-struct StreamCheck {
-    started: bool,
-    session_id: Value,
-    result: bool,
-    events: usize,
-}
-
-impl StreamCheck {
-    fn new() -> Self {
-        Self {
-            started: false,
-            session_id: Value::Null,
-            result: false,
-            events: 0,
-        }
-    }
-
-    fn accept(&mut self, line: &str) -> bool {
-        self.events += 1;
-        if self.events > MAX_EVENTS || self.result {
-            return false;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            return false;
-        };
-        let Some(object) = value.as_object() else {
-            return false;
-        };
-        let Some(kind) = object.get("type").and_then(Value::as_str) else {
-            return false;
-        };
-        if !self.started {
-            if kind != "system"
-                || object.get("subtype").and_then(Value::as_str) != Some("init")
-                || object.get("protocol").and_then(Value::as_str) != Some("recode-line@v1")
-            {
-                return false;
-            }
-            let Some(session_id) = object.get("session_id") else {
-                return false;
-            };
-            if !session_id.is_null() && !session_id.is_string() {
-                return false;
-            }
-            self.session_id = session_id.clone();
-            self.started = true;
-            return true;
-        }
-        if object.get("session_id") != Some(&self.session_id)
-            || object
-                .get("parent_tool_use_id")
-                .is_some_and(|v| !v.is_null())
-            || (kind == "system" && object.get("subtype").and_then(Value::as_str) == Some("init"))
-        {
-            return false;
-        }
-        if kind == "result" {
-            self.result = true;
-        }
-        true
-    }
-}
 
 struct ClientClaimGuard(Arc<Shared>);
 
@@ -151,7 +88,7 @@ struct LiveChildState {
     stdin: Option<ChildStdin>,
     child: Option<Program>,
     reader_task: Option<JoinHandle<()>>,
-    live_tx: Option<mpsc::Sender<String>>,
+    bus: bus::SessionBus,
 }
 
 pub(crate) struct LiveSessionManager {
@@ -190,7 +127,7 @@ impl LiveSessionManager {
                 stdin: None,
                 child: None,
                 reader_task: None,
-                live_tx: None,
+                bus: bus::SessionBus::default(),
             }),
         }
     }
@@ -467,30 +404,34 @@ impl LiveSessionManager {
     async fn attach_and_snapshot(
         &self,
         shared: &Arc<Shared>,
-        tx: mpsc::Sender<String>,
-    ) -> Result<LiveSnapshot, &'static str> {
+    ) -> Result<(u64, mpsc::Receiver<String>, LiveSnapshot), &'static str> {
         let mut guard = self.inner.lock().await;
         let need_spawn = guard.child.is_none() || guard.stdin.is_none() || guard.child_ended;
         if need_spawn {
             let resume_id = guard.active_take_id.clone();
             Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
         }
-        guard.live_tx = Some(tx);
-        Ok(LiveSnapshot {
-            provider: guard.provider.clone(),
-            model: guard.model.clone(),
-            orchestrator: guard.orchestrator.clone(),
-            take_id: guard.active_take_id.clone(),
-            history: guard.history.clone(),
-            stream_thinking: guard.stream_thinking.clone(),
-            stream_text: guard.stream_text.clone(),
-            active_turn: guard.active_turn,
-        })
+        let (sub_id, rx) = guard.bus.subscribe();
+        let subscribers = guard.bus.subscriber_count();
+        Ok((
+            sub_id,
+            rx,
+            LiveSnapshot {
+                provider: guard.provider.clone(),
+                model: guard.model.clone(),
+                orchestrator: guard.orchestrator.clone(),
+                take_id: guard.active_take_id.clone(),
+                history: guard.history.clone(),
+                stream_thinking: guard.stream_thinking.clone(),
+                stream_text: guard.stream_text.clone(),
+                active_turn: guard.active_turn,
+                subscribers,
+            },
+        ))
     }
 
-    async fn detach_ws(&self) {
-        let mut guard = self.inner.lock().await;
-        guard.live_tx = None;
+    async fn detach_ws(&self, sub_id: u64) {
+        self.inner.lock().await.bus.unsubscribe(sub_id);
     }
 
     async fn handle_ws_input(
@@ -570,6 +511,7 @@ struct LiveSnapshot {
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
+    subscribers: usize,
 }
 
 async fn live_reader_loop(
@@ -588,7 +530,7 @@ async fn live_reader_loop(
         let next = output.next().await;
         match next {
             Some(Ok(line)) if check.accept(&line) => {
-                let mut tx_opt = None;
+                let mut senders = Vec::new();
                 if let Ok(parsed) = serde_json::from_str::<Value>(&line) {
                     let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
                     let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
@@ -639,35 +581,34 @@ async fn live_reader_loop(
                             guard.history.push(line.clone());
                         }
                     }
-                    tx_opt = guard.live_tx.clone();
+                    senders = guard.bus.senders();
                 }
-                if let Some(tx) = tx_opt {
-                    let _ = tx.send(line).await;
+                let dead = bus::fanout(senders, &line).await;
+                if !dead.is_empty() {
+                    manager.inner.lock().await.bus.prune(&dead);
                 }
             }
             Some(_) => {
-                let tx_opt = {
+                let senders = {
                     let mut guard = manager.inner.lock().await;
                     if guard.generation != generation {
                         return;
                     }
                     guard.child_ended = true;
                     guard.active_turn = false;
-                    guard.live_tx.clone()
+                    guard.bus.senders()
                 };
-                if let Some(tx) = tx_opt {
-                    let err_msg = json!({
-                        "type": "dashboard",
-                        "format": "recode-dashboard@v2",
-                        "subtype": "error",
-                        "message": "The agent returned an invalid or oversized event; inspect the project before retrying."
-                    });
-                    let _ = tx.send(err_msg.to_string()).await;
-                }
+                let err_msg = json!({
+                    "type": "dashboard",
+                    "format": "recode-dashboard@v2",
+                    "subtype": "error",
+                    "message": "The agent returned an invalid or oversized event; inspect the project before retrying."
+                });
+                let _ = bus::fanout(senders, &err_msg.to_string()).await;
                 break;
             }
             None => {
-                let tx_opt = {
+                let senders = {
                     let mut guard = manager.inner.lock().await;
                     if guard.generation != generation {
                         return;
@@ -676,48 +617,49 @@ async fn live_reader_loop(
                     guard.active_turn = false;
                     guard.stdin = None;
                     guard.child = None;
-                    guard.live_tx.clone()
+                    guard.bus.senders()
                 };
-                if let Some(tx) = tx_opt {
-                    let notice_json = if check.result {
-                        json!({
-                            "type": "dashboard",
-                            "format": "recode-dashboard@v2",
-                            "subtype": "closed",
-                            "message": "Session ended. Send a message or resume a saved session to continue."
-                        })
-                    } else {
-                        json!({
-                            "type": "dashboard",
-                            "format": "recode-dashboard@v2",
-                            "subtype": "error",
-                            "message": stop_reason::ended_without_result(stderr.take()).await
-                        })
-                    };
-                    let _ = tx.send(notice_json.to_string()).await;
-                }
+                let notice_json = if check.result {
+                    json!({
+                        "type": "dashboard",
+                        "format": "recode-dashboard@v2",
+                        "subtype": "closed",
+                        "message": "Session ended. Send a message or resume a saved session to continue."
+                    })
+                } else {
+                    json!({
+                        "type": "dashboard",
+                        "format": "recode-dashboard@v2",
+                        "subtype": "error",
+                        "message": stop_reason::ended_without_result(stderr.take()).await
+                    })
+                };
+                let _ = bus::fanout(senders, &notice_json.to_string()).await;
                 break;
             }
         }
     }
 }
 
-pub(crate) async fn handle_socket(socket: WebSocket, state: Arc<Shared>) {
-    let _claim_guard = ClientClaimGuard(state.clone());
+pub(crate) async fn handle_socket_with_role(
+    socket: WebSocket,
+    state: Arc<Shared>,
+    role: crate::rbac::ShareRole,
+) {
     if state.live_manager.is_some() {
-        run_live_session(socket, state).await;
+        run_live_session(socket, state, role).await;
     } else {
+        let _claim_guard = ClientClaimGuard(state.clone());
         let _ended = SessionEnded(state.clone());
         run_single_session(socket, state).await;
     }
 }
 
-async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
+async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>, role: crate::rbac::ShareRole) {
     let Some(manager) = state.live_manager.clone() else {
         return;
     };
-    let (tx, mut rx) = mpsc::channel::<String>(256);
-    let snapshot = match manager.attach_and_snapshot(&state, tx).await {
+    let (sub_id, mut rx, snapshot) = match manager.attach_and_snapshot(&state).await {
         Ok(s) => s,
         Err(msg) => {
             notice(&mut socket, "error", msg).await;
@@ -733,6 +675,8 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         snapshot.take_id.as_deref(),
     );
     ready["start_missing"] = snapshot.history.start_missing().into();
+    ready["role"] = role.as_str().into();
+    ready["subscribers"] = snapshot.subscribers.into();
     if !matches!(
         tokio::time::timeout(
             SOCKET_TIMEOUT,
@@ -741,7 +685,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         .await,
         Ok(Ok(()))
     ) {
-        manager.detach_ws().await;
+        manager.detach_ws(sub_id).await;
         return;
     }
 
@@ -754,7 +698,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
             .await,
             Ok(Ok(()))
         ) {
-            manager.detach_ws().await;
+            manager.detach_ws(sub_id).await;
             return;
         }
     }
@@ -810,7 +754,9 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         tokio::select! {
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
-                    if let Err(refused) = manager.handle_ws_input(&state, &line).await {
+                    if !role.can_send_session_input() {
+                        notice(&mut socket, "input_rejected", "Viewer role is read-only.").await;
+                    } else if let Err(refused) = manager.handle_ws_input(&state, &line).await {
                         crate::changes_api::tell_refused(&mut socket, refused, &line).await;
                         if refused.0 == "error" {
                             break;
@@ -839,7 +785,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         }
     }
 
-    manager.detach_ws().await;
+    manager.detach_ws(sub_id).await;
 }
 
 async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {

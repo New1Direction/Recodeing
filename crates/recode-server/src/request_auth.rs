@@ -49,29 +49,36 @@ pub(crate) enum WsAuth {
 /// Subprotocol prefix a reloaded page offers, followed by the session secret.
 pub(crate) const RESUME_PROTOCOL_PREFIX: &str = "recode-v1r.";
 
-pub(crate) fn authenticate_ws(headers: &HeaderMap, state: &Shared) -> Option<WsAuth> {
+pub(crate) fn authenticate_ws_with_role(
+    headers: &HeaderMap,
+    state: &Shared,
+) -> Option<(WsAuth, crate::rbac::ShareRole, String)> {
     if !host_matches(headers, state) || !origin_matches(headers, state) {
         return None;
     }
     let protocols = headers
         .get(header::SEC_WEBSOCKET_PROTOCOL)
         .and_then(|v| v.to_str().ok())?;
-    if protocols
-        .split(',')
-        .any(|p| secret_eq(p.trim(), &state.protocol))
-    {
-        return Some(WsAuth::TokenProtocol);
-    }
-    if state.live_manager.is_some()
-        && protocols.split(',').any(|p| {
-            p.trim()
-                .strip_prefix(RESUME_PROTOCOL_PREFIX)
-                .is_some_and(|candidate| secret_eq(candidate, &state.token))
-        })
-    {
-        return Some(WsAuth::ResumeProtocol);
+    for proto in protocols.split(',').map(str::trim) {
+        if let Some(tok) = proto.strip_prefix("recode-v1.")
+            && let Some(role) = crate::rbac::resolve_token_role(state, tok)
+        {
+            return Some((WsAuth::TokenProtocol, role, proto.to_owned()));
+        }
+        if state.live_manager.is_some()
+            && let Some(tok) = proto.strip_prefix(RESUME_PROTOCOL_PREFIX)
+            && let Some(role) = crate::rbac::resolve_token_role(state, tok)
+        {
+            return Some((WsAuth::ResumeProtocol, role, proto.to_owned()));
+        }
     }
     None
+}
+
+pub(crate) fn authenticate_ws(headers: &HeaderMap, state: &Shared) -> Option<WsAuth> {
+    authenticate_ws_with_role(headers, state)
+        .filter(|(_, role, _)| *role == crate::rbac::ShareRole::Owner)
+        .map(|(auth, _, _)| auth)
 }
 
 #[cfg(test)]

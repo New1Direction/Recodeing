@@ -341,6 +341,13 @@ function buildCmdkCatalog() {
       run: () => void window.RecodeCoordinator?.open(),
     },
     {
+      title: "Voice Orb & Roam Controls (RBAC Shares, Push, Background CU)",
+      desc: "Open local CPU Voice Orb, mint scoped RBAC share links, configure PWA Push & Computer Use",
+      cat: "Workspace",
+      keywords: "voice orb roam share rbac multiplayer push pwa computer use",
+      run: () => void window.RecodeRoamVoice?.open(),
+    },
+    {
       title: "Climb: Project Scores",
       desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
       cat: "Project",
