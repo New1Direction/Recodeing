@@ -93,6 +93,7 @@ struct LiveChildState {
 
 pub(crate) struct LiveSessionManager {
     inner: Mutex<LiveChildState>,
+    input_lock: Mutex<()>,
 }
 
 impl LiveSessionManager {
@@ -129,6 +130,7 @@ impl LiveSessionManager {
                 reader_task: None,
                 bus: bus::SessionBus::default(),
             }),
+            input_lock: Mutex::new(()),
         }
     }
 
@@ -411,7 +413,9 @@ impl LiveSessionManager {
             let resume_id = guard.active_take_id.clone();
             Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
         }
-        let (sub_id, rx) = guard.bus.subscribe();
+        let Some((sub_id, rx)) = guard.bus.subscribe() else {
+            return Err("Too many concurrent subscribers attached to this session.");
+        };
         let subscribers = guard.bus.subscriber_count();
         Ok((
             sub_id,
@@ -439,6 +443,7 @@ impl LiveSessionManager {
         shared: &Arc<Shared>,
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
+        let _io = self.input_lock.lock().await;
         let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
         let is_cut = matches!(
@@ -482,6 +487,8 @@ impl LiveSessionManager {
         }
 
         if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {
+            let mut guard = self.inner.lock().await;
+            guard.child_ended = true;
             return Err((
                 "error",
                 "The agent's input outcome is unknown; inspect the project before retrying.",
@@ -641,24 +648,38 @@ async fn live_reader_loop(
     }
 }
 
-pub(crate) async fn handle_socket_with_role(
+pub(crate) async fn handle_socket_with_identity(
     socket: WebSocket,
     state: Arc<Shared>,
-    role: crate::rbac::ShareRole,
+    ident: crate::rbac::ShareIdentity,
 ) {
     if state.live_manager.is_some() {
-        run_live_session(socket, state, role).await;
+        run_live_session(socket, state, ident).await;
     } else {
         let _claim_guard = ClientClaimGuard(state.clone());
         let _ended = SessionEnded(state.clone());
-        run_single_session(socket, state).await;
+        bus::run_single_session(socket, state).await;
     }
 }
 
-async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>, role: crate::rbac::ShareRole) {
+async fn run_live_session(
+    mut socket: WebSocket,
+    state: Arc<Shared>,
+    ident: crate::rbac::ShareIdentity,
+) {
     let Some(manager) = state.live_manager.clone() else {
         return;
     };
+    let role = ident.role;
+    let share_id = ident.share_id.clone();
+    if let Some(sid) = share_id.clone() {
+        let st = Arc::clone(&state);
+        let detail = format!("role={} scope={}", role.as_str(), ident.scope);
+        tokio::task::spawn_blocking(move || {
+            crate::rbac::record_share_event(&st, &sid, "ws_connected", &detail);
+        });
+    }
+    let mut revocations = crate::rbac::subscribe_revocations();
     let (sub_id, mut rx, snapshot) = match manager.attach_and_snapshot(&state).await {
         Ok(s) => s,
         Err(msg) => {
@@ -752,10 +773,36 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>, role: crate
 
     loop {
         tokio::select! {
+            revoked = revocations.recv(), if share_id.is_some() => {
+                if let Ok(rev_id) = revoked && share_id.as_deref() == Some(rev_id.as_str()) {
+                    notice(&mut socket, "closed", "Share access was revoked by the owner.").await;
+                    break;
+                }
+            }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
-                    if !role.can_send_session_input() {
-                        notice(&mut socket, "input_rejected", "Viewer role is read-only.").await;
+                    if let Some(sid) = share_id.clone() {
+                        let st = Arc::clone(&state);
+                        let active = tokio::task::spawn_blocking(move || crate::rbac::is_share_active(&st, &sid))
+                            .await
+                            .unwrap_or(false);
+                        if !active {
+                            notice(&mut socket, "closed", "Share link has expired or been revoked.").await;
+                            break;
+                        }
+                    }
+                    let allowed = match recode_line::parse_in_line(&line, 1) {
+                        Ok(Some(msg)) => role.can_send_message(&msg),
+                        _ => role == crate::rbac::ShareRole::Owner,
+                    };
+                    if !allowed {
+                        if let Some(sid) = share_id.clone() {
+                            let st = Arc::clone(&state);
+                            tokio::task::spawn_blocking(move || {
+                                crate::rbac::record_share_event(&st, &sid, "ws_denied", "command forbidden for role");
+                            });
+                        }
+                        notice(&mut socket, "input_rejected", "Your share role cannot perform that session action.").await;
                     } else if let Err(refused) = manager.handle_ws_input(&state, &line).await {
                         crate::changes_api::tell_refused(&mut socket, refused, &line).await;
                         if refused.0 == "error" {
@@ -786,106 +833,6 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>, role: crate
     }
 
     manager.detach_ws(sub_id).await;
-}
-
-async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
-    let agent = state.agent_in(&state.current_project());
-    let child = agent.and_then(|(mut command, _held)| {
-        let piped = std::process::Stdio::piped;
-        command.args(&state.config.child_args);
-        command.stdout(piped()).stderr(piped());
-        Program::start(&mut command, piped())
-    });
-    let Ok(mut child) = child else {
-        let why = "Could not start Recode. Check the launching terminal.";
-        notice(&mut socket, "error", why).await;
-        return;
-    };
-    let (Some(mut input), Some(output)) = (child.take_stdin(), child.take_stdout()) else {
-        notice(&mut socket, "error", "Could not open the agent session.").await;
-        return;
-    };
-    let mut stderr = child.take_stderr().map(stop_reason::relay);
-    let ready = ready_event(
-        &state.config,
-        state.config.intro.provider.as_deref(),
-        state.config.intro.model.as_deref(),
-        None,
-        None,
-    );
-    if !matches!(
-        tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(ready.to_string().into()))
-        )
-        .await,
-        Ok(Ok(()))
-    ) {
-        return;
-    }
-    let mut output = FramedRead::new(output, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
-    let mut check = StreamCheck::new();
-    let mut first_sent = false;
-    let mut sent_bytes = 0_usize;
-    let mut disconnected = false;
-    let mut uncertain_input = false;
-    loop {
-        tokio::select! {
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(line))) => {
-                    let size = line.len().saturating_add(1);
-                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut)));
-                    if size > MAX_INPUT_LINE || !fits_input_budget(sent_bytes, size, is_cut)
-                        || !valid_input(&line, first_sent) {
-                        notice(&mut socket, "input_rejected", "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.").await;
-                        continue;
-                    }
-                    if !write_input(&mut input, line.as_bytes(), INPUT_TIMEOUT).await {
-                        uncertain_input = true;
-                        notice(&mut socket, "error", "The agent's input outcome is unknown; inspect the project before retrying.").await;
-                        break;
-                    }
-                    sent_bytes += size;
-                    first_sent = true;
-                }
-                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Binary(_))) => notice(&mut socket, "input_rejected", "Only text messages are supported.").await,
-                _ => { disconnected = true; break; }
-            },
-            line = output.next() => match line {
-                Some(Ok(line)) if check.accept(&line) => {
-                    if !matches!(tokio::time::timeout(SOCKET_TIMEOUT, socket.send(Message::Text(line.into()))).await, Ok(Ok(()))) { disconnected = true; break; }
-                }
-                Some(_) => {
-                    notice(&mut socket, "error", "The agent returned an invalid or oversized event; inspect the project before retrying.").await;
-                    break;
-                }
-                None => {
-                    if !check.result {
-                        notice(&mut socket, "error", &stop_reason::ended_without_result(stderr.take()).await).await;
-                    } else {
-                        notice(&mut socket, "closed", "Session ended. Start a new dashboard for another session.").await;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    if disconnected || !check.result {
-        if first_sent && !uncertain_input && fits_input_budget(sent_bytes, CUT_LINE.len(), true) {
-            let _ = write_input(&mut input, &CUT_LINE[..CUT_LINE.len() - 1], INPUT_TIMEOUT).await;
-        }
-        eprintln!(
-            "Dashboard session interrupted; inspect the project and any running work before retrying."
-        );
-    }
-    drop(input);
-    if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
-        .await
-        .is_err()
-    {
-        child.stop().await;
-    }
 }
 
 #[cfg(test)]

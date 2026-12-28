@@ -60,6 +60,7 @@
     reads: (scope) => call('reads.snapshot', { scope }),
     sessions: {
       list: () => call('sessions.list', {}),
+      spawn: (prompt, title = undefined) => call('sessions.spawn', { prompt, title }),
     },
     onEvent(fn) {
       listeners.add(fn);

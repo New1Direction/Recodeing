@@ -9845,7 +9845,7 @@
           "POST /api/update/relaunch"
         ],
         "mac_menu_items": [
-          "Check for Updates\u2026"
+          "Check for Updates…"
         ],
         "mac_page_messages": [
           "relaunchApp"
@@ -10473,7 +10473,7 @@
           "GET /studio-fullstack.css"
         ],
         "mac_menu_items": [
-          "Create New App (Live Split)\u2026"
+          "Create New App (Live Split)…"
         ],
         "settings_written_by_the_dashboard": [
           "ui.recent_workspaces"
@@ -10738,7 +10738,7 @@
           "GET /visual-intake.js"
         ],
         "mac_menu_items": [
-          "Snap Screen & Draw-Over\u2026"
+          "Snap Screen & Draw-Over…"
         ]
       }
     },
@@ -12447,7 +12447,7 @@
           "GET /ship.js"
         ],
         "mac_menu_items": [
-          "Ship & Publish\u2026"
+          "Ship & Publish…"
         ]
       }
     },
@@ -13712,12 +13712,12 @@
         ],
         "mac_menu_items": [
           "About Recodeing",
-          "Settings & Models\u2026",
+          "Settings & Models…",
           "Hide Recodeing",
           "Quit Recodeing",
           "File",
           "New Conversation",
-          "Open Project\u2026",
+          "Open Project…",
           "Open Recent",
           "Edit",
           "Undo",
@@ -13730,10 +13730,10 @@
           "Minimize",
           "Close",
           "No Recent Projects",
-          "\\(url.lastPathComponent) \u2014 \\(url.path)",
+          "\\(url.lastPathComponent) — \\(url.path)",
           "Clear Menu",
           "View",
-          "Command Palette\u2026",
+          "Command Palette…",
           "Toggle Sidebar",
           "Reload Page",
           "Clear Labels Mode",
@@ -13822,8 +13822,8 @@
         "mac_menu_items": [
           "Show Local Mac",
           "Open Cloud",
-          "Cloud Settings\u2026",
-          "Forget Link\u2026",
+          "Cloud Settings…",
+          "Forget Link…",
           "Forget Link"
         ],
         "mac_page_messages": [
@@ -13859,10 +13859,10 @@
       "maintenance": "medium",
       "claims": {
         "mac_menu_items": [
-          "Recodeing \u00b7 Starting\u2026",
-          "Idle \u2014 ready for tasks",
-          "Quick Prompt / Launch remote agent\u2026",
-          "2x Parallel Bake-Off\u2026",
+          "Recodeing · Starting…",
+          "Idle — ready for tasks",
+          "Quick Prompt / Launch remote agent…",
+          "2x Parallel Bake-Off…",
           "Open Recodeing Window"
         ]
       }
@@ -16019,7 +16019,8 @@
         "wire_and_file_formats": [
           "recode-plugin@v1"
         ]
-      }
+      },
+      "limits": "Plugins cannot escape their capability grants, execute host binaries directly, or carry symlinks in bundles; any bundle change revokes prior grants until re-approved."
     },
     {
       "id": "capability-plugins-dashboard",
@@ -16069,7 +16070,8 @@
         "tabs_and_subtabs": [
           "nav-plugins"
         ]
-      }
+      },
+      "limits": "Sandboxed plugin iframes run on an opaque origin without host cookies or tokens, cannot reach undeclared network hosts, and cannot pass verify_command or disable worktree isolation when spawning sessions."
     },
     {
       "id": "coop-live-browser",
@@ -16109,7 +16111,8 @@
           "Co-op Browser: Live Stream & Click-to-Annotate",
           "Pause / Resume Active Agent Turn"
         ]
-      }
+      },
+      "limits": "Live frame streaming and Click-to-Annotate require a running Field Chrome session; mid-turn pause suspends between steps and tool calls rather than preempting an in-flight shell process."
     },
     {
       "id": "coordinator-kanban-inbox",
@@ -16157,7 +16160,8 @@
         "tabs_and_subtabs": [
           "nav-board"
         ]
-      }
+      },
+      "limits": "The unified board reflects live server state plus worktrees persisted in worktrees.db; worktrees from prior server runs that exited mid-turn appear as interrupted and cannot resume their old process."
     },
     {
       "id": "background-computer-use",
@@ -16180,7 +16184,8 @@
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "low",
-      "claims": {}
+      "claims": {},
+      "limits": "Disabled by default until explicitly opted in; macOS-only, requires Screen Recording permission for pixel capture, and does not inject foreground keyboard or mouse events."
     },
     {
       "id": "roam-multiplayer-voice-pwa",
@@ -16230,12 +16235,14 @@
           "GET /voice-orb.css",
           "GET /api/computer-use/status",
           "POST /api/computer-use/toggle",
-          "POST /api/computer-use/capture"
+          "POST /api/computer-use/capture",
+          "GET /sw.js"
         ],
         "palette_items": [
           "Voice Orb & Roam Controls (RBAC Shares, Push, Background CU)"
         ]
-      }
+      },
+      "limits": "Share links cannot mint owner privileges and cannot call owner-only workspace admin routes; local STT/TTS relies on installed on-device binaries with browser Web Speech fallback; push notifications require a browser Push service."
     }
   ]
 }

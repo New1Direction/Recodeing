@@ -12,13 +12,15 @@ async fn start() -> (
     tempfile::TempDir,
     String,
     String,
+    String,
     tokio::task::JoinHandle<()>,
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
     st.dirs_override = Some(temp_dirs(&tmp.path().join("recode-home")));
+    let project = st.current_project().to_string_lossy().into_owned();
     let (base, token, server) = spawn_test_server(st).await;
-    (tmp, base, token, server)
+    (tmp, project, base, token, server)
 }
 
 async fn api(
@@ -46,7 +48,7 @@ async fn api(
 
 #[tokio::test]
 async fn coordinator_board_hydrates_worktrees_aggregates_inbox_and_sends_back_comments() {
-    let (tmp, base, token, server) = start().await;
+    let (tmp, project, base, token, server) = start().await;
     let data_dir = tmp.path().join("recode-home").join("data");
 
     // Seed a persisted worktree thread directly into SQLite (simulating restart hydration).
@@ -81,7 +83,13 @@ async fn coordinator_board_hydrates_worktrees_aggregates_inbox_and_sends_back_co
         "access_note": null
     }))
     .unwrap();
-    store.save_thread(&seeded).unwrap();
+    store.save_thread_for_project(&project, &seeded).unwrap();
+    // Seed a thread belonging to a different project to verify cross-project isolation.
+    let mut foreign = seeded.clone();
+    foreign.id = "thr-other-proj".to_owned();
+    store
+        .save_thread_for_project("/other/unrelated/project", &foreign)
+        .unwrap();
 
     // Install a plugin with unapproved capability so it shows in the unified Inbox too.
     let plugin_src = tmp.path().join("plug");
@@ -141,6 +149,8 @@ async fn coordinator_board_hydrates_worktrees_aggregates_inbox_and_sends_back_co
             .iter()
             .any(|c| c["id"] == "worktree:thr-seed1" && c["lane"] == "ready_review")
     );
+    assert!(!cards.iter().any(|c| c["id"] == "worktree:thr-other-proj"));
+    assert!(board["inbox"].as_array().is_some_and(|a| !a.is_empty()));
     assert!(
         cards
             .iter()

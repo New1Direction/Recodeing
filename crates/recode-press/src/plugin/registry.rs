@@ -10,10 +10,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 const MAX_PLUGIN_FILES: usize = 256;
 const MAX_PLUGIN_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PLUGIN_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+
+static REGISTRY_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn lock_registry() -> std::sync::MutexGuard<'static, ()> {
+    REGISTRY_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct RegistryFile {
@@ -178,6 +188,7 @@ impl PluginRegistry {
         enabled: Option<bool>,
     ) -> Result<InstalledPlugin, PluginError> {
         validate_plugin_id(id)?;
+        let _guard = lock_registry();
         let mut reg = self.read_registry()?;
         let plugin = reg
             .plugins
@@ -213,6 +224,7 @@ impl PluginRegistry {
     /// Enables or disables an installed plugin without modifying its capability grants.
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<InstalledPlugin, PluginError> {
         validate_plugin_id(id)?;
+        let _guard = lock_registry();
         let mut reg = self.read_registry()?;
         let plugin = reg
             .plugins
@@ -229,6 +241,7 @@ impl PluginRegistry {
     /// Uninstalls a plugin, removing its bundle snapshots and optionally purging its SQLite DB.
     pub fn remove(&self, id: &str, purge_data: bool) -> Result<(), PluginError> {
         validate_plugin_id(id)?;
+        let _guard = lock_registry();
         let mut reg = self.read_registry()?;
         let before = reg.plugins.len();
         reg.plugins.retain(|p| p.id != id);
@@ -292,14 +305,35 @@ impl PluginRegistry {
 
         let bundle_sha256 = compute_bundle_sha256(&entries);
         let dest_dir = self.bundle_dir(&manifest.id, &bundle_sha256)?;
+        let _guard = lock_registry();
         if !dest_dir.exists() {
-            create_private_dir(&dest_dir)?;
-            for (rel, bytes) in &entries {
-                let target = dest_dir.join(rel);
-                if let Some(parent) = target.parent() {
-                    create_private_dir(parent)?;
+            let parent_id_dir = self.root.join("bundles").join(&manifest.id);
+            create_private_dir(&parent_id_dir)?;
+            let mut nonce = [0u8; 6];
+            getrandom::fill(&mut nonce).map_err(|e| {
+                PluginError::Io(std::io::Error::other(format!("csprng failed: {e}")))
+            })?;
+            let tmp_dir = parent_id_dir.join(format!(".tmp-{}", hex::encode(nonce)));
+            create_private_dir(&tmp_dir)?;
+            let write_res = (|| -> Result<(), PluginError> {
+                for (rel, bytes) in &entries {
+                    let target = tmp_dir.join(rel);
+                    if let Some(parent) = target.parent() {
+                        create_private_dir(parent)?;
+                    }
+                    fs::write(&target, bytes)?;
                 }
-                fs::write(&target, bytes)?;
+                Ok(())
+            })();
+            if let Err(err) = write_res {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err(err);
+            }
+            if let Err(err) = fs::rename(&tmp_dir, &dest_dir) {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                if !dest_dir.exists() {
+                    return Err(PluginError::Io(err));
+                }
             }
         }
 
@@ -367,7 +401,8 @@ impl PluginRegistry {
     fn write_registry(&self, reg: &RegistryFile) -> Result<(), PluginError> {
         let path = self.registry_path();
         let mut nonce = [0u8; 6];
-        let _ = getrandom::fill(&mut nonce);
+        getrandom::fill(&mut nonce)
+            .map_err(|e| PluginError::Io(std::io::Error::other(format!("csprng failed: {e}"))))?;
         let tmp = self
             .root
             .join(format!("registry.{}.tmp", hex::encode(nonce)));

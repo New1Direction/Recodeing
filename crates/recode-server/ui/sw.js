@@ -152,12 +152,23 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/session" ||
+    url.pathname.startsWith("/plugin/") ||
+    url.pathname.startsWith("/plugin-frame/") ||
+    url.pathname.startsWith("/wallpaper/") ||
+    url.pathname.startsWith("/preview/") ||
+    url.pathname.startsWith("/pin/")
+  ) {
+    return;
+  }
 
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res && res.status === 200 && res.type === "basic") {
+        const cc = (res.headers.get("cache-control") || "").toLowerCase();
+        if (res && res.status === 200 && res.type === "basic" && !cc.includes("no-store")) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
         }
@@ -186,7 +197,14 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "./";
+  let targetUrl = "./";
+  try {
+    const raw = (event.notification.data && event.notification.data.url) || "./";
+    const resolved = new URL(raw, self.location.href);
+    if (resolved.origin === self.location.origin) {
+      targetUrl = resolved.href;
+    }
+  } catch {}
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {

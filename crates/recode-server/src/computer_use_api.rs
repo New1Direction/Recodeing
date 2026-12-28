@@ -17,6 +17,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
+const MAX_BODY_BYTES: usize = 16 * 1024;
+
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/api/computer-use/status", get(get_status))
@@ -48,6 +50,7 @@ async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Res
         return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
     };
     let cfg = load_config(&dirs.data);
+    let env_override = std::env::var("RECODE_COMPUTER_USE").ok().as_deref() == Some("1");
     let windows = if cfg.enabled && cfg!(target_os = "macos") {
         let data = dirs.data.clone();
         tokio::task::spawn_blocking(move || list_windows(&data).unwrap_or_default())
@@ -63,6 +66,7 @@ async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Res
             "ok": true,
             "supported_platform": cfg!(target_os = "macos"),
             "enabled": cfg.enabled,
+            "env_override": env_override,
             "allowed_apps": cfg.allowed_apps,
             "windows": windows,
         }),
@@ -83,6 +87,9 @@ async fn toggle_opt_in(
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return status_response(&state, StatusCode::PAYLOAD_TOO_LARGE);
     }
     let Ok(req) = serde_json::from_slice::<ToggleReq>(&body) else {
         return json_response(
@@ -120,6 +127,9 @@ async fn capture_window(
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return status_response(&state, StatusCode::PAYLOAD_TOO_LARGE);
     }
     let Ok(req) = serde_json::from_slice::<CaptureReq>(&body) else {
         return json_response(

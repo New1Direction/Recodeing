@@ -99,11 +99,19 @@ pub(super) fn handle_live(
     match event {
         Some(LiveEvent::Line { number, bytes }) => match parse_command(&bytes, number) {
             Ok(None) => true,
-            Ok(Some(AgentCommand::Pause)) => {
+            Ok(Some(AgentCommand::Pause)) if running => {
                 pause.send_replace(true);
                 emitter.event(AgentEvent::Notice {
                     level: NoticeLevel::Info,
                     text: "Agent paused — inspect or take over, then resume.".to_owned(),
+                });
+                true
+            }
+            Ok(Some(AgentCommand::Pause)) => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "cannot pause while no turn is running".into(),
                 });
                 true
             }
@@ -222,8 +230,12 @@ pub(super) fn handle_live(
                 }
                 true
             }
-            Ok(Some(AgentCommand::ShutdownAfterTurn)) if !running => false,
+            Ok(Some(AgentCommand::ShutdownAfterTurn)) if !running => {
+                pause.send_replace(false);
+                false
+            }
             Ok(Some(AgentCommand::ShutdownAfterTurn)) => {
+                pause.send_replace(false);
                 if !*shutdown_after_turn {
                     *shutdown_after_turn = true;
                     let discarded = pending.len();
@@ -291,6 +303,7 @@ pub(super) fn handle_live(
             false
         }
         Some(LiveEvent::End) | None => {
+            pause.send_replace(false);
             close_question(emitter, question, Answer::Unavailable);
             false
         }

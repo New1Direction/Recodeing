@@ -19,8 +19,40 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::broadcast;
+
+static REVOKE_BUS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+
+fn revoke_bus() -> &'static broadcast::Sender<String> {
+    REVOKE_BUS.get_or_init(|| {
+        let (tx, _) = broadcast::channel(64);
+        tx
+    })
+}
+
+pub(crate) fn notify_revoked(share_id: &str) {
+    let _ = revoke_bus().send(share_id.to_owned());
+}
+
+pub(crate) fn subscribe_revocations() -> broadcast::Receiver<String> {
+    revoke_bus().subscribe()
+}
+
+/// Verified caller identity resolved from a Bearer or WebSocket token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShareIdentity {
+    pub(crate) role: ShareRole,
+    pub(crate) share_id: Option<String>,
+    pub(crate) scope: String,
+}
+
+impl ShareIdentity {
+    pub(crate) fn allows_live_session_ws(&self) -> bool {
+        self.role == ShareRole::Owner || matches!(self.scope.as_str(), "session" | "workspace")
+    }
+}
 
 const MAX_SHARES: usize = 64;
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -60,6 +92,29 @@ impl ShareRole {
     /// Whether this role may send prompts/answers into a live session socket.
     pub(crate) fn can_send_session_input(self) -> bool {
         matches!(self, Self::Owner | Self::Editor | Self::Participant)
+    }
+
+    /// Fine-grained command check on `/session` WebSocket input:
+    /// - `Owner`: all valid `recode-line@v1` commands (including permission `Answer` & `Shutdown`).
+    /// - `Editor`: chat messages and turn flow controls (`Cut`, `Pause`, `Resume`, `Unsend`),
+    ///   never approving owner permission prompts (`Answer`) or shutting down the host process.
+    /// - `Participant`: chat `User` messages only.
+    /// - `Viewer`: strictly read-only.
+    pub(crate) fn can_send_message(self, msg: &recode_line::InMessage) -> bool {
+        use recode_line::InMessage;
+        match self {
+            Self::Owner => true,
+            Self::Editor => matches!(
+                msg,
+                InMessage::User { .. }
+                    | InMessage::Cut
+                    | InMessage::Pause
+                    | InMessage::Resume
+                    | InMessage::Unsend { .. }
+            ),
+            Self::Participant => matches!(msg, InMessage::User { .. }),
+            Self::Viewer => false,
+        }
     }
 
     /// Whether this role may trigger mutating workspace or settings actions.
@@ -200,8 +255,10 @@ impl ShareStore {
 
         let mut id_bytes = [0u8; 6];
         let mut tok_bytes = [0u8; 32];
-        let _ = getrandom::fill(&mut id_bytes);
-        let _ = getrandom::fill(&mut tok_bytes);
+        getrandom::fill(&mut id_bytes)
+            .map_err(|e| RbacError::Io(std::io::Error::other(format!("csprng failed: {e}"))))?;
+        getrandom::fill(&mut tok_bytes)
+            .map_err(|e| RbacError::Io(std::io::Error::other(format!("csprng failed: {e}"))))?;
         let id = format!("shr_{}", hex::encode(id_bytes));
         let token = hex::encode(tok_bytes);
         let hash = token_digest(&token);
@@ -305,6 +362,22 @@ impl ShareStore {
         }))
     }
 
+    pub(crate) fn is_active(&self, id: &str) -> Result<bool, RbacError> {
+        let row: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT revoked, expires_ms FROM shares WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((revoked, expires_ms)) = row else {
+            return Ok(false);
+        };
+        let exp = u64::try_from(expires_ms.max(0)).unwrap_or(0);
+        Ok(revoked == 0 && now_ms() < exp)
+    }
+
     pub(crate) fn revoke(&self, id: &str) -> Result<(), RbacError> {
         let changed = self
             .conn
@@ -389,16 +462,42 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Resolves a bearer or WebSocket subprotocol token into an RBAC role (Owner for the primary
-/// dashboard token, or the verified persisted share record's role).
-pub(crate) fn resolve_token_role(state: &Shared, candidate: &str) -> Option<ShareRole> {
+/// Resolves a bearer or WebSocket subprotocol token into a full RBAC identity.
+pub(crate) fn resolve_token_identity(state: &Shared, candidate: &str) -> Option<ShareIdentity> {
     if crate::secret_eq(candidate, &state.token) {
-        return Some(ShareRole::Owner);
+        return Some(ShareIdentity {
+            role: ShareRole::Owner,
+            share_id: None,
+            scope: "workspace".to_owned(),
+        });
     }
     let dirs = state.resolve_dirs()?;
     let store = ShareStore::open(&dirs.data).ok()?;
     let rec = store.verify_token(candidate).ok()??;
-    Some(rec.role)
+    Some(ShareIdentity {
+        role: rec.role,
+        share_id: Some(rec.id),
+        scope: rec.scope,
+    })
+}
+
+/// Checks whether a share token ID is still active (not revoked and not expired).
+pub(crate) fn is_share_active(state: &Shared, share_id: &str) -> bool {
+    let Some(dirs) = state.resolve_dirs() else {
+        return false;
+    };
+    ShareStore::open(&dirs.data)
+        .and_then(|s| s.is_active(share_id))
+        .unwrap_or(false)
+}
+
+/// Appends one audit event for an active share token (best effort).
+pub(crate) fn record_share_event(state: &Shared, share_id: &str, event: &str, detail: &str) {
+    if let Some(dirs) = state.resolve_dirs()
+        && let Ok(store) = ShareStore::open(&dirs.data)
+    {
+        let _ = store.audit(share_id, event, detail);
+    }
 }
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
@@ -428,17 +527,24 @@ async fn list_shares(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
     let Some(dirs) = state.resolve_dirs() else {
         return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let store = match ShareStore::open(&dirs.data) {
-        Ok(s) => s,
-        Err(e) => return err_resp(&state, &e),
-    };
-    let shares = store.list().unwrap_or_default();
-    let audit = store.recent_audit(30).unwrap_or_default();
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "shares": shares, "audit": audit }),
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<ShareRecord>, Vec<ShareAuditRow>), RbacError> {
+            let store = ShareStore::open(&dirs.data)?;
+            let shares = store.list().unwrap_or_default();
+            let audit = store.recent_audit(30).unwrap_or_default();
+            Ok((shares, audit))
+        },
     )
+    .await;
+    match res {
+        Ok(Ok((shares, audit))) => json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "ok": true, "shares": shares, "audit": audit }),
+        ),
+        Ok(Err(e)) => err_resp(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -487,12 +593,12 @@ async fn create_share(
     let Some(dirs) = state.resolve_dirs() else {
         return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let store = match ShareStore::open(&dirs.data) {
-        Ok(s) => s,
-        Err(e) => return err_resp(&state, &e),
-    };
-    match store.create(&req.label, role, &req.scope, req.ttl_secs) {
-        Ok((record, token)) => {
+    let res = tokio::task::spawn_blocking(move || {
+        ShareStore::open(&dirs.data)?.create(&req.label, role, &req.scope, req.ttl_secs)
+    })
+    .await;
+    match res {
+        Ok(Ok((record, token))) => {
             let base = state.cloud_access.primary_origin(&state.origin);
             let share_url = format!("{base}/#{token}");
             json_response(
@@ -506,7 +612,8 @@ async fn create_share(
                 }),
             )
         }
-        Err(e) => err_resp(&state, &e),
+        Ok(Err(e)) => err_resp(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -521,13 +628,15 @@ async fn revoke_share(
     let Some(dirs) = state.resolve_dirs() else {
         return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let store = match ShareStore::open(&dirs.data) {
-        Ok(s) => s,
-        Err(e) => return err_resp(&state, &e),
-    };
-    match store.revoke(&id) {
-        Ok(()) => json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id })),
-        Err(e) => err_resp(&state, &e),
+    let sid = id.clone();
+    let res = tokio::task::spawn_blocking(move || ShareStore::open(&dirs.data)?.revoke(&sid)).await;
+    match res {
+        Ok(Ok(())) => {
+            notify_revoked(&id);
+            json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
+        }
+        Ok(Err(e)) => err_resp(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -539,11 +648,17 @@ async fn whoami(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respons
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
-        .map(str::trim);
+        .map(str::trim)
+        .map(str::to_owned);
     let Some(tok) = bearer else {
         return status_response(&state, StatusCode::FORBIDDEN);
     };
-    let Some(role) = resolve_token_role(&state, tok) else {
+    let st = Arc::clone(&state);
+    let ident = tokio::task::spawn_blocking(move || resolve_token_identity(&st, &tok))
+        .await
+        .ok()
+        .flatten();
+    let Some(ident) = ident else {
         return status_response(&state, StatusCode::FORBIDDEN);
     };
     json_response(
@@ -551,9 +666,10 @@ async fn whoami(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respons
         StatusCode::OK,
         json!({
             "ok": true,
-            "role": role,
-            "can_send_session_input": role.can_send_session_input(),
-            "can_mutate_workspace": role.can_mutate_workspace(),
+            "role": ident.role,
+            "scope": ident.scope,
+            "can_send_session_input": ident.role.can_send_session_input(),
+            "can_mutate_workspace": ident.role.can_mutate_workspace(),
         }),
     )
 }
@@ -640,6 +756,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Role message matrix & scope gating prevent privilege escalation.
+        let user_msg = recode_line::InMessage::User {
+            content: vec![],
+            delivery: None,
+        };
+        let ans_msg = recode_line::InMessage::Answer {
+            id: "ask_1".into(),
+            value: Some("Allow once".into()),
+        };
+        assert!(ShareRole::Participant.can_send_message(&user_msg));
+        assert!(!ShareRole::Participant.can_send_message(&ans_msg));
+        assert!(!ShareRole::Participant.can_send_message(&recode_line::InMessage::Cut));
+        assert!(ShareRole::Editor.can_send_message(&recode_line::InMessage::Pause));
+        assert!(!ShareRole::Editor.can_send_message(&ans_msg));
+        assert!(!ShareRole::Editor.can_send_message(&recode_line::InMessage::Shutdown));
+        assert!(ShareRole::Owner.can_send_message(&ans_msg));
+        assert!(
+            !ShareIdentity {
+                role: ShareRole::Viewer,
+                share_id: Some("s".into()),
+                scope: "plugin".into()
+            }
+            .allows_live_session_ws()
+        );
 
         server.abort();
     }

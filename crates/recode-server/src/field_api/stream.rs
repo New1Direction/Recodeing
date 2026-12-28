@@ -25,10 +25,48 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const MAX_WS_MSG: usize = 32 * 1024;
+const MAX_CONCURRENT_STREAMS: usize = 4;
 const FRAME_INTERVAL: Duration = Duration::from_millis(240);
+
+static ACTIVE_STREAMS: AtomicUsize = AtomicUsize::new(0);
+
+struct StreamSlotGuard;
+
+impl StreamSlotGuard {
+    fn acquire() -> Option<Self> {
+        let mut cur = ACTIVE_STREAMS.load(Ordering::SeqCst);
+        loop {
+            if cur >= MAX_CONCURRENT_STREAMS {
+                return None;
+            }
+            match ACTIVE_STREAMS.compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return Some(Self),
+                Err(next) => cur = next,
+            }
+        }
+    }
+}
+
+impl Drop for StreamSlotGuard {
+    fn drop(&mut self) {
+        ACTIVE_STREAMS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn deny_policy_reason(state: &Shared) -> Option<String> {
+    let global = global_browser_policy(state);
+    let (origin, policy, _) = state
+        .field_manager
+        .effective_policy_for_current(&global)
+        .await;
+    (policy == "deny")
+        .then(|| format!("Browser actions are blocked by policy (`deny`) for {origin}."))
+}
 
 pub(super) fn routes() -> Router<Arc<Shared>> {
     Router::new()
@@ -95,6 +133,13 @@ async fn set_viewport(
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if let Some(reason) = deny_policy_reason(&state).await {
+        return json_response(
+            &state,
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": reason }),
+        );
     }
     let (width, height, mobile) = match resolve_viewport(&req) {
         Ok(dims) => dims,
@@ -199,6 +244,9 @@ const INSPECT_POINT_SCRIPT: &str = r#"((x, y) => {
 })"#;
 
 async fn inspect_point_in_session(s: &mut FieldSession, x: f64, y: f64) -> Result<Value, String> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Coordinates must be finite numbers.".to_owned());
+    }
     let cx = x.clamp(0.0, s.viewport_w);
     let cy = y.clamp(0.0, s.viewport_h);
     let expr = format!("({INSPECT_POINT_SCRIPT})({cx}, {cy})");
@@ -223,8 +271,8 @@ async fn inspect_point_in_session(s: &mut FieldSession, x: f64, y: f64) -> Resul
                 obj.insert(field.to_owned(), Value::String(clean));
             }
         }
-        obj.insert("url".to_owned(), Value::String(s.url.clone()));
-        obj.insert("title".to_owned(), Value::String(s.title.clone()));
+        obj.insert("url".to_owned(), Value::String(redact_string(&s.url).0));
+        obj.insert("title".to_owned(), Value::String(redact_string(&s.title).0));
         obj.insert(
             "viewport".to_owned(),
             json!({ "width": s.viewport_w as u32, "height": s.viewport_h as u32 }),
@@ -240,6 +288,13 @@ async fn inspect_point(
 ) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if let Some(reason) = deny_policy_reason(&state).await {
+        return json_response(
+            &state,
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": reason }),
+        );
     }
     let result = {
         let mut guard = state.field_manager.inner.lock().await;
@@ -271,6 +326,9 @@ async fn stream_upgrade(
     let Some(auth_mode) = authenticate_ws(&headers, &state) else {
         return StatusCode::FORBIDDEN.into_response();
     };
+    let Some(slot) = StreamSlotGuard::acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let selected_protocol = match auth_mode {
         WsAuth::TokenProtocol => state.protocol.clone(),
         WsAuth::ResumeProtocol => format!("{RESUME_PROTOCOL_PREFIX}{}", state.token),
@@ -278,7 +336,7 @@ async fn stream_upgrade(
     ws.max_message_size(MAX_WS_MSG)
         .max_frame_size(MAX_WS_MSG)
         .protocols([selected_protocol])
-        .on_upgrade(move |socket| handle_field_stream(socket, state))
+        .on_upgrade(move |socket| handle_field_stream(socket, state, slot))
 }
 
 async fn capture_live_frame(state: &Shared) -> Option<Value> {
@@ -309,6 +367,9 @@ async fn capture_live_frame(state: &Shared) -> Option<Value> {
 }
 
 async fn handle_ws_command(state: &Shared, text: &str) -> Option<Value> {
+    if let Some(reason) = deny_policy_reason(state).await {
+        return Some(json!({ "type": "policy_denied", "ok": false, "error": reason }));
+    }
     let Ok(val) = serde_json::from_str::<Value>(text) else {
         return None;
     };
@@ -350,7 +411,7 @@ async fn handle_ws_command(state: &Shared, text: &str) -> Option<Value> {
     }
 }
 
-async fn handle_field_stream(mut socket: WebSocket, state: Arc<Shared>) {
+async fn handle_field_stream(mut socket: WebSocket, state: Arc<Shared>, _slot: StreamSlotGuard) {
     let mut ticker = tokio::time::interval(FRAME_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_digest: Option<[u8; 32]> = None;
@@ -377,10 +438,10 @@ async fn handle_field_stream(mut socket: WebSocket, state: Arc<Shared>) {
                         }
                         last_digest = None; // Force immediate frame push after input.
                     }
-                    Some(Ok(Message::Ping(p))) => {
-                        if socket.send(Message::Pong(p)).await.is_err() {
-                            break;
-                        }
+                    Some(Ok(Message::Ping(p)))
+                        if socket.send(Message::Pong(p.clone())).await.is_err() =>
+                    {
+                        break;
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}

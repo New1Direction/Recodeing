@@ -9,7 +9,47 @@ use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const MAX_ALLOWED_APPS: usize = 32;
+const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(8);
+const SCREENCAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, ComputerUseError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| ComputerUseError::CommandFailed(e.to_string()))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child
+                    .wait_with_output()
+                    .map_err(|e| ComputerUseError::CommandFailed(e.to_string()));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ComputerUseError::CommandFailed(format!(
+                        "timed out after {}s",
+                        timeout.as_secs()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ComputerUseError::CommandFailed(e.to_string()));
+            }
+        }
+    }
+}
 
 /// Typed coded error for capability-gated background computer use.
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +113,11 @@ pub fn load_config(data_dir: &Path) -> ComputerUseConfig {
 
 /// Saves owner opt-in configuration with owner-only `0600` permissions.
 pub fn save_config(data_dir: &Path, cfg: &ComputerUseConfig) -> Result<(), ComputerUseError> {
+    if cfg.allowed_apps.len() > MAX_ALLOWED_APPS {
+        return Err(ComputerUseError::InvalidInput(format!(
+            "at most {MAX_ALLOWED_APPS} allowed applications supported"
+        )));
+    }
     for app in &cfg.allowed_apps {
         validate_app_name(app)?;
     }
@@ -138,10 +183,9 @@ tell application "System Events"
   return out
 end tell
 "#;
-    let output = Command::new("osascript")
-        .args(["-e", script])
-        .output()
-        .map_err(|e| ComputerUseError::CommandFailed(e.to_string()))?;
+    let mut cmd = Command::new("/usr/bin/osascript");
+    cmd.args(["-e", script]);
+    let output = run_bounded(&mut cmd, OSASCRIPT_TIMEOUT)?;
     if !output.status.success() {
         return Err(ComputerUseError::CommandFailed(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -164,6 +208,9 @@ end tell
         }
         let title = recode_tape::redact::redact_string(parts[1].trim()).0;
         let window_id = parts[2].trim().parse::<u32>().unwrap_or(0);
+        if window_id == 0 {
+            continue;
+        }
         windows.push(WindowSummary {
             app,
             title,
@@ -180,17 +227,24 @@ pub fn capture_window_png(
     window_id: u32,
     out_png: &Path,
 ) -> Result<Vec<u8>, ComputerUseError> {
-    let _cfg = ensure_enabled(data_dir)?;
+    let cfg = ensure_enabled(data_dir)?;
     if window_id == 0 {
         return Err(ComputerUseError::InvalidInput(
             "window_id must be a positive CGWindowID".to_owned(),
         ));
     }
-    let output = Command::new("screencapture")
-        .args(["-l", &window_id.to_string(), "-x", "-o"])
-        .arg(out_png)
-        .output()
-        .map_err(|e| ComputerUseError::CommandFailed(e.to_string()))?;
+    if !cfg.allowed_apps.is_empty() {
+        let allowed = list_windows(data_dir)?;
+        if !allowed.iter().any(|w| w.window_id == window_id) {
+            return Err(ComputerUseError::InvalidInput(format!(
+                "window_id {window_id} does not belong to an allowed application"
+            )));
+        }
+    }
+    let mut cmd = Command::new("/usr/sbin/screencapture");
+    cmd.args(["-l", &window_id.to_string(), "-x", "-o"])
+        .arg(out_png);
+    let output = run_bounded(&mut cmd, SCREENCAPTURE_TIMEOUT)?;
     if !output.status.success() {
         return Err(ComputerUseError::CommandFailed(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),

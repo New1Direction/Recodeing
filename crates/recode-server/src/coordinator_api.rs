@@ -122,10 +122,24 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
 
     // 1. Worktree threads (persisted + live).
     let threads = state.worktree_manager.snapshot();
-    let comment_counts = open_wt_store(state)
-        .ok()
-        .and_then(|s| s.list_comments(None, true).ok())
-        .unwrap_or_default();
+    let data_dir = state.resolve_dirs().map(|d| d.data);
+    let (comment_counts, pending_plugins) = if let Some(dir) = data_dir {
+        tokio::task::spawn_blocking(move || {
+            let cmts = WorktreeStore::open(&dir)
+                .ok()
+                .and_then(|s| s.list_comments(None, true).ok())
+                .unwrap_or_default();
+            let plugs = PluginRegistry::open(&dir)
+                .ok()
+                .and_then(|r| r.list().ok())
+                .unwrap_or_default();
+            (cmts, plugs)
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     for t in &threads {
         let lane = worktree_lane(&t.status);
@@ -214,35 +228,30 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
     }
 
     // 5. Pending plugin capability grants.
-    if let Some(dirs) = state.resolve_dirs()
-        && let Ok(reg) = PluginRegistry::open(&dirs.data)
-        && let Ok(plugins) = reg.list()
-    {
-        for p in plugins {
-            let pending = p.pending_capabilities();
-            if !pending.is_empty() {
-                let cap_list = pending.join(", ");
-                cards.push(json!({
-                    "id": format!("plugin:{}", p.id),
-                    "item_id": p.id,
-                    "source": "plugin",
-                    "lane": "needs_human",
-                    "title": format!("Plugin approval: {}", p.manifest.title),
-                    "subtitle": format!("Requests: {cap_list}"),
-                    "status": "needs_approval",
-                    "updated_ms": p.updated_ms,
-                }));
-                inbox.push(json!({
-                    "id": format!("plugin_grants:{}", p.id),
-                    "kind": "plugin_grants",
-                    "target_id": p.id,
-                    "pending_capabilities": pending,
-                    "title": format!("Approve capabilities for {}", p.manifest.title),
-                    "detail": format!("Bundle {} requests: {cap_list}", &p.bundle_sha256[..p.bundle_sha256.len().min(12)]),
-                    "actions": ["approve", "disable"],
-                    "created_ms": p.updated_ms,
-                }));
-            }
+    for p in pending_plugins {
+        let pending = p.pending_capabilities();
+        if !pending.is_empty() {
+            let cap_list = pending.join(", ");
+            cards.push(json!({
+                "id": format!("plugin:{}", p.id),
+                "item_id": p.id,
+                "source": "plugin",
+                "lane": "needs_human",
+                "title": format!("Plugin approval: {}", p.manifest.title),
+                "subtitle": format!("Requests: {cap_list}"),
+                "status": "needs_approval",
+                "updated_ms": p.updated_ms,
+            }));
+            inbox.push(json!({
+                "id": format!("plugin_grants:{}", p.id),
+                "kind": "plugin_grants",
+                "target_id": p.id,
+                "pending_capabilities": pending,
+                "title": format!("Approve capabilities for {}", p.manifest.title),
+                "detail": format!("Bundle {} requests: {cap_list}", &p.bundle_sha256[..p.bundle_sha256.len().min(12)]),
+                "actions": ["approve", "disable"],
+                "created_ms": p.updated_ms,
+            }));
         }
     }
 
@@ -305,6 +314,7 @@ async fn get_board(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
             "ok": true,
             "lanes": ["queued", "working", "needs_human", "verifying", "ready_review", "merged", "rejected"],
             "cards": cards,
+            "inbox": inbox,
             "inbox_count": inbox.len(),
             "generated_ms": now_ms(),
         }),
@@ -384,40 +394,49 @@ async fn resolve_inbox_item(
             let Some(dirs) = state.resolve_dirs() else {
                 return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
             };
-            let Ok(reg) = PluginRegistry::open(&dirs.data) else {
-                return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
-            };
-            let res = if req.action == "disable" {
-                reg.set_enabled(target, false).map(|_| ())
-            } else {
-                reg.get(target).and_then(|p| {
-                    let pending = p.pending_capabilities();
-                    reg.update_grants(target, &pending, &[], Some(true))
-                        .map(|_| ())
-                })
-            };
+            let target_owned = target.to_owned();
+            let action_owned = req.action.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let reg = PluginRegistry::open(&dirs.data)?;
+                if action_owned == "disable" {
+                    reg.set_enabled(&target_owned, false).map(|_| ())
+                } else {
+                    reg.get(&target_owned).and_then(|p| {
+                        let pending = p.pending_capabilities();
+                        reg.update_grants(&target_owned, &pending, &[], Some(true))
+                            .map(|_| ())
+                    })
+                }
+            })
+            .await;
             match res {
-                Ok(()) => {
+                Ok(Ok(())) => {
                     notify_board_change("inbox_resolved", &id);
                     json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
                 }
-                Err(e) => json_response(
+                Ok(Err(e)) => json_response(
                     &state,
                     StatusCode::BAD_REQUEST,
                     json!({ "ok": false, "error": e.code(), "message": e.to_string() }),
                 ),
+                Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
             }
         }
         "diff_comment" => {
-            let store = match open_wt_store(&state) {
-                Ok(s) => s,
-                Err(e) => return store_err_response(&state, &e),
-            };
-            if let Err(e) = store.set_comment_resolved(target, true) {
-                return store_err_response(&state, &e);
+            let st = Arc::clone(&state);
+            let target_owned = target.to_owned();
+            let res = tokio::task::spawn_blocking(move || {
+                open_wt_store(&st)?.set_comment_resolved(&target_owned, true)
+            })
+            .await;
+            match res {
+                Ok(Ok(())) => {
+                    notify_board_change("comment_resolved", target);
+                    json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
+                }
+                Ok(Err(e)) => store_err_response(&state, &e),
+                Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
             }
-            notify_board_change("comment_resolved", target);
-            json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
         }
         _ => json_response(
             &state,
@@ -443,17 +462,19 @@ async fn list_comments(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let store = match open_wt_store(&state) {
-        Ok(s) => s,
-        Err(e) => return store_err_response(&state, &e),
-    };
-    match store.list_comments(query.target_id.as_deref(), query.unresolved_only) {
-        Ok(comments) => json_response(
+    let st = Arc::clone(&state);
+    let res = tokio::task::spawn_blocking(move || {
+        open_wt_store(&st)?.list_comments(query.target_id.as_deref(), query.unresolved_only)
+    })
+    .await;
+    match res {
+        Ok(Ok(comments)) => json_response(
             &state,
             StatusCode::OK,
             json!({ "ok": true, "comments": comments }),
         ),
-        Err(e) => store_err_response(&state, &e),
+        Ok(Err(e)) => store_err_response(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -489,12 +510,13 @@ async fn create_comment(
             json!({ "ok": false, "error": "invalid_json" }),
         );
     };
-    let store = match open_wt_store(&state) {
-        Ok(s) => s,
-        Err(e) => return store_err_response(&state, &e),
-    };
-    match store.add_comment(&req.target_id, &req.file_path, req.line_num, &req.body) {
-        Ok(comment) => {
+    let st = Arc::clone(&state);
+    let res = tokio::task::spawn_blocking(move || {
+        open_wt_store(&st)?.add_comment(&req.target_id, &req.file_path, req.line_num, &req.body)
+    })
+    .await;
+    match res {
+        Ok(Ok(comment)) => {
             notify_board_change("comment_created", &comment.id);
             json_response(
                 &state,
@@ -502,7 +524,8 @@ async fn create_comment(
                 json!({ "ok": true, "comment": comment }),
             )
         }
-        Err(e) => store_err_response(&state, &e),
+        Ok(Err(e)) => store_err_response(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -514,16 +537,18 @@ async fn resolve_comment(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let store = match open_wt_store(&state) {
-        Ok(s) => s,
-        Err(e) => return store_err_response(&state, &e),
-    };
-    match store.set_comment_resolved(&id, true) {
-        Ok(()) => {
+    let st = Arc::clone(&state);
+    let cid = id.clone();
+    let res =
+        tokio::task::spawn_blocking(move || open_wt_store(&st)?.set_comment_resolved(&cid, true))
+            .await;
+    match res {
+        Ok(Ok(())) => {
             notify_board_change("comment_resolved", &id);
             json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
         }
-        Err(e) => store_err_response(&state, &e),
+        Ok(Err(e)) => store_err_response(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -535,16 +560,16 @@ async fn delete_comment(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let store = match open_wt_store(&state) {
-        Ok(s) => s,
-        Err(e) => return store_err_response(&state, &e),
-    };
-    match store.delete_comment(&id) {
-        Ok(()) => {
+    let st = Arc::clone(&state);
+    let cid = id.clone();
+    let res = tokio::task::spawn_blocking(move || open_wt_store(&st)?.delete_comment(&cid)).await;
+    match res {
+        Ok(Ok(())) => {
             notify_board_change("comment_deleted", &id);
             json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
         }
-        Err(e) => store_err_response(&state, &e),
+        Ok(Err(e)) => store_err_response(&state, &e),
+        Err(_) => status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
@@ -583,11 +608,17 @@ async fn send_back_thread(
             json!({ "ok": false, "error": "thread_not_found" }),
         );
     };
-    let store = match open_wt_store(&state) {
-        Ok(s) => s,
-        Err(e) => return store_err_response(&state, &e),
+    let st_read = Arc::clone(&state);
+    let id_read = id.clone();
+    let comments = match tokio::task::spawn_blocking(move || {
+        open_wt_store(&st_read)?.list_comments(Some(&id_read), true)
+    })
+    .await
+    {
+        Ok(Ok(list)) => list,
+        Ok(Err(e)) => return store_err_response(&state, &e),
+        Err(_) => return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
     };
-    let comments = store.list_comments(Some(&id), true).unwrap_or_default();
     if comments.is_empty() && req.note.trim().is_empty() {
         return json_response(
             &state,
@@ -624,17 +655,25 @@ async fn send_back_thread(
         );
     }
     let title = format!("Revise: {}", orig.title);
-    match worktree_api::spawn_plugin_thread(
+    match worktree_api::spawn_followup_thread(
         &state,
         prompt.clone(),
         Some(title),
         orig.isolated_worktree,
+        &orig.branch,
         orig.verify_command.clone(),
     )
     .await
     {
         Ok(new_thread) => {
-            let _ = store.resolve_all_for_target(&id);
+            let st_res = Arc::clone(&state);
+            let id_res = id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(store) = open_wt_store(&st_res) {
+                    let _ = store.resolve_all_for_target(&id_res);
+                }
+            })
+            .await;
             notify_board_change("thread_sent_back", &new_thread.id);
             json_response(
                 &state,

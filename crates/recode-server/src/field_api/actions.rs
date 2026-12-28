@@ -126,9 +126,19 @@ async fn click(s: &mut FieldSession, body: &ActionRequest, act: &str) -> Result<
         )
         .await?
     } else {
+        let max_w = if s.viewport_w > 0.0 {
+            s.viewport_w
+        } else {
+            VIEWPORT_WIDTH
+        };
+        let max_h = if s.viewport_h > 0.0 {
+            s.viewport_h
+        } else {
+            VIEWPORT_HEIGHT
+        };
         (
-            body.x.unwrap_or(640.0).clamp(0.0, VIEWPORT_WIDTH),
-            body.y.unwrap_or(400.0).clamp(0.0, VIEWPORT_HEIGHT),
+            body.x.unwrap_or(max_w * 0.5).clamp(0.0, max_w),
+            body.y.unwrap_or(max_h * 0.5).clamp(0.0, max_h),
         )
     };
     let count = if act == "double_click" { 2 } else { 1 };
@@ -146,9 +156,19 @@ async fn hover(s: &mut FieldSession, body: &ActionRequest) -> Result<(), String>
         )
         .await?
     } else {
+        let max_w = if s.viewport_w > 0.0 {
+            s.viewport_w
+        } else {
+            VIEWPORT_WIDTH
+        };
+        let max_h = if s.viewport_h > 0.0 {
+            s.viewport_h
+        } else {
+            VIEWPORT_HEIGHT
+        };
         (
-            body.x.unwrap_or(640.0).clamp(0.0, VIEWPORT_WIDTH),
-            body.y.unwrap_or(400.0).clamp(0.0, VIEWPORT_HEIGHT),
+            body.x.unwrap_or(max_w * 0.5).clamp(0.0, max_w),
+            body.y.unwrap_or(max_h * 0.5).clamp(0.0, max_h),
         )
     };
     s.cdp_call(

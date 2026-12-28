@@ -36,7 +36,7 @@ mod worker;
 
 pub(crate) use git::read_worktree_diff_detail;
 use git::{is_git_repo, read_diff_shortstat, text_of_changes};
-pub(crate) use start::spawn_plugin_thread;
+pub(crate) use start::{spawn_followup_thread, spawn_plugin_thread};
 pub(crate) use worker::thread_permission_args;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
@@ -111,23 +111,22 @@ pub(crate) struct WorktreeManager {
     controls: Mutex<HashMap<String, Arc<StopSignal>>>,
     /// Retained full candidate traces per thread for human Merge/Reject preference capture.
     candidate_traces: Mutex<HashMap<String, Vec<CandidateTrace>>>,
-    hydrated: std::sync::atomic::AtomicBool,
+    hydrated_project: Mutex<Option<PathBuf>>,
     data_dir: Mutex<Option<PathBuf>>,
 }
 
 impl WorktreeManager {
     pub(crate) fn ensure_hydrated(&self, state: &Shared) {
-        if self
-            .hydrated
-            .compare_exchange(
-                false,
-                true,
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-            )
-            .is_err()
+        let project = state.current_project();
         {
-            return;
+            let mut slot = self
+                .hydrated_project
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if slot.as_ref() == Some(&project) {
+                return;
+            }
+            *slot = Some(project.clone());
         }
         let Some(dirs) = state.resolve_dirs() else {
             return;
@@ -135,10 +134,15 @@ impl WorktreeManager {
         if let Ok(mut slot) = self.data_dir.lock() {
             *slot = Some(dirs.data.clone());
         }
+        let project_key = project.to_string_lossy().into_owned();
         if let Ok(db) = store::WorktreeStore::open(&dirs.data)
-            && let Ok(loaded) = db.load_threads(MAX_THREADS)
+            && let Ok(loaded) = db.load_threads_for_project(Some(&project_key), MAX_THREADS)
         {
             let mut threads = self.threads.lock().unwrap_or_else(PoisonError::into_inner);
+            threads.retain(|t| {
+                // Keep threads belonging to the current project or still running.
+                t.status == "running" || Path::new(&t.worktree_path).starts_with(&project)
+            });
             for item in loaded {
                 if !threads.iter().any(|existing| existing.id == item.id) {
                     threads.push(item);
@@ -149,10 +153,16 @@ impl WorktreeManager {
 
     pub(crate) fn persist_thread(&self, thread: &WorktreeThread) {
         let dir = self.data_dir.lock().ok().and_then(|g| g.clone());
+        let project_key = self
+            .hydrated_project
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.to_string_lossy().into_owned()))
+            .unwrap_or_default();
         if let Some(data_dir) = dir
             && let Ok(db) = store::WorktreeStore::open(&data_dir)
         {
-            let _ = db.save_thread(thread);
+            let _ = db.save_thread_for_project(&project_key, thread);
         }
         crate::coordinator_api::notify_board_change("worktree_updated", &thread.id);
     }

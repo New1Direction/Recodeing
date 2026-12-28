@@ -6,6 +6,7 @@
   let recognition = null;
   let wakeLock = null;
   let currentAudio = null;
+  let currentAudioUrl = null;
 
   function token() {
     try { return sessionStorage.getItem('recode-session-token') || ''; } catch { return ''; }
@@ -77,7 +78,24 @@
       try { currentAudio.pause(); } catch {}
       currentAudio = null;
     }
+    if (currentAudioUrl) {
+      try { URL.revokeObjectURL(currentAudioUrl); } catch {}
+      currentAudioUrl = null;
+    }
     try { window.speechSynthesis?.cancel(); } catch {}
+  }
+
+  function base64ToBytes(b64) {
+    const raw = atob(b64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function urlBase64ToUint8Array(b64url) {
+    const pad = '='.repeat((4 - (b64url.length % 4)) % 4);
+    const b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
+    return base64ToBytes(b64);
   }
 
   async function acquireWakeLock() {
@@ -113,10 +131,20 @@
     try {
       const res = await api('/api/voice/speak', 'POST', { text });
       if (!res.fallback && res.audio_base64) {
-        const audio = new Audio(`data:${res.mime || 'audio/mp4'};base64,${res.audio_base64}`);
+        const blob = new Blob([base64ToBytes(res.audio_base64)], { type: res.mime || 'audio/mp4' });
+        const url = URL.createObjectURL(blob);
+        currentAudioUrl = url;
+        const audio = new Audio(url);
         currentAudio = audio;
-        audio.onended = () => setOrbState('idle');
-        audio.onerror = () => setOrbState('idle');
+        const finish = () => {
+          if (currentAudioUrl === url) {
+            try { URL.revokeObjectURL(url); } catch {}
+            currentAudioUrl = null;
+          }
+          setOrbState('idle');
+        };
+        audio.onended = finish;
+        audio.onerror = finish;
         await audio.play();
         return;
       }
@@ -226,7 +254,7 @@
               <select id="rc-share-role">
                 <option value="viewer">Viewer (read-only)</option>
                 <option value="participant">Participant (chat)</option>
-                <option value="editor">Editor (full workspace)</option>
+                <option value="editor">Editor (chat &amp; controls)</option>
               </select>
               <button type="button" id="rc-share-create">Mint Link</button>
             </div>
@@ -245,6 +273,9 @@
       </div>`;
     document.body.appendChild(modalEl);
     modalEl.querySelector('#rc-roam-close').addEventListener('click', () => { modalEl.hidden = true; });
+    modalEl.addEventListener('click', (ev) => {
+      if (ev.target === modalEl) modalEl.hidden = true;
+    });
     modalEl.querySelector('#rc-voice-orb').addEventListener('click', toggleVoiceListen);
     modalEl.querySelector('#rc-share-create').addEventListener('click', async () => {
       const label = modalEl.querySelector('#rc-share-label').value.trim() || 'Collaborator';
@@ -269,9 +300,33 @@
       }
     });
     modalEl.querySelector('#rc-push-enable').addEventListener('click', async () => {
-      if ('Notification' in window) {
-        await Notification.requestPermission();
+      try {
+        if ('Notification' in window) {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') return;
+        }
         await registerLivePwa();
+        if ('serviceWorker' in navigator && 'PushManager' in window) {
+          const reg = await navigator.serviceWorker.ready;
+          const cfg = await api('/api/push/config');
+          if (cfg.vapid_public_key) {
+            const existing = await reg.pushManager.getSubscription();
+            const sub = existing || await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(cfg.vapid_public_key),
+            });
+            const jsonSub = sub.toJSON();
+            if (jsonSub && jsonSub.endpoint && jsonSub.keys?.p256dh && jsonSub.keys?.auth) {
+              await api('/api/push/subscribe', 'POST', {
+                label: navigator.platform || 'Browser PWA',
+                endpoint: jsonSub.endpoint,
+                keys: { p256dh: jsonSub.keys.p256dh, auth: jsonSub.keys.auth },
+              });
+            }
+          }
+        }
+      } catch (err) {
+        alert(err.message);
       }
       await refreshPanels();
     });
@@ -309,7 +364,9 @@
       const cuBtn = el.querySelector('#rc-cu-toggle');
       cuBtn.textContent = cu.enabled ? 'Background CU: Enabled' : 'Background CU: Off';
       el.querySelector('#rc-cu-status').textContent = cu.supported_platform
-        ? (cu.enabled ? `Opted in · ${(cu.windows || []).length} background window(s) visible` : 'Disabled by default (explicit owner opt-in required)')
+        ? (cu.enabled
+            ? `${cu.env_override ? 'Forced on by RECODE_COMPUTER_USE=1' : 'Opted in'} · ${(cu.windows || []).length} background window(s) visible`
+            : 'Disabled by default (explicit owner opt-in required)')
         : 'macOS-only background window capture';
     } catch {}
   }

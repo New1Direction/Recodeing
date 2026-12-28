@@ -72,12 +72,12 @@
           if (msg.viewport && msg.viewport.width && msg.viewport.height) {
             viewport = { width: msg.viewport.width, height: msg.viewport.height };
           }
-          const img = document.getElementById('field-screenshot');
+          const img = document.getElementById('field-viewport');
           if (img && msg.screenshot) {
             img.src = msg.screenshot;
             img.hidden = false;
           }
-          const empty = document.getElementById('field-empty');
+          const empty = document.getElementById('field-empty-stage');
           if (empty && msg.screenshot) empty.hidden = true;
           renderPins();
         }
@@ -95,8 +95,13 @@
     try {
       const snap = await api('/api/field/viewport', 'POST', { preset });
       if (snap && snap.viewport) viewport = snap.viewport;
-      const img = document.getElementById('field-screenshot');
-      if (img && snap.screenshot) img.src = snap.screenshot;
+      const img = document.getElementById('field-viewport');
+      if (img && snap.screenshot) {
+        img.src = snap.screenshot;
+        img.hidden = false;
+      }
+      const empty = document.getElementById('field-empty-stage');
+      if (empty && snap.screenshot) empty.hidden = true;
       renderPins();
     } catch (err) {
       const fb = document.getElementById('field-feedback');
@@ -222,12 +227,14 @@
     if (!annotateMode) return;
     event.preventDefault();
     event.stopPropagation();
-    const vp = document.getElementById('field-viewport');
-    if (!vp) return;
-    const rect = vp.getBoundingClientRect();
+    const img = document.getElementById('field-viewport');
+    const wrap = document.getElementById('field-viewport-wrap');
+    const target = img && !img.hidden ? img : wrap;
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = ((event.clientX - rect.left) / rect.width) * viewport.width;
-    const y = ((event.clientY - rect.top) / rect.height) * viewport.height;
+    const x = Math.max(0, Math.min(viewport.width, ((event.clientX - rect.left) / rect.width) * viewport.width));
+    const y = Math.max(0, Math.min(viewport.height, ((event.clientY - rect.top) / rect.height) * viewport.height));
     let element = null;
     try {
       const res = await api('/api/field/inspect-point', 'POST', { x, y });
@@ -261,8 +268,8 @@
   }
 
   function mountUi() {
-    const vp = document.getElementById('field-viewport');
-    if (!vp || document.getElementById('rc-coop-bar')) return;
+    const wrap = document.getElementById('field-viewport-wrap');
+    if (!wrap || document.getElementById('rc-coop-bar')) return;
     ensureStylesheet();
 
     barEl = document.createElement('div');
@@ -289,18 +296,18 @@
       btn.addEventListener('click', () => void setViewportPreset(btn.dataset.vp));
     });
 
-    vp.style.position = 'relative';
+    wrap.style.position = 'relative';
     overlayEl = document.createElement('div');
     overlayEl.className = 'rc-coop-overlay';
     overlayEl.addEventListener('click', (ev) => void handleAnnotateClick(ev));
-    vp.appendChild(overlayEl);
+    wrap.appendChild(overlayEl);
 
     trayEl = document.createElement('div');
     trayEl.className = 'rc-coop-tray';
     trayEl.hidden = true;
 
-    vp.insertAdjacentElement('beforebegin', barEl);
-    vp.insertAdjacentElement('afterend', trayEl);
+    wrap.insertAdjacentElement('beforebegin', barEl);
+    wrap.insertAdjacentElement('afterend', trayEl);
     syncToolbar();
   }
 

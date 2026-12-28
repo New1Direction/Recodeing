@@ -178,5 +178,22 @@ async fn full_stack_plugin_lifecycle_capability_gate_and_csp() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN, "{denied2}");
 
+    // 4. Unvalidated/injected `{sha}` on `/plugin-frame/` is rejected (403) and unknown valid sha is 404.
+    let xss_attempt = client
+        .get(format!(
+            "{base}/plugin-frame/demo.notes/bad%22%3Bscript-src/"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(xss_attempt.status(), StatusCode::FORBIDDEN);
+    let missing_sha = "0".repeat(64);
+    let unknown_frame = client
+        .get(format!("{base}/plugin-frame/demo.notes/{missing_sha}/"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_frame.status(), StatusCode::NOT_FOUND);
+
     server.abort();
 }

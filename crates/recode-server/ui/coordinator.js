@@ -112,6 +112,9 @@
       </div>`;
     document.body.appendChild(modalEl);
     modalEl.querySelector('#rc-coord-close').addEventListener('click', () => { modalEl.hidden = true; });
+    modalEl.addEventListener('click', (ev) => {
+      if (ev.target === modalEl) modalEl.hidden = true;
+    });
     modalEl.querySelector('#rc-coord-refresh').addEventListener('click', () => void refreshBoard());
     modalEl.querySelectorAll('#rc-coord-filters button').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -163,9 +166,9 @@
       const form = document.createElement('div');
       form.className = 'rc-coord-cmt-form';
       form.innerHTML = `
-        <input id="rc-cmt-file" type="text" placeholder="file path (e.g. src/lib.rs)" />
-        <input id="rc-cmt-line" type="number" min="1" value="1" style="width:78px" />
-        <input id="rc-cmt-body" type="text" placeholder="Inline review comment…" style="flex:1" />
+        <input id="rc-cmt-file" class="rc-cmt-file" type="text" placeholder="file path (e.g. src/lib.rs)" />
+        <input id="rc-cmt-line" class="rc-cmt-line" type="number" min="1" value="1" />
+        <input id="rc-cmt-body" class="rc-cmt-body" type="text" placeholder="Inline review comment…" />
         <button type="button" id="rc-cmt-add">Add @file:line Comment</button>
       `;
       form.querySelector('#rc-cmt-add').addEventListener('click', async () => {
@@ -173,8 +176,12 @@
         const line_num = Number(form.querySelector('#rc-cmt-line').value || 1);
         const body = form.querySelector('#rc-cmt-body').value.trim();
         if (!file_path || !body) return;
-        await api('/api/changes/comments', 'POST', { target_id: worktreeId, file_path, line_num, body });
-        await openDiffReview(worktreeId, title);
+        try {
+          await api('/api/changes/comments', 'POST', { target_id: worktreeId, file_path, line_num, body });
+          await openDiffReview(worktreeId, title);
+        } catch (err) {
+          alert(err.message);
+        }
       });
       panel.appendChild(form);
 
@@ -198,8 +205,12 @@
         del.type = 'button';
         del.textContent = 'Delete';
         del.addEventListener('click', async () => {
-          await api(`/api/changes/comments/${encodeURIComponent(c.id)}`, 'DELETE');
-          await openDiffReview(worktreeId, title);
+          try {
+            await api(`/api/changes/comments/${encodeURIComponent(c.id)}`, 'DELETE');
+            await openDiffReview(worktreeId, title);
+          } catch (err) {
+            alert(err.message);
+          }
         });
         row.append(loc, txt, del);
         cmtList.appendChild(row);
@@ -238,10 +249,15 @@
     const el = ensureModal();
     const inboxEl = el.querySelector('#rc-coord-inbox');
     const lanesEl = el.querySelector('#rc-coord-lanes');
-    const [board, inbox] = await Promise.all([api('/api/coordinator/board'), api('/api/inbox')]);
+    const board = await api('/api/coordinator/board');
 
     inboxEl.textContent = '';
-    const items = inbox.items || [];
+    const items = board.inbox || [];
+    const badge = document.getElementById('rail-board-badge');
+    if (badge) {
+      badge.textContent = String(items.length);
+      badge.hidden = items.length === 0;
+    }
     if (items.length > 0) {
       const hdr = document.createElement('div');
       hdr.className = 'rc-coord-inbox-head';
@@ -264,8 +280,12 @@
           btn.type = 'button';
           btn.textContent = 'Approve Grants';
           btn.addEventListener('click', async () => {
-            await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'approve' });
-            await refreshBoard();
+            try {
+              await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'approve' });
+              await refreshBoard();
+            } catch (err) {
+              alert(err.message);
+            }
           });
           acts.appendChild(btn);
         } else if (item.kind === 'diff_comment') {
@@ -273,8 +293,12 @@
           btn.type = 'button';
           btn.textContent = 'Resolve';
           btn.addEventListener('click', async () => {
-            await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'resolve' });
-            await refreshBoard();
+            try {
+              await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'resolve' });
+              await refreshBoard();
+            } catch (err) {
+              alert(err.message);
+            }
           });
           acts.appendChild(btn);
         } else if (item.kind === 'worktree_review') {
@@ -286,8 +310,12 @@
           merge.type = 'button';
           merge.textContent = 'Merge';
           merge.addEventListener('click', async () => {
-            await api(`/api/threads/${encodeURIComponent(item.target_id)}/merge`, 'POST', {});
-            await refreshBoard();
+            try {
+              await api(`/api/threads/${encodeURIComponent(item.target_id)}/merge`, 'POST', {});
+              await refreshBoard();
+            } catch (err) {
+              alert(err.message);
+            }
           });
           acts.append(rev, merge);
         }

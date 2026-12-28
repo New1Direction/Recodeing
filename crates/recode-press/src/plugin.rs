@@ -315,7 +315,14 @@ fn is_valid_network_host(host: &str) -> bool {
     if host.is_empty() || host.len() > 253 || host.contains("://") || host.contains('/') {
         return false;
     }
-    if host == "localhost" || host.ends_with(".local") {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
         return false;
     }
     let parts: Vec<&str> = host.split('.').collect();

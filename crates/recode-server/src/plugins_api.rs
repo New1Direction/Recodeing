@@ -500,6 +500,26 @@ async fn plugin_events(
         .into_response()
 }
 
+fn is_valid_sha256(sha: &str) -> bool {
+    sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn request_origin(headers: &HeaderMap, state: &Shared) -> String {
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        for (h, orig) in state
+            .cloud_access
+            .allowed_hosts
+            .iter()
+            .zip(state.cloud_access.allowed_origins.iter())
+        {
+            if h.eq_ignore_ascii_case(host) {
+                return orig.clone();
+            }
+        }
+    }
+    state.origin.clone()
+}
+
 /// Outer frame page isolating the plugin inside a nested opaque-origin sandbox iframe.
 async fn plugin_frame(
     State(state): State<Arc<Shared>>,
@@ -507,10 +527,26 @@ async fn plugin_frame(
     AxumPath((id, sha)): AxumPath<(String, String)>,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
-    if !host_matches(&headers, &state) || validate_plugin_id(&id).is_err() {
+    if !host_matches(&headers, &state) || validate_plugin_id(&id).is_err() || !is_valid_sha256(&sha)
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let st = Arc::clone(&state);
+    let pid = id.clone();
+    let psha = sha.clone();
+    let active = tokio::task::spawn_blocking(move || {
+        open_registry(&st)
+            .ok()
+            .and_then(|r| r.get(&pid).ok())
+            .is_some_and(|p| p.enabled && p.bundle_sha256 == psha && p.manifest.ui.is_some())
+    })
+    .await
+    .unwrap_or(false);
+    if !active {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let theme = serve::theme_of(query.as_deref()).unwrap_or("dark");
+    let origin = request_origin(&headers, &state);
     let page = format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Plugin</title><style>\
          html,body{{margin:0;height:100%;overflow:hidden;background:transparent;color-scheme:{theme}}}\
@@ -519,9 +555,8 @@ async fn plugin_frame(
          </iframe></body></html>"
     );
     let policy = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; frame-src {0}/plugin/{id}/{sha}/; base-uri 'none'; \
-         form-action 'none'; frame-ancestors {0}",
-        state.origin
+        "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-src {origin}/plugin/{id}/{sha}/; \
+         base-uri 'none'; form-action 'none'; frame-ancestors {origin}"
     );
     let Ok(policy) = HeaderValue::from_str(&policy) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -539,6 +574,12 @@ async fn plugin_index(
     AxumPath((id, sha)): AxumPath<(String, String)>,
     query: axum::extract::RawQuery,
 ) -> Response {
+    if !host_matches(&headers, &state.0)
+        || validate_plugin_id(&id).is_err()
+        || !is_valid_sha256(&sha)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let st = Arc::clone(&state.0);
     let pid = id.clone();
     let entry = tokio::task::spawn_blocking(move || {
@@ -560,7 +601,8 @@ async fn plugin_file(
     AxumPath((id, sha, path)): AxumPath<(String, String, String)>,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
-    if !host_matches(&headers, &state) || validate_plugin_id(&id).is_err() {
+    if !host_matches(&headers, &state) || validate_plugin_id(&id).is_err() || !is_valid_sha256(&sha)
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     let st = Arc::clone(&state);
@@ -591,8 +633,9 @@ async fn plugin_file(
     let Some((media_type, bytes, allowed_hosts)) = loaded else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let own_files = format!("{}/plugin/{id}/{sha}/", state.origin);
-    let policy_str = csp::plugin_policy(&own_files, &state.origin, &allowed_hosts);
+    let origin = request_origin(&headers, &state);
+    let own_files = format!("{origin}/plugin/{id}/{sha}/");
+    let policy_str = csp::plugin_policy(&own_files, &origin, &allowed_hosts);
     let Ok(policy) = HeaderValue::from_str(&policy_str) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };

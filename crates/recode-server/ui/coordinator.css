@@ -10,6 +10,7 @@
 }
 .rc-coord-backdrop[hidden] { display: none; }
 .rc-coord-dialog {
+  position: relative;
   width: min(1240px, 96vw);
   height: min(860px, 92vh);
   background: var(--surface, #11151d);
@@ -152,6 +153,8 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+.rc-coord-cmt-form .rc-cmt-line { width: 78px; }
+.rc-coord-cmt-form .rc-cmt-body { flex: 1; min-width: 180px; }
 .rc-coord-cmt-form input, .rc-coord-note {
   padding: 5px 8px;
   border-radius: 6px;

@@ -17,11 +17,14 @@ use recode_gate::programs;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const MAX_AUDIO_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SPEAK_BODY_BYTES: usize = 16 * 1024;
 const MAX_SPEAK_CHARS: usize = 800;
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
@@ -33,24 +36,25 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/voice-orb.css", get(voice_orb_css))
 }
 
-fn detect_stt_engine() -> Option<(&'static str, PathBuf)> {
+fn detect_stt_engine(project: &std::path::Path) -> Option<(&'static str, PathBuf)> {
     for bin in ["whisper-cli", "whisper-cpp", "parakeet", "mlx_whisper"] {
-        if let Ok(path) = which::which(bin) {
+        if let Some(path) = recode_tools::installed_program(bin, project) {
             return Some((bin, path));
         }
     }
     None
 }
 
-fn detect_tts_engine() -> Option<(&'static str, PathBuf)> {
+fn detect_tts_engine(project: &std::path::Path) -> Option<(&'static str, PathBuf)> {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(path) = which::which("say") {
-            return Some(("say", path));
+        let mac_say = PathBuf::from("/usr/bin/say");
+        if mac_say.is_file() {
+            return Some(("say", mac_say));
         }
     }
     for bin in ["piper", "espeak-ng", "espeak"] {
-        if let Ok(path) = which::which(bin) {
+        if let Some(path) = recode_tools::installed_program(bin, project) {
             return Some((bin, path));
         }
     }
@@ -61,8 +65,9 @@ async fn voice_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let stt = detect_stt_engine();
-    let tts = detect_tts_engine();
+    let project = state.current_project();
+    let stt = detect_stt_engine(&project);
+    let tts = detect_tts_engine(&project);
     json_response(
         &state,
         StatusCode::OK,
@@ -110,7 +115,8 @@ async fn voice_transcribe(
             json!({ "ok": false, "error": "invalid_base64" }),
         );
     };
-    let Some((engine, bin_path)) = detect_stt_engine() else {
+    let project = state.current_project();
+    let Some((engine, bin_path)) = detect_stt_engine(&project) else {
         return json_response(
             &state,
             StatusCode::OK,
@@ -133,8 +139,37 @@ async fn voice_transcribe(
     let mut cmd = Command::new(&bin_path);
     match engine {
         "whisper-cli" | "whisper-cpp" => {
-            if let Some(model) = req.model_path.as_deref().filter(|s| !s.trim().is_empty()) {
-                cmd.args(["-m", model]);
+            if let Some(model) = req
+                .model_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let Some(dirs) = state.resolve_dirs() else {
+                    return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR);
+                };
+                let models_root = dirs.data.join("models");
+                let mp = std::path::Path::new(model);
+                let canon_root = std::fs::canonicalize(&models_root).ok();
+                let canon_mp = std::fs::canonicalize(mp).ok();
+                let ok_model = !model.starts_with('-')
+                    && !model.chars().any(char::is_control)
+                    && std::fs::symlink_metadata(mp)
+                        .map(|m| m.is_file() && !m.file_type().is_symlink())
+                        .unwrap_or(false)
+                    && matches!((&canon_root, &canon_mp), (Some(r), Some(p)) if p.starts_with(r));
+                if !ok_model {
+                    return json_response(
+                        &state,
+                        StatusCode::BAD_REQUEST,
+                        json!({
+                            "ok": false,
+                            "error": "invalid_model_path",
+                            "message": "model_path must be a regular file inside <data_dir>/models",
+                        }),
+                    );
+                }
+                cmd.arg("-m").arg(mp);
             }
             cmd.args(["-nt", "-f"]).arg(&wav_path);
         }
@@ -180,6 +215,9 @@ async fn voice_speak(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    if body.len() > MAX_SPEAK_BODY_BYTES {
+        return status_response(&state, StatusCode::PAYLOAD_TOO_LARGE);
+    }
     let Ok(req) = serde_json::from_slice::<SpeakReq>(&body) else {
         return json_response(
             &state,
@@ -195,7 +233,8 @@ async fn voice_speak(
             json!({ "ok": false, "error": "empty_text" }),
         );
     }
-    let Some((engine, bin_path)) = detect_tts_engine() else {
+    let project = state.current_project();
+    let Some((engine, bin_path)) = detect_tts_engine(&project) else {
         return json_response(
             &state,
             StatusCode::OK,
@@ -220,25 +259,40 @@ async fn voice_speak(
         {
             cmd.args(["-v", voice]);
         }
+        // Feed spoken text over stdin (`-f -`) so leading dashes in `text` can never be parsed
+        // as `say` command-line options.
         cmd.args(["--data-format=aac", "-o"])
             .arg(&out_path)
-            .arg(&text);
-        if let Ok(out) = programs::output_within(&mut cmd, Duration::from_secs(12)).await
-            && out.status.success()
-            && let Ok(bytes) = std::fs::read(&out_path)
-        {
-            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-            return json_response(
-                &state,
-                StatusCode::OK,
-                json!({
-                    "ok": true,
-                    "engine": "say",
-                    "fallback": false,
-                    "mime": "audio/mp4",
-                    "audio_base64": b64,
-                }),
-            );
+            .args(["-f", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Ok(mut child) = programs::Program::start(&mut cmd, Stdio::piped()) {
+            if let Some(mut stdin) = child.take_stdin() {
+                let _ = stdin.write_all(text.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            }
+            let finished = tokio::time::timeout(Duration::from_secs(12), child.wait()).await;
+            if let Ok(Ok(status)) = finished {
+                if status.success()
+                    && let Ok(bytes) = std::fs::read(&out_path)
+                {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    return json_response(
+                        &state,
+                        StatusCode::OK,
+                        json!({
+                            "ok": true,
+                            "engine": "say",
+                            "fallback": false,
+                            "mime": "audio/mp4",
+                            "audio_base64": b64,
+                        }),
+                    );
+                }
+            } else {
+                child.stop().await;
+            }
         }
     }
     json_response(

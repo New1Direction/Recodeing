@@ -95,7 +95,8 @@ async fn changes_view_for(
     state: &Shared,
     worktree_id: Option<&str>,
 ) -> (StatusCode, serde_json::Value) {
-    let (target_dir, resolved_wt_id) = if let Some(wt_id) =
+    let project_root = state.current_project();
+    let (target_dir, resolved_wt_id, wt_base_commit) = if let Some(wt_id) =
         worktree_id.filter(|s| !s.trim().is_empty())
     {
         state.worktree_manager.ensure_hydrated(state);
@@ -110,9 +111,24 @@ async fn changes_view_for(
                 json!({ "error": "worktree_not_found", "message": "Worktree thread not found." }),
             );
         };
-        (PathBuf::from(&thr.worktree_path), Some(thr.id))
+        let wt_dir = PathBuf::from(&thr.worktree_path);
+        let allowed_root = project_root.join(crate::worktree_list::IN_PROJECT);
+        let contained = thr.isolated_worktree
+            && crate::worktree_list::is_for_a_worktree(&wt_dir)
+            && wt_dir.starts_with(&allowed_root)
+            && crate::worktree_list::check_place(&wt_dir).is_ok();
+        if !contained {
+            return (
+                StatusCode::FORBIDDEN,
+                json!({
+                    "error": "worktree_outside_project",
+                    "message": "Worktree path is not a verified isolated worktree inside the active project.",
+                }),
+            );
+        }
+        (wt_dir, Some(thr.id), thr.base_commit)
     } else {
-        (state.current_project(), None)
+        (project_root, None, None)
     };
     let checkpoints = if resolved_wt_id.is_none() {
         checkpoints::listed(state, &target_dir).await
@@ -130,7 +146,7 @@ async fn changes_view_for(
         }
     };
     let is_git_repo = changes.is_some();
-    let (branch, files, more_omitted, outside) = match changes {
+    let (branch, mut files, more_omitted, outside) = match changes {
         Some(found) => (
             Some(found.branch),
             found.files,
@@ -139,6 +155,60 @@ async fn changes_view_for(
         ),
         None => Default::default(),
     };
+    // For isolated worktrees whose agent already committed its edits, include the committed diff
+    // against `base_commit` when working-tree `collect_changes_fast` reports no dirty files.
+    if resolved_wt_id.is_some()
+        && files.is_empty()
+        && let Ok((changed_paths, raw_diff, _, total_added, total_removed)) =
+            crate::worktree_api::read_worktree_diff_detail(&target_dir, wt_base_commit.as_deref())
+                .await
+        && !changed_paths.is_empty()
+    {
+        let redacted_diff = redact_string(&raw_diff).0;
+        let per_file_diff = if changed_paths.len() == 1 {
+            redacted_diff.clone()
+        } else {
+            String::new()
+        };
+        let committed_views: Vec<serde_json::Value> = changed_paths
+            .iter()
+            .enumerate()
+            .map(|(idx, path)| {
+                let is_first = idx == 0;
+                json!({
+                    "path": path,
+                    "status": "committed",
+                    "untracked": false,
+                    "added": if is_first { total_added } else { 0 },
+                    "removed": if is_first { total_removed } else { 0 },
+                    "diff": if !per_file_diff.is_empty() {
+                        per_file_diff.clone()
+                    } else if is_first {
+                        redacted_diff.clone()
+                    } else {
+                        String::new()
+                    },
+                    "truncated": false,
+                    "hunks": [],
+                    "shown": null,
+                })
+            })
+            .collect();
+        return (
+            StatusCode::OK,
+            json!({
+                "is_git_repo": is_git_repo,
+                "branch": branch,
+                "project": target_dir.to_string_lossy(),
+                "worktree_id": resolved_wt_id,
+                "files": committed_views,
+                "more_omitted": more_omitted,
+                "outside": outside,
+                "checkpoints": checkpoints,
+            }),
+        );
+    }
+    let _ = &mut files;
     (
         StatusCode::OK,
         json!({

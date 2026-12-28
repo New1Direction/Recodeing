@@ -90,15 +90,25 @@ fn chosen_model(state: &Shared, req: &CreateThreadRequest) -> (Option<String>, S
     (routing_provider, model)
 }
 
+async fn add_thread_worktree_from(
+    project: &Path,
+    branch_name: &str,
+    folder: &str,
+    start_point: &str,
+) -> Result<PathBuf, String> {
+    let worktrees = create_project_dir(project, Path::new(worktree_list::IN_PROJECT))?;
+    let wt_dir = worktrees.join(folder);
+    worktree_list::add(project, branch_name, &wt_dir, start_point).await?;
+    Ok(wt_dir)
+}
+
+#[cfg(test)]
 pub(super) async fn add_thread_worktree(
     project: &Path,
     branch_name: &str,
     folder: &str,
 ) -> Result<PathBuf, String> {
-    let worktrees = create_project_dir(project, Path::new(worktree_list::IN_PROJECT))?;
-    let wt_dir = worktrees.join(folder);
-    worktree_list::add(project, branch_name, &wt_dir, "HEAD").await?;
-    Ok(wt_dir)
+    add_thread_worktree_from(project, branch_name, folder, "HEAD").await
 }
 
 pub(super) fn starting_thread(
@@ -156,6 +166,15 @@ async fn spawn_one_thread(
     state: &Arc<Shared>,
     req: CreateThreadRequest,
 ) -> Result<WorktreeThread, String> {
+    spawn_one_thread_from(state, req, "HEAD", false).await
+}
+
+async fn spawn_one_thread_from(
+    state: &Arc<Shared>,
+    req: CreateThreadRequest,
+    start_point: &str,
+    require_isolation: bool,
+) -> Result<WorktreeThread, String> {
     state.worktree_manager.ensure_hydrated(state);
     let prompt = req.prompt.trim().to_string();
     if prompt.is_empty() {
@@ -182,11 +201,38 @@ async fn spawn_one_thread(
     };
     let base_commit = read_git_head(&project).await;
 
-    if req.isolated_worktree && has_commit(&project).await.map_err(no_worktree)? {
-        work_dir = add_thread_worktree(&project, &branch_name, &format!("{slug}-{short}"))
+    if req.isolated_worktree {
+        let committed = has_commit(&project).await.map_err(no_worktree)?;
+        if committed {
+            let safe_start = if start_point != "HEAD"
+                && !start_point.is_empty()
+                && !start_point.starts_with('-')
+                && start_point
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
+                && crate::worktree_commit::git(&project, &["rev-parse", "--verify", start_point])
+                    .await
+                    .is_ok()
+            {
+                start_point
+            } else {
+                "HEAD"
+            };
+            work_dir = add_thread_worktree_from(
+                &project,
+                &branch_name,
+                &format!("{slug}-{short}"),
+                safe_start,
+            )
             .await
             .map_err(no_worktree)?;
-        created_isolated = true;
+            created_isolated = true;
+        } else if require_isolation {
+            return Err(
+                "Not started: isolated worktree is required, and this project has no Git commit yet."
+                    .to_owned(),
+            );
+        }
     }
 
     let (routing_provider, model) = chosen_model(state, &req);
@@ -245,12 +291,41 @@ async fn spawn_one_thread(
     list_and_run(state, run, thread).await
 }
 
-/// Spawns one isolated worktree thread on behalf of a plugin that holds `sessions:spawn`.
+/// Spawns one strictly isolated worktree thread on behalf of a plugin holding `sessions:spawn`.
+/// Fail-closed: never falls back to the main workspace and never runs a plugin-supplied
+/// `verify_command`.
 pub(crate) async fn spawn_plugin_thread(
     state: &Arc<Shared>,
     prompt: String,
     title: Option<String>,
+) -> Result<WorktreeThread, recode_press::plugin::PluginError> {
+    let req = CreateThreadRequest {
+        prompt,
+        title,
+        branch: None,
+        isolated_worktree: true,
+        model: None,
+        mode: Some("smart".to_owned()),
+        strategy: Some("single".to_owned()),
+        verify_command: None,
+        fast_model: None,
+        strong_model: None,
+        candidates: None,
+        adversarial_review: Some(true),
+    };
+    spawn_one_thread_from(state, req, "HEAD", true)
+        .await
+        .map_err(recode_press::plugin::PluginError::Store)
+}
+
+/// Spawns an owner-initiated follow-up revision thread branched from `start_branch` (when present)
+/// so inline diff review feedback builds on top of the original worktree's changes.
+pub(crate) async fn spawn_followup_thread(
+    state: &Arc<Shared>,
+    prompt: String,
+    title: Option<String>,
     isolated_worktree: bool,
+    start_branch: &str,
     verify_command: Option<String>,
 ) -> Result<WorktreeThread, recode_press::plugin::PluginError> {
     let req = CreateThreadRequest {
@@ -267,7 +342,7 @@ pub(crate) async fn spawn_plugin_thread(
         candidates: None,
         adversarial_review: Some(true),
     };
-    spawn_one_thread(state, req)
+    spawn_one_thread_from(state, req, start_branch, false)
         .await
         .map_err(recode_press::plugin::PluginError::Store)
 }

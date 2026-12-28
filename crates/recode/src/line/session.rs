@@ -119,10 +119,12 @@ impl Session<'_> {
                 }
             }
             run = RunId::new();
+            live.pause.send_replace(false);
             self.say(AgentEvent::TurnStarted { run: run.clone() });
             let done = self
                 .turn(agent, (prompt, delivery), &run, live, &mut asks)
                 .await;
+            live.pause.send_replace(false);
             if done.is_err() || self.cancel.is_cancelled() {
                 self.drop_waiting();
                 return (run, done);

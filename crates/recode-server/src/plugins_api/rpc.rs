@@ -26,20 +26,18 @@ pub(super) async fn dispatch_rpc(
         .map_err(|e| PluginError::Store(e.to_string()))??;
 
         let prompt = req_str(&params, "prompt")?.to_owned();
+        if prompt.len() > 16 * 1024 {
+            return Err(PluginError::Limit(
+                "sessions.spawn prompt exceeds 16 KiB".to_owned(),
+            ));
+        }
         let title = params
             .get("title")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let isolated = params
-            .get("isolated_worktree")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let verify_cmd = params
-            .get("verify_command")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let thread =
-            worktree_api::spawn_plugin_thread(&state, prompt, title, isolated, verify_cmd).await?;
+        // Fail closed: plugins may only spawn isolated worktree threads and never supply
+        // unsandboxed verify_command strings.
+        let thread = worktree_api::spawn_plugin_thread(&state, prompt, title).await?;
         emit_plugin_event(&plugin_id, "session.spawned", json!({ "id": thread.id }));
         return Ok(json!({ "thread": thread }));
     }

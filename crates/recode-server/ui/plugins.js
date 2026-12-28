@@ -128,7 +128,15 @@
     }
   });
 
+  function stopAllStreams() {
+    for (const item of mountedFrames.values()) {
+      try { item.abort.abort(); } catch (_) {}
+    }
+    mountedFrames.clear();
+  }
+
   function attachPluginFrame(container, plugin) {
+    stopAllStreams();
     container.textContent = '';
     if (!plugin.frame_url) {
       const p = document.createElement('p');
@@ -143,9 +151,6 @@
     iframe.src = plugin.frame_url;
     container.appendChild(iframe);
 
-    if (mountedFrames.has(plugin.id)) {
-      try { mountedFrames.get(plugin.id).abort.abort(); } catch (_) {}
-    }
     const abort = startPluginEventStream(plugin.id, iframe);
     mountedFrames.set(plugin.id, { pluginId: plugin.id, iframe, abort });
   }
@@ -177,7 +182,14 @@
       </div>`;
     document.body.appendChild(modalEl);
     modalEl.querySelector('#rc-plugin-close-btn').addEventListener('click', () => {
+      stopAllStreams();
       modalEl.hidden = true;
+    });
+    modalEl.addEventListener('click', (ev) => {
+      if (ev.target === modalEl) {
+        stopAllStreams();
+        modalEl.hidden = true;
+      }
     });
     modalEl.querySelector('#rc-plugin-install-btn').addEventListener('click', async () => {
       const inp = modalEl.querySelector('#rc-plugin-dir-input');
@@ -215,8 +227,12 @@
       btn.type = 'button';
       btn.textContent = 'Install';
       btn.addEventListener('click', async () => {
-        await api('/api/plugins/install', 'POST', { pressing_id: offer.pressing_id, enable: true });
-        await refresh();
+        try {
+          await api('/api/plugins/install', 'POST', { pressing_id: offer.pressing_id, enable: true });
+          await refresh();
+        } catch (err) {
+          alert(err.message);
+        }
       });
       card.append(title, sub, btn);
       listEl.appendChild(card);
@@ -241,11 +257,15 @@
         allowBtn.type = 'button';
         allowBtn.textContent = 'Approve Capabilities';
         allowBtn.addEventListener('click', async () => {
-          await api(`/api/plugins/${encodeURIComponent(plugin.id)}/grants`, 'POST', {
-            approve: plugin.pending_capabilities.map((c) => c.name),
-            enabled: true,
-          });
-          await refresh();
+          try {
+            await api(`/api/plugins/${encodeURIComponent(plugin.id)}/grants`, 'POST', {
+              approve: plugin.pending_capabilities.map((c) => c.name),
+              enabled: true,
+            });
+            await refresh();
+          } catch (err) {
+            alert(err.message);
+          }
         });
         card.append(warn, allowBtn);
       }
@@ -260,15 +280,24 @@
       reloadBtn.type = 'button';
       reloadBtn.textContent = 'Reload';
       reloadBtn.addEventListener('click', async () => {
-        await api(`/api/plugins/${encodeURIComponent(plugin.id)}/reload`, 'POST', {});
-        await refresh();
+        try {
+          await api(`/api/plugins/${encodeURIComponent(plugin.id)}/reload`, 'POST', {});
+          await refresh();
+        } catch (err) {
+          alert(err.message);
+        }
       });
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.textContent = 'Remove';
       delBtn.addEventListener('click', async () => {
-        await api(`/api/plugins/${encodeURIComponent(plugin.id)}`, 'DELETE');
-        await refresh();
+        try {
+          stopAllStreams();
+          await api(`/api/plugins/${encodeURIComponent(plugin.id)}`, 'DELETE');
+          await refresh();
+        } catch (err) {
+          alert(err.message);
+        }
       });
       row.append(openBtn, reloadBtn, delBtn);
       card.appendChild(row);

@@ -75,6 +75,7 @@ impl WorktreeStore {
              PRAGMA synchronous = NORMAL;
              CREATE TABLE IF NOT EXISTS worktree_threads (
                  id TEXT PRIMARY KEY,
+                 project_root TEXT NOT NULL DEFAULT '',
                  payload_json TEXT NOT NULL,
                  updated_ms INTEGER NOT NULL
              );
@@ -90,19 +91,36 @@ impl WorktreeStore {
              );
              CREATE INDEX IF NOT EXISTS idx_dc_target ON diff_comments(target_id, resolved, created_ms);",
         )?;
+        // Safe migration for DBs created before `project_root` was added.
+        let _ = conn.execute(
+            "ALTER TABLE worktree_threads ADD COLUMN project_root TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         Ok(Self { conn })
     }
 
-    pub(crate) fn save_thread(&self, thread: &WorktreeThread) -> Result<(), WorktreeStoreError> {
+    pub(crate) fn save_thread_for_project(
+        &self,
+        project_root: &str,
+        thread: &WorktreeThread,
+    ) -> Result<(), WorktreeStoreError> {
         let payload = serde_json::to_string(thread)?;
         let updated = i64::try_from(thread.updated_at_ms).unwrap_or(i64::MAX);
         self.conn.execute(
-            "INSERT INTO worktree_threads (id, payload_json, updated_ms)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_ms = excluded.updated_ms",
-            params![thread.id, payload, updated],
+            "INSERT INTO worktree_threads (id, project_root, payload_json, updated_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+               project_root = excluded.project_root,
+               payload_json = excluded.payload_json,
+               updated_ms = excluded.updated_ms",
+            params![thread.id, project_root, payload, updated],
         )?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_thread(&self, thread: &WorktreeThread) -> Result<(), WorktreeStoreError> {
+        self.save_thread_for_project("", thread)
     }
 
     pub(crate) fn delete_thread(&self, id: &str) -> Result<(), WorktreeStoreError> {
@@ -111,20 +129,15 @@ impl WorktreeStore {
         Ok(())
     }
 
-    pub(crate) fn load_threads(
+    pub(crate) fn load_threads_for_project(
         &self,
+        project_root: Option<&str>,
         limit: usize,
     ) -> Result<Vec<WorktreeThread>, WorktreeStoreError> {
         let cap = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
-        let mut stmt = self.conn.prepare(
-            "SELECT payload_json FROM worktree_threads ORDER BY updated_ms DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![cap], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
-        for row in rows {
-            if let Ok(json_str) = row
-                && let Ok(mut thr) = serde_json::from_str::<WorktreeThread>(&json_str)
-            {
+        let mut push_row = |json_str: String| {
+            if let Ok(mut thr) = serde_json::from_str::<WorktreeThread>(&json_str) {
                 // A thread left in `running` from a previous process is no longer live.
                 if thr.status == "running" {
                     thr.status = "interrupted".to_owned();
@@ -133,8 +146,35 @@ impl WorktreeStore {
                 }
                 out.push(thr);
             }
+        };
+        if let Some(root) = project_root {
+            let mut stmt = self.conn.prepare(
+                "SELECT payload_json FROM worktree_threads
+                 WHERE project_root = ?1
+                 ORDER BY updated_ms DESC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![root, cap], |row| row.get::<_, String>(0))?;
+            for row in rows.flatten() {
+                push_row(row);
+            }
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT payload_json FROM worktree_threads ORDER BY updated_ms DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![cap], |row| row.get::<_, String>(0))?;
+            for row in rows.flatten() {
+                push_row(row);
+            }
         }
         Ok(out)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn load_threads(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<WorktreeThread>, WorktreeStoreError> {
+        self.load_threads_for_project(None, limit)
     }
 
     pub(crate) fn add_comment(
