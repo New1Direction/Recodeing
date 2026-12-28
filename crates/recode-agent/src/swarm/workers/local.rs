@@ -117,6 +117,9 @@ impl Worker for LocalWorker {
         }
         let prepared = match recode_tools::prepare(&call, &self.root) {
             Ok(prepared) => prepared,
+            Err(_) if recode_tools::check_in_place(&self.root).is_err() => {
+                return WorkerReply::NotDispatched("snapshot_unavailable");
+            }
             Err(_) => return WorkerReply::NotDispatched("invalid_path_or_input"),
         };
         let facts = prepared.facts();

@@ -27,6 +27,7 @@ typedef struct rcn_jail_plan {
   int32_t mode;        /* RCN_JAIL_* */
   int32_t network;     /* RCN_NET_* */
   rcn_strlist roots;   /* writable roots; a back end ignores them under RCN_JAIL_READ_ONLY */
+  rcn_strlist links;   /* the directory of each link on the way to a root: see rcn_jail_loose_link */
   rcn_strlist guarded; /* protected paths; the tail of one may not exist yet */
   rcn_strlist hidden;  /* unreadable paths; the tail of one may not exist yet */
   rcn_strlist git;     /* not empty: nothing named `.git`, nor git's code paths, may be made or changed */
@@ -35,11 +36,22 @@ typedef struct rcn_jail_plan {
 /* 1 when `path` is `dir` itself or lies beneath it. Both are resolved absolute paths. */
 int rcn_jail_path_within(const char *path, const char *dir);
 
+/* 1 when `path` is one of `dirs` or lies beneath one. */
+int rcn_jail_within_any(const char *path, const rcn_strlist *dirs);
+
 /* Resolve `candidate` and add it to `dirs` as a temp directory the command may write to. A
- * candidate that is NULL, relative, missing, not a directory, the filesystem root, or already
- * listed is skipped without error: skipping only ever makes the jail tighter. Returns 0, or -1
- * when memory runs out. */
-int rcn_jail_add_temp_dir(rcn_strlist *dirs, const char *candidate);
+ * candidate that is NULL, relative, missing, not a directory, the filesystem root, already
+ * listed, or reached through a link that a command could have made, is skipped without error:
+ * skipping only ever makes the jail tighter. Returns 0, or -1 when memory runs out. */
+int rcn_jail_add_temp_dir(const rcn_jail_plan *plan, rcn_strlist *dirs, const char *candidate);
+
+/* Where a command may write is worked out again for each one, from names. A name can lead through
+ * a link, and an earlier command could have made any link that lies where commands may write, to
+ * have a later one write wherever it leads. Returns the directory of the first such link in
+ * `links`, or NULL when there is none. `temps` are the temp directories of the command. */
+const char *rcn_jail_loose_link(const rcn_strlist *links, const rcn_jail_plan *plan, const rcn_strlist *temps);
+#define RCN_JAIL_LOOSE_LINK \
+  "a link in %s leads to a writable folder, and a command could have made it; name the folder itself"
 
 /* ---- the per-OS back end: exactly one implementation is compiled in ---- */
 

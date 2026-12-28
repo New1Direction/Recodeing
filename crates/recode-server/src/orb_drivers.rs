@@ -10,9 +10,11 @@ use super::orb_bundle::{
 };
 use super::orb_settle::watch_file;
 use super::orb_store::{
-    RUNNING, STOPPED, UNKNOWN, append_log, set_not_started, set_status, update_orb,
+    READY_FOR_REVIEW, RUNNING, STOPPED, UNKNOWN, append_log, set_not_started, set_status,
+    update_orb,
 };
 use super::{FleetConfig, FleetSecrets, OrbRecord, bin_exists, default_image};
+use crate::project_fs::create_project_dir;
 use crate::worktree_list;
 use crate::{Shared, base64_text};
 use recode_core::dollars::plain;
@@ -226,13 +228,23 @@ impl Driver {
         }
     }
 
+    /// A worktree of the project at the commit `start`, among the temporary files.
+    async fn worktree_at(&self, start: &str) -> Result<PathBuf, String> {
+        // The person can keep those on another disk, behind a link. Any other link was made by a command.
+        let temp = std::env::temp_dir().canonicalize();
+        let temp = temp.map_err(|error| format!("the folder for temporary files: {error}"))?;
+        let folder =
+            create_project_dir(&temp, Path::new(worktree_list::OF_ORBS))?.join(&self.orb.id);
+        worktree_list::add(&self.project, &self.orb.branch, &folder, start).await?;
+        Ok(folder)
+    }
+
     /// In a Git worktree on this computer.
     async fn here(&self, packed: &WorkspaceBundle) -> Ended {
-        let folder = std::env::temp_dir().join("recode-orbs").join(&self.orb.id);
-        let (branch, start) = (&self.orb.branch, &packed.snapshot_sha);
-        if let Err(why) = worktree_list::add(&self.project, branch, &folder, start).await {
-            return Ended::NotStarted(format!("Nothing was started: {why}"));
-        }
+        let folder = match self.worktree_at(&packed.snapshot_sha).await {
+            Ok(folder) => folder,
+            Err(why) => return Ended::NotStarted(format!("Nothing was started: {why}")),
+        };
         self.log(&format!(
             "Isolated git worktree ready at `{}` on branch `{}` (dirty state preserved).",
             folder.display(),
@@ -251,7 +263,7 @@ impl Driver {
                 Ended::In(if succeeded {
                     "COMPLETED"
                 } else {
-                    "READY_FOR_REVIEW"
+                    READY_FOR_REVIEW
                 })
             }
             Err(error) => Ended::NotStarted(format!("The agent could not be started: {error}")),
@@ -316,14 +328,13 @@ async fn run_here(
         .open(log_file)?;
     // This one inherits the dashboard's environment, whose ceiling holds too.
     let ceiling = spend_ceiling::for_child(micro_usd, std::env::var_os(MAX_COST_ENV).as_deref());
-    let mut agent = Command::new(&state.config.executable);
+    let (mut agent, _held) = state.agent_in(folder)?;
     // Ctrl-C in the dashboard's terminal is for the dashboard: the agent goes on without it.
     #[cfg(unix)]
     agent.process_group(0);
     let mut child = agent
         .args(AGENT_ARGS)
         .arg(&orb.prompt)
-        .current_dir(folder)
         .env(MAX_COST_ENV, &ceiling)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))

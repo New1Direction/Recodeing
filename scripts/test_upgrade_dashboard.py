@@ -79,6 +79,15 @@ class UpgradeDashboard(unittest.TestCase):
                         self.assertEqual(result, "no dashboard")
                 child.communicate.assert_called_once_with(timeout=60)
 
+    def test_a_child_on_its_way_out_is_waited_for(self) -> None:
+        """macOS refuses to signal one some milliseconds before `poll` says that it has ended."""
+        ends = ["/bin/sh", "-c", "echo no dashboard >&2; exec >&- 2>&-; sleep 0.3; exit 2"]
+        child = subprocess.Popen(ends, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with patch.object(upgrade_dashboard.os, "killpg", side_effect=PermissionError):
+            with upgrade_dashboard.running(Mock(return_value=child), "old", []) as result:
+                self.assertEqual(result, "no dashboard")
+        self.assertEqual(child.returncode, 2)
+
     def test_a_live_child_still_reports_a_denied_signal(self) -> None:
         child = Mock(pid=1234, stdout=[])
         child.stderr.read.return_value = "no dashboard\n"

@@ -3,9 +3,10 @@
 //! its own sign-in; no token passes through Recodeing.
 
 use crate::error::{BotsError, Result};
+use recode_tape::checkout::command_with_git;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 
 /// A pull request as GitHub reports it.
@@ -139,7 +140,7 @@ pub struct GhCli;
 
 fn gh(args: &[&str], stdin: Option<&str>) -> Result<String> {
     use std::io::Write;
-    let mut child = Command::new("gh")
+    let mut child = command_with_git("gh")
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")

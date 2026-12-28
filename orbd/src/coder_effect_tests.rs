@@ -127,7 +127,7 @@ fn an_approved_push_that_a_person_wants_again_is_made_again() {
     let answer = approved.call();
     assert_eq!(answer["is_error"], false, "{answer}");
     assert_eq!(approved.effect(), ("Done".into(), 2));
-    let there = git(&["-C", &remote, "for-each-ref", "--format=%(refname)"]).unwrap();
+    let there = git(&["--git-dir", &remote, "for-each-ref", "--format=%(refname)"]).unwrap();
     assert_eq!(there, "refs/heads/agent/one");
 }
 

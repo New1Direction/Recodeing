@@ -2,16 +2,21 @@
 //! one-button Commit -> Push -> Open PR finish line for Walk Away runs.
 //!
 //! Never modifies the user's main checkout or dirty working tree.
+//!
+//! The folder of a run lies in the project, where the commands of other agents may write. So Git and `gh` are started
+//! in it while it is held ([`HeldFolder`]), and a link that took its place is not followed.
 
+use crate::project_fs::create_project_dir;
+use crate::worktree_list;
 use recode_core::dollars::{Digits, dollars};
 use recode_core::walkaway::{ProofCardPayload, tests_line};
 use recode_press::proof_card::redact_proof_text;
 use recode_tape::{checkout, outgoing};
+use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const OWN_NAME: &[&str] = &[
@@ -101,8 +106,7 @@ pub fn resolve_repo_context(repo_root: &Path) -> Result<RepoContext, String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let worktrees_dir = git_root.join(".recode").join("worktrees");
-    std::fs::create_dir_all(&worktrees_dir)
+    let worktrees_dir = create_project_dir(&git_root, Path::new(worktree_list::IN_PROJECT))
         .map_err(|e| format!("failed to create worktrees dir: {e}"))?;
     Ok(RepoContext {
         git_root,
@@ -154,6 +158,8 @@ pub fn provision_worktree_in_repo(
                 "failed to provision isolated worktree: {wt_str} is already there and may hold the work of another run"
             ));
         }
+        worktree_list::check_place(&wt_path)
+            .map_err(|why| format!("failed to provision isolated worktree: {why}"))?;
         let mut last_err = String::new();
         let mut created = false;
         for attempt in 0..3 {
@@ -199,7 +205,8 @@ pub fn provision_worktree_in_repo(
     }
 
     // Phase 2: populate worktree files & private index 100% in parallel across CPU cores!
-    git_run(&wt_path, &["reset", "--hard", "--quiet", "HEAD"])
+    let folder = HeldFolder::open(&wt_path)?;
+    said_by_git_in(folder.as_ref(), &["reset", "--hard", "--quiet", "HEAD"])
         .map_err(|e| format!("failed to checkout isolated worktree `{target_branch}`: {e}"))?;
 
     Ok(ProvisionedWorktree {
@@ -258,10 +265,16 @@ pub fn prune_worktree(
     // Without a repository, as when the project was moved away, there is only the folder.
     let git_root = resolve_git_root(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
 
+    // What a link leads to is somebody else's. One in the place of the folder is removed as it is.
+    worktree_list::check_place(worktree_path.parent().unwrap_or(worktree_path))?;
+    let is_link = std::fs::symlink_metadata(worktree_path).is_ok_and(|found| found.is_symlink());
+
     // Safety guard: never remove the main repo root itself.
     let canon_root = std::fs::canonicalize(&git_root).unwrap_or_else(|_| git_root.clone());
-    let canon_wt =
-        std::fs::canonicalize(worktree_path).unwrap_or_else(|_| worktree_path.to_path_buf());
+    let canon_wt = match std::fs::canonicalize(worktree_path) {
+        Ok(real) if !is_link => real,
+        _ => worktree_path.to_path_buf(),
+    };
     if canon_wt == canon_root {
         return Err("refusing to prune main repository checkout".to_string());
     }
@@ -269,7 +282,8 @@ pub fn prune_worktree(
     let repo_lock = repo_worktree_lock(&git_root);
     let _guard = repo_lock.lock().unwrap_or_else(|p| p.into_inner());
     let wt_str = worktree_path.to_string_lossy().to_string();
-    if let Err(why) = git_run(&git_root, &["worktree", "remove", "--force", &wt_str])
+    if !is_link
+        && let Err(why) = git_run(&git_root, &["worktree", "remove", "--force", &wt_str])
         && is_locked(&git_root, &canon_wt)
     {
         return Err(format!(
@@ -332,6 +346,17 @@ fn names_and_patch(printed: &str) -> (Vec<&str>, &str) {
     (names, rest.strip_prefix('\0').unwrap_or(rest))
 }
 
+/// What is in the new file `name` of a run, unless it is long or no text. A link has none: a command can make one that
+/// leads to any file of the person.
+fn text_of_new_file(folder: &HeldFolder, name: &str) -> Option<String> {
+    const LONGEST: u64 = 64 * 1024;
+    let file = folder.open_file(Path::new(name)).ok()?;
+    let mut text = String::new();
+    // One more, so that a longer file is told from one that ends there.
+    file.take(LONGEST + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LONGEST).then_some(text)
+}
+
 /// As [`collect_worktree_diff`].
 ///
 /// # Errors
@@ -350,7 +375,8 @@ pub(super) fn read_worktree_diff(
     //    counted.
     let base_ref = base_commit.unwrap_or("HEAD");
     let named = ["diff", "--raw", "--patch", "--unified=3", "-z", base_ref];
-    let named = git_stdout(worktree_path, &named)?;
+    let held = HeldFolder::open(worktree_path)?;
+    let named = said_by_git_in(held.as_ref(), &named)?;
     let (names, diff_out) = names_and_patch(&named);
     for name in names {
         let clean = redact_proof_text(name);
@@ -368,20 +394,14 @@ pub(super) fn read_worktree_diff(
     combined_diff.push_str(diff_out);
 
     // 2. Include untracked new files cleanly so newly created artifacts show in inline diff.
-    let untracked = git_stdout(
-        worktree_path,
-        &["ls-files", "--others", "--exclude-standard"],
-    )?;
+    let new = ["ls-files", "--others", "--exclude-standard"];
+    let untracked = said_by_git_in(held.as_ref(), &new)?;
     for rel in untracked.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let clean_rel = redact_proof_text(rel);
         if !changed_files.contains(&clean_rel) {
             changed_files.push(clean_rel.clone());
         }
-        let full = worktree_path.join(rel);
-        if let Ok(bytes) = std::fs::read(&full)
-            && bytes.len() <= 64 * 1024
-            && let Ok(text) = std::str::from_utf8(&bytes)
-        {
+        if let Some(text) = text_of_new_file(&held, rel) {
             let line_count = text.lines().count() as u64;
             added = added.saturating_add(line_count);
             combined_diff.push_str(&format!(
@@ -461,6 +481,8 @@ pub fn execute_finish_line(
     if !worktree_path.exists() {
         return Err("worktree directory no longer exists".to_string());
     }
+    let held = HeldFolder::open(worktree_path)?;
+    let folder = held.as_ref();
     let diff = collect_worktree_diff(worktree_path, base_commit);
     let commit_message = req
         .commit_message
@@ -505,9 +527,10 @@ pub fn execute_finish_line(
         .map_err(|refused| refused.to_string())?;
     }
 
-    checkout::commit_all(worktree_path, branch, OWN_NAME, &commit_message)
+    checkout::commit_all(folder, branch, OWN_NAME, &commit_message)
+        .map_err(|why| why.in_folder(worktree_path))
         .map_err(|why| format!("nothing was pushed: {why}. The run's folder is as it was"))?;
-    let commit_sha = git_stdout(worktree_path, &["rev-parse", "--short", "HEAD"]).ok();
+    let commit_sha = said_by_git_in(folder, &["rev-parse", "--short", "HEAD"]).ok();
 
     if req.local_commit_only {
         return Ok(FinishLineResult {
@@ -526,7 +549,7 @@ pub fn execute_finish_line(
     }
 
     // Push isolated branch to origin.
-    outgoing::check(worktree_path, &format!("refs/heads/{branch}"), "origin")
+    outgoing::check(folder, &format!("refs/heads/{branch}"), "origin")
         .and_then(|checked| checked.following().send())
         .map_err(|e| format!("committed locally, but {e}"))?;
 
@@ -546,9 +569,9 @@ pub fn execute_finish_line(
         gh_args.push(base.to_string());
     }
 
-    let gh_out = Command::new("gh")
+    let gh_out = checkout::command_with_git("gh")
         .args(&gh_args)
-        .current_dir(worktree_path)
+        .current_dir(folder)
         .output()
         .map_err(|e| format!("branch pushed, but failed to launch `gh`: {e}"))?;
     if !gh_out.status.success() {
@@ -581,14 +604,26 @@ pub fn execute_finish_line(
     })
 }
 
+/// The top of the repository that the person's folder `dir` is in, without a link on the way to it.
 fn resolve_git_root(dir: &Path) -> Result<PathBuf, String> {
-    let out = git_stdout(dir, &["rev-parse", "--show-toplevel"])?;
+    let out = said_by_git(dir, &["rev-parse", "--show-toplevel"])?;
     Ok(PathBuf::from(out.trim()))
 }
 
-/// Not [`checkout::git`]: the error names the command and has all that Git said.
+/// As [`said_by_git`], in a folder that no link took the place of.
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    said_by_git(HeldFolder::open(dir)?.as_ref(), args)
+}
+
+/// In a run's own folder, [at the top](checkout::AT_TOP) of it.
+fn said_by_git_in(folder: &Path, args: &[&str]) -> Result<String, String> {
+    let said = said_by_git(folder, &[&[checkout::AT_TOP], args].concat());
+    said.map_err(|why| checkout::why_at_top(folder, why))
+}
+
+/// Not [`checkout::git`]: the error names the command and has all that Git said.
+fn said_by_git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = checkout::git_command()
         .args(args)
         .current_dir(dir)
         .output()
@@ -607,3 +642,6 @@ fn git_run(dir: &Path, args: &[&str]) -> Result<(), String> {
 #[cfg(all(test, unix))]
 #[path = "walkaway_loss_tests.rs"]
 mod loss_tests;
+#[cfg(all(test, unix))]
+#[path = "walkaway_swapped_tests.rs"]
+mod swapped_tests;

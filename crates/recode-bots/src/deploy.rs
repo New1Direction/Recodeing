@@ -215,7 +215,11 @@ impl VercelAdapter {
         cmd.args(args)
             .stdin(Stdio::null())
             .env("NO_COLOR", "1")
-            .env("CI", "1");
+            .env("CI", "1")
+            .env("NODE_DISABLE_COMPILE_CACHE", "1")
+            .env_remove("NODE_COMPILE_CACHE")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH");
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }

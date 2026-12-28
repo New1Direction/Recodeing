@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use recode_gate::programs::Program;
+use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -307,7 +308,8 @@ impl CliManager {
             c
         };
 
-        cmd.current_dir(&cwd)
+        let held = HeldFolder::open(&cwd)?;
+        cmd.current_dir(&held)
             .env("TERM", "xterm-256color")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -661,6 +663,26 @@ pub(crate) async fn clear_cli(State(state): State<Arc<Shared>>, headers: HeaderM
 mod tests {
     use super::{CliTool, cli_args, current_gate, gate_note};
     use crate::permissions_api::PermissionState;
+
+    /// A project can lie in a folder that the commands of an agent somewhere else may write.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_other_agent_starts_behind_a_link_in_the_place_of_the_project() {
+        use crate::theirs::{MOVED, Theirs, checkout_at, program};
+        let dir = tempfile::tempdir().unwrap();
+        let project = checkout_at(&dir.path().canonicalize().unwrap().join("project"));
+        let agent = dir.path().join("agent");
+        program(&agent, "echo work > page.txt");
+        let theirs = Theirs::like(&project, "main");
+        theirs.take_place(&project);
+        let agents = std::sync::Arc::new(super::CliManager::default());
+
+        let started = agents.start(CliTool::Claude, agent, "turn", "a task", "ask", project);
+
+        let refused = started.await.unwrap_err();
+        assert!(refused.contains(MOVED), "{refused}");
+        theirs.assert_untouched();
+    }
 
     /// Our sandbox does not hold another program, so without it there only Full Access may lift its own limits.
     #[tokio::test]

@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::fs;
+use std::process::Command;
 
 fn init_repo(dir: &Path) {
     let run = |args: &[&str]| {

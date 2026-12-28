@@ -4,10 +4,9 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::paths::Dirs;
 use recode_ext::settings;
-use recode_tape::checkout::{self, CommitError};
+use recode_tape::checkout::{self, AT_TOP, CommitError};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 const DEFAULT_AUTO_PRUNE_DAYS: u16 = 7;
@@ -225,7 +224,7 @@ fn is_strict_child_dir(parent_canon: &Path, candidate: &Path) -> Option<PathBuf>
 /// The branch of a worktree, and whether it has changes. `None` when Git cannot say.
 fn git_branch_and_dirty(wt_dir: &Path) -> Option<(Option<String>, bool)> {
     // Not `checkout::git`: without its own `.git` that would answer for the project around it.
-    let mut status = Command::new("git");
+    let mut status = checkout::git_command();
     // New files too, whatever the settings say.
     status.args([
         "status",
@@ -380,7 +379,7 @@ fn reason_to_keep(wt: &ManagedWorktree) -> Option<(&'static str, Option<String>)
 
 /// Whether the person told Git to keep it, with `git worktree lock`.
 fn is_locked(folder: &Path) -> bool {
-    checkout::git(folder, &["rev-parse", "--git-path", "locked"])
+    checkout::git(folder, &[AT_TOP, "rev-parse", "--git-path", "locked"])
         .is_ok_and(|lock| folder.join(lock.trim_end()).exists())
 }
 

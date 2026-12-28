@@ -25,7 +25,11 @@ pub fn apply_isolation_env(
         .env_remove("GOOGLE_API_KEY")
         .env("GEMINI_CLI_SYSTEM_SETTINGS_PATH", settings_json)
         .env("NO_COLOR", "1")
-        .env("CI", "true");
+        .env("CI", "true")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH");
     if let Some(md) = system_md {
         cmd.env("GEMINI_SYSTEM_MD", md);
     }

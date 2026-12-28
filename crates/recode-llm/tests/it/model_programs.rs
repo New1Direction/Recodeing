@@ -67,6 +67,7 @@ async fn a_gemini_that_nobody_waits_for_is_stopped_with_what_it_started() {
             executable: &program,
             cwd: Some(&place),
             gemini_home: Some(&place),
+            work_dir: None,
             model: None,
             resume_session_id: None,
             system_prompt: "",
@@ -97,6 +98,7 @@ async fn a_look_at_gemini_that_takes_too_long_leaves_nothing_of_it() {
         executable: Some(program(folder.path())),
         cwd: Some(folder.path().to_owned()),
         gemini_home: Some(folder.path().to_owned()),
+        work_dir: None,
         probe_timeout: LIMIT,
     };
     assert!(gemini_agent::probe(&config).await.is_err());

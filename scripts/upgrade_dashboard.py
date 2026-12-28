@@ -22,13 +22,15 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
 ADDRESS = re.compile(r"(http://[^/\s]+)/#(\S+)")
 SWITCHED_ON = {"RECODE_BOTS": "1", "RECODE_LABS": "1"}
 NOT_THERE = (404, 405)
 FEATURE_NOT_BUILT = "feature_not_built"
+# How long a program that can no longer be signalled may take to be gone.
+ENDING_SECONDS = 5
 
 
 class Failed(Exception):
@@ -139,7 +141,10 @@ def running(start: Callable[..., subprocess.Popen], program: str, script: list[s
                 os.killpg(process.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 # The child can exit between poll and killpg. On macOS that can give
-                # PermissionError. A failure to signal a live child still matters.
+                # PermissionError, some milliseconds before the child can be waited for.
+                # A failure to signal a live child still matters.
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=ENDING_SECONDS)
                 if process.poll() is None:
                     raise
         process.communicate(timeout=60)

@@ -1,4 +1,6 @@
-use recode_agent::worktree::{MergeOutcome, WorktreeConfig, WorktreeTask, run_parallel_worktrees};
+use recode_agent::worktree::{
+    MergeOutcome, WorktreeConfig, WorktreeLease, WorktreeTask, run_parallel_worktrees,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -517,4 +519,86 @@ async fn what_an_agent_made_before_it_failed_is_on_its_branch() {
     assert!(results[0].on_branch);
     let kept = git(&repo, &["show", &format!("{}:new.txt", results[0].branch)]);
     assert_eq!(kept, (true, "half".to_owned()));
+}
+
+/// A command of another agent can put it there while this one works: the folders are among the temporary files.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_behind_a_link_is_not_taken_for_the_work_of_an_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let other = tempfile::tempdir().unwrap();
+    let checkout = other.path().join("checkout");
+    assert!(git(&repo, &["clone", "-q", ".", checkout.to_str().unwrap()]).0);
+    let mine = checkout.clone();
+
+    let results = run_parallel_worktrees(&repo, one_task(), merging(), move |folder, _| {
+        let mine = mine.clone();
+        async move {
+            // Only where it is tells it from the folder of the agent.
+            let branch = git(&folder, &["branch", "--show-current"]).1;
+            assert!(git(&mine, &["checkout", "-q", "-b", &branch]).0);
+            fs::write(mine.join("shared.txt"), "mine\n").map_err(|e| e.to_string())?;
+            fs::rename(&folder, folder.with_extension("moved")).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(&mine, &folder).map_err(|e| e.to_string())?;
+            Ok(folder.display().to_string())
+        }
+    })
+    .await
+    .unwrap();
+
+    let error = results[0].error.as_deref().unwrap_or_default();
+    assert!(error.contains("is not where it was"), "{error}");
+    assert_eq!((results[0].merged, results[0].diff.as_str()), (false, ""));
+    assert_eq!(git(&checkout, &["status", "--porcelain"]).1, "M shared.txt");
+    let commits = git(&checkout, &["log", "--format=%s"]).1;
+    assert_eq!(commits, "initial commit", "nothing was committed for it");
+    let folder = Path::new(&results[0].final_text);
+    fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+}
+
+/// The commands of an agent can take its worktree off Git's list as well. Git then removes the one that the link leads to.
+#[cfg(unix)]
+#[test]
+fn the_work_of_another_agent_is_not_removed_through_a_link_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let lease = |id: &str| WorktreeLease::create(&repo, "recode/wt", id, true).unwrap();
+    let (one, other) = (lease("one"), lease("other"));
+    let work = other.path().join("new.txt");
+    fs::write(&work, "work\n").unwrap();
+    fs::rename(one.path(), one.path().with_extension("moved")).unwrap();
+    std::os::unix::fs::symlink(other.path(), one.path()).unwrap();
+    let list = repo.join(".git/worktrees");
+    fs::remove_dir_all(list.join(one.path().file_name().unwrap())).unwrap();
+
+    drop(one);
+
+    assert!(work.exists());
+}
+
+/// The folder for temporary files can be in a repository of the person.
+#[test]
+fn nothing_is_taken_from_or_put_in_a_repository_around_a_worktree_that_lost_its_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    init_git_repo(&repo);
+    let lease = WorktreeLease::create(&repo, "recode/wt", "one", true).unwrap();
+    let around = lease.path().parent().unwrap();
+    fs::remove_file(lease.path().join(".git")).unwrap();
+    init_git_repo(around);
+    fs::write(around.join("shared.txt"), "mine\n").unwrap();
+    fs::write(lease.path().join("new.txt"), "work\n").unwrap();
+    let commits = git(around, &["for-each-ref"]);
+
+    let shown = lease.diff_and_status();
+    let committed = lease.commit_if_dirty("work");
+
+    assert!(shown.is_err(), "{shown:?}");
+    assert!(committed.is_err(), "{committed:?}");
+    assert_eq!(git(around, &["for-each-ref"]), commits);
+    let changed = git(around, &["diff", "--name-only"]).1;
+    assert!(changed.contains("shared.txt"), "{changed}");
 }

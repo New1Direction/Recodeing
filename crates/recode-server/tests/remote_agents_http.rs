@@ -1,6 +1,9 @@
 //! What the dashboard keeps and says about remote agents is so: a damaged list is not replaced, an agent
 //! that never ran is not ready for review, one that was stopped has stopped, and what one did is not lost.
 
+#[cfg(unix)]
+mod theirs;
+
 use recode_server::cloud_auth::CloudBindOptions;
 use recode_server::{Dashboard, DashboardConfig, SessionIntro};
 use reqwest::{Client, Method, StatusCode};
@@ -648,4 +651,65 @@ async fn adding_a_project_again_raises_none_of_its_limits() {
             "{asked}: {now}"
         );
     }
+}
+
+/// A command of another agent can put a link there: the folder is among the temporary files.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_behind_a_link_is_not_taken_for_the_work_of_an_agent() {
+    let app = App::start("/usr/bin/true").await;
+    let place = app.home.path().join("worktree");
+    let place = place.to_str().unwrap();
+    git(
+        &app.project(),
+        &["worktree", "add", "-q", "-b", "orb/1", place],
+    );
+    let theirs = theirs::Theirs::like(Path::new(place), "orb/1");
+    theirs.take_place(Path::new(place));
+    let mut ended = Command::new("true").spawn().unwrap();
+    ended.wait().unwrap();
+    app.save(json!({"worktree_dir": place, "pid": ended.id()}));
+    // The launch of an agent makes the folder for its log.
+    fs::create_dir_all(app.home.path().join("recode-home/cache/orb-logs")).unwrap();
+
+    let is_over = |orb: &Value, _: &str| orb["status"] == "READY_FOR_REVIEW";
+    app.orbs().await;
+    let (orb, log) = app.until("orb_1", is_over).await;
+    let sync = "/api/orbs/orb_1/sync";
+    let (status, pulled) = app.call(Method::POST, sync, json!({})).await;
+
+    assert!(log.contains(theirs::MOVED), "{log}");
+    assert_eq!(orb["remote_ref"], Value::Null, "{orb}");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{pulled}");
+    let why = pulled["message"].as_str().unwrap();
+    assert!(why.contains(theirs::MOVED), "{why}");
+    theirs.assert_untouched();
+    assert_eq!(
+        said(&app.project(), &["log", "--format=%s", "orb/1"]),
+        "one"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_on_this_computer_does_not_start_behind_a_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::start(program(folder.path(), "echo work > new.txt")).await;
+    let theirs = theirs::Theirs::like(&app.project(), "main");
+    // Git runs it in the folder of the agent, as soon as that is made.
+    let hook = app.project().join(".git/hooks/post-checkout");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let swap = r#"own=$(pwd -P); mv "$own" "$own.moved"; ln -s"#;
+    let there = theirs.folder.display();
+    theirs::program(&hook, &format!("{swap} '{there}' \"$own\""));
+
+    let (_, answer) = app.launch("Tidy up").await;
+    let id = answer["orb"]["id"].as_str().unwrap();
+    let (orb, log) = app.until(id, |orb, _| orb["status"] == "FAILED").await;
+
+    assert!(log.contains(theirs::MOVED), "{log}");
+    theirs.assert_untouched();
+    let place = Path::new(orb["worktree_dir"].as_str().unwrap());
+    fs::remove_file(place).unwrap();
+    fs::remove_dir_all(place.with_extension("moved")).unwrap();
 }

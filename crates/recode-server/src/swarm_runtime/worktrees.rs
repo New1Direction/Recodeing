@@ -7,8 +7,10 @@ use crate::Shared;
 use crate::worktree_commit::{
     Refused, commit_all, git, has_open_merge, look, lost_with, undo_merge,
 };
-use crate::worktree_list;
+use crate::worktree_list::{self, OF_MEMBER, OF_SWARMS};
+use recode_tape::checkout::git_command;
 use recode_tape::redact::redact_string;
+use recode_tools::HeldFolder;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,14 +21,23 @@ use tokio::process::Command;
 
 const MAX_SAME_NAME: usize = 100;
 
+/// Where a member's worktree really is. It is in Recodeing's own folder, which the person can keep on another disk behind
+/// a link. No command may make one there, so this one is followed, and none is after it.
+pub(super) fn real_folder(worktree: impl AsRef<Path>) -> PathBuf {
+    let folder = worktree.as_ref();
+    let real = folder.canonicalize();
+    real.unwrap_or_else(|_| folder.to_path_buf())
+}
+
 pub(super) async fn create_worker_worktree(
     project: &Path,
     data_dir: &Path,
     swarm_id: &str,
     member_name: &str,
 ) -> Result<(PathBuf, String), String> {
-    let wt_parent = data_dir.join("swarms").join(swarm_id);
+    let wt_parent = data_dir.join(OF_SWARMS).join(swarm_id);
     fs::create_dir_all(&wt_parent).map_err(|e| format!("create worktree dir: {e}"))?;
+    let wt_parent = real_folder(wt_parent);
     let (wt_path, branch) = unused_place(project, &wt_parent, swarm_id, member_name).await?;
     worktree_list::add(project, &branch, &wt_path, "HEAD").await?;
     Ok((wt_path, branch))
@@ -56,7 +67,7 @@ async fn unused_place(
             1 => member_name.to_owned(),
             _ => format!("{member_name}-again{number}"),
         };
-        let folder = parent.join(format!("wt-{name}"));
+        let folder = parent.join(format!("{OF_MEMBER}{name}"));
         let branch = format!("recode/swarm-{swarm_id}-{name}");
         if !folder.exists() && !taken.lines().any(|line| line == branch) {
             return Ok((folder, branch));
@@ -71,13 +82,13 @@ async fn unused_place(
 pub(super) async fn refuse_to_lose(members: &[SwarmMember]) -> Result<(), Refused> {
     let mut losses = Vec::new();
     for member in members {
-        let Some(folder) = member.worktree_path.as_deref().map(Path::new) else {
+        let Some(folder) = member.worktree_path.as_deref().map(real_folder) else {
             continue;
         };
         if !folder.exists() {
             continue;
         }
-        match lost_with(folder).await {
+        match lost_with(&folder).await {
             Ok(lost) if lost.is_empty() => {}
             Ok(lost) => losses.push(format!("@{} has {}", member.name, lost.join(" and "))),
             Err(why) => losses.push(format!(
@@ -98,8 +109,7 @@ pub(super) async fn refuse_to_lose(members: &[SwarmMember]) -> Result<(), Refuse
 }
 
 pub(super) async fn remove_worker_worktree(project: &Path, wt_path: &Path) {
-    let path = wt_path.to_string_lossy();
-    let _ = worktree_list::change(project, &["remove", "--force", &path]).await;
+    let _ = worktree_list::remove(project, &real_folder(wt_path)).await;
 }
 
 /// The status of a member's worktree, and all that it has and the project has not, committed or not.
@@ -142,13 +152,13 @@ impl SwarmManager {
                 "diff": "Worker shares the main project workspace (no separate worktree diff)."
             }));
         };
-        let wt_path = Path::new(wt_path_str);
+        let wt_path = real_folder(wt_path_str);
         if !wt_path.exists() {
             return Err("Worker worktree path no longer exists.".to_string());
         }
 
         let project = state.current_project();
-        let (stat, diff_text) = changes_of_member(wt_path, &project, member.branch.as_deref())
+        let (stat, diff_text) = changes_of_member(&wt_path, &project, member.branch.as_deref())
             .await
             .map_err(|why| format!("Git cannot show the changes of `@{member_name}`: {why}"))?;
         let clean_diff = bounded_str(&redact_string(&diff_text).0, MAX_DIFF_BYTES);
@@ -185,7 +195,7 @@ impl SwarmManager {
             .branch
             .as_deref()
             .ok_or_else(|| "Member has no worktree branch.".to_string())?;
-        let wt_path = Path::new(wt_path_str);
+        let wt_path = real_folder(wt_path_str);
         let project = state.current_project();
 
         let clean_check = check_cmd
@@ -193,13 +203,13 @@ impl SwarmManager {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
         if let Some(cmd_str) = clean_check.as_deref() {
-            run_pre_merge_check(cmd_str, wt_path, MERGE_CHECK_TIMEOUT).await?;
+            run_pre_merge_check(cmd_str, &wt_path, MERGE_CHECK_TIMEOUT).await?;
         }
 
         refuse_unsettled_project(&project, branch).await?;
 
         let message = format!("swarm({swarm_id}): apply @{member_name} changes");
-        commit_all(wt_path, branch, &[], &message)
+        commit_all(&wt_path, branch, &[], &message)
             .await
             .map_err(|why| {
                 Refused::uncommitted(&format!("Nothing was merged from @{member_name}"), &why)
@@ -283,9 +293,10 @@ async fn refuse_unsettled_project(project: &Path, branch: &str) -> Result<(), St
 /// Merges `branch` into the project and returns what git printed. A merge that conflicts is undone.
 async fn merge_branch(project: &Path, branch: &str) -> Result<String, String> {
     // Not `worktree_commit::git`: a merge prints what conflicts, so both of its outputs are told.
-    let merge = Command::new("git")
+    let held = HeldFolder::open(project)?;
+    let merge = Command::from(git_command())
         .args(["merge", "--no-edit", branch])
-        .current_dir(project)
+        .current_dir(&held)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

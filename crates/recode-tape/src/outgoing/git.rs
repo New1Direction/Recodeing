@@ -2,6 +2,7 @@
 
 use super::sent::Sent;
 use super::{MAX_ERROR_CHARS, MAX_SCANNED_BYTES, OutgoingError, shown};
+use crate::checkout::git_command;
 use recode_ffi::groups::{self, Group, Signal};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -66,7 +67,7 @@ impl<'a> Git<'a> {
     }
 
     pub(super) fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         // A push sends an object itself, not the one that stands in for it (`git replace`).
         command.current_dir(self.folder);
         command.args(["--no-replace-objects", "--literal-pathspecs"]);
@@ -92,7 +93,7 @@ impl<'a> Git<'a> {
     }
 
     /// The only line of an answer. It can be empty.
-    fn line(&self, question: &[&str]) -> Result<String, OutgoingError> {
+    pub(super) fn line(&self, question: &[&str]) -> Result<String, OutgoingError> {
         let answer = self.run(self.command(question), String::new())?;
         let answer = answer.map_err(|end| not_checked(&end.said))?;
         let answer = String::from_utf8_lossy(&answer);

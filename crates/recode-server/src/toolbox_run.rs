@@ -1,17 +1,18 @@
 //! Running a toolbox script the person trusts (see `toolbox_trust`).
 //!
 //! What runs is the bytes that were checked, not the file in the project: they are written to a
-//! new file, readable and runnable only by the person, in a new private folder in the system
-//! temporary folder, and that copy is run. The folder is removed when the script ends. The script
-//! runs in the project directory with the dashboard's environment, its arguments as JSON on
-//! standard input, for at most [`RUN_TIMEOUT`].
+//! new file, readable and runnable only by the person, in a new private folder in Recodeing's own
+//! folder, where no command can change them, and that copy is run. The folder is removed when the
+//! script ends. The script runs in the project directory with the dashboard's environment, its
+//! arguments as JSON on standard input, for at most [`RUN_TIMEOUT`].
 //!
 //! # Limits
 //!
 //! - `$0` is the copy's path, so a script that looks for files next to itself does not find
 //!   them; the working directory is the project.
-//! - Where the temporary folder does not allow running programs, the copy cannot start.
+//! - Where Recodeing's folder does not allow running programs, the copy cannot start.
 
+use crate::Shared;
 use recode_ext::toolbox::ToolboxScript;
 use recode_gate::programs::Program;
 use std::io::Write;
@@ -46,9 +47,8 @@ struct PrivateCopy {
 }
 
 impl PrivateCopy {
-    fn write(script: &ToolboxScript) -> std::io::Result<Self> {
-        // `tempfile` makes the folder with a random name, readable only by the person.
-        let dir = tempfile::Builder::new().prefix(COPY_PREFIX).tempdir()?;
+    fn write(state: &Shared, script: &ToolboxScript) -> std::io::Result<Self> {
+        let dir = state.work_folder(COPY_PREFIX)?;
         let path = dir.path().join(&script.name);
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -72,11 +72,12 @@ impl PrivateCopy {
 
 /// Run the checked bytes of `script` in `project` with `payload` on standard input.
 pub(crate) async fn run(
+    state: &Shared,
     project: &Path,
     script: &ToolboxScript,
     payload: &[u8],
 ) -> Result<Output, RunError> {
-    let copy = PrivateCopy::write(script).map_err(|error| {
+    let copy = PrivateCopy::write(state, script).map_err(|error| {
         tracing::warn!(%error, "could not write the private copy of a toolbox script");
         RunError::Spawn
     })?;
@@ -116,11 +117,14 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// The bytes that were checked are the bytes that run: a file swapped on disk after the
-    /// check does not run in their place.
+    /// check does not run in their place, and the copy is where no command can swap it.
     #[tokio::test]
     async fn the_checked_bytes_run_not_the_file_on_disk() {
         let temp = tempfile::tempdir().unwrap();
-        let project = temp.path().canonicalize().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        let project = top.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let state = crate::tests::automation_state(&project, &top);
         let path = project.join("tool.sh");
         std::fs::write(&path, "#!/bin/sh\necho swapped\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -128,25 +132,23 @@ mod tests {
             name: "tool.sh".to_string(),
             relative: ".recode/toolbox/tool.sh".to_string(),
             path: path.clone(),
-            contents: b"#!/bin/sh\necho checked; pwd; read line; echo \"$line\"\n".to_vec(),
+            contents: b"#!/bin/sh\necho checked; pwd; read line; echo \"$line\"; echo \"$0\"\n"
+                .to_vec(),
         };
 
-        let out = run(&project, &script, b"{\"a\":1}").await.unwrap();
+        let out = run(&state, &project, &script, b"{\"a\":1}").await.unwrap();
 
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(
-            stdout,
-            format!("checked\n{}\n{{\"a\":1}}\n", project.display()),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let expected = format!("checked\n{}\n{{\"a\":1}}\n", project.display());
+        let copy = stdout.strip_prefix(&*expected).unwrap_or_else(|| {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            panic!("{stdout}{stderr}")
+        });
+        let copy = Path::new(copy.trim_end());
+        let place = state.work_dir().unwrap();
+        assert!(copy.starts_with(&place), "{}", copy.display());
         // The copy that ran is gone.
-        let copies: Vec<_> = std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with(COPY_PREFIX))
-            .filter(|entry| entry.path().join("tool.sh").exists())
-            .collect();
-        assert!(copies.is_empty(), "a private copy was left behind");
+        let left = std::fs::read_dir(&place).unwrap().count();
+        assert_eq!(left, 0, "a private copy was left behind");
     }
 }

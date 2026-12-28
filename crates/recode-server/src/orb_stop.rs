@@ -10,6 +10,7 @@
 //!   it started itself are its own to end.
 
 use super::orb_drivers::{AGENT_ARGS, STOP_GRACE_SECONDS, container_name, orb_ssh_command};
+use super::orb_store::{READY_FOR_REVIEW, RUNNING, STOPPED, UNKNOWN};
 use super::{FleetConfig, OrbRecord};
 use recode_core::dollars::{Digits, dollars};
 use std::process::Stdio;
@@ -46,6 +47,18 @@ pub(super) async fn stop(orb: &OrbRecord, config: &FleetConfig) -> Result<(), St
                 .map_err(|why| format!("{why} {may_spend}")),
             None => Ok(()),
         },
+    }
+}
+
+/// What becomes of an agent that is `status` once it was asked to stop, when that is something else. `has_ended` is whether
+/// it does not run any more.
+pub(super) fn state_after(status: &str, has_ended: bool) -> Option<&'static str> {
+    match (status, has_ended) {
+        (RUNNING | UNKNOWN, false) => Some(UNKNOWN),
+        // Its driver can have seen the end first, and takes it for one that the agent came to by itself.
+        (RUNNING | UNKNOWN | READY_FOR_REVIEW, true) => Some(STOPPED),
+        // It has done its task in the meantime, and then that is what happened.
+        _ => None,
     }
 }
 
@@ -128,6 +141,21 @@ async fn stop_process(pid: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_that_was_stopped_is_not_said_to_have_ended_by_itself() {
+        for (status, has_ended, then) in [
+            (RUNNING, true, Some(STOPPED)),
+            (UNKNOWN, true, Some(STOPPED)),
+            (READY_FOR_REVIEW, true, Some(STOPPED)),
+            ("COMPLETED", true, None),
+            (RUNNING, false, Some(UNKNOWN)),
+            (READY_FOR_REVIEW, false, None),
+            ("COMPLETED", false, None),
+        ] {
+            assert_eq!(state_after(status, has_ended), then, "{status} {has_ended}");
+        }
+    }
 
     #[test]
     fn an_agent_is_stopped_on_the_host_it_was_started_on() {

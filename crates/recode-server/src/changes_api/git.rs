@@ -1,6 +1,8 @@
 //! Git for the changes panel.
 
 use crate::project_git;
+use recode_tape::checkout::git_command;
+use recode_tools::HeldFolder;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -38,7 +40,8 @@ pub(super) async fn look_with(project: &Path, args: &[&str], input: &[u8]) -> Re
 /// Run Git to do what a person asked for, with the project's filters and hooks. Not `worktree_commit::git`: the panel
 /// does not wait longer than [`GIT_TIMEOUT`], and tells apart what Git printed and what it said.
 pub(super) async fn run_git(project: &Path, args: &[&str]) -> Result<Said, String> {
-    text(finish(own(project, args)).await)
+    let (command, _held) = own(project, args)?;
+    text(finish(command).await)
 }
 
 /// As [`run_git`], with the answer in the file `to`.
@@ -47,15 +50,17 @@ pub(super) async fn run_git_into(
     args: &[&str],
     to: std::fs::File,
 ) -> Result<Said, String> {
-    let mut command = own(project, args);
+    let (mut command, _held) = own(project, args)?;
     command.stdin(Stdio::null()).stdout(to);
     text(ended(started(command)?).await)
 }
 
-fn own(project: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command.args(args).current_dir(project);
-    command
+/// Git in `project`, for a start while that is held: a link in its place leads to another repository of the person.
+fn own(project: &Path, args: &[&str]) -> Result<(Command, HeldFolder), String> {
+    let held = HeldFolder::open(project)?;
+    let mut command = Command::from(git_command());
+    command.args(args).current_dir(&held);
+    Ok((command, held))
 }
 
 async fn finish(mut command: Command) -> Result<std::process::Output, String> {

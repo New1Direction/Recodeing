@@ -6,7 +6,7 @@ use recode_core::paths::Dirs;
 use recode_gate::{GuardDirs, GuardedSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -515,11 +515,14 @@ fn create_with_limit(
         .map_err(|_| "cannot safely open the project directory")?;
     let temp = recode_tools::private_tempdir("recode-swarm-", Some(&parent))
         .map_err(|_| "cannot create a private swarm workspace")?;
-    let base = temp.path().join("base");
-    let work = temp.path().join("work");
-    fs::create_dir(&base)
-        .and_then(|()| fs::create_dir(&work))
-        .map_err(|_| "cannot create the swarm copies")?;
+    let temp_held = recode_tools::HeldFolder::open(temp.path())
+        .map_err(|_| "cannot hold the private swarm workspace")?;
+    let sub = |n: &str| {
+        temp_held
+            .create_subdir(n.as_ref())
+            .map_err(|_| "cannot create the swarm copies")
+    };
+    let (base_held, work_held) = (sub("base")?, sub("work")?);
     let dirs = GuardDirs {
         home: crate::guard_forms(home, &project),
         roots: crate::guard_forms(&project, &project),
@@ -654,15 +657,11 @@ fn create_with_limit(
                 return Err(format!("snapshot exceeded its {max_entries}-entry limit"));
             }
         }
-        for destination in [&base, &work] {
-            let target = destination.join(relative);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|_| "cannot create a directory in the swarm copy")?;
-            }
-            fs::write(&target, &bytes).map_err(|_| "cannot write a file in the swarm copy")?;
-            fs::set_permissions(&target, permissions.clone())
-                .map_err(|_| "cannot preserve project file permissions")?;
+        let mode = unix_mode(&permissions);
+        for destination in [&base_held, &work_held] {
+            destination
+                .write_new_file(relative, &bytes, mode)
+                .map_err(|_| "cannot write a file in the swarm copy")?;
         }
         stats.copied += 1;
     }
@@ -832,80 +831,11 @@ pub(super) enum DiffStage {
     SinceReview,
 }
 
-pub(super) fn write_diff(
-    root: &Path,
-    diff: &str,
-    truncated: bool,
-    stage: DiffStage,
-) -> Result<Option<PathBuf>, String> {
-    if diff.is_empty() && !truncated {
-        return Ok(None);
-    }
-    let path = root.join(match stage {
-        DiffStage::Initial => "changes.diff",
-        DiffStage::Final => "changes-after-review.diff",
-        DiffStage::SinceReview => "changes-since-review.diff",
-    });
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|_| "cannot create the diff report")?;
-    let safe_diff: String = diff
-        .chars()
-        .map(|ch| {
-            if ch.is_control() && ch != '\n' && ch != '\t' {
-                '\u{fffd}'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    file.write_all(safe_diff.as_bytes())
-        .map_err(|_| "cannot write the diff report")?;
-    if safe_diff != diff {
-        file.write_all(b"\n[terminal control characters replaced in this report]\n")
-            .map_err(|_| "cannot write the diff report")?;
-    }
-    if truncated {
-        file.write_all(b"\n[diff truncated; inspect the workspace for all changes]\n")
-            .map_err(|_| "cannot write the diff report")?;
-    }
-    Ok(Some(path))
-}
-
-/// Run user-requested checks in a third copy so their byproducts do not change the proposed diff.
-pub(super) fn check_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
-    copy_work(snapshot, "check")
-}
-
-/// A fresh check copy for the repaired files; the original check copy remains available.
-pub(super) fn recheck_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
-    copy_work(snapshot, "check-after-repair")
-}
-
-/// Retain the regular files that a host check is about to receive, separately from its writable copy.
-pub(super) fn check_reference(
-    snapshot: &Snapshot,
-    check_root: &Path,
-    after_repair: bool,
-) -> Result<PathBuf, String> {
-    let reference = Snapshot {
-        root: snapshot.root.clone(),
-        project: snapshot.project.clone(),
-        base: snapshot.base.clone(),
-        work: check_root.to_path_buf(),
-        stats: snapshot.stats.clone(),
-    };
-    copy_work(
-        &reference,
-        if after_repair {
-            "check-after-repair-reference"
-        } else {
-            "check-reference"
-        },
-    )
-}
+mod write;
+use write::unix_mode;
+pub(super) use write::{
+    check_copy, check_reference, editable_sibling, recheck_copy, review_copy, write_diff,
+};
 
 /// Compare retained regular-file contents and modes using the already-open reference directory.
 /// This does not claim directory or environment equality.
@@ -1013,55 +943,6 @@ pub(super) fn same_regular_files_with_reference(
 fn same_regular_files(left: &Path, right: &Path) -> Result<bool, String> {
     let right_root = recode_ffi::open_directory(right).map_err(|_| "cannot open a swarm copy")?;
     same_regular_files_with_reference(left, right, &right_root)
-}
-
-/// Freeze the proposed files before an optional repair, so its incremental changes can be reviewed.
-pub(super) fn review_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
-    copy_work(snapshot, "review-before-repair")
-}
-
-/// Make a separate editable work copy before any helper starts, sharing the frozen baseline.
-pub(super) fn editable_sibling(snapshot: &Snapshot, index: usize) -> Result<Snapshot, String> {
-    let work = copy_work(snapshot, &format!("edit-work-{index}"))?;
-    Ok(Snapshot {
-        work,
-        ..snapshot.clone()
-    })
-}
-
-fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
-    let destination = snapshot.root.join(name);
-    fs::create_dir(&destination).map_err(|_| "cannot create the check copy")?;
-    let source_root =
-        recode_ffi::open_directory(&snapshot.work).map_err(|_| "cannot open the swarm copy")?;
-    let source = files(&snapshot.work)?;
-    let mut total = 0u64;
-    for name in source.keys() {
-        if recode_core::paths::sensitive_project_path(Path::new(name)) {
-            return Err("the retained copy contains a sensitive path".into());
-        }
-        let (bytes, permissions) =
-            read_file_beneath(&source_root, Path::new(name), MAX_FILE_BYTES)?;
-        total = total
-            .checked_add(bytes.len() as u64)
-            .ok_or("check copy size overflow")?;
-        if total > MAX_TOTAL_BYTES {
-            return Err("the check copy exceeds its 64 MiB limit".into());
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        if !recode_tape::redact::is_clean_str(text.as_ref()) {
-            return Err("the retained copy contains credential-like text".into());
-        }
-        let target = destination.join(name);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|_| "cannot create a directory in the check copy")?;
-        }
-        fs::write(&target, &bytes).map_err(|_| "cannot write a file in the check copy")?;
-        fs::set_permissions(&target, permissions)
-            .map_err(|_| "cannot preserve check file permissions")?;
-    }
-    Ok(destination)
 }
 
 #[cfg(test)]

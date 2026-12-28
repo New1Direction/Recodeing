@@ -11,13 +11,17 @@
 //! full `rce_search` interface. File finding can rank a bounded set of glob matches with the C++
 //! fuzzy scorer; it does not use the C++ tree walker.
 
+pub mod browser;
 mod command;
 mod files;
 mod find;
 mod graph;
 mod graph_cache;
+mod held_folder;
 mod impact;
+mod installed;
 pub mod live_stream;
+mod page_files;
 mod parallel;
 mod read;
 pub mod sandbox;
@@ -30,17 +34,46 @@ pub use command::{
     BOOTH_UNAVAILABLE, Booth, EnvAllow, EnvSecrets, ExecutionOptions, ReadPolicy, TestRoom,
     command_environment,
 };
+pub use files::project_path::{PathRefused, check_in_place, check_place, temporary_folder};
 pub use files::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
     PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, hash_file_for_patch, prepare,
     prepare_with_direct_patch, specs,
 };
-pub use files::{project_file, read_bytes, write_bytes};
+pub use files::{project_file, read_bytes, remove_file, write_bytes};
 pub use graph::{CodeGraph, GraphEdge, GraphNode, build_code_graph};
+pub use held_folder::HeldFolder;
 pub use impact::{ImpactReport, SymbolLocation, analyze_impact};
+pub use installed::{installed_program, safe_path_env};
+pub use page_files::{NoFile, PageFiles};
 #[cfg(feature = "vm-room")]
 pub use vm::{VmConfig, VmError};
+
+/// Create a private working folder inside Recodeing's own data directory (`Dirs::work_dir`),
+/// outside the system temp folder where sandboxed commands may write.
+pub(crate) fn work_folder(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let dirs = recode_core::paths::Dirs::from_env().map_err(std::io::Error::other)?;
+    recode_gate::work_folder(&dirs.work_dir(), prefix)
+}
+
+/// Verify `root` and `cwd` have not been replaced by symlinks and resolve to the same directory.
+#[cfg(all(feature = "vm-room", target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn verified_same_dir(
+    root: &std::path::Path,
+    cwd: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    check_in_place(root).map_err(std::io::Error::other)?;
+    check_in_place(cwd).map_err(std::io::Error::other)?;
+    let root = root.canonicalize()?;
+    if cwd.canonicalize()? != root {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "cwd differs from project root",
+        ));
+    }
+    Ok(root)
+}
 
 /// Create a temporary directory that only its owner can enter, list or change.
 ///

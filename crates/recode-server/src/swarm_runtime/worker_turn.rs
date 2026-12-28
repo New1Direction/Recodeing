@@ -4,6 +4,7 @@ use super::board::{
     append_board_post, bounded_str, has_done_marker, recompute_swarm_status, summarize_text,
 };
 use super::disk::save_swarm_to_disk;
+use super::worktrees::real_folder;
 use super::{
     MAX_AUTO_WAKE_HOPS, MAX_TRANSCRIPT_TURNS, MemberState, MemberTurn, PostKind, SwarmManager,
     SwarmMember, SwarmRecord, now_ms,
@@ -23,7 +24,7 @@ fn folder_of(member: &SwarmMember, project: &str) -> Result<PathBuf, String> {
         return Ok(PathBuf::from(project));
     };
     if Path::new(folder).is_dir() {
-        return Ok(PathBuf::from(folder));
+        return Ok(real_folder(folder));
     }
     let branch = member.branch.as_deref().unwrap_or("its branch");
     Err(format!(

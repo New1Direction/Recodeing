@@ -119,6 +119,30 @@ test("the slash commands open Field and split it beside the chat", () => {
   for (const command of plain(RecodeCommands.commands)) assert.doesNotMatch(JSON.stringify(command), /aside/i);
 });
 
+test("a memory that cannot be read is not shown as an empty one", async () => {
+  const load = async (answer) => {
+    const said = [];
+    const box = { value: "as it was" };
+    const page = {
+      ui: { "field-memory-text": box, "field-feedback": "the banner" },
+      fetch: async () => answer,
+      apiHeaders: () => ({}),
+      safe: String,
+      setBanner: (...words) => said.push(words),
+    };
+    const code = `${declaration("async function loadFieldMemory(")}\nreturn loadFieldMemory();`;
+    await new Function(...Object.keys(page), code)(...Object.values(page));
+    return { said, shown: box.value };
+  };
+  const error = "memory.md cannot be read: it is a link";
+
+  const refused = await load({ ok: false, json: async () => ({ error }) });
+  const read = await load({ ok: true, json: async () => ({ content: "mine" }) });
+
+  assert.deepEqual(refused, { said: [["the banner", error, "error"]], shown: "as it was" });
+  assert.deepEqual(read, { said: [], shown: "mine" });
+});
+
 test("field.js gives the page its URL and routine checks", () => {
   const { RecodeField } = runScript("field.js", { URL });
   assert.equal(RecodeField.normalizeUrl("example.com"), "https://example.com/");

@@ -190,6 +190,7 @@ impl Provider for GeminiAgentProvider {
                     executable: &executable,
                     cwd: self.config.cwd.as_deref(),
                     gemini_home: self.config.gemini_home.as_deref(),
+                    work_dir: self.config.work_dir.as_deref(),
                     model: Some(request.model.as_str()),
                     resume_session_id: resume_sid.as_deref(),
                     system_prompt: &system_text,

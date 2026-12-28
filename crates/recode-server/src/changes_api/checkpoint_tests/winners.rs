@@ -4,6 +4,7 @@ use super::super::snapshot::{Moment, act};
 use super::super::winner::{Winner, keep_winner};
 use super::{Project, git};
 use crate::tests::{temp_dirs, test_state};
+use crate::theirs::{MOVED, SWAPS, Theirs};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -473,4 +474,20 @@ async fn a_variant_that_changed_nothing_is_noted_as_kept() {
     assert_eq!(answer["safety_checkpoint"], Value::Null, "{answer}");
     let noted = project.get(&format!("/api/bakeoff/{}", bake.id)).await;
     assert_eq!(noted["bakeoff"]["applied_winner"], "a");
+}
+
+/// A command of another agent can put it there: the folders of the variants are among the temporary files.
+#[tokio::test]
+async fn nothing_behind_a_link_is_taken_for_the_work_of_a_variant() {
+    for swap in SWAPS {
+        let project = Project::open().await;
+        let bake = project.bake_off().await;
+        let theirs = Theirs::like(&bake.a, "main");
+        swap(&theirs, &bake.a);
+
+        let answer = project.refused(&bake, "variant_unreadable").await;
+
+        assert!(said(&answer).contains(MOVED), "{answer}");
+        theirs.assert_untouched();
+    }
 }

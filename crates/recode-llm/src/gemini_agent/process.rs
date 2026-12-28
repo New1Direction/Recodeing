@@ -7,19 +7,18 @@ use super::protocol::{apply_isolation_env, build_settings_json, build_spawn_args
 use recode_core::{LlmError, ToolSpec};
 use recode_gate::programs::Program;
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 const MAX_STDERR_BYTES: usize = 4096;
-static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Events multiplexed from `gemini` stdout and the localhost HTTP [`McpBridge`].
 #[derive(Debug)]
@@ -34,28 +33,38 @@ pub enum ProcessEvent {
     StdoutEof,
 }
 
-struct SessionTempDir(PathBuf);
+/// The folder with the settings and instructions of one session. It is removed with the session.
+struct SessionFolder(TempDir);
 
-impl SessionTempDir {
-    fn new() -> Result<Self, LlmError> {
-        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("recode-gemini-agent-{}-{}", std::process::id(), id));
-        fs::create_dir_all(&dir).map_err(|err| LlmError::Stream {
-            message: format!("cannot create temporary gemini session dir: {err}"),
+impl SessionFolder {
+    fn new(work_dir: Option<&Path>) -> Result<Self, LlmError> {
+        let place = match work_dir {
+            Some(dir) => dir.to_path_buf(),
+            None => recode_core::paths::Dirs::from_env()
+                .map(|dirs| dirs.work_dir())
+                .map_err(|err| LlmError::Stream {
+                    message: format!("cannot determine data directory for gemini session: {err}"),
+                })?,
+        };
+        let made = recode_gate::work_folder(&place, "recode-gemini-agent-");
+        let made = made.map_err(|err| LlmError::Stream {
+            message: format!("cannot create a folder for the gemini session: {err}"),
         })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-        }
-        Ok(Self(dir))
+        Ok(Self(made))
+    }
+
+    fn tmp_dir(&self) -> Result<PathBuf, LlmError> {
+        let dir = self.0.path().join("tmp");
+        std::fs::create_dir_all(&dir).map_err(|err| LlmError::Stream {
+            message: format!("cannot create temporary folder for gemini session: {err}"),
+        })?;
+        Ok(dir)
     }
 
     fn write_owner_only(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, LlmError> {
-        let path = self.0.join(name);
+        let path = self.0.path().join(name);
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -74,18 +83,12 @@ impl SessionTempDir {
     }
 }
 
-impl Drop for SessionTempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// One live `gemini` CLI process running `--output-format stream-json`.
 pub struct GeminiProcess {
     event_rx: mpsc::UnboundedReceiver<ProcessEvent>,
     mcp_bridge: Option<McpBridge>,
     stderr_tail: Arc<Mutex<String>>,
-    _temp_dir: SessionTempDir,
+    _folder: SessionFolder,
     /// Dropped, it is killed with everything it started: `gemini` starts itself again as another process.
     _program: Program,
     _reader_task: JoinHandle<()>,
@@ -106,6 +109,8 @@ pub struct SpawnOptions<'a> {
     pub executable: &'a Path,
     pub cwd: Option<&'a Path>,
     pub gemini_home: Option<&'a Path>,
+    /// [`super::GeminiAgentConfig::work_dir`]
+    pub work_dir: Option<&'a Path>,
     pub model: Option<&'a str>,
     pub resume_session_id: Option<&'a str>,
     pub system_prompt: &'a str,
@@ -120,13 +125,14 @@ impl GeminiProcess {
             executable,
             cwd,
             gemini_home,
+            work_dir,
             model,
             resume_session_id,
             system_prompt,
             tools,
             prompt_text,
         } = opts;
-        let temp_dir = SessionTempDir::new()?;
+        let folder = SessionFolder::new(work_dir)?;
         let (event_tx, event_rx) = mpsc::unbounded_channel::<ProcessEvent>();
 
         let offered_tools = mcp_tools_list(tools);
@@ -166,14 +172,15 @@ impl GeminiProcess {
             serde_json::to_vec_pretty(&settings_json).map_err(|err| LlmError::Stream {
                 message: format!("cannot serialize gemini settings.json: {err}"),
             })?;
-        let settings_path = temp_dir.write_owner_only("settings.json", &settings_bytes)?;
+        let settings_path = folder.write_owner_only("settings.json", &settings_bytes)?;
 
         let system_md_path = if system_prompt.trim().is_empty() {
             None
         } else {
-            Some(temp_dir.write_owner_only("system.md", system_prompt.as_bytes())?)
+            Some(folder.write_owner_only("system.md", system_prompt.as_bytes())?)
         };
 
+        let tmp_dir = folder.tmp_dir()?;
         let mut cmd = Command::new(executable);
         cmd.args(build_spawn_args(model, resume_session_id));
         apply_isolation_env(
@@ -182,6 +189,7 @@ impl GeminiProcess {
             &settings_path,
             gemini_home,
         );
+        cmd.env("TMPDIR", &tmp_dir);
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
@@ -278,7 +286,7 @@ impl GeminiProcess {
             event_rx,
             mcp_bridge,
             stderr_tail,
-            _temp_dir: temp_dir,
+            _folder: folder,
             _program: program,
             _reader_task: reader_task,
             _bridge_task: bridge_task,

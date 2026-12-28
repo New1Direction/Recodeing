@@ -12,14 +12,18 @@
 use crate::preference::truncate_utf8_bytes;
 use crate::redact::redact_string;
 use recode_core::Coded;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 pub mod everything;
 mod inside;
+mod start;
 mod worktrees;
 
 pub use inside::{clean_submodules, refuse_inner_work};
+pub use start::{command_with_git, git_command};
 pub use worktrees::{add_worktree, change_worktrees, drop_unused_worktree};
 
 const MAX_REASON_BYTES: usize = 2048;
@@ -53,6 +57,18 @@ impl From<String> for CommitError {
     }
 }
 
+impl CommitError {
+    /// The same of a folder that the person knows as `known`.
+    pub fn in_folder(self, known: &Path) -> Self {
+        let folder = known.to_path_buf();
+        match self {
+            Self::Repository { names, .. } => Self::Repository { folder, names },
+            Self::Submodule { names, .. } => Self::Submodule { folder, names },
+            Self::Git(why) => Self::Git(why),
+        }
+    }
+}
+
 impl Coded for CommitError {
     fn code(&self) -> &'static str {
         match self {
@@ -63,8 +79,8 @@ impl Coded for CommitError {
     }
 }
 
-/// Commits everything that is uncommitted in `folder`. After an `Ok`, `branch` has all the work that is there.
-/// `settings` go before `commit`.
+/// Commits everything that is uncommitted in the checkout `folder`. After an `Ok`, `branch` has all the work that is
+/// there. `settings` go before `commit`.
 ///
 /// # Errors
 ///
@@ -78,7 +94,7 @@ pub fn commit_all(
 ) -> Result<(), CommitError> {
     refuse_inner_work(folder)?;
     let git = |args: &[&str], failed: &str| {
-        git(folder, args).map_err(|why| CommitError::Git(format!("{failed}: {why}")))
+        git_at_top(folder, args).map_err(|why| CommitError::Git(format!("{failed}: {why}")))
     };
     // New files count also where the person's Git is set not to show them.
     let status = git(
@@ -165,7 +181,7 @@ pub fn current_branch(project: &Path) -> Result<Option<String>, String> {
 pub fn commits_on_no_branch(folder: &Path) -> Result<u64, String> {
     let beside = ["rev-list", "--count", "HEAD", "--not"];
     let kept = ["--branches", "--remotes", "--tags"];
-    let count = git(folder, &[&beside[..], &kept].concat())?;
+    let count = git_at_top(folder, &[&beside[..], &kept].concat())?;
     count.trim().parse().map_err(|_| count)
 }
 
@@ -175,7 +191,7 @@ pub fn commits_on_no_branch(folder: &Path) -> Result<u64, String> {
 ///
 /// Git cannot tell.
 pub fn lost_with(folder: &Path) -> Result<Vec<String>, String> {
-    let status = git(folder, &["status", "--porcelain", "--untracked-files=all"])?;
+    let status = git_at_top(folder, &["status", "--porcelain", "--untracked-files=all"])?;
     let uncommitted = status.lines().count();
     let beside = commits_on_no_branch(folder)?;
     let inner = match refuse_inner_work(folder) {
@@ -205,7 +221,7 @@ pub fn lost_with_branch(folder: &Path, branch: &str) -> Result<Vec<String>, Stri
     let but_it = format!("--exclude={branch}");
     let beside = ["rev-list", "--count", &its_own, "--not", &but_it];
     let kept = ["--branches", "--remotes", "--tags"];
-    let count = git(folder, &[&beside[..], &kept].concat())?;
+    let count = git_at_top(folder, &[&beside[..], &kept].concat())?;
     let count: u64 = count.trim().parse().map_err(|_| count)?;
     if count > 0 {
         lost.push(format!("{count} commit(s) that only `{branch}` has"));
@@ -220,29 +236,66 @@ pub fn lost_with_branch(folder: &Path, branch: &str) -> Result<Vec<String>, Stri
 ///
 /// Git cannot tell.
 pub fn has_open_merge(project: &Path) -> Result<bool, String> {
-    let marker = git(project, &["rev-parse", "--git-path", "MERGE_HEAD"])?;
-    let marker = project.join(marker.trim_end_matches(['\r', '\n']));
+    let marker = git(
+        project,
+        &["rev-parse", WHOLE_PATH, "--git-path", "MERGE_HEAD"],
+    )?;
+    let marker = project.join(path_in(&marker));
     marker.try_exists().map_err(|error| error.to_string())
+}
+
+/// Goes before `--git-path`, for a path that does not begin in the folder that Git runs in. A link can lead from there to
+/// the repository, and the name of a folder that is held can be one that leads through none.
+pub(crate) const WHOLE_PATH: &str = "--path-format=absolute";
+
+/// The path that Git answers with. Before 2.31 it does not know [`WHOLE_PATH`]: it repeats that, and the path begins in
+/// the folder.
+pub(crate) fn path_in(answer: &str) -> &str {
+    let answer = answer.strip_prefix(WHOLE_PATH).unwrap_or(answer);
+    answer.trim_matches(['\r', '\n'])
 }
 
 /// Runs Git in `folder`, without an input and without a time limit. What it printed, with the end of the last line.
 ///
-/// This is the one to use. Whoever starts Git in another way says beside it why.
+/// This is the one to use. Whoever starts Git in another way says beside it why, and begins with [`git_command`].
 ///
 /// # Errors
 ///
-/// Why it failed, in Git's words, without credentials. At most 2048 bytes of them.
-pub fn git<Argument: AsRef<std::ffi::OsStr>>(
-    folder: &Path,
-    args: &[Argument],
-) -> Result<String, String> {
-    let output = Command::new("git")
+/// Why it failed, in Git's words, without credentials. At most 2048 bytes of them. When the first of `args` is [`AT_TOP`]
+/// and the `.git` is gone, that is why.
+pub fn git<Argument: AsRef<OsStr>>(folder: &Path, args: &[Argument]) -> Result<String, String> {
+    let output = git_command()
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("git could not be started: {error}"))?;
-    printed_by(&output)
+    let is_at_top = args.first().is_some_and(|first| first.as_ref() == AT_TOP);
+    printed_by(&output).map_err(|why| match is_at_top {
+        true => why_at_top(folder, why),
+        false => why,
+    })
+}
+
+/// Goes before a Git command in a checkout with a `.git` of its own, such as every worktree. Git takes the repository that
+/// this one names and looks for no other. Where it is gone, the next one further up can be the person's own project.
+pub const AT_TOP: &str = "--git-dir=.git";
+
+/// As [`git`], [at the top](AT_TOP) of a checkout.
+fn git_at_top<Argument: AsRef<OsStr>>(folder: &Path, args: &[Argument]) -> Result<String, String> {
+    let args = args.iter().map(AsRef::as_ref);
+    let args: Vec<&OsStr> = [OsStr::new(AT_TOP)].into_iter().chain(args).collect();
+    git(folder, &args)
+}
+
+/// Why Git failed [at the top](AT_TOP) of the checkout `folder`. `why` is what it said.
+pub fn why_at_top(folder: &Path, why: String) -> String {
+    match folder.join(".git").symlink_metadata() {
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            "the folder has no `.git` any more, which `git worktree repair` in the project can put back".to_owned()
+        }
+        _ => why,
+    }
 }
 
 /// What a Git command that has ended printed.
@@ -285,4 +338,18 @@ pub fn undo_merge(project: &Path) -> Result<bool, String> {
         git(project, &["merge", "--abort"])?;
     }
     Ok(has_begun)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_found_in_the_answer_of_a_git_that_does_not_know_the_word_for_a_whole_one() {
+        let known = "/project/.git/MERGE_HEAD\n";
+        let unknown = "--path-format=absolute\n.git/MERGE_HEAD\n";
+
+        assert_eq!(path_in(known), "/project/.git/MERGE_HEAD");
+        assert_eq!(path_in(unknown), ".git/MERGE_HEAD");
+    }
 }

@@ -212,9 +212,11 @@ impl LiveSessionManager {
             guard.unplugged,
         );
         guard.choices.add_to(&mut args);
-        let mut cmd = Command::new(&shared.config.executable);
+        let agent = shared.agent_in(&shared.current_project());
+        let (mut cmd, _held) = agent.map_err(|_| {
+            "Could not start Recode: the project is gone, or a link took its place. Open it again."
+        })?;
         cmd.args(&args)
-            .current_dir(shared.current_project())
             .env("RECODE_SWARM_API_URL", &shared.origin)
             .env("RECODE_SWARM_API_TOKEN", &shared.token)
             .env(crate::chat_visuals_assets::AGENT_ENV, "1")
@@ -841,23 +843,17 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
 }
 
 async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
-    let mut command = Command::new(&state.config.executable);
-    command
-        .args(&state.config.child_args)
-        .current_dir(state.current_project())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = match Program::start(&mut command, std::process::Stdio::piped()) {
-        Ok(child) => child,
-        Err(_) => {
-            notice(
-                &mut socket,
-                "error",
-                "Could not start Recode. Check the launching terminal.",
-            )
-            .await;
-            return;
-        }
+    let agent = state.agent_in(&state.current_project());
+    let child = agent.and_then(|(mut command, _held)| {
+        let piped = std::process::Stdio::piped;
+        command.args(&state.config.child_args);
+        command.stdout(piped()).stderr(piped());
+        Program::start(&mut command, piped())
+    });
+    let Ok(mut child) = child else {
+        let why = "Could not start Recode. Check the launching terminal.";
+        notice(&mut socket, "error", why).await;
+        return;
     };
     let (Some(mut input), Some(output)) = (child.take_stdin(), child.take_stdout()) else {
         notice(&mut socket, "error", "Could not open the agent session.").await;

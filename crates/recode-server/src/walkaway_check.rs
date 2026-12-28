@@ -6,7 +6,8 @@
 //!
 //! The tests run in the arm's own folder, where what they need may already be installed. What they
 //! leave behind would be committed with the arm's work, so the files git would commit are put back
-//! as they were. Ignored files, such as a build folder, stay.
+//! as they were. Ignored files, such as a build folder, stay. The folder is held for that ([`HeldFolder`]):
+//! a link that took its place meanwhile leads to files of somebody else.
 //!
 //! # Limits
 //!
@@ -20,10 +21,9 @@ use super::runtime::WalkAwayManager;
 use crate::worktree_api::verify::check_for;
 use recode_core::walkaway::ArmCheck;
 use recode_core::{CancellationToken, ToolCall};
-use recode_tape::checkout::said_by;
-use recode_tools::{Booth, ExecutionOptions};
+use recode_tape::checkout::{git_command, said_by};
+use recode_tools::{Booth, ExecutionOptions, HeldFolder};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -187,7 +187,7 @@ fn run(command: &str, folder: &Path, options: &ExecutionOptions) -> Checked {
 
 /// The files of a worktree that git would commit, as they were at one moment.
 struct Kept {
-    folder: PathBuf,
+    folder: HeldFolder,
     /// The file that says where the worktree's repository is. A test could point it at one with
     /// settings of its own, and git runs programs that settings name.
     link: Vec<u8>,
@@ -200,10 +200,11 @@ struct Kept {
 impl Kept {
     fn take(folder: &Path) -> Result<Self, String> {
         let text = |error: std::io::Error| error.to_string();
-        let own = git(folder, None, &["rev-parse", "--absolute-git-dir"])?;
+        let folder = HeldFolder::open(folder)?;
+        let own = git(folder.as_ref(), None, &["rev-parse", "--absolute-git-dir"])?;
         let mut kept = Self {
-            folder: folder.to_path_buf(),
-            link: std::fs::read(folder.join(".git")).map_err(text)?,
+            link: std::fs::read(folder.as_ref().join(".git")).map_err(text)?,
+            folder,
             index: tempfile::tempdir_in(&own).map_err(text)?,
             tree: String::new(),
         };
@@ -230,7 +231,7 @@ impl Kept {
     }
 
     fn put_link_back(&self) -> std::io::Result<()> {
-        let path = self.folder.join(".git");
+        let path = self.folder.as_ref().join(".git");
         let found = std::fs::symlink_metadata(&path);
         if found.as_ref().is_ok_and(|found| found.is_file()) && std::fs::read(&path)? == self.link {
             return Ok(());
@@ -254,13 +255,13 @@ impl Kept {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        git(&self.folder, Some(&self.index_file()), args)
+        git(self.folder.as_ref(), Some(&self.index_file()), args)
     }
 }
 
 /// Not `checkout::git`: it can use an index of its own, and nothing is cut from what Git says of the files it stages.
 fn git(folder: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = git_command();
     command.args(args).current_dir(folder);
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
@@ -275,6 +276,7 @@ fn git(folder: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Str
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn sh_git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
@@ -384,6 +386,25 @@ mod tests {
                 .into_iter()
                 .any(|name| name.to_string_lossy().starts_with(".tmp"))
         );
+    }
+
+    /// The commands of another agent can put a link there while the tests run. What is put back begins with `.git`, and
+    /// where the link leads that is the repository of the person.
+    #[test]
+    fn nothing_is_put_back_behind_a_link() {
+        let (_top, project, folder) = arm();
+        std::fs::write(folder.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(project.join("go.mod"), "module x\n").unwrap();
+        let theirs = crate::theirs::Theirs::like(&folder, "arm");
+
+        let options = unconfined();
+        check_folder(&folder, &project, None, &options, |_| {
+            theirs.take_place(&folder);
+        });
+
+        theirs.assert_untouched();
+        let work = std::fs::read_to_string(folder.with_extension("moved").join("a.txt"));
+        assert_eq!(work.unwrap(), "changed\n");
     }
 
     #[test]

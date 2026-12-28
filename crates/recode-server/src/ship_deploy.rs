@@ -21,9 +21,10 @@ use recode_tape::outgoing::{OutgoingError, check_texts};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tempfile::TempDir;
 
 const MAX_DEPLOY_BODY_BYTES: usize = 32 * 1024;
 /// How long the push of a page may take. It has pictures in it, and the connection can be slow.
@@ -110,6 +111,15 @@ pub(crate) fn inject_portable_sdk_into_bundle(
         }
     }
     Ok(())
+}
+
+/// A new folder for what is sent, and what it is in, which removes it when it is dropped. The programs that send it also run
+/// what it names, so no command can change it there. Vercel calls a new project as its folder: `name`, and what makes it new.
+fn folder_to_send(state: &Shared, name: &str) -> std::io::Result<(TempDir, PathBuf)> {
+    let work = state.work_folder("recode-deploy-")?;
+    let folder = work.path().join(format!("{name}-{}", super::random_hex(6)));
+    fs::create_dir(&folder)?;
+    Ok((work, folder))
 }
 
 async fn probe_cmd(bin: &str, args: &[&str]) -> bool {
@@ -434,23 +444,21 @@ async fn deploy_public_app(
         None
     };
 
-    let stage_parent = std::env::temp_dir().join(format!(
-        "recode-public-deploy-{}-{}",
-        slug,
-        super::random_hex(6)
-    ));
-    if let Err(e) = fs::create_dir_all(&stage_parent) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "stage_dir_failed", "message": e.to_string() }),
-        );
-    }
+    let made = folder_to_send(&state, &format!("recode-public-deploy-{slug}"));
+    let (_work, stage_parent) = match made {
+        Ok(made) => made,
+        Err(e) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "stage_dir_failed", "message": e.to_string() }),
+            );
+        }
+    };
 
     let (copied, left_out) = match super::copy_static_release(&web_root, &stage_parent) {
         Ok(n) => n,
         Err(e) => {
-            let _ = fs::remove_dir_all(&stage_parent);
             return json_response(
                 &state,
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -462,7 +470,6 @@ async fn deploy_public_app(
     if let Err(e) =
         inject_portable_sdk_into_bundle(&stage_parent, &slug, seed, true, database.as_ref())
     {
-        let _ = fs::remove_dir_all(&stage_parent);
         return json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -515,8 +522,6 @@ async fn deploy_public_app(
         },
         _ => Err("unsupported provider".into()),
     };
-
-    let _ = fs::remove_dir_all(&stage_parent);
 
     match outcome {
         Ok((public_url, logs)) => json_response(
@@ -618,26 +623,24 @@ async fn provision_cloud_db(
         );
     }
 
-    let work_dir = std::env::temp_dir().join(format!(
-        "recode-worker-kv-{}-{}",
-        slug,
-        super::random_hex(6)
-    ));
-    // What cannot be written would be deployed as it was before, or without its database.
-    let write_settings = |kv_id: &str| {
-        let settings = render_wrangler_toml(&worker_name, kv_id);
-        fs::write(work_dir.join("wrangler.toml"), settings)
-    };
     let not_written = |e: std::io::Error| {
-        let _ = fs::remove_dir_all(&work_dir);
         json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": "temp_dir_failed", "message": e.to_string() }),
         )
     };
-    let written = fs::create_dir_all(&work_dir)
-        .and_then(|()| fs::write(work_dir.join("worker.js"), CLOUDFLARE_WORKER_KV_JS))
+    let made = folder_to_send(&state, &format!("recode-worker-kv-{slug}"));
+    let (_work, work_dir) = match made {
+        Ok(made) => made,
+        Err(e) => return not_written(e),
+    };
+    // What cannot be written would be deployed as it was before, or without its database.
+    let write_settings = |kv_id: &str| {
+        let settings = render_wrangler_toml(&worker_name, kv_id);
+        fs::write(work_dir.join("wrangler.toml"), settings)
+    };
+    let written = fs::write(work_dir.join("worker.js"), CLOUDFLARE_WORKER_KV_JS)
         .and_then(|()| write_settings("00000000000000000000000000000000"));
     if let Err(e) = written {
         return not_written(e);
@@ -655,7 +658,6 @@ async fn provision_cloud_db(
         _ => None,
     };
     let Some(kv_id) = kv_id else {
-        let _ = fs::remove_dir_all(&work_dir);
         let detail = kv_res.map(|(_, l)| l).unwrap_or_else(|e| e);
         return json_response(
             &state,
@@ -670,7 +672,6 @@ async fn provision_cloud_db(
         return not_written(e);
     }
     let deploy_res = run_cmd_bounded("wrangler", &["deploy"], &work_dir, 90).await;
-    let _ = fs::remove_dir_all(&work_dir);
 
     match deploy_res {
         Ok((true, logs)) => {

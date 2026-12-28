@@ -351,9 +351,9 @@ pub trait Provider: Send + Sync {
     fn caps(&self, model: &str) -> ModelCaps;
 
     /// A folder outside the project that the model behind this connection was told it may use
-    /// for throwaway files, made for this connection and removed with it. The agent lets
-    /// `write_file` and `read_file` work inside it. None by default: most connections tell the
-    /// model of no such folder.
+    /// for throwaway files, made for this connection and removed with it. Its path is resolved:
+    /// whoever goes there follows no link on the way. The agent lets `write_file` and `read_file`
+    /// work inside it. None by default: most connections tell the model of no such folder.
     fn scratch_dir(&self) -> Option<&std::path::Path> {
         None
     }

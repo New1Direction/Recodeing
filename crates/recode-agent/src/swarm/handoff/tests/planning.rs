@@ -123,6 +123,20 @@ fn failed_checks_symlinks_and_protected_files_are_refused() {
     assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
 }
 
+/// Git goes where such a file says, and runs what the settings there name.
+#[test]
+fn a_file_that_leads_git_elsewhere_is_not_brought_back() {
+    for path in [".git", "vendor/lib/.git", "vendor/lib/.GIT"] {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        f.put("work", path, "gitdir: ../other\n");
+        let planned = f.plan();
+        assert!(matches!(planned, Err(HandoffError::Invalid(_))), "{path}");
+    }
+}
+
 #[test]
 fn hard_linked_targets_are_refused_without_changing_either_name() {
     let f = Fixture::new(None);

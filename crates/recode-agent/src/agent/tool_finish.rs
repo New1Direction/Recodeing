@@ -225,7 +225,7 @@ impl Agent {
         // credential-bearing and protected paths; it is not a general secret scanner.
         for path in facts.reads.iter().chain(&facts.writes) {
             let normal = recode_gate::paths::normalize(path, &self.root);
-            if let Some(hit) = self.guarded.check(&normal) {
+            if let Some(hit) = self.guarded.check_for_file_tool(&normal) {
                 return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
                     "protected path: {} ({})",
                     hit.path.display(),

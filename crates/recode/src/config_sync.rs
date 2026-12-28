@@ -8,7 +8,6 @@ use recode_tape::{checkout, outgoing};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 mod scan;
 
@@ -115,7 +114,7 @@ fn resolve_config_dir(dir: Option<PathBuf>) -> Result<PathBuf> {
 
 /// Not `checkout::git`: a commit or a pull can need the terminal, such as for the passphrase of a key.
 fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output> {
-    Command::new("git")
+    checkout::git_command()
         .args(args)
         .current_dir(dir)
         .output()

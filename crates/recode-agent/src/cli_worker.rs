@@ -9,6 +9,7 @@ use crate::check_run::cancelled;
 use crate::{AgentError, clean_text};
 use recode_core::CancellationToken;
 use recode_gate::programs::{self, RunError};
+use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -181,8 +182,9 @@ async fn run_cli_worker(
     if cancel.is_some_and(CancellationToken::is_cancelled) {
         return Err("cancelled before starting external CLI worker".into());
     }
+    let held = HeldFolder::open(workdir)?;
     let mut cmd = command_for(cfg, task, read_only)?;
-    cmd.current_dir(workdir);
+    cmd.current_dir(&held);
 
     let name = cfg.kind.display_name();
     let limit = Duration::from_secs(cfg.timeout_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
@@ -266,4 +268,31 @@ fn printed(name: &str, output: &Output) -> Result<String, String> {
         cleaned
     };
     Err(format!("{name} exited with status {code_label}: {detail}"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    /// The commands of another agent can put a link in the place of the folder.
+    #[tokio::test]
+    async fn no_outside_worker_starts_behind_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (place, other) = (dir.path().join("place"), dir.path().join("other"));
+        fs::create_dir(&other).unwrap();
+        symlink(&other, &place).unwrap();
+        let worker = dir.path().join("worker");
+        fs::write(&worker, "#!/bin/sh\ntouch ran\n").unwrap();
+        fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut settings = ExternalCliWorkerConfig::new(ExternalCliKind::Claude);
+        settings.binary_override = Some(worker);
+
+        let started = run_cli_worker(&settings, &place, "a task", false, None).await;
+
+        let refused = started.unwrap_err();
+        assert!(refused.contains("is not where it was"), "{refused}");
+        assert!(!other.join("ran").exists());
+    }
 }

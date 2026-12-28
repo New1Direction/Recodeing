@@ -139,7 +139,7 @@ fn push_repair(root: &Path) -> Result<()> {
 }
 
 fn current_branch(project: &Path) -> Result<String> {
-    let out = Command::new("git")
+    let out = checkout::git_command()
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(project)
         .output()
@@ -155,7 +155,7 @@ fn current_branch(project: &Path) -> Result<String> {
 }
 
 fn list_branch_runs(project: &Path, branch: &str) -> Result<Vec<GhWorkflowRun>> {
-    let out = Command::new("gh")
+    let out = checkout::command_with_git("gh")
         .args([
             "run",
             "list",
@@ -178,7 +178,7 @@ fn list_branch_runs(project: &Path, branch: &str) -> Result<Vec<GhWorkflowRun>> 
 
 fn fetch_failed_log(project: &Path, run_id: u64) -> Result<String> {
     let id_str = run_id.to_string();
-    let out = Command::new("gh")
+    let out = checkout::command_with_git("gh")
         .args(["run", "view", &id_str, "--log-failed"])
         .current_dir(project)
         .output()
@@ -433,7 +433,7 @@ async fn publish(parts: &mut Parts, root: PathBuf, run_id: u64) -> Result<()> {
         return Ok(());
     };
     // Its hooks can have something to say, and a key can ask for its passphrase.
-    let mut commit = tokio::process::Command::new("git");
+    let mut commit = tokio::process::Command::from(checkout::git_command());
     commit.args(["commit", "-m", &message]).current_dir(&top);
     if !parts.run_here(&mut commit).await?.success() {
         bail!("`git commit` failed");

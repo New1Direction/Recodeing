@@ -79,9 +79,10 @@ async fn clear(
     }
 }
 
-/// [`clear`], for a folder that has no repository yet and gets none if there is something in the way.
-async fn clear_without_repository(project: &Path) -> Result<Found, Stopped> {
-    let scratch = tempfile::tempdir();
+/// [`clear`], for a folder that has no repository yet and gets none if there is something in the way. Git runs what the
+/// settings of a repository name, so the one that it looks with is in `work`, where no command can change it.
+async fn clear_without_repository(project: &Path, work: &Path) -> Result<Found, Stopped> {
+    let scratch = recode_gate::work_folder(work, "recode-look-");
     let scratch = scratch.map_err(|error| failed("git_init_failed", &error.to_string()))?;
     let made = run_git(scratch.path(), &["init", "-q"]).await;
     made.map_err(|said| failed("git_init_failed", &said))?;
@@ -115,9 +116,10 @@ async fn refuse_a_part(project: &Path) -> Result<(), Stopped> {
 }
 
 /// Commit everything in `project` with `message` on `branch`, or on the branch that is checked out. A project
-/// without a repository gets one, unless it is a part of a larger one.
+/// without a repository gets one, unless it is a part of a larger one. `work` is [`crate::Shared::work_dir`].
 pub(super) async fn commit(
     project: &Path,
+    work: &Path,
     branch: Option<&str>,
     message: &str,
 ) -> Result<Shipped, Stopped> {
@@ -125,7 +127,7 @@ pub(super) async fn commit(
     if is_new {
         refuse_a_part(project).await?;
     }
-    commit_to(project, is_new, branch, message, false).await
+    commit_to(project, is_new.then_some(work), branch, message, false).await
 }
 
 /// As [`commit`], on the branch that is checked out, in the repository that the project is in, which can begin in a
@@ -133,20 +135,21 @@ pub(super) async fn commit(
 pub(crate) async fn commit_here(project: &Path, message: &str) -> Result<Shipped, Stopped> {
     let top = run_git(project, &["rev-parse", "--show-toplevel"]).await;
     let top = top.map_err(|said| failed("status_failed", &said))?;
-    commit_to(Path::new(&top), false, None, message, true).await
+    commit_to(Path::new(&top), None, None, message, true).await
 }
 
+/// `new_with` is given for a project that has no repository yet.
 async fn commit_to(
     project: &Path,
-    is_new: bool,
+    new_with: Option<&Path>,
     branch: Option<&str>,
     message: &str,
     may_finish: bool,
 ) -> Result<Shipped, Stopped> {
     let branch = branch.map(str::trim).filter(|name| !name.is_empty());
-    let from = match is_new {
-        true => None,
-        false => checked_out(project).await,
+    let from = match new_with {
+        Some(_) => None,
+        None => checked_out(project).await,
     };
     // The dashboard calls it so when no branch is checked out, and then there is none to go to.
     let to = branch.filter(|name| *name != "HEAD" || from.is_some());
@@ -154,11 +157,11 @@ async fn commit_to(
         // Before anything else, so that a name that Git refuses changes nothing.
         check_name(project, name).await?;
     }
-    let mut found = match is_new {
-        true => clear_without_repository(project).await?,
-        false => clear(project, None, may_finish).await?,
+    let mut found = match new_with {
+        Some(work) => clear_without_repository(project, work).await?,
+        None => clear(project, None, may_finish).await?,
     };
-    if is_new {
+    if new_with.is_some() {
         let made = run_git(project, &["init"]).await;
         made.map_err(|said| failed("git_init_failed", &said))?;
     }
@@ -342,8 +345,14 @@ mod tests {
         }
 
         pub(super) async fn commit(&self, branch: &str) -> Result<Shipped, Stopped> {
-            commit(self.folder.path(), Some(branch), "Ship").await
+            ship(self.folder.path(), Some(branch)).await
         }
+    }
+
+    /// [`commit`], with a folder for the repository that it looks with.
+    pub(super) async fn ship(project: &Path, branch: Option<&str>) -> Result<Shipped, Stopped> {
+        let work = tempfile::tempdir().unwrap();
+        commit(project, work.path(), branch, "Ship").await
     }
 
     #[tokio::test]
@@ -354,7 +363,7 @@ mod tests {
         project.save("web/a.txt", "a\n").await;
         project.write("web/a.txt", "b\n");
 
-        let stopped = commit(&web, None, "Ship").await.err().unwrap();
+        let stopped = ship(&web, None).await.err().unwrap();
 
         assert_eq!(stopped.error, "inside_repository", "{}", stopped.message);
         assert!(!web.join(".git").exists());
@@ -366,12 +375,7 @@ mod tests {
     async fn a_repository_that_ship_makes_does_not_commit_under_the_name_of_recodeing() {
         let project = tempfile::tempdir().unwrap();
         fs::write(project.path().join("app.js"), "one\n").unwrap();
-        assert!(
-            commit(project.path(), None, "Ship")
-                .await
-                .unwrap()
-                .committed
-        );
+        assert!(ship(project.path(), None).await.unwrap().committed);
         let settings = run_git(project.path(), &["config", "--local", "--list"]).await;
         let settings = settings.unwrap();
         assert!(!settings.contains("user."), "{settings}");
@@ -392,7 +396,7 @@ mod tests {
 
         // It is no reason to start a repository either.
         let empty = tempfile::tempdir().unwrap();
-        let stopped = commit(empty.path(), Some("feat..x"), "Ship").await;
+        let stopped = ship(empty.path(), Some("feat..x")).await;
         assert_eq!(stopped.err().unwrap().error, "invalid_branch");
         assert!(!empty.path().join(".git").exists());
     }
@@ -446,7 +450,7 @@ mod tests {
 
         let empty = tempfile::tempdir().unwrap();
         fs::write(empty.path().join("a.js"), "a\n").unwrap();
-        let shipped = commit(empty.path(), Some("start"), "Ship").await.unwrap();
+        let shipped = ship(empty.path(), Some("start")).await.unwrap();
         assert!(shipped.committed);
         assert_eq!(shipped.branch.as_deref(), Some("start"));
     }

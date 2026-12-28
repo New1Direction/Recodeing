@@ -39,7 +39,6 @@ mod outside_sandbox;
 pub use agent::{OnRefusal, unknown_tool_names};
 pub use needle::Needle;
 mod agent;
-mod browser;
 mod notes;
 mod pressings;
 mod read_dedup;

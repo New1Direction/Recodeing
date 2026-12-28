@@ -1,6 +1,8 @@
 //! Visual Intake API: Native macOS Screen Capture (`/api/visual/snap-screen`) and External URL
 //! Design-Token & Screenshot Blueprint Extractor (`/api/visual/url-blueprint`).
 
+use crate::page_look::{self, View};
+use crate::project_fs::create_project_dir;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -8,12 +10,11 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
-use recode_gate::programs;
+use recode_tools::browser::find_headless_browser;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -47,23 +48,6 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
-fn detect_headless_chrome() -> Option<PathBuf> {
-    for cand in [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        "/opt/homebrew/bin/chromium",
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-    ] {
-        let p = PathBuf::from(cand);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
-}
-
 async fn snap_screen(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -91,14 +75,17 @@ async fn snap_screen(
     }
 
     let project = state.current_project();
-    let att_dir = project.join(".recode").join("attachments");
-    if let Err(e) = fs::create_dir_all(&att_dir) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "io_error", "message": e.to_string() }),
-        );
-    }
+    let made = create_project_dir(&project, Path::new(".recode/attachments"));
+    let att_dir = match made {
+        Ok(att_dir) => att_dir,
+        Err(e) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "io_error", "message": e }),
+            );
+        }
+    };
 
     let filename = format!("snap-{}.png", now_ms());
     let dest = att_dir.join(&filename);
@@ -330,30 +317,21 @@ async fn extract_url_blueprint(
     let mut screenshot_rel: Option<String> = None;
 
     if req.capture_screenshot.unwrap_or(false)
-        && let Some(browser) = detect_headless_chrome()
+        && let Some(bin) = find_headless_browser(&project)
     {
-        let att_dir = project.join(".recode").join("attachments");
-        let _ = fs::create_dir_all(&att_dir);
-        let fname = format!("blueprint-{}.png", now_ms());
-        let shot_abs = att_dir.join(&fname);
-        let shot_arg = format!("--screenshot={}", shot_abs.display());
-        let profile = std::env::temp_dir().join(format!("recode-bp-{}", now_ms()));
-        let data_arg = format!("--user-data-dir={}", profile.display());
-        let mut shot = Command::new(browser);
-        shot.args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--window-size=1280,840",
-            &data_arg,
-            &shot_arg,
-            &url_str,
-        ]);
-        let shot = programs::output_within(&mut shot, Duration::from_secs(12)).await;
-        let _ = fs::remove_dir_all(&profile);
-        if shot.is_ok_and(|out| out.status.success()) && shot_abs.is_file() {
-            screenshot_rel = Some(format!(".recode/attachments/{fname}"));
+        let picture = format!(".recode/attachments/blueprint-{}.png", now_ms());
+        let view = View {
+            bin: &bin,
+            size: (1280, 840),
+            is_mobile: false,
+            picture: &picture,
+        };
+        // Without its picture, the words and colors of the page are still of use.
+        if page_look::look(&state, &project, &url_str, view)
+            .await
+            .is_ok()
+        {
+            screenshot_rel = Some(picture);
         }
     }
 

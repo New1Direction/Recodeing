@@ -7,9 +7,9 @@ use super::{
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const BRANCH: &str = "recode/page-1";
+pub(super) const BRANCH: &str = "recode/page-1";
 
-fn git(folder: &Path, args: &[&str]) -> String {
+pub(super) fn git(folder: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args(args)
         .current_dir(folder)
@@ -21,7 +21,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
 }
 
 /// A project with one commit, and the worktree of a run that wrote `page.html` in it.
-fn run() -> (tempfile::TempDir, PathBuf, PathBuf) {
+pub(super) fn run() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -35,7 +35,7 @@ fn run() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, project, made.worktree_path)
 }
 
-fn commit(folder: &Path) -> Result<FinishLineResult, String> {
+pub(super) fn commit(folder: &Path) -> Result<FinishLineResult, String> {
     let request = FinishLineRequest {
         local_commit_only: true,
         ..FinishLineRequest::default()

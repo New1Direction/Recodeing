@@ -108,6 +108,18 @@ impl Dirs {
         self.take_dir(take).join("blobs")
     }
 
+    /// The browser that looks at pages has its profile in here while it runs. What is in a profile decides what the
+    /// browser does, so this is not in the temporary folder or the cache, where a command may write.
+    pub fn browser_profiles(&self) -> PathBuf {
+        self.data.join("browser")
+    }
+
+    /// What Recodeing writes itself and then runs, or has another program read, outside the sandbox, is in here meanwhile.
+    /// Not in the temporary folder either, for the same reason.
+    pub fn work_dir(&self) -> PathBuf {
+        self.data.join("work")
+    }
+
     pub fn log_file(&self) -> PathBuf {
         self.cache.join("logs").join("recode.log")
     }
@@ -142,12 +154,16 @@ impl Dirs {
         self.config.join("sandboxes")
     }
 
+    /// Where the Linux sandbox worker script and its Node.js engine live. They run outside the
+    /// command sandbox, so this is in the data folder rather than the cache or temp folder.
     pub fn sandbox_runtime_dir(&self) -> PathBuf {
-        self.cache.join("sandbox-runtime")
+        self.data.join("sandbox-runtime")
     }
 
+    /// Where downloaded Linux sandbox images are cached. Kept in the data folder so commands
+    /// cannot alter cached images through `XDG_CACHE_HOME`.
     pub fn sandbox_images_dir(&self) -> PathBuf {
-        self.cache.join("sandbox-images")
+        self.data.join("sandbox-images")
     }
 
     /// Records which programs the person allowed to run outside the sandbox, per project.
@@ -281,6 +297,25 @@ pub fn find_project_root(start: &Path, exists: impl Fn(&Path) -> bool) -> PathBu
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// The sandbox lets a command write in the temporary folder.
+    #[test]
+    fn a_browser_has_its_profile_beside_what_recodeing_keeps() {
+        let home = |name: &str| (name == "HOME").then(|| "/home/me".to_owned());
+        let dirs = Dirs::resolve(home).unwrap();
+        let kept = Path::new("/home/me/.local/share/recode/browser");
+        assert_eq!(dirs.browser_profiles(), kept);
+    }
+
+    #[test]
+    fn sandbox_runtime_lives_beside_what_recodeing_keeps() {
+        let home = |name: &str| (name == "HOME").then(|| "/home/me".to_owned());
+        let dirs = Dirs::resolve(home).unwrap();
+        let kept = Path::new("/home/me/.local/share/recode/sandbox-runtime");
+        assert_eq!(dirs.sandbox_runtime_dir(), kept);
+        let images = Path::new("/home/me/.local/share/recode/sandbox-images");
+        assert_eq!(dirs.sandbox_images_dir(), images);
+    }
 
     #[test]
     fn sensitive_project_components_are_conservative_and_case_insensitive() {

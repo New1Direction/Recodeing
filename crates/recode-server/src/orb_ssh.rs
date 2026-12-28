@@ -7,7 +7,7 @@
 //!   asks for it.
 
 use super::super::orb_bundle::{
-    WorkspaceBundle, import_source_into_branch, returned_bundle, sendable,
+    WorkspaceBundle, bundles, import_source_into_branch, returned_bundle, sendable,
 };
 use super::super::orb_store::{UNKNOWN, update_orb};
 use super::orb_ssh_command::{
@@ -16,7 +16,6 @@ use super::orb_ssh_command::{
 };
 use super::{Driver, Ended, container_name};
 use recode_tape::redact::redact_string;
-use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
@@ -121,9 +120,9 @@ pub(in super::super) async fn fetch_from_host(host: &str, id: &str) -> Result<Pa
         return Err("the host has no work of it".into());
     }
     let bundle = returned_bundle(id);
-    let saved = bundle.parent().map_or(Ok(()), fs::create_dir_all);
-    saved
-        .and_then(|()| fs::write(&bundle, bytes))
+    bundles()
+        .map_err(|error| error.to_string())
+        .and_then(|bundles| recode_tools::write_bytes(&bundles, &bundle, &bytes))
         .map_err(|error| format!("it could not be saved here ({error})"))?;
     Ok(bundle)
 }

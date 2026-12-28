@@ -137,3 +137,7 @@ required-features = ["labs"]
 [[test]]
 name = "walkaway_race"
 required-features = ["labs"]
+
+[[test]]
+name = "work_folders"
+required-features = ["dashboard"]

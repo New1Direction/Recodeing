@@ -25,6 +25,7 @@
 //! - Git before 2.31 does not know this way of setting something, and runs the filters. Before 2.26 it
 //!   cannot say where a setting comes from, so nothing is shown.
 
+use recode_tape::checkout::git_command;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
@@ -48,7 +49,26 @@ type Setting = (OsString, OsString);
 
 /// Git in `project` with `args`, which must only look at it. The first of them can be `-c` and a setting.
 pub(crate) async fn look(project: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
+    looking(git_command, project, args).await
+}
+
+/// As [`look`], [at the top](recode_tape::checkout::AT_TOP) of a checkout. Not with that argument, which would win over the
+/// repository that is not there.
+pub(crate) async fn look_at_top(folder: &Path, args: &[&str]) -> Command {
+    let git = || {
+        let mut git = git_command();
+        git.env("GIT_DIR", ".git");
+        git
+    };
+    looking(git, folder, args).await
+}
+
+async fn looking(
+    git: impl Fn() -> std::process::Command,
+    project: &Path,
+    args: &[&str],
+) -> Command {
+    let mut command = Command::from(git());
     let name = args
         .iter()
         .position(|arg| *arg != "-c" && !arg.contains('='));
@@ -62,7 +82,7 @@ pub(crate) async fn look(project: &Path, args: &[&str]) -> Command {
         // not know the first of these.
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "");
-    let Some(named) = named_by_project(project).await else {
+    let Some(named) = named_by_project(git(), project).await else {
         // What they are is not known, so nothing may run: this stands for a repository that is not there.
         command.env("GIT_DIR", "/dev/null");
         return command;
@@ -83,10 +103,28 @@ pub(crate) async fn look(project: &Path, args: &[&str]) -> Command {
 /// Copy a Git index, to work on without the project's own. Git looks into a file that was changed when its
 /// index was written, and later than that trusts the size and the time. A copy with a new time would hide
 /// an edit of the same length from it.
+///
+/// Opens `from` through a held parent directory (`O_NOFOLLOW | O_NONBLOCK`) so a symlink or FIFO
+/// placed at `.git/index` is refused instead of followed or waited on.
 pub(crate) fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
-    let written = from.metadata()?.modified()?;
-    std::fs::copy(from, to)?;
-    let copy = std::fs::File::options().write(true).open(to)?;
+    let parent = from.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "index has no parent")
+    })?;
+    let name = from.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "index has no name")
+    })?;
+    let held = recode_tools::HeldFolder::open(parent).map_err(std::io::Error::other)?;
+    copy_open_index(held.open_file(Path::new(name))?, to)
+}
+
+/// Copy an already-opened Git index file while preserving its mtime.
+pub(crate) fn copy_open_index(mut source: std::fs::File, to: &Path) -> std::io::Result<()> {
+    let written = source.metadata()?.modified()?;
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    std::io::copy(&mut source, &mut copy)?;
     copy.set_modified(written)
 }
 
@@ -94,7 +132,7 @@ pub(crate) fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
 pub(crate) async fn is_filtered(project: &Path, path: &str) -> bool {
     let attribute = ["check-attr", "-z", "filter", "--", path];
     let filter = output(look(project, &attribute).await).await;
-    let named = named_by_project(project).await;
+    let named = named_by_project(git_command(), project).await;
     let (Some(filter), Some(named)) = (filter, named) else {
         // Unknown is not "no".
         return true;
@@ -124,8 +162,8 @@ fn flags(name: &str) -> &'static [&'static str] {
 }
 
 /// What to set so that the programs the project names do not run, or `None` when it cannot be read.
-async fn named_by_project(project: &Path) -> Option<Vec<Setting>> {
-    let mut list = Command::new("git");
+async fn named_by_project(git: std::process::Command, project: &Path) -> Option<Vec<Setting>> {
+    let mut list = Command::from(git);
     list.args(["config", "--list", "--show-scope", "-z"])
         .current_dir(project);
     output(list).await.map(|listed| switched_off(&listed))
@@ -263,6 +301,8 @@ mod tests {
             "--ignore-submodules=dirty",
             "--porcelain",
         ];
-        assert_eq!(args, expected);
+        // Every start of Git begins with the same setting.
+        let shared = git_command().get_args().count();
+        assert_eq!(args[shared..], expected);
     }
 }

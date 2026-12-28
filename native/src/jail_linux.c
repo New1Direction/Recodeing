@@ -53,6 +53,10 @@
 #ifndef __NR_landlock_restrict_self
 #define __NR_landlock_restrict_self 446
 #endif
+#ifndef __NR_openat2 /* Linux 5.6, before Landlock */
+#define __NR_openat2 437
+#endif
+#define LL_RESOLVE_NO_SYMLINKS 0x04
 
 struct ll_ruleset_attr {
   uint64_t handled_access_fs;
@@ -203,9 +207,9 @@ static int deny_network(char *why, size_t why_cap) {
 /* /tmp, /dev/shm (where POSIX semaphores and shared memory live as files) and, in the launcher,
  * TMPDIR when the command's environment names another directory. rcn_jail_wrap leaves the
  * environment alone: it must be safe to call while another thread changes it. */
-static int collect_temp_dirs(rcn_strlist *temps, int in_launcher) {
-  if (rcn_jail_add_temp_dir(temps, "/tmp") != 0 || rcn_jail_add_temp_dir(temps, "/dev/shm") != 0) return -1;
-  return in_launcher ? rcn_jail_add_temp_dir(temps, getenv("TMPDIR")) : 0;
+static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps, int in_launcher) {
+  if (rcn_jail_add_temp_dir(plan, temps, "/tmp") != 0 || rcn_jail_add_temp_dir(plan, temps, "/dev/shm") != 0) return -1;
+  return in_launcher ? rcn_jail_add_temp_dir(plan, temps, getenv("TMPDIR")) : 0;
 }
 
 static int overlaps_any(const char *path, const rcn_strlist *areas) {
@@ -226,10 +230,19 @@ static const char *unprotectable(const rcn_jail_plan *plan, const rcn_strlist *t
   return NULL;
 }
 
-/* Grant `rights` on `path` and everything beneath it. A device or temp directory this machine
- * does not have (`optional`) is skipped, which only makes the booth tighter. */
-static int allow_writes(int ruleset_fd, const char *path, uint64_t rights, int optional, char *why, size_t why_cap) {
-  int fd = open(path, O_PATH | O_CLOEXEC);
+/* Open a path that was resolved, with no link on the way. Landlock cannot keep a directory where it
+ * is, so a command that still runs could have put one there since. */
+static int open_resolved(const char *path) {
+  struct {
+    uint64_t flags, mode, resolve;
+  } how = {.flags = O_PATH | O_CLOEXEC, .mode = 0, .resolve = LL_RESOLVE_NO_SYMLINKS};
+  return (int)syscall(__NR_openat2, AT_FDCWD, path, &how, sizeof how);
+}
+
+/* Grant `rights` on the open `path` and everything beneath it. A device or temp directory this
+ * machine does not have (`optional`) is skipped, which only makes the booth tighter. */
+static int allow_writes(int ruleset_fd, int fd, const char *path, uint64_t rights, int optional, char *why,
+                        size_t why_cap) {
   if (fd < 0) {
     if (optional && (errno == ENOENT || errno == ENOTDIR)) return 0;
     snprintf(why, why_cap, "cannot open %s: %s", path, strerror(errno));
@@ -251,14 +264,16 @@ static int add_rules(int ruleset_fd, const rcn_jail_plan *plan, const rcn_strlis
   int rc = 0;
   if (plan->mode == RCN_JAIL_WORKSPACE_WRITE) {
     for (size_t i = 0; rc == 0 && i < plan->roots.len; i++) {
-      rc = allow_writes(ruleset_fd, plan->roots.items[i], rights, 0, why, why_cap);
+      const char *root = plan->roots.items[i];
+      rc = allow_writes(ruleset_fd, open_resolved(root), root, rights, 0, why, why_cap);
     }
   }
   for (size_t i = 0; rc == 0 && i < temps->len; i++) {
-    rc = allow_writes(ruleset_fd, temps->items[i], rights, 1, why, why_cap);
+    rc = allow_writes(ruleset_fd, open_resolved(temps->items[i]), temps->items[i], rights, 1, why, why_cap);
   }
   for (size_t i = 0; rc == 0 && i < sizeof devices / sizeof devices[0]; i++) {
-    rc = allow_writes(ruleset_fd, devices[i], rights & LL_FS_FILE_WRITES, 1, why, why_cap);
+    int fd = open(devices[i], O_PATH | O_CLOEXEC); /* the name of a device can be a link */
+    rc = allow_writes(ruleset_fd, fd, devices[i], rights & LL_FS_FILE_WRITES, 1, why, why_cap);
   }
   return rc;
 }
@@ -317,7 +332,7 @@ rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
   if (plan->hidden.len > 0 || plan->git.len > 0) return RCN_E_UNSUPPORTED;
   rcn_strlist temps = {0};
   rcn_status status = RCN_OK;
-  if (collect_temp_dirs(&temps, 0) != 0) {
+  if (collect_temp_dirs(plan, &temps, 0) != 0) {
     status = RCN_E_NOMEM;
   } else if (unprotectable(plan, &temps) != NULL) {
     status = RCN_E_UNSUPPORTED;
@@ -340,10 +355,12 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
     return -1;
   }
   rcn_strlist temps = {0};
-  const char *exposed = NULL;
+  const char *exposed = NULL, *loose = NULL;
   int rc = -1;
-  if (collect_temp_dirs(&temps, 1) != 0) {
+  if (collect_temp_dirs(plan, &temps, 1) != 0) {
     snprintf(why, why_cap, "out of memory");
+  } else if ((loose = rcn_jail_loose_link(&plan->links, plan, &temps)) != NULL) {
+    snprintf(why, why_cap, RCN_JAIL_LOOSE_LINK, loose);
   } else if ((exposed = unprotectable(plan, &temps)) != NULL) {
     snprintf(why, why_cap, "Landlock cannot keep %s read-only inside a writable area", exposed);
   } else if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {

@@ -32,6 +32,9 @@ async fn first_principles_pillars_work_end_to_end() {
     let temp = tempfile::tempdir().expect("tempdir");
     let apps_dir = temp.path().join("RecodeingApps");
     fs::create_dir_all(&apps_dir).expect("apps_dir");
+    // A person can keep the apps on another disk, behind a link.
+    let apps_link = temp.path().join("Apps");
+    std::os::unix::fs::symlink(&apps_dir, &apps_link).expect("apps_link");
 
     let initial_proj = temp.path().join("seed-proj");
     fs::create_dir_all(&initial_proj).expect("seed-proj");
@@ -101,7 +104,7 @@ async fn first_principles_pillars_work_end_to_end() {
             "idea": "Personal habit tracker with daily streaks",
             "name": "Habit Pulse",
             "template": "interactive_web",
-            "parent_dir": apps_dir
+            "parent_dir": apps_link
         }))
         .send()
         .await

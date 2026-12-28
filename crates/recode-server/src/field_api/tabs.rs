@@ -61,7 +61,7 @@ pub(crate) async fn manage_tabs(
         }
     }
 
-    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
+    if let Err(err) = state.field_manager.ensure_started(&state).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
 

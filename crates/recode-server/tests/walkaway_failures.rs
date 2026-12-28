@@ -2,6 +2,7 @@
 //! database that cannot be written, a clock that is set back, output that is no text.
 #![cfg(unix)]
 
+mod theirs;
 mod walkaway_bench;
 
 use recode_core::walkaway::WalkAwayRunState;
@@ -9,6 +10,7 @@ use recode_server::walkaway::{LaunchWalkAwayRequest, WalkAwayRunView};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use theirs::{MOVED, Theirs};
 use walkaway_bench::{Bench, DOLLAR, LIMIT, WORK_ON, at_its_limit_once, home, meter, result};
 
 fn completed(run: &WalkAwayRunView) -> bool {
@@ -320,4 +322,33 @@ async fn a_recode_that_refuses_an_option_is_said_to_be_too_old() {
     assert_eq!(run.state, WalkAwayRunState::Failed);
     let why = run.error_message.unwrap();
     assert!(why.contains("older than this dashboard"), "{why}");
+}
+
+/// A command of another agent can put a link there while the run waits for a higher limit.
+#[tokio::test]
+async fn a_run_does_not_go_on_behind_a_link_in_the_place_of_its_folder() {
+    let Some(home) = home("a_run_does_not_go_on_behind_a_link_in_the_place_of_its_folder") else {
+        return;
+    };
+    let bench = Bench::open(&home);
+    let script = format!("touch was-here; {}", at_its_limit_once(&home, "1.20"));
+    let id = bench.start("claude", &script, DOLLAR).await;
+    let run = bench.ended(&id).await;
+    let folder = Path::new(&run.worktree_path);
+    assert!(folder.join("was-here").exists());
+    let theirs = Theirs::like(folder, &run.branch);
+    theirs.take_place(folder);
+
+    let went_on = bench
+        .manager
+        .bump_cap_and_resume(&id, 2 * DOLLAR, None)
+        .await;
+    assert_eq!(went_on.unwrap().state, WalkAwayRunState::Resumed);
+    let is_over = |run: &WalkAwayRunView| run.state != WalkAwayRunState::Resumed;
+    let run = bench.when(&id, is_over).await;
+
+    assert_eq!(run.state, WalkAwayRunState::Failed);
+    let said = run.error_message.unwrap_or_default();
+    assert!(said.contains(MOVED), "{said}");
+    theirs.assert_untouched();
 }

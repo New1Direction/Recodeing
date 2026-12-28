@@ -4,6 +4,7 @@
 //! model unless the operator separately starts a goal with explicit consent.
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use recode_core::paths::Dirs;
 use recode_ffi::{ProcessOptions, ProcessResult};
 use std::ffi::OsString;
 use std::io::Write;
@@ -193,8 +194,12 @@ pub fn run(action: Action) -> Result<()> {
         } => {
             check_goal(&goal)?;
             let plan = plan(&config)?;
-            let mut file =
-                tempfile::NamedTempFile::new().context("cannot create a private temporary plan")?;
+            // Where no command of an agent can change it before ImOrb reads it.
+            let dirs = Dirs::from_env().context("cannot find Recodeing's folder")?;
+            let folder = recode_gate::work_folder(&dirs.work_dir(), "recode-plan-");
+            let folder = folder.context("cannot create a private temporary plan")?;
+            let mut file = tempfile::NamedTempFile::new_in(folder.path())
+                .context("cannot create a private temporary plan")?;
             file.write_all(&serde_json::to_vec(&plan)?)?;
             file.flush()?;
             let args = vec![

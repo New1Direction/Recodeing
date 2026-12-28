@@ -15,10 +15,10 @@
 
 use crate::util::sha256_file;
 use anyhow::{Context, Result, bail};
+use recode_tape::checkout::git_command;
 use recode_tape::outgoing::{self, OutgoingError};
 use serde_json::Value;
 use std::path::Path;
-use std::process::Command;
 
 const PUSHED: &str = "refs/orbd/push";
 
@@ -51,6 +51,7 @@ pub(crate) fn send(run_dir: &Path, approved: &Value) -> Result<Outcome> {
     if !mirror.exists() {
         git(&["init", "-q", "--bare", &shown])?;
     }
+    name_itself(&mirror)?;
     let bundle = named("bundle")?;
     if sha256_file(Path::new(bundle))? != named("bundle_sha256")? {
         bail!("push bundle changed after approval");
@@ -76,6 +77,12 @@ pub(crate) fn send(run_dir: &Path, approved: &Value) -> Result<Outcome> {
     })
 }
 
+/// Git uses a bare repository only where something names it ([`git_command`]), as this file in the one of a push does.
+fn name_itself(mirror: &Path) -> Result<()> {
+    let name = mirror.join(".git");
+    std::fs::write(&name, "gitdir: .\n").with_context(|| name.display().to_string())
+}
+
 /// What became of a push that `error` ended, by what the remote says now.
 fn broken_off(now: Result<Outcome>, done: &str, error: &str, is_unknown: bool) -> Outcome {
     match now {
@@ -96,7 +103,12 @@ pub(crate) fn look(run_dir: &Path, approved: &Value) -> Result<Outcome> {
     let (remote, branch, commit) = (named("remote")?, named("branch")?, named("commit")?);
     let mirror = run_dir.join("push.git");
     // `orbd` can have ended before it made one.
-    let folder = if mirror.exists() { &mirror } else { run_dir };
+    let folder = if mirror.exists() {
+        name_itself(&mirror)?;
+        &mirror
+    } else {
+        run_dir
+    };
     // Nobody may be there to answer a question of Git, and the agent waits for this.
     let newest = outgoing::newest_at(folder, remote, branch)?;
     Ok(if newest.as_deref() == Some(commit) {
@@ -118,7 +130,7 @@ fn told(refused: &OutgoingError) -> String {
 }
 
 pub(crate) fn git(args: &[&str]) -> Result<String> {
-    let o = Command::new("git").args(args).output()?;
+    let o = git_command().args(args).output()?;
     if !o.status.success() {
         let said = String::from_utf8_lossy(&o.stderr);
         bail!("git {}: {}", args.join(" "), said.trim());
@@ -192,7 +204,7 @@ mod tests {
         fn at_the_remote(&self) -> String {
             let remote = self.path("remote.git");
             git(&[
-                "-C",
+                "--git-dir",
                 &remote,
                 "for-each-ref",
                 "--format=%(refname) %(objectname)",

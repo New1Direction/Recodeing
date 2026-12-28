@@ -2,7 +2,8 @@
 //! session and told the model about (see `Provider::scratch_dir`), for throwaway files such as a
 //! script to check something. `write_file` and `read_file` work there with the folder as their
 //! root, so every check the file tools make inside a project (no symlinks, no `..` out, size
-//! limits) holds inside the folder too.
+//! limits) holds inside the folder too. It lies among the temporary files, where commands may
+//! write: once a link took its place, the tools refuse it as they refuse such a project.
 //!
 //! Limits: only `write_file` and `read_file`, and only for the main agent; helpers and swarm
 //! roles keep to their project. Only the folder the connection reports counts: a path anywhere
@@ -23,8 +24,9 @@ pub(crate) struct ScratchTarget {
 }
 
 /// Where `call` points inside `scratch`, when it is a scratch tool whose `path`, made absolute
-/// against `project` with `.` and `..` removed by text, lies inside the folder. The folder may be
-/// written as the connection reported it or with its symlinks followed.
+/// against `project` with `.` and `..` removed by text, lies inside the folder. The connection
+/// resolved the folder when it made it. That is not done again here: it would follow a link that a
+/// command put there since.
 pub(crate) fn scratch_target(
     call: &ToolCall,
     project: &Path,
@@ -38,15 +40,12 @@ pub(crate) fn scratch_target(
     if raw.is_empty() {
         return None;
     }
-    let root = scratch.canonicalize().ok()?;
     let lexical = recode_gate::paths::lexical_absolute(Path::new(raw), project);
-    [scratch, root.as_path()].into_iter().find_map(|base| {
-        let relative = lexical.strip_prefix(base).ok()?;
-        let relative = relative.to_str().filter(|text| !text.is_empty())?;
-        Some(ScratchTarget {
-            root: root.clone(),
-            relative: relative.to_string(),
-        })
+    let relative = lexical.strip_prefix(scratch).ok()?;
+    let relative = relative.to_str().filter(|text| !text.is_empty())?;
+    Some(ScratchTarget {
+        root: scratch.to_path_buf(),
+        relative: relative.to_string(),
     })
 }
 

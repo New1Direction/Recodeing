@@ -105,6 +105,21 @@ async fn a_shallow_clone_is_known_as_one() {
     assert!(!whole.unwrap().is_shallow);
 }
 
+/// It would go to the other machine.
+#[cfg(unix)]
+#[test]
+fn what_a_link_in_the_place_of_the_bundle_leads_to_is_not_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let (private, path) = (
+        folder.path().join("private"),
+        folder.path().join("in.bundle"),
+    );
+    fs::write(&private, "for nobody else").unwrap();
+    std::os::unix::fs::symlink(&private, &path).unwrap();
+    let error = sendable(&bundle(&path, 15, false), None).unwrap_err();
+    assert!(error.contains("Nothing was started"), "{error}");
+}
+
 /// A bundle as an agent sends it back: two commits on top of the project, one on a branch of its own.
 fn returned(top: &Path) -> PathBuf {
     sh(
@@ -216,6 +231,27 @@ async fn what_an_agent_left_is_committed_and_the_rest_is_named() {
     let files = sh(&project, "git show --name-only --format= HEAD");
     assert_eq!(files, "a\nnew");
     assert!(commit_what_is_left(&project).await.is_ok(), "nothing new");
+}
+
+/// The folder for temporary files can be in a project.
+#[tokio::test]
+async fn nothing_is_committed_around_a_folder_that_lost_its_git() {
+    let (_top, project) = project();
+    sh(&project, "git clone -q . tmp/agent; echo edit >> a");
+    let folder = project.join("tmp/agent");
+    std::fs::remove_dir_all(folder.join(".git")).unwrap();
+    std::fs::write(folder.join("new"), "work\n").unwrap();
+    let is_now = || sh(&project, "git status --porcelain; git rev-parse HEAD");
+    let before = is_now();
+
+    let committed = commit_what_is_left(&folder).await;
+    let landed = import_source_into_branch(&folder, &folder, "recode/agent").await;
+
+    assert_eq!(is_now(), before);
+    assert!(committed.is_err(), "{committed:?}");
+    // The commit that the project is at is none of the agent's.
+    assert!(landed.is_err(), "{landed:?}");
+    assert_eq!(sh(&project, "git branch --list 'recode/*'"), "");
 }
 
 /// Linux gives a copy the time of now.

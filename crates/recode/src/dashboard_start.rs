@@ -557,6 +557,7 @@ async fn serve(
     live_ui_note: Option<String>,
     desktop_window: bool,
 ) -> Result<()> {
+    let project = config.project.clone();
     let dashboard = recode_server::Dashboard::bind(config).await?;
     println!(
         "Open this private link in your browser. It works until this command exits:\n{}",
@@ -567,7 +568,14 @@ async fn serve(
     }
     // Held until the dashboard stops so the launch page outlives the browser start.
     let launch_dir = if desktop_window {
-        Some(dashboard::open_desktop_window(&dashboard.url())?)
+        let work_dir = Dirs::from_env()
+            .context("cannot determine Recodeing data folder for the dashboard launch page")?
+            .work_dir();
+        Some(dashboard::open_desktop_window(
+            &dashboard.url(),
+            &work_dir,
+            &project,
+        )?)
     } else {
         None
     };

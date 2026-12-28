@@ -1,7 +1,7 @@
 //! What a commit of everything may not take, and what it leaves out.
 
 use super::super::ship_release::git_changes;
-use super::tests::Project;
+use super::tests::{Project, ship};
 use super::*;
 use recode_tape::checkout::everything::WORKTREES;
 use std::collections::BTreeSet;
@@ -205,7 +205,7 @@ async fn a_folder_without_a_repository_gets_none_when_one_is_inside() {
     let folder = tempfile::tempdir().unwrap();
     let project = Project { folder };
     project.start_inside("shop", true).await;
-    let stopped = commit(project.folder.path(), None, "Ship").await;
+    let stopped = ship(project.folder.path(), None).await;
     let stopped = stopped.err().unwrap();
     assert_eq!(stopped.error, "repository_inside", "{stopped:?}");
     assert!(!project.folder.path().join(".git").exists());

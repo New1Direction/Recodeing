@@ -74,14 +74,14 @@ impl Place {
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
-    async fn delete(&self, route: &str) -> (u16, Value) {
+    pub(super) async fn delete(&self, route: &str) -> (u16, Value) {
         let address = format!("{}/api/threads{route}", self.base);
         let request = self.client.delete(address).bearer_auth(&self.token);
         let answer = request.header("origin", &self.base).send().await.unwrap();
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
-    async fn get(&self, route: &str) -> Value {
+    pub(super) async fn get(&self, route: &str) -> Value {
         let request = self.client.get(format!("{}/api/threads{route}", self.base));
         let answer = request.bearer_auth(&self.token).send().await.unwrap();
         answer.json().await.unwrap()
@@ -94,7 +94,7 @@ impl Place {
     }
 
     /// A thread that has ended, with its worktree and its branch.
-    async fn ended_thread(&self) -> (String, PathBuf, String) {
+    pub(super) async fn ended_thread(&self) -> (String, PathBuf, String) {
         let (_, created) = self.post("", json!({ "prompt": "Change a file" })).await;
         let thread = &created["thread"];
         let [id, folder, branch] =
@@ -499,7 +499,7 @@ impl Run {
     }
 
     /// Looks that the best attempt is still there and that the thread says where.
-    fn best_attempt_is_kept(&self) -> PathBuf {
+    pub(super) fn best_attempt_is_kept(&self) -> PathBuf {
         let [kept]: [PathBuf; 1] = self.attempts().try_into().expect("one attempt is left");
         assert_eq!(fs::read_to_string(kept.join("new.txt")).unwrap(), "work\n");
         let thread = self.thread();

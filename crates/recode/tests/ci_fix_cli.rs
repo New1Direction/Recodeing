@@ -161,7 +161,7 @@ fn ask_to_end(program: &std::process::Child) {
 /// that it leaves behind does.
 #[tokio::test]
 async fn a_repair_is_not_committed_after_the_end_was_asked_for() {
-    let slow_add = "case \"$*\" in 'add -A'*) touch \"$MARK\"; sleep 2 ;; esac";
+    let slow_add = "case \"$*\" in *'add -A'*) touch \"$MARK\"; sleep 2 ;; esac";
     for (name, git, hook) in [
         ("add", slow_add, ""),
         ("hook", "", "touch \"$MARK\"; sleep 7"),

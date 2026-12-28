@@ -55,6 +55,7 @@ pub(crate) fn check_no_symlink(project: &Path, relative: &Path) -> Result<PathBu
 
 /// Create the directory `relative` under `project`, one real directory at a time.
 pub(crate) fn create_project_dir(project: &Path, relative: &Path) -> Result<PathBuf, String> {
+    recode_tools::check_in_place(project)?;
     let mut current = project.to_path_buf();
     let mut shown = PathBuf::new();
     for part in normal_components(relative)? {
@@ -76,6 +77,7 @@ pub(crate) fn write_project_file(
     relative: &Path,
     bytes: &[u8],
 ) -> Result<PathBuf, String> {
+    recode_tools::check_in_place(project)?;
     normal_components(relative)?;
     if let Some(parent) = relative.parent().filter(|p| !p.as_os_str().is_empty()) {
         create_project_dir(project, parent)?;
@@ -100,6 +102,7 @@ pub(crate) fn create_new_project_file(
     mode: u32,
 ) -> Result<bool, String> {
     use std::io::Write;
+    recode_tools::check_in_place(project)?;
     normal_components(relative)?;
     if let Some(parent) = relative.parent().filter(|p| !p.as_os_str().is_empty()) {
         create_project_dir(project, parent)?;
@@ -243,6 +246,18 @@ mod tests {
         assert!(!outside.join("settings.json").exists());
         assert!(create_project_dir(&root, Path::new(".recode/toolbox")).is_err());
         assert!(!outside.join("toolbox").exists());
+    }
+
+    /// A command can have moved it away, where the sandbox cannot keep it in place.
+    #[test]
+    fn a_replaced_project_is_not_written_to() {
+        let (temp, root, outside) = project();
+        fs::rename(&root, temp.path().join("moved")).unwrap();
+        symlink(&outside, &root).unwrap();
+        assert!(write_project_file(&root, Path::new("a.txt"), b"a").is_err());
+        assert!(create_new_project_file(&root, Path::new("b.txt"), b"b", 0o644).is_err());
+        assert!(create_project_dir(&root, Path::new("c")).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 
     #[test]

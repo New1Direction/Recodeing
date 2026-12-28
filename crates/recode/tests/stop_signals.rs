@@ -241,8 +241,6 @@ fn a_browser_does_not_outlive_the_run() {
 /// The browser is there and never answers, which the page check would wait for much longer.
 #[test]
 fn a_page_check_stops_when_it_is_interrupted() {
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = silent.local_addr().unwrap().port();
     let run = Run::of("true");
     let input = json!({"target": "index.html", "steps": [{"action": "screenshot"}]});
     let steps = json!([
@@ -253,9 +251,11 @@ fn a_page_check_stops_when_it_is_interrupted() {
     std::fs::write(run.top.join("script.json"), script.to_string()).unwrap();
     std::fs::write(run.project().join("index.html"), "<h1>Hello</h1>").unwrap();
     let browser = run.top.join("browser");
+    let started = run.project().join("started");
     let lines = format!(
-        "#!/bin/sh\nfor a; do case \"$a\" in --user-data-dir=*) \
-         echo {port} > \"${{a#*=}}/DevToolsActivePort\";; esac; done\nexec sleep 60\n"
+        "#!/bin/sh\nfor a; do case \"$a\" in --user-data-dir=*) echo \"${{a#*=}}\" > new;; esac; done\n\
+         mv new '{}'\nexec sleep 60\n",
+        started.display()
     );
     std::fs::write(&browser, lines).unwrap();
     std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -265,13 +265,20 @@ fn a_page_check_stops_when_it_is_interrupted() {
         .arg(env!("CARGO_BIN_EXE_recode"))
         .args(run.arguments());
     let turn = run.start(&mut program);
-    let _asked = silent.accept().unwrap();
+    run.wait_for("started");
+    let profile = std::fs::read_to_string(started).unwrap();
+    let profile = Path::new(profile.trim());
+    // Not where a command can write.
+    let kept = run.top.join("state/data");
+    assert!(profile.starts_with(kept), "{}", profile.display());
+    assert!(profile.is_dir());
     let from = Instant::now();
     signal(&turn, "INT");
     let output = end(turn);
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(from.elapsed() < Duration::from_secs(3), "{said}");
     assert!(!output.status.success(), "{said}");
+    assert!(!profile.exists(), "{said}");
 }
 
 /// Nothing of a hook can hear Ctrl-C, which goes to the programs of the terminal's own group.

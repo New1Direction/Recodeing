@@ -24,9 +24,7 @@ async-trait.workspace = true
 tokio.workspace = true
 regex.workspace = true
 globset.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["stdio"] }
-
-[dev-dependencies]
-tempfile.workspace = true

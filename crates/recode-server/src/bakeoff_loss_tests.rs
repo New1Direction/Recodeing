@@ -20,7 +20,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
 }
 
 /// A project with one commit and an uncommitted change.
-fn changed_project() -> (tempfile::TempDir, PathBuf) {
+pub(super) fn changed_project() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().to_path_buf();
     git(&project, &["init", "-q"]);
@@ -35,9 +35,10 @@ fn changed_project() -> (tempfile::TempDir, PathBuf) {
 #[tokio::test]
 async fn a_bakeoff_does_not_start_without_your_uncommitted_changes() {
     let (_temp, project) = changed_project();
+    let work = tempfile::tempdir().unwrap();
     std::fs::write(project.join(".git/index"), "damaged").unwrap();
 
-    let started = ensure_git_base_sha(&project, "bake_loss_1").await;
+    let started = ensure_git_base_sha(&project, work.path(), "bake_loss_1").await;
 
     let refused = started.expect_err("the variants would lack the change");
     assert!(refused.contains("could not be taken along"), "{refused}");
@@ -46,12 +47,15 @@ async fn a_bakeoff_does_not_start_without_your_uncommitted_changes() {
 #[tokio::test]
 async fn a_bakeoff_has_your_uncommitted_changes_also_where_git_does_not_know_your_name() {
     let (_temp, project) = changed_project();
+    let work = tempfile::tempdir().unwrap();
     // Git makes no commit then, whatever the settings of this computer say.
     git(&project, &["config", "user.useConfigOnly", "true"]);
     git(&project, &["config", "user.name", ""]);
     git(&project, &["config", "user.email", ""]);
 
-    let base = ensure_git_base_sha(&project, "bake_loss_2").await.unwrap();
+    let base = ensure_git_base_sha(&project, work.path(), "bake_loss_2")
+        .await
+        .unwrap();
 
     let taken = git(&project, &["show", &format!("{base}:page.txt")]);
     assert_eq!(taken, "mine");
@@ -62,12 +66,15 @@ async fn a_bakeoff_has_your_uncommitted_changes_also_where_git_does_not_know_you
 #[tokio::test]
 async fn a_folder_of_a_repository_gets_no_repository_of_its_own() {
     let (_temp, project) = changed_project();
+    let work = tempfile::tempdir().unwrap();
     let web = project.join("web");
     std::fs::create_dir(&web).unwrap();
     std::fs::write(web.join("a.txt"), "a\n").unwrap();
     git(&project, &["add", "web"]);
 
-    let refused = ensure_git_base_sha(&web, "bake_inside").await.unwrap_err();
+    let refused = ensure_git_base_sha(&web, work.path(), "bake_inside")
+        .await
+        .unwrap_err();
 
     assert!(refused.contains("Open that folder"), "{refused}");
     assert!(!web.join(".git").exists());
@@ -77,9 +84,10 @@ async fn a_folder_of_a_repository_gets_no_repository_of_its_own() {
 #[tokio::test]
 async fn a_repository_that_a_bakeoff_makes_does_not_commit_under_the_name_of_recodeing() {
     let project = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("page.txt"), "old\n").unwrap();
 
-    let base = ensure_git_base_sha(project.path(), "bake_new").await;
+    let base = ensure_git_base_sha(project.path(), work.path(), "bake_new").await;
 
     assert_eq!(base.unwrap(), git(project.path(), &["rev-parse", "HEAD"]));
     let settings = git(project.path(), &["config", "--local", "--list"]);
@@ -151,7 +159,9 @@ async fn a_bakeoff_that_cannot_make_its_second_worktree_leaves_the_first_one_nei
     let id = format!("bake_half_{}", std::process::id());
     git(&project, &["branch", &format!("bakeoff/{id}-b")]);
 
-    let refused = add_worktrees(&project, &id, "HEAD").await.unwrap_err();
+    let temp = std::env::temp_dir();
+    let refused = add_worktrees(&temp, &project, &id, "HEAD").await;
+    let refused = refused.unwrap_err();
 
     assert!(refused.contains("already exists"), "{refused}");
     let branches = git(

@@ -100,7 +100,8 @@ pub struct Lookups<'a> {
     #[allow(clippy::type_complexity)]
     pub expand_headers:
         &'a dyn Fn(&BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String>,
-    /// The person's Recodeing folders, which hold the ChatGPT sign-in. `None` when unknown.
+    /// The person's Recodeing folders, which hold the ChatGPT sign-in and the settings that a Gemini session is given.
+    /// `None` when unknown.
     pub dirs: Option<&'a Dirs>,
     /// The folder the plan CLIs (`claude-agent`, `gemini-agent`) run in.
     pub cwd: Option<PathBuf>,
@@ -159,7 +160,7 @@ pub fn connect(choice: Choice, settings: &Settings, lookups: &Lookups<'_>) -> Bu
     match choice {
         Choice::Anthropic => anthropic(settings, lookups, &http),
         Choice::ClaudeAgent => Ok(Arc::new(claude_agent(lookups.cwd.clone())?)),
-        Choice::GeminiAgent => Ok(Arc::new(gemini_agent(lookups.cwd.clone())?)),
+        Choice::GeminiAgent => Ok(Arc::new(gemini_agent(lookups)?)),
         Choice::Chatgpt => Ok(Arc::new(chatgpt(settings, lookups, &http)?)),
         Choice::Openai => openai(settings, lookups, &http),
         Choice::Gemini => gemini(settings, lookups, &http),
@@ -402,7 +403,7 @@ fn claude_agent(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider, ConnectErro
 
 /// The `gemini-agent` connection: runs the person's local `gemini` CLI without ever reading or
 /// using `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
-fn gemini_agent(cwd: Option<PathBuf>) -> Result<GeminiAgentProvider, ConnectError> {
+fn gemini_agent(lookups: &Lookups<'_>) -> Result<GeminiAgentProvider, ConnectError> {
     crate::gemini_agent::resolve_executable(None).map_err(|_| {
         ConnectError::NotInstalled(format!(
             "Gemini CLI (`gemini`) was not found on PATH. Install with `npm install -g @google/gemini-cli` and run `gemini` to sign in with Google, or set {}. `--provider gemini-agent` never uses GEMINI_API_KEY",
@@ -411,7 +412,8 @@ fn gemini_agent(cwd: Option<PathBuf>) -> Result<GeminiAgentProvider, ConnectErro
     })?;
     Ok(GeminiAgentProvider::new(GeminiAgentConfig {
         executable: None,
-        cwd,
+        cwd: lookups.cwd.clone(),
+        work_dir: lookups.dirs.map(Dirs::work_dir),
         ..GeminiAgentConfig::default()
     }))
 }

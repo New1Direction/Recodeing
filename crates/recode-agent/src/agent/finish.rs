@@ -268,8 +268,12 @@ impl Agent {
                     "stopped due to repeated test-lock violation ({detail})."
                 )));
             }
+            let restored = match violation.not_restored.is_empty() {
+                true => " Locked test files were restored to their pre-turn SHA-256 bytes.",
+                false => "",
+            };
             let msg = Message::user(format!(
-                "[Recodeing test-lock guard] Protected test integrity check failed ({detail}). Locked test files were restored to their pre-turn SHA-256 bytes. Fix the implementation without modifying locked tests or adding skip annotations."
+                "[Recodeing test-lock guard] Protected test integrity check failed ({detail}).{restored} Fix the implementation without modifying locked tests or adding skip annotations."
             ))
             .with_kind(recode_core::MessageKind::Harness);
             self.append_message(&msg).await?;

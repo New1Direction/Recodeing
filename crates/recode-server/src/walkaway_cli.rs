@@ -17,6 +17,8 @@ use recode_core::dollars::{Digits, dollars};
 use recode_core::names::WALKAWAY_RUN_ENV;
 use recode_core::walkaway::{ArmCheck, SpendFuseState};
 use recode_kernel::budget::{Refusal, Reply, Report};
+use recode_tools::HeldFolder;
+use std::io;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
@@ -134,7 +136,6 @@ pub(super) async fn run(
     manager.persist_run(&handle, false);
     let mut cmd = Command::new(launcher);
     cmd.args(&args)
-        .current_dir(&handle.worktree_path)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env("HTTP_PROXY", proxy.proxy_url())
@@ -146,9 +147,13 @@ pub(super) async fn run(
         .env("RECODE_ORBD_PROXY", proxy.proxy_url())
         .env("RECODE_EGRESS_PROFILE", handle.egress_profile.as_str())
         .env(WALKAWAY_RUN_ENV, &handle.id);
-    let started = match handle.share_lock() {
-        Ok(lock) => Leash::start(&mut cmd, lock).await,
-        Err(error) => Err(NotStarted::at_no_cost("its run could not be kept", &error)),
+    let started = match (handle.share_lock(), HeldFolder::open(&handle.worktree_path)) {
+        (Ok(lock), Ok(folder)) => Leash::start(cmd.current_dir(&folder), lock).await,
+        (Err(error), _) => Err(NotStarted::at_no_cost("its run could not be kept", &error)),
+        (_, Err(refused)) => Err(NotStarted::at_no_cost(
+            "its folder cannot be used",
+            &io::Error::other(refused),
+        )),
     };
     let (leash, child) = match started {
         Ok(started) => started,

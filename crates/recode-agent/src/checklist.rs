@@ -113,6 +113,11 @@ impl Agent {
                 "No checklist file is attached to this session (launch with `--checklist <FILE>` or `/checklist load <FILE>`).",
             ));
         };
+        if let Err(moved) = recode_tools::check_in_place(path) {
+            return Ok(ToolOutput::error(format!(
+                "the checklist cannot be used: {moved}"
+            )));
+        }
         let path = path.to_path_buf();
         let name = call.name.clone();
         let input = call.input.clone();

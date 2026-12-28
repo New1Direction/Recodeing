@@ -1,13 +1,13 @@
 //! `check_page`: open a page, look at it, measure it.
 
 use super::{Channels, Done, RiffTool, Stop, failed, parse};
-use crate::browser::Browser;
 use crate::*;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::future::BoxFuture;
 use recode_core::{CallFacts, ImageSource};
 use recode_studio::audit::{self, Finding, Level, Measures, Pixels};
+use recode_tools::browser::{Browser, find_headless_browser};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -16,6 +16,8 @@ const MAX_STOPS: usize = 9;
 /// Past this a page is pictured in part, and the result says so.
 const MAX_TALL: f64 = 9_000.0;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+/// A page that is still loading then is measured as it is.
+const LONGEST_LOAD: Duration = Duration::from_secs(3);
 
 struct View {
     name: &'static str,
@@ -85,6 +87,8 @@ struct Look {
 /// What to look at in one view.
 struct Asked<'a> {
     project: &'a Path,
+    /// Where the browser has its profile.
+    profiles: &'a Path,
     address: &'a str,
     stops: &'a [f64],
     /// The page takes `?p=`, as pages from `make_scene` do.
@@ -150,11 +154,13 @@ impl Agent {
                 "`stops` is up to {MAX_STOPS} numbers from 0 to 1"
             )));
         }
-        let Some(bin) = verify_ui::find_headless_browser() else {
+        let Some(bin) = find_headless_browser(&self.root) else {
             return self.check_source(file.as_deref(), &shown).await;
         };
+        let profiles = self.browser_profiles().map_err(failed)?;
         let asked = Asked {
             project: &self.root,
+            profiles: &profiles,
             address: &address,
             stops: &stops,
             held,
@@ -278,16 +284,15 @@ fn listed(findings: &[Finding]) -> String {
 }
 
 async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String> {
-    let mut browser = Browser::open(bin, view.width, view.height).await?;
-    let ws = &mut browser.ws;
+    let size = (view.width, view.height);
+    let browser = &mut Browser::open(bin, asked.project, asked.profiles, size).await?;
     let mut out = Look::default();
-    ws.set_view(view.width, view.height, view.narrow, 1.0).await;
+    browser.set_view(size, view.narrow, 1.0).await?;
     // Pages that show things only once scrolled to them get the chance to.
-    ws.keep_files_in(asked.project).await?;
-    ws.go(asked.address).await?;
-    ws.wait(asked.wait).await;
+    browser.go(asked.address, LONGEST_LOAD).await?;
+    browser.wait(asked.wait).await;
     if asked.drawing {
-        let broken = ws
+        let broken = browser
             .eval_js("document.querySelector('parsererror')?.textContent.slice(0, 200) || ''")
             .await?;
         if let Some(text) = broken.as_str().filter(|text| !text.is_empty()) {
@@ -296,33 +301,34 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
         out.notes
             .push("a drawing: only that it opens was checked".into());
         if asked.pictures {
-            let jpeg = picture(ws, view, 0.0, f64::from(view.height), 1.0).await?;
+            let jpeg = picture(browser, view, 0.0, f64::from(view.height), 1.0).await?;
             out.pictures.push(Picture {
                 label: format!("{}:", view.name),
                 jpeg,
             });
         }
-        out.errors.append(&mut ws.runtime_errors);
+        out.errors.append(&mut browser.errors);
         return Ok(out);
     }
     const SCROLL: &str = "(async () => { const step = innerHeight * 0.8; const end = Math.min(document.documentElement.scrollHeight, 40000); for (let y = 0; y < end; y += step) { scrollTo(0, y); await new Promise((go) => setTimeout(go, 40)); } scrollTo(0, 0); await new Promise((go) => setTimeout(go, 250)); return document.documentElement.scrollHeight; })()";
-    let tall = ws.eval_js(SCROLL).await?.as_f64().unwrap_or(0.0);
-    let riding = ride(ws, view).await?;
+    let tall = browser.eval_js(SCROLL).await?.as_f64().unwrap_or(0.0);
+    let riding = ride(browser, view).await?;
     if asked.pictures {
-        out.pictures = pictures(ws, view, asked, tall, &mut out.notes).await?;
+        out.pictures = pictures(browser, view, asked, tall, &mut out.notes).await?;
     }
     if asked.held {
         // Scenes are measured in their still form, where every text is on the page at once.
-        ws.go(&with_query(asked.address, "motion=off")).await?;
+        let address = with_query(asked.address, "motion=off");
+        browser.go(&address, LONGEST_LOAD).await?;
     }
-    let raw = ws.eval_js(audit::MEASURE).await?;
+    let raw = browser.eval_js(audit::MEASURE).await?;
     let measures: Measures = serde_json::from_str(raw.as_str().unwrap_or_default())
         .map_err(|error| format!("the page could not be measured: {error}"))?;
     let mut pixels: Option<Pixels> = None;
     if measures.over_pictures > 0 {
-        ws.eval_js(audit::HIDE).await?;
-        let height = tall_enough(ws).await.min(MAX_TALL);
-        let shot = ws
+        browser.eval_js(audit::HIDE).await?;
+        let height = tall_enough(browser).await.min(MAX_TALL);
+        let shot = browser
             .call(
                 "Page.captureScreenshot",
                 json!({"format": "png", "captureBeyondViewport": true,
@@ -330,7 +336,7 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
             )
             .await?;
         let png = shot["data"].as_str().unwrap_or_default();
-        let found = ws.eval_js(&audit::pixels(png)).await;
+        let found = browser.eval_js(&audit::pixels(png)).await;
         pixels = found
             .ok()
             .and_then(|found| serde_json::from_str(found.as_str()?).ok());
@@ -343,20 +349,20 @@ async fn look(bin: &Path, view: &View, asked: &Asked<'_>) -> Result<Look, String
     }
     out.findings = audit::judge(&measures, pixels.as_ref(), view.narrow);
     out.findings.extend(riding);
-    out.errors.append(&mut ws.runtime_errors);
+    out.errors.append(&mut browser.errors);
     Ok(out)
 }
 
 /// For a page whose picture stays put while people scroll: whether the words hold up all the way.
-async fn ride(ws: &mut crate::browser::LoopbackWs, view: &View) -> Result<Vec<Finding>, String> {
-    let pinned = ws.eval_js(audit::ride::PINNED).await?;
+async fn ride(browser: &mut Browser, view: &View) -> Result<Vec<Finding>, String> {
+    let pinned = browser.eval_js(audit::ride::PINNED).await?;
     let pinned = pinned.as_str().unwrap_or_default();
     let Some(total) = audit::ride::points(pinned) else {
         return Ok(Vec::new());
     };
     let mut points: Vec<audit::ride::Point> = Vec::new();
     for from in (0..total).step_by(audit::ride::PART) {
-        let part = ws.eval_js(&audit::ride::part(from, total)).await?;
+        let part = browser.eval_js(&audit::ride::part(from, total)).await?;
         let mut part = serde_json::from_str(part.as_str().unwrap_or_default())
             .map_err(|error| format!("the ride down the page could not be read: {error}"))?;
         points.append(&mut part);
@@ -370,8 +376,9 @@ async fn ride(ws: &mut crate::browser::LoopbackWs, view: &View) -> Result<Vec<Fi
     ))
 }
 
-async fn tall_enough(ws: &mut crate::browser::LoopbackWs) -> f64 {
-    ws.eval_js("document.documentElement.scrollHeight")
+async fn tall_enough(browser: &mut Browser) -> f64 {
+    browser
+        .eval_js("document.documentElement.scrollHeight")
         .await
         .ok()
         .and_then(|height| height.as_f64())
@@ -392,7 +399,7 @@ fn with_query(address: &str, query: &str) -> String {
 }
 
 async fn pictures(
-    ws: &mut crate::browser::LoopbackWs,
+    browser: &mut Browser,
     view: &View,
     asked: &Asked<'_>,
     tall: f64,
@@ -408,31 +415,33 @@ async fn pictures(
     };
     for stop in asked.stops {
         if asked.held {
-            ws.go(&with_query(asked.address, &format!("p={stop}")))
-                .await?;
+            let address = with_query(asked.address, &format!("p={stop}"));
+            browser.go(&address, LONGEST_LOAD).await?;
             for _ in 0..30 {
-                let ready = ws.eval_js("document.documentElement.dataset.ready").await?;
+                let ready = browser
+                    .eval_js("document.documentElement.dataset.ready")
+                    .await?;
                 if ready.as_str() == Some("true") {
                     break;
                 }
-                ws.wait(Duration::from_millis(50)).await;
+                browser.wait(Duration::from_millis(50)).await;
             }
         } else {
-            ws.eval_js(&format!(
+            browser.eval_js(&format!(
                 "(async () => {{ scrollTo(0, {stop} * (document.documentElement.scrollHeight - innerHeight)); await new Promise((go) => setTimeout(go, 500)); }})()"
             ))
             .await?;
         }
-        let top = ws.eval_js("scrollY").await?.as_f64().unwrap_or(0.0);
+        let top = browser.eval_js("scrollY").await?.as_f64().unwrap_or(0.0);
         out.push(Picture {
             label: format!("{} at {stop:.2}:", view.name),
-            jpeg: picture(ws, view, top, height, shrink).await?,
+            jpeg: picture(browser, view, top, height, shrink).await?,
         });
     }
     if asked.stops.is_empty() {
         out.push(Picture {
             label: format!("{}, top:", view.name),
-            jpeg: picture(ws, view, 0.0, height, shrink).await?,
+            jpeg: picture(browser, view, 0.0, height, shrink).await?,
         });
         if tall > height * 1.15 {
             let part = tall.min(MAX_TALL);
@@ -446,7 +455,7 @@ async fn pictures(
             let small = (1_500.0 / part).min(shrink);
             out.push(Picture {
                 label: format!("{}, whole page at {:.0}%:", view.name, small * 100.0),
-                jpeg: picture(ws, view, 0.0, part, small).await?,
+                jpeg: picture(browser, view, 0.0, part, small).await?,
             });
         }
     }
@@ -454,13 +463,13 @@ async fn pictures(
 }
 
 async fn picture(
-    ws: &mut crate::browser::LoopbackWs,
+    browser: &mut Browser,
     view: &View,
     top: f64,
     height: f64,
     scale: f64,
 ) -> Result<String, String> {
-    let shot = ws
+    let shot = browser
         .call(
             "Page.captureScreenshot",
             json!({"format": "jpeg", "quality": 82, "captureBeyondViewport": height > f64::from(view.height),

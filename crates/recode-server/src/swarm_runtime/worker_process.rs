@@ -207,18 +207,22 @@ impl SwarmManager {
         stop: &StopSignal,
         observed_tools: &mut Vec<String>,
     ) -> Result<String, String> {
-        let mut command = worker_command(
+        let not_started = |why| format!("Failed to start worker process: {why}");
+        let agent = state.agent_in(workdir).map_err(not_started)?;
+        let (mut command, held) = agent;
+        set_up_worker(
+            &mut command,
             state,
             swarm_id,
             member_name,
-            workdir,
             prompt,
             provider,
             model,
         );
         command.args(access.for_a_worker().args());
-        let mut worker = Program::start(&mut command, Stdio::null())
-            .map_err(|e| format!("Failed to start worker process: {e}"))?;
+        let started = Program::start(&mut command, Stdio::null());
+        let mut worker = started.map_err(not_started)?;
+        drop(held);
         let stderr_task = worker
             .take_stderr()
             .map(|stderr| tokio::spawn(read_stderr_tail(stderr)));
@@ -322,17 +326,15 @@ async fn read_stderr_tail<R: AsyncRead + Unpin>(mut reader: R) -> String {
     redact_string(&String::from_utf8_lossy(&tail)).0
 }
 
-fn worker_command(
+fn set_up_worker(
+    cmd: &mut Command,
     state: &Shared,
     swarm_id: &str,
     member_name: &str,
-    workdir: &Path,
     prompt: &str,
     provider: Option<&str>,
     model: &str,
-) -> Command {
-    let mut cmd = Command::new(&state.config.executable);
-    cmd.current_dir(workdir);
+) {
     cmd.args([
         "-x",
         prompt,
@@ -353,7 +355,6 @@ fn worker_command(
         .env("RECODE_SWARM_ID", swarm_id)
         .env("RECODE_SWARM_MEMBER", member_name);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd
 }
 
 /// What a worker that ended has to say, or why it failed. One that failed after it answered still counts by its answer.

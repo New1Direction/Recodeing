@@ -1,6 +1,6 @@
 //! Finding Chrome, starting it and listing its tabs.
 
-use super::{FieldSession, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use super::{FieldSession, Profile, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -131,26 +131,23 @@ async fn first_page(client: &reqwest::Client, port: u16) -> Option<(String, Stri
     page_target
 }
 
+/// A fresh `profile` is removed when this fails.
 pub(super) async fn spawn_chrome_once(
     client: &reqwest::Client,
     bin: &Path,
-    profile_dir: PathBuf,
-    persistent_profile: bool,
+    profile: Profile,
     visible: bool,
 ) -> Result<FieldSession, String> {
-    std::fs::create_dir_all(&profile_dir)
+    std::fs::create_dir_all(profile.path())
         .map_err(|e| format!("Failed creating the Field Chrome profile: {e}"))?;
 
-    let mut child = chrome_command(bin, &profile_dir, visible)
+    let mut child = chrome_command(bin, profile.path(), visible)
         .spawn()
         .map_err(|e| format!("Could not spawn Chrome: {e}"))?;
 
     let Some(stderr) = child.stderr.take() else {
         let _ = child.kill().await;
         let _ = child.wait().await;
-        if !persistent_profile {
-            let _ = std::fs::remove_dir_all(&profile_dir);
-        }
         return Err("Could not read Chrome DevTools output.".to_string());
     };
 
@@ -158,9 +155,6 @@ pub(super) async fn spawn_chrome_once(
     let Some(browser_ws) = devtools_url(&mut child, &mut lines).await else {
         let _ = child.kill().await;
         let _ = child.wait().await;
-        if !persistent_profile {
-            let _ = std::fs::remove_dir_all(&profile_dir);
-        }
         return Err("Chrome exited before exposing DevTools endpoint.".to_string());
     };
 
@@ -173,9 +167,6 @@ pub(super) async fn spawn_chrome_once(
     let Some((target_id, page_ws)) = first_page(client, port).await else {
         let _ = child.kill().await;
         let _ = child.wait().await;
-        if !persistent_profile {
-            let _ = std::fs::remove_dir_all(&profile_dir);
-        }
         return Err("Chrome did not expose an inspectable page target.".to_string());
     };
 
@@ -189,8 +180,7 @@ pub(super) async fn spawn_chrome_once(
         next_id: 0,
         cdp_port: port,
         active_target_id: target_id,
-        profile_dir,
-        persistent_profile,
+        profile,
         visible,
         url: "about:blank".to_string(),
         title: "New Agent Tab".to_string(),

@@ -24,6 +24,7 @@
 //! | [`hooks`] | The hook protocol |
 //! | [`runner`] | How hooks and delegates are started, behind a trait |
 //! | [`programs`] | Starting any other program so that all of it can be stopped |
+//! | [`work_folder()`] | A folder for what such a program runs or reads, which no command can change |
 //! | [`end_signals`] | Hearing that this program is asked to end |
 //! | [`approvals`] | Approvals remembered for the rest of a take |
 //! | [`outside_sandbox`] | Commands that ask to leave the sandbox, and what "always" covers |
@@ -69,6 +70,7 @@ pub mod runner;
 pub mod shell;
 #[cfg(feature = "labs")]
 pub mod telemetry;
+mod work_folder;
 
 pub use approvals::{Approvals, CommandKey};
 pub use command::{
@@ -88,3 +90,4 @@ pub use question::AskKind;
 pub use record::{GateRecord, RecordOutcome};
 pub use rules::{Caller, RuleMatch, RuleSet};
 pub use runner::{Invocation, ProgramRunner, RunOutput, RunRequest, TokioRunner};
+pub use work_folder::work_folder;

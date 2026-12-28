@@ -4,6 +4,8 @@ use crate::*;
 use base64::Engine;
 use recode_core::ImageSource;
 use recode_gate::programs::output_within;
+use recode_tape::checkout::git_command;
+use recode_tools::HeldFolder;
 use std::time::{Duration, SystemTime};
 
 const SECOND_EAR_SYSTEM: &str = "You are Recodeing's Second Ear adversarial diff reviewer (`pr-brief` contract).\n\
@@ -38,14 +40,16 @@ impl Agent {
             return None;
         }
 
+        // Commands of another agent can put a link in its place. Git would show what that leads to.
+        let project = HeldFolder::open(&self.root).ok()?;
         let mut payload = String::new();
         // Not `checkout::git`: a review does not wait longer than five seconds for the diff.
-        let mut cmd = tokio::process::Command::new("git");
+        let mut cmd = tokio::process::Command::from(git_command());
         cmd.arg("diff").arg("--no-color").arg("--");
         for path in &files {
             cmd.arg(path);
         }
-        cmd.current_dir(&self.root);
+        cmd.current_dir(&project);
         if let Ok(out) = output_within(&mut cmd, std::time::Duration::from_secs(5)).await
             && out.status.success()
         {

@@ -57,6 +57,9 @@ pub struct GeminiAgentConfig {
     pub cwd: Option<PathBuf>,
     /// Optional `.gemini` config home override (for deterministic tests).
     pub gemini_home: Option<PathBuf>,
+    /// Where the settings of each session are written, such as [`recode_core::paths::Dirs::work_dir`]. They say what `gemini`
+    /// starts, so this is a folder that no command can change. Without one it is the folder for temporary files.
+    pub work_dir: Option<PathBuf>,
     /// Maximum wait for `--version` probe execution.
     pub probe_timeout: Duration,
 }
@@ -67,6 +70,7 @@ impl Default for GeminiAgentConfig {
             executable: None,
             cwd: None,
             gemini_home: None,
+            work_dir: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
         }
     }

@@ -294,10 +294,7 @@ fn execute(
         {
             return Err(VmError::Config);
         }
-        let root = root.canonicalize().map_err(|_| VmError::Project)?;
-        if cwd.canonicalize().map_err(|_| VmError::Project)? != root {
-            return Err(VmError::Project);
-        }
+        let root = crate::verified_same_dir(root, cwd).map_err(|_| VmError::Project)?;
         config.verify()?;
         let busybox = read_asset(&config.busybox, 16 * 1024 * 1024)?;
         let guest_files = config.read_guest_files()?;
@@ -306,7 +303,7 @@ fn execute(
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|_| VmError::Random)?;
         let marker = format!("RECODE_VM_RESULT_{}", hex::encode(nonce));
-        let temporary = crate::private_tempdir("recode-vm-", None).map_err(|_| VmError::Io)?;
+        let temporary = crate::work_folder("recode-vm-").map_err(|_| VmError::Io)?;
         let firmware = temporary.path().join("firmware");
         fs::create_dir(&firmware).map_err(|_| VmError::Io)?;
         fs::write(firmware.join("linuxboot_dma.bin"), boot).map_err(|_| VmError::Io)?;
@@ -362,6 +359,7 @@ fn execute(
         let mut env = vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("LANG".into(), "C".into()),
+            ("TMPDIR".into(), temporary.path().as_os_str().to_os_string()),
         ];
         if let Some(library_dir) = &config.library_dir {
             env.push((

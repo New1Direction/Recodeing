@@ -189,20 +189,21 @@ async fn ensure_shallow_checkout(
     spec: &ResolvedRepoSpec,
     rev: Option<&str>,
 ) -> Result<(PathBuf, String), String> {
-    let base = std::env::temp_dir().join("recode-librarian");
-    std::fs::create_dir_all(&base)
-        .map_err(|e| format!("could not create librarian cache directory: {e}"))?;
+    let base = recode_tools::temporary_folder().join("recode-librarian");
     let slug = match rev {
         Some(r) => format!("{}__{}", spec.cache_slug, r.replace('/', "_")),
         None => spec.cache_slug.clone(),
     };
     let dest = base.join(slug);
+    recode_tools::check_place(&dest)?;
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("could not create librarian cache directory: {e}"))?;
     if !dest.join(".git").exists() {
         if dest.exists() {
             let _ = std::fs::remove_dir_all(&dest);
         }
         // Not `checkout::git`: a server that does not answer is given up after a while, and Git asks nobody.
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::from(checkout::git_command());
         if spec.local_source.is_some() {
             cmd.args(["-c", "protocol.file.allow=always"]);
         } else {
@@ -238,13 +239,11 @@ async fn ensure_shallow_checkout(
         }
     }
 
-    let canon = dest
-        .canonicalize()
-        .map_err(|e| format!("could not resolve cloned repository path: {e}"))?;
-    let head = read_head_short(&canon)
+    recode_tools::check_in_place(&dest)?;
+    let head = read_head_short(&dest)
         .await
         .unwrap_or_else(|| "HEAD".into());
-    Ok((canon, head))
+    Ok((dest, head))
 }
 
 async fn read_head_short(repo_dir: &Path) -> Option<String> {

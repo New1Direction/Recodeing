@@ -1,5 +1,5 @@
 use super::*;
-use crate::git::tests::repo;
+use crate::git::tests::{in_bare, repo};
 use crate::git::{commit_all, ensure_worktree, resolve_base};
 use recode_core::Coded;
 use std::fs;
@@ -69,7 +69,7 @@ impl Bench {
     }
 
     fn pushed(&self) -> Option<String> {
-        rev_parse(self.origin.path(), "refs/heads/main").ok()
+        in_bare(self.origin.path(), "refs/heads/main")
     }
 
     /// The release was refused before anything went out, and what is in `name` stayed.

@@ -541,8 +541,11 @@ async function loadFieldMemory() {
       credentials: "same-origin",
       headers: apiHeaders(false),
     });
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["field-feedback"], safe(data.error || "Field's memory could not be read."), "error");
+      return;
+    }
     if (ui["field-memory-text"]) {
       ui["field-memory-text"].value = safe(data.content || "");
     }

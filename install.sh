@@ -230,7 +230,8 @@ main() {
   # Never take cleanup paths from the caller's environment.
   staged=""
   app_stage=""
-  work=$(mktemp -d)
+  # In the folder for temporary files, a command that an agent left running could change what was checked.
+  work=$(mktemp -d "$HOME/.recode-install.XXXXXXXX" 2>/dev/null) || work=$(mktemp -d)
   trap cleanup EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -251,7 +252,7 @@ main() {
 
   mkdir -p "$INSTALL_DIR"
   chmod 755 "$work/recode"
-  # Moving from TMPDIR can copy across volumes. Only the final rename replaces the command.
+  # Moving from there can copy across volumes. Only the final rename replaces the command.
   [ ! -d "$INSTALL_DIR/recode" ] || fail "$INSTALL_DIR/recode is a directory."
   staged=$(mktemp -d "$INSTALL_DIR/.recode.XXXXXXXX")
   mv "$work/recode" "$staged/recode"

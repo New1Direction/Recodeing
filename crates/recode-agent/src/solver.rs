@@ -13,6 +13,7 @@ use recode_tape::preference::{
     repo_fingerprint_for, truncate_utf8_bytes,
 };
 use recode_tape::redact::redact_string;
+use recode_tools::HeldFolder;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -102,8 +103,12 @@ async fn run_verify_command(
     cmd_text: &str,
     timeout_secs: u64,
 ) -> (bool, Option<i32>, String) {
+    let held = match HeldFolder::open(worktree) {
+        Ok(held) => held,
+        Err(refused) => return (false, None, refused.to_string()),
+    };
     let mut cmd = Command::new("sh");
-    cmd.args(["-lc", cmd_text]).current_dir(worktree);
+    cmd.args(["-lc", cmd_text]).current_dir(&held);
     let dur = Duration::from_secs(timeout_secs.clamp(5, 300));
     match programs::output_within(&mut cmd, dur).await {
         Ok(out) => {
@@ -438,6 +443,21 @@ mod tests {
     use std::process::Command as StdCommand;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::tempdir;
+
+    /// The commands of another arm can put a link in the place of the folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_arm_is_not_checked_behind_a_link() {
+        let dir = tempdir().unwrap();
+        let (place, other) = (dir.path().join("place"), dir.path().join("other"));
+        fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&other, &place).unwrap();
+
+        let (passed, _, said) = run_verify_command(&place, "touch ran", 20).await;
+
+        assert!(!passed && said.contains("is not where it was"), "{said}");
+        assert!(!other.join("ran").exists());
+    }
 
     fn init_py_git_repo() -> tempfile::TempDir {
         let dir = tempdir().unwrap();

@@ -173,6 +173,7 @@ async fn connect_gemini(dirs: &Dirs, cwd: &Path, tools: &Tools) -> Status {
         executable: tools.gemini.clone(),
         cwd: Some(cwd.to_path_buf()),
         gemini_home: tools.gemini_home.clone(),
+        work_dir: Some(dirs.work_dir()),
         probe_timeout: PROBE_TIMEOUT,
     };
     let probed = match gemini_agent::probe(&config).await {

@@ -1,6 +1,5 @@
 //! Opening a pull request from a thread.
 
-use super::git::is_git_repo;
 use super::{derive_title, push, update_thread_record};
 use crate::chat_visuals_assets::ship_api::ship_run::open_pull_request;
 use crate::worktree_commit::{Refused, commit_all};
@@ -49,11 +48,12 @@ pub(crate) async fn create_thread_pr(
     }
 
     let wt_dir = PathBuf::from(&thr.worktree_path);
-    if !wt_dir.is_dir() || !is_git_repo(&wt_dir).await {
+    // One that Git cannot use is refused at the commit, with the reason.
+    if !wt_dir.is_dir() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Worktree directory is not a Git repository." }),
+            json!({ "error": "Worktree directory is unavailable." }),
         );
     }
 

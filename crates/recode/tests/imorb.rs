@@ -94,6 +94,7 @@ if [ -n "${OPENAI_API_KEY:-}" ]; then echo 'credential was forwarded' >&2; exit 
 case "$5" in
   create)
     cp "$9" observed-plan.json || exit 2
+    printf '%s' "$9" > observed-place.txt
     stat -c '%a' "$9" > observed-mode.txt 2>/dev/null || stat -f '%Lp' "$9" > observed-mode.txt || exit 3
     printf '%s\n' "$7" ;;
   show) printf '%s\n' '{"state":"Draft","content":"sk-abcdefghijklmnopqrstuvwxyz012345"}' ;;
@@ -158,6 +159,11 @@ esac
             .trim(),
         "600"
     );
+    // The commands of an agent can change what is among the temporary files.
+    let place = fs::read_to_string(project.path().join("observed-place.txt")).unwrap();
+    let place = Path::new(&place);
+    assert!(place.starts_with(project.path()), "{place:?}");
+    assert!(!place.exists(), "{place:?}");
 
     let shown = run(
         project.path(),

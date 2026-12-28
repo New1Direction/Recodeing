@@ -147,12 +147,28 @@ pub fn validate_probe(result: &GeminiProbeResult) -> Result<(), GeminiAgentError
 pub async fn probe(config: &GeminiAgentConfig) -> Result<GeminiProbeResult, GeminiAgentError> {
     let executable = resolve_executable(config.executable.as_deref())?;
 
+    let probe_tmp = config
+        .work_dir
+        .clone()
+        .or_else(|| {
+            recode_core::paths::Dirs::from_env()
+                .ok()
+                .map(|d| d.work_dir())
+        })
+        .and_then(|work| recode_gate::work_folder(&work, "recode-gemini-probe-").ok());
     let mut cmd = Command::new(&executable);
     cmd.arg("--version")
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_API_KEY")
         .env("NO_COLOR", "1")
-        .env("CI", "true");
+        .env("CI", "true")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH");
+    if let Some(dir) = &probe_tmp {
+        cmd.env("TMPDIR", dir.path());
+    }
     if let Some(cwd) = config.cwd.as_deref() {
         cmd.current_dir(cwd);
     }

@@ -266,3 +266,44 @@ async fn lock_tests_restores_tampered_verifier_and_forces_real_fix() {
         "expected test-lock violation notice, got {notices:?}"
     );
 }
+
+#[tokio::test]
+async fn a_locked_test_that_is_still_not_there_is_not_said_to_be_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("project");
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(root.join("tests/verify.sh"), "test -f answer.txt\n").unwrap();
+    let run = |command: &str| {
+        MockStep::tool("execute_command", serde_json::json!({ "command": command }))
+    };
+    let steps = vec![
+        run("rm tests/verify.sh && mkdir -p tests/verify.sh/in-the-way"),
+        MockStep::text("Done."),
+        run("rm -r tests/verify.sh && touch answer.txt"),
+        MockStep::text("Done."),
+        MockStep::text("Done."),
+    ];
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+    agent.set_gate_mode(GateMode::Free).unwrap();
+    agent.set_execution_options(recode_tools::ExecutionOptions {
+        booth: recode_tools::Booth::Off,
+        ..Default::default()
+    });
+    agent.set_keep_rolling(Some(KeepRolling {
+        command: "sh tests/verify.sh".into(),
+        limit: TEN_MINUTES,
+        lock_tests: true,
+        sandboxed: false,
+    }));
+
+    agent.turn("make it pass", |_| {}).await.unwrap();
+
+    let requests = provider.requests();
+    let told = |request: usize| requests[request].messages.last().unwrap().text();
+    let (blocked, back) = (told(2), told(4));
+    assert!(blocked.contains("could not restore"), "{blocked}");
+    assert!(!blocked.contains("were restored"), "{blocked}");
+    assert!(back.contains("were restored"), "{back}");
+    assert!(root.join("tests/verify.sh").is_file());
+}

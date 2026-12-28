@@ -11,7 +11,7 @@ use axum::{
 use recode_core::paths::Dirs;
 use recode_core::sandbox::SandboxPreset;
 use recode_tape::redact::redact_string;
-use recode_tools::sandbox::{SandboxHandle, SandboxInfo, node_runtime_status};
+use recode_tools::sandbox::{SandboxHandle, SandboxInfo, node_runtime_status_for};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -154,7 +154,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
     let (presets, sandboxes_dir, notices, node_ready, node_hint) =
         tokio::task::spawn_blocking(move || {
             let (presets, dir, notices) = discover_presets_sync(dirs.as_ref(), &project);
-            let (ready, hint) = node_runtime_status();
+            let (ready, hint) = node_runtime_status_for(Some(&project));
             (presets, dir, notices, ready, hint)
         })
         .await

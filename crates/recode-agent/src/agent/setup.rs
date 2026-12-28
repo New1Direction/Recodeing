@@ -310,9 +310,10 @@ impl Agent {
     }
 
     /// Attach or detach a Markdown Visual QA / Testing Checklist so the agent gets
-    /// `checklist_read` and `checklist_update` tools backed by that file.
+    /// `checklist_read` and `checklist_update` tools backed by that file. A link on the way to it is followed now, and
+    /// none that is made later.
     pub fn set_checklist_path(&mut self, path: Option<PathBuf>) {
-        self.checklist_path = path;
+        self.checklist_path = path.map(|path| path.canonicalize().unwrap_or(path));
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
