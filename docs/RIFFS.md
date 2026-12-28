@@ -240,8 +240,8 @@ riff is the same folder under
 - `fetch_page` connects only to public addresses, checks every redirect, and connects to the exact
   address it checked. What a page says is marked as data.
 - `check_page` runs your browser outside the command sandbox, as `verify_ui` does. A page it opens
-  can load files only from the project, and none whose name says it holds a secret. It can still
-  load from the network, as any page can.
+  can load files only from the project, and none whose name says it holds a secret. It saves no
+  file. It can still load from the network, as any page can.
 - `run_trial` puts files back itself, also outside the sandbox. It follows no link, so a command
   cannot use a study to carry a file into or out of the project.
 

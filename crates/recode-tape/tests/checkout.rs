@@ -1,9 +1,14 @@
 //! What would be gone with a checkout, and what a commit of everything may take, in real repositories.
 
+#[cfg(unix)]
+mod held_names;
+
 use recode_core::Coded;
 use recode_tape::checkout::everything::Found;
 use recode_tape::checkout::{
-    add_worktree, lost_with, lost_with_branch, printed_by, repository_above, said_by,
+    AT_TOP, OWN_NAME, add_worktree, clean_submodules, command_with_git, commit_all,
+    commits_on_no_branch, has_open_merge, lost_with, lost_with_branch, printed_by,
+    repository_above, said_by, undo_merge,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -80,6 +85,27 @@ fn a_solved_merge_may_end_with_a_commit_only_when_the_person_asks_for_one() {
     let refused = found.refuse(false).unwrap_err();
     assert_eq!(refused.code(), "git_operation_unfinished");
     assert!(refused.to_string().contains("A merge"), "{refused}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_merge_that_waits_is_seen_where_a_link_leads_to_the_repository() {
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path().canonicalize().unwrap();
+    let (project, _) = project_and_worktree(&top);
+    held_names::keep_repository_at(&project, &top.join("kept"));
+    git(&project, &["switch", "-q", "-c", "theirs"]);
+    commit(&project, "a.txt");
+    git(&project, &["switch", "-q", "main"]);
+    commit(&project, "b.txt");
+
+    for name in held_names::names_of(&project) {
+        assert_eq!(has_open_merge(&name), Ok(false), "{name:?}");
+        git(&project, &["merge", "-q", "--no-commit", "theirs"]);
+        assert_eq!(has_open_merge(&name), Ok(true), "{name:?}");
+        assert_eq!(undo_merge(&name), Ok(true), "{name:?}");
+        assert!(!project.join("a.txt").exists(), "{name:?}");
+    }
 }
 
 #[test]
@@ -270,4 +296,151 @@ fn worktrees_are_made_one_after_another() {
     });
 
     assert!(!overlap.exists());
+}
+
+/// A command can write anything in its agent's worktree but a `.git`, where the sandbox can keep that back. It can take
+/// the `.git` away, though, and put what `git init --bare` makes in the worktree itself.
+#[cfg(unix)]
+#[test]
+fn a_folder_laid_out_as_a_repository_is_none_and_its_settings_run_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path().canonicalize().unwrap();
+    let (_, worktree) = project_and_worktree(&top);
+    let (program, ran) = (worktree.join("program"), top.join("ran"));
+    std::fs::write(&program, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::remove_file(worktree.join(".git")).unwrap();
+    git(&worktree, &["init", "-q", "--bare", "."]);
+    for (name, value) in [
+        ("core.bare", "false"),
+        ("core.worktree", worktree.to_str().unwrap()),
+        ("core.fsmonitor", program.to_str().unwrap()),
+    ] {
+        git(&worktree, &["config", "--file", "config", name, value]);
+    }
+
+    let looked = recode_tape::checkout::git(&worktree, &["status", "--porcelain"]);
+
+    assert!(!ran.exists(), "Git ran the program: {looked:?}");
+    assert!(looked.is_err(), "{looked:?}");
+    assert!(lost_with(&worktree).is_err());
+    // As `gh` starts it.
+    let mut other = command_with_git("sh");
+    other.args(["-c", "git status"]).current_dir(&worktree);
+    assert!(!other.output().unwrap().status.success());
+    assert!(!ran.exists());
+}
+
+/// Somebody who works with one names it, and so does the `.git` file of its worktrees.
+#[test]
+fn a_bare_repository_of_the_person_is_used_from_its_worktree_and_as_a_remote() {
+    let top = tempfile::tempdir().unwrap();
+    let (project, _) = project_and_worktree(top.path());
+    let (bare, tree) = (top.path().join("bare.git"), top.path().join("tree"));
+    git(
+        top.path(),
+        &["clone", "-q", "--bare", "project", "bare.git"],
+    );
+    git(
+        &bare,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "other",
+            tree.to_str().unwrap(),
+        ],
+    );
+
+    commit(&tree, "a.txt");
+    assert!(lost_with(&tree).unwrap().is_empty());
+
+    git(
+        &project,
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
+    let sent = recode_tape::outgoing::check(&project, "refs/heads/main", "origin").unwrap();
+    sent.send().unwrap();
+}
+
+/// Threads and Walk Away runs work in a folder inside the project. Where the `.git` is gone from one, the next repository
+/// that Git finds is the person's own.
+#[test]
+fn a_worktree_that_lost_its_git_is_not_taken_for_the_project_around_it() {
+    const INSIDE: &str = "recode/inside";
+    let top = tempfile::tempdir().unwrap();
+    let (project, _) = project_and_worktree(top.path());
+    commit(&project, "mine.txt");
+    let worktree = project.join(".recode/worktrees/w");
+    add_worktree(&project, INSIDE, &worktree, "HEAD").unwrap();
+    std::fs::write(worktree.join("new.txt"), "work\n").unwrap();
+    std::fs::write(project.join("mine.txt"), "not committed\n").unwrap();
+    std::fs::remove_file(worktree.join(".git")).unwrap();
+    let is_now = || {
+        let status = printed(&project, &["status", "--porcelain"]);
+        (status, printed(&project, &["for-each-ref"]))
+    };
+    let before = is_now();
+
+    let answers = [
+        commit_all(&worktree, INSIDE, OWN_NAME, "work").map_err(|why| why.to_string()),
+        lost_with(&worktree).map(drop),
+        lost_with_branch(&worktree, INSIDE).map(drop),
+        commits_on_no_branch(&worktree).map(drop),
+        clean_submodules(&worktree),
+        recode_tape::checkout::git(&worktree, &[AT_TOP, "reset", "--hard"]).map(drop),
+    ];
+
+    assert_eq!(is_now(), before);
+    for (number, answer) in answers.into_iter().enumerate() {
+        let why = answer.expect_err(&number.to_string());
+        assert!(why.contains("no `.git`"), "{number}: {why}");
+    }
+}
+
+#[test]
+fn the_git_of_a_checkout_is_the_one_that_git_finds() {
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path().canonicalize().unwrap();
+    let (project, worktree) = project_and_worktree(&top);
+    commit(&project, "a.txt");
+    git(&top, &["clone", "-q", "--bare", "project", "bare.git"]);
+    let own = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(
+        &project,
+        &[&own[..], &["add", "../bare.git", "lib"]].concat(),
+    );
+    // Git before 2.48 does not know the setting, and then the link is as in the others.
+    let relative = ["-c", "worktree.useRelativePaths=true", "worktree", "add"];
+    for (from, start, folder) in [
+        (
+            "project",
+            &relative[..],
+            "project/.recode/worktrees/relative",
+        ),
+        ("bare.git", &relative[2..], "of-a-bare-one"),
+    ] {
+        let folder = top.join(folder);
+        let new = ["-q", "-b", "new", folder.to_str().unwrap()];
+        git(&top.join(from), &[start, &new].concat());
+    }
+
+    for folder in [
+        project.clone(),
+        worktree,
+        project.join("lib"),
+        project.join(".recode/worktrees/relative"),
+        top.join("of-a-bare-one"),
+    ] {
+        let place = [AT_TOP, "rev-parse", "--show-toplevel", "--absolute-git-dir"];
+        let found = recode_tape::checkout::git(&folder, &place[1..]).unwrap();
+        assert_eq!(found.lines().next(), folder.to_str());
+        assert_eq!(recode_tape::checkout::git(&folder, &place), Ok(found));
+        std::fs::write(folder.join("new.txt"), "work\n").unwrap();
+        let status = [AT_TOP, "status", "--porcelain", "new.txt"];
+        let status = recode_tape::checkout::git(&folder, &status);
+        assert_eq!(status.unwrap(), "?? new.txt\n", "{}", folder.display());
+    }
 }

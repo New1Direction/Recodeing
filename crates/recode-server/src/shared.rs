@@ -6,9 +6,11 @@ use crate::{
     cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api, router_api, sandbox_api,
     session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
 };
-use std::path::PathBuf;
+use recode_tools::HeldFolder;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use tokio::process::Command;
 use tokio::sync::Notify;
 
 pub(crate) struct ThemeSelection {
@@ -78,10 +80,31 @@ impl Shared {
             .or_else(|| recode_core::paths::Dirs::from_env().ok())
     }
 
+    /// Where folders are made for what a program outside the sandbox runs or reads. No command can change what is in one.
+    pub(crate) fn work_dir(&self) -> std::io::Result<PathBuf> {
+        let dirs = self.resolve_dirs();
+        let unknown = || std::io::Error::other("Recodeing's folder is not known: HOME is not set");
+        dirs.map(|dirs| dirs.work_dir()).ok_or_else(unknown)
+    }
+
+    /// A new one of those. It is removed with its handle.
+    pub(crate) fn work_folder(&self, prefix: &str) -> std::io::Result<tempfile::TempDir> {
+        recode_gate::work_folder(&self.work_dir()?, prefix)
+    }
+
     pub(crate) fn current_project(&self) -> PathBuf {
         self.project_dir
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_else(|_| self.config.project.clone())
+    }
+
+    /// The program of the agent, for a start in `folder` while that is held. An agent works in the folder that it is
+    /// started in, so one behind a link would change what the link leads to.
+    pub(crate) fn agent_in(&self, folder: &Path) -> std::io::Result<(Command, HeldFolder)> {
+        let held = HeldFolder::open(folder).map_err(std::io::Error::other)?;
+        let mut agent = Command::new(&self.config.executable);
+        agent.current_dir(&held);
+        Ok((agent, held))
     }
 }

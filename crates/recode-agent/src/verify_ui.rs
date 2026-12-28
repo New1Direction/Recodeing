@@ -6,27 +6,27 @@
 //! honestly to deterministic HTML/script/asset inspection when no headless browser is present),
 //! captures viewport PNGs into `<project>/.recode/captures/` for inline Chat playback, and flags
 //! uncaught JS/console errors, blank documents, missing expected copy, or forbidden error text.
+//! [`recode_tools::browser`] keeps the browser from what is outside the project.
 
 use crate::check_run::cancelled;
 use crate::{Agent, AgentError, ApprovalRequest};
+use recode_core::paths::Dirs;
 use recode_core::{
     Answer, CallFacts, CancellationToken, Effect, Question, ToolCall, ToolOutput, ToolSpec,
 };
 use recode_gate::GateRequest;
-use recode_gate::programs::{Program, RunError, output_unless};
 use recode_tape::redact::redact_string;
+use recode_tools::PageFiles;
+use recode_tools::browser::{address_of, find_headless_browser, project_page};
 use serde::Deserialize;
 use serde_json::json;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::process::Command;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
 #[path = "verify_ui_cdp.rs"]
 mod cdp;
 
-const BROWSER_TIMEOUT: Duration = Duration::from_secs(18);
 /// A page can be this long. A longer one is not checked: a text could be in the part that is left out.
 const MOST_OF_A_PAGE: usize = 32 * 1024 * 1024;
 const MAX_ASSERTIONS: usize = 8;
@@ -114,39 +114,6 @@ pub(crate) fn verify_ui_spec() -> ToolSpec {
     )
 }
 
-pub(crate) fn find_headless_browser() -> Option<PathBuf> {
-    if let Some(env_bin) = std::env::var_os("RECODE_CHROME_BIN").map(PathBuf::from)
-        && env_bin.is_file()
-    {
-        return Some(env_bin);
-    }
-    for candidate in [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-    ] {
-        let p = PathBuf::from(candidate);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    for bin in [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "brave-browser",
-        "msedge",
-    ] {
-        if let Ok(found) = which::which(bin) {
-            return Some(found);
-        }
-    }
-    None
-}
-
 pub(crate) fn validate_loopback_http_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     let Some((scheme, rest)) = trimmed.split_once("://") else {
@@ -179,105 +146,22 @@ pub(crate) fn validate_loopback_http_url(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
+/// What is to be checked: its address, its file if it is one, and its name for the person.
 pub(crate) fn resolve_target(
     project: &Path,
     raw: Option<&str>,
 ) -> Result<(String, Option<PathBuf>, String), String> {
-    let trimmed = raw.map(str::trim).filter(|s| !s.is_empty());
-    let Some(t) = trimmed else {
-        for candidate in [
-            "index.html",
-            "public/index.html",
-            "dist/index.html",
-            "ui/index.html",
-        ] {
-            let p = project.join(candidate);
-            if p.is_file() {
-                let canon = p.canonicalize().map_err(|e| e.to_string())?;
-                return Ok((
-                    format!("file://{}", canon.display()),
-                    Some(canon),
-                    candidate.to_owned(),
-                ));
-            }
-        }
-        return Err(
-            "No `index.html` found automatically; pass `target` as a project-relative `.html` path or `http://127.0.0.1:PORT` URL."
-                .into(),
-        );
-    };
-
-    if t.contains("://") {
-        let valid = validate_loopback_http_url(t)?;
-        return Ok((valid.clone(), None, valid));
+    let asked = raw.map(str::trim).filter(|asked| !asked.is_empty());
+    if let Some(address) = asked.filter(|asked| asked.contains("://")) {
+        let address = validate_loopback_http_url(address)?;
+        return Ok((address.clone(), None, address));
     }
-
-    let rel_clean = t.trim_start_matches("./");
-    let rel = Path::new(rel_clean);
-    if rel.is_absolute()
-        || rel.components().any(|c| {
-            matches!(c, Component::ParentDir | Component::RootDir)
-                || matches!(c, Component::Normal(s) if s == ".git")
-        })
-    {
-        return Err("Relative HTML path must stay inside the workspace.".into());
-    }
-    let ext = rel
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !matches!(ext.as_str(), "html" | "htm" | "svg") {
-        return Err("Local verify_ui file must be `.html`, `.htm`, or `.svg`.".into());
-    }
-    let joined = project.join(rel);
-    let canon = joined
-        .canonicalize()
-        .map_err(|_| format!("File `{rel_clean}` does not exist in workspace."))?;
-    let canon_proj = project
-        .canonicalize()
-        .unwrap_or_else(|_| project.to_path_buf());
-    if !canon.starts_with(&canon_proj) {
-        return Err("Target file resolves outside the workspace.".into());
-    }
-    Ok((
-        format!("file://{}", canon.display()),
-        Some(canon),
-        rel_clean.to_owned(),
-    ))
-}
-
-/// The page as `browser` shows it, and what the page wrote to the console. An `Err` says why it is not known.
-async fn rendered(
-    browser: &Path,
-    profile: Option<&str>,
-    url: &str,
-) -> Result<(String, String), String> {
-    let mut command = Command::new(browser);
-    command.args([
-        "--headless=new",
-        "--disable-gpu",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--dump-dom",
-    ]);
-    command.args(profile).arg(url);
-    let output = async {
-        let program = Program::listened_to(&mut command)?.whole(MOST_OF_A_PAGE);
-        program.output_within(&[], BROWSER_TIMEOUT).await
-    };
-    let output = output.await.map_err(|error: RunError| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("the browser failed ({})", output.status));
-    }
-    let said = [output.stdout, output.stderr].map(|said| String::from_utf8_lossy(&said).into());
-    let [page, console] = said;
-    Ok((page, console))
+    let (file, name) = project_page(project, asked)?;
+    Ok((address_of(&file)?, Some(file), name))
 }
 
 pub(crate) fn evaluate_dom_and_console(
     html: &str,
-    stderr_log: &str,
     is_svg: bool,
     expect_text: &[String],
     forbid_text: &[String],
@@ -311,19 +195,6 @@ pub(crate) fn evaluate_dom_and_console(
         }
     }
 
-    for line in stderr_log.lines() {
-        let low_line = line.to_ascii_lowercase();
-        if (low_line.contains("console") && low_line.contains("error"))
-            || low_line.contains("uncaught ")
-        {
-            let clipped: String = redact_string(line.trim()).0.chars().take(180).collect();
-            errors.push(format!("Browser console error: {clipped}"));
-            if errors.len() >= 10 {
-                break;
-            }
-        }
-    }
-
     for exp in expect_text.iter().take(MAX_ASSERTIONS) {
         let needle = exp.trim();
         if !needle.is_empty() && !low.contains(&needle.to_ascii_lowercase()) {
@@ -344,6 +215,16 @@ pub(crate) fn evaluate_dom_and_console(
 }
 
 impl Agent {
+    /// Where a browser that looks at a page has its profile.
+    pub(crate) fn browser_profiles(&self) -> Result<PathBuf, String> {
+        let home = |name: &str| match name {
+            "HOME" => self.home.to_str().map(str::to_owned),
+            _ => std::env::var(name).ok(),
+        };
+        let dirs = Dirs::resolve(home).map_err(|error| error.to_string())?;
+        Ok(dirs.browser_profiles())
+    }
+
     pub(crate) async fn call_verify_ui(
         &self,
         call: &ToolCall,
@@ -363,14 +244,13 @@ impl Agent {
                 Err(msg) => return Ok(ToolOutput::error(msg)),
             };
 
-        let captures_dir = self.root.join(".recode/captures");
         let mut facts = CallFacts::default();
         if let Some(ref lf) = local_file {
             facts.reads.push(lf.clone());
         } else {
             facts.urls.push(target_url.clone());
         }
-        facts.writes.push(captures_dir.clone());
+        facts.writes.push(self.root.join(cdp::CAPTURES));
 
         let (can_ask, approvals) = gate_channels;
         let request = GateRequest::new(call, spec, &facts);
@@ -381,136 +261,104 @@ impl Agent {
             return Ok(refused);
         }
 
-        let viewports: &[(&str, &str)] = match parsed.viewport.as_deref().unwrap_or("desktop") {
-            "mobile" => &[("mobile", "390,844")],
-            "both" => &[("desktop", "1280,800"), ("mobile", "390,844")],
-            _ => &[("desktop", "1280,800")],
+        let views = match parsed.viewport.as_deref() {
+            Some("mobile") => &[cdp::MOBILE][..],
+            Some("both") => &[cdp::DESKTOP, cdp::MOBILE],
+            _ => &[cdp::DESKTOP],
         };
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let browser = find_headless_browser();
+        let browser = find_headless_browser(&self.root);
         let steps = parsed.steps.unwrap_or_default();
-        let mut screenshots = Vec::new();
-        let mut video_capture: Option<String> = None;
-        let mut step_logs: Vec<String> = Vec::new();
-        let mut cdp_errors: Vec<String> = Vec::new();
-        let mut dom_html = String::new();
-        let mut stderr_log = String::new();
+        let mut seen = cdp::CdpFlowOutcome::default();
         // Why the page as the browser shows it is not known.
         let mut unread = None;
 
         if let Some(ref bin) = browser {
-            if !steps.is_empty() {
-                let primary_vp = if parsed.viewport.as_deref() == Some("mobile") {
-                    "mobile"
-                } else {
-                    "desktop"
-                };
-                let flow =
-                    cdp::execute_cdp_flow(bin, &target_url, primary_vp, &steps, &captures_dir, ts);
-                let flow = tokio::select! {
-                    flow = Box::pin(flow) => flow,
-                    () = cancelled(cancel) => return Ok(ToolOutput::error(CANCELLED)),
-                };
-                match flow {
-                    Ok(flow) => {
-                        dom_html = flow.dom_html;
-                        screenshots = flow.screenshots;
-                        video_capture = flow.video_capture;
-                        step_logs = flow.step_logs;
-                        cdp_errors = flow.runtime_errors;
-                    }
-                    Err(e) => {
-                        cdp_errors.push(format!("Interactive CDP flow failed: {e}"));
+            let profiles = match self.browser_profiles() {
+                Ok(profiles) => profiles,
+                Err(why) => return Ok(ToolOutput::error(format!("verify_ui: {why}"))),
+            };
+            let visit = cdp::Visit {
+                bin,
+                project: &self.root,
+                profiles: &profiles,
+                address: &target_url,
+                ts,
+            };
+            let visited = async {
+                if steps.is_empty() {
+                    return visit.look(views).await;
+                }
+                match visit.take(&views[0], &steps).await {
+                    Ok(seen) => (seen, None),
+                    Err(why) => {
+                        let mut seen = cdp::CdpFlowOutcome::default();
+                        let failed = format!("Interactive CDP flow failed: {why}");
+                        seen.runtime_errors.push(failed);
+                        (seen, None)
                     }
                 }
-            } else {
-                let _ = fs::create_dir_all(&captures_dir);
-                let temp_profile = recode_tools::private_tempdir("recode-verify-ui-", None).ok();
-                let profile_arg = temp_profile
-                    .as_ref()
-                    .map(|d| format!("--user-data-dir={}", d.path().display()));
-
-                for (vp_name, vp_size) in viewports {
-                    let fname = format!("verify-ui-{vp_name}-{ts}.png");
-                    let shot_abs = captures_dir.join(&fname);
-                    let shot_arg = format!("--screenshot={}", shot_abs.display());
-                    let size_arg = format!("--window-size={vp_size}");
-                    let mut cmd = Command::new(bin);
-                    cmd.args([
-                        "--headless=new",
-                        "--disable-gpu",
-                        "--hide-scrollbars",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--enable-logging=stderr",
-                        &size_arg,
-                        &shot_arg,
-                    ]);
-                    if let Some(ref p) = profile_arg {
-                        cmd.arg(p);
-                    }
-                    cmd.arg(&target_url);
-                    let shot = output_unless(&mut cmd, cancelled(cancel), BROWSER_TIMEOUT).await;
-                    if matches!(shot, Ok(None)) {
-                        return Ok(ToolOutput::error(CANCELLED));
-                    }
-                    if let Ok(Some(out)) = shot {
-                        stderr_log.push_str(&String::from_utf8_lossy(&out.stderr));
-                        if shot_abs.is_file() {
-                            screenshots.push(format!(".recode/captures/{fname}"));
-                        }
-                    }
-                }
-
-                let page = tokio::select! {
-                    page = rendered(bin, profile_arg.as_deref(), &target_url) => page,
-                    () = cancelled(cancel) => return Ok(ToolOutput::error(CANCELLED)),
-                };
-                match page {
-                    Ok((page, console)) => {
-                        dom_html = page;
-                        stderr_log.push_str(&console);
-                    }
-                    Err(why) => unread = Some(why),
-                }
-            }
+            };
+            (seen, unread) = tokio::select! {
+                visited = Box::pin(visited) => visited,
+                () = cancelled(cancel) => return Ok(ToolOutput::error(CANCELLED)),
+            };
         } else if !steps.is_empty() {
-            cdp_errors.push(
+            seen.runtime_errors.push(
                 "Interactive `steps` require a local Chrome/Chromium/Brave/Edge binary.".into(),
             );
         }
-
-        if dom_html.is_empty()
-            && let Some(ref lf) = local_file
-            && let Ok(raw) = fs::read_to_string(lf)
+        let cdp::CdpFlowOutcome {
+            mut dom_html,
+            screenshots,
+            video_capture,
+            runtime_errors,
+            step_logs,
+        } = seen;
+        let is_read = !dom_html.is_empty();
+        if !is_read
+            && let Some(ref file) = local_file
+            && let Ok(files) = PageFiles::of(&self.root)
+            && let Ok(raw) = files.read(file, MOST_OF_A_PAGE)
         {
-            dom_html = raw;
+            dom_html = String::from_utf8_lossy(&raw).into_owned();
         }
 
         if dom_html.is_empty() && screenshots.is_empty() {
-            return Ok(ToolOutput::error(format!(
-                "exit code 1\nverify_ui could not render `{display_target}` (ensure the local server is listening or headless Chrome/Chromium is installed)."
-            )));
+            let why = unread.as_ref().or(runtime_errors.first());
+            let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+            let said = format!(
+                "exit code 1\nverify_ui could not render `{display_target}`{why} (ensure the local server is listening or headless Chrome/Chromium is installed)."
+            );
+            return Ok(ToolOutput::error(redact_string(&said).0));
         }
 
         let is_svg = display_target.to_ascii_lowercase().ends_with(".svg");
         let expect_list = parsed.expect_text.unwrap_or_default();
         let forbid_list = parsed.forbid_text.unwrap_or_default();
         let (mut errors, mut warnings) =
-            evaluate_dom_and_console(&dom_html, &stderr_log, is_svg, &expect_list, &forbid_list);
-        errors.splice(0..0, cdp_errors);
-        if let Some(why) = unread {
-            let said = format!("The page as the browser shows it was not checked: {why}.");
-            if expect_list.is_empty() && forbid_list.is_empty() {
-                warnings.push(said);
-            } else {
-                errors.push(said);
+            evaluate_dom_and_console(&dom_html, is_svg, &expect_list, &forbid_list);
+        errors.splice(0..0, runtime_errors);
+        match unread {
+            Some(why) if is_read => warnings.push(format!("The check is not complete: {why}.")),
+            Some(why) => {
+                let said = format!("The page as the browser shows it was not checked: {why}.");
+                if expect_list.is_empty() && forbid_list.is_empty() {
+                    warnings.push(said);
+                } else {
+                    errors.push(said);
+                }
             }
+            None => {}
         }
+        let clean = |said: Vec<String>| -> Vec<String> {
+            said.iter().map(|said| redact_string(said).0).collect()
+        };
+        let (errors, warnings) = (clean(errors), clean(warnings));
 
         let passed = errors.is_empty();
         let exit_code = if passed { 0 } else { 1 };
@@ -518,6 +366,8 @@ impl Agent {
             "interactive headless CDP flow"
         } else if browser.is_some() && !screenshots.is_empty() {
             "headless Chromium render"
+        } else if browser.is_some() {
+            "static DOM verification (the browser did not show the page)"
         } else {
             "static DOM verification (no headless browser binary detected)"
         };
@@ -581,34 +431,11 @@ mod tests {
         assert!(resolve_target(tmp.path(), Some("../secret.html")).is_err());
     }
 
-    /// A text in the middle of a long page is a text of the page.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_long_page_is_read_whole() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let folder = tempfile::tempdir().unwrap();
-        let browser = folder.path().join("browser");
-        let filler = "head -c 1500000 /dev/zero | tr '\\0' x";
-        let script = format!("#!/bin/sh\n{filler}; printf 'Payment failed'; {filler}\n");
-        fs::write(&browser, script).unwrap();
-        fs::set_permissions(&browser, fs::Permissions::from_mode(0o755)).unwrap();
-        let (page, _) = rendered(&browser, None, "http://127.0.0.1:1/")
-            .await
-            .unwrap();
-        let forbidden = ["Payment failed".to_owned()];
-        let (errors, _) = evaluate_dom_and_console(&page, "", false, &[], &forbidden);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        fs::write(&browser, "#!/bin/sh\nexit 3\n").unwrap();
-        let why = rendered(&browser, None, "http://127.0.0.1:1/").await;
-        assert!(why.unwrap_err().contains("the browser failed"));
-    }
-
     #[test]
     fn evaluate_dom_catches_console_errors_and_missing_expected_copy() {
         let html = "<!doctype html><html><head><title>App</title><meta name=\"viewport\" content=\"width=device-width\"></head><body><h1>Dashboard Ready</h1></body></html>";
         let (errs_ok, warns_ok) = evaluate_dom_and_console(
             html,
-            "",
             false,
             &["Dashboard Ready".into()],
             &["500 Error".into()],
@@ -616,13 +443,9 @@ mod tests {
         assert!(errs_ok.is_empty());
         assert!(warns_ok.is_empty());
 
-        let (errs_bad, _) = evaluate_dom_and_console(
-            html,
-            "[1219/120000:INFO:CONSOLE(42)] \"Uncaught TypeError: x is undefined\"",
-            false,
-            &["Checkout Button".into()],
-            &[],
-        );
+        let failed = html.replace("Dashboard Ready", "Uncaught TypeError: x is undefined");
+        let (errs_bad, _) =
+            evaluate_dom_and_console(&failed, false, &["Checkout Button".into()], &[]);
         assert_eq!(errs_bad.len(), 2);
     }
 }

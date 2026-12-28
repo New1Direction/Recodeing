@@ -23,6 +23,7 @@ use axum::routing::{get, post};
 use recode_core::Coded;
 use recode_core::dollars::{Digits, dollars, micro_usd};
 use recode_core::spend_ceiling::{self, CeilingInvalid, CeilingOutside, Offered};
+use recode_tape::checkout::git_command;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -481,13 +482,7 @@ async fn stop_orb(
     }
     let saved = change_store(&state, |store| {
         let orb = store.orbs.iter_mut().find(|o| o.id == clean_id)?;
-        // It may have ended by itself in the meantime, and then that is what happened.
-        if is_out_there(orb) {
-            let status = if unconfirmed.is_some() {
-                UNKNOWN
-            } else {
-                STOPPED
-            };
+        if let Some(status) = orb_stop::state_after(&orb.status, unconfirmed.is_none()) {
             orb.status = status.into();
         }
         Some(orb.clone())
@@ -594,7 +589,7 @@ async fn where_its_work_is(orb: &OrbRecord) -> Result<PathBuf, String> {
 async fn git_remote_url(project: &Path) -> Option<String> {
     let out = tokio::time::timeout(
         Duration::from_secs(4),
-        Command::new("git")
+        Command::from(git_command())
             .arg("-C")
             .arg(project)
             .args(["config", "--get", "remote.origin.url"])

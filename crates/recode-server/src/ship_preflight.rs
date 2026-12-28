@@ -3,6 +3,7 @@
 
 use super::ship_consent::KeysInFiles;
 use super::ship_release::{GitChanges, all_files, git_changes, scan, scan_to_publish, web_release};
+use recode_tape::checkout::{command_with_git, git_command};
 use recode_tape::outgoing::shown_path;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -62,7 +63,7 @@ pub(super) fn slugify(raw: &str) -> String {
 }
 
 pub(super) async fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = Command::from(git_command());
     command.arg("-C").arg(dir).args(args);
     finish(command).await
 }
@@ -272,7 +273,7 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
         }
     }
 
-    let gh_available = Command::new("gh")
+    let gh_available = Command::from(command_with_git("gh"))
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

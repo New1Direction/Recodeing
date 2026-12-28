@@ -5,6 +5,7 @@ use super::tests::{init_git_repo, sample_member};
 use super::worktrees::create_worker_worktree;
 use super::{MemberState, SwarmManager, WorkspaceMode};
 use crate::Shared;
+use crate::theirs::{NO_GIT, PRIVATE};
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -365,4 +366,58 @@ async fn a_member_whose_worktree_is_gone_does_not_work_in_your_own_files() {
     until("the turn ends", || !said().is_empty()).await;
     assert!(said().contains("is gone"), "{}", said());
     assert!(swarm.started().is_empty(), "no worker was started");
+}
+
+/// The folder for Recodeing's own data can be on another disk. No command of an agent can change anything there, so what
+/// a link on the way to it leads to is the right one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_member_is_checked_and_merged_where_the_data_folder_is_behind_a_link() {
+    let swarm = Swarm::new().await;
+    fs::write(swarm.folder.join("new.txt"), "work\n").unwrap();
+    let home = swarm.project.with_file_name("home");
+    let disk = swarm.project.with_file_name("disk");
+    fs::rename(&home, &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, &home).unwrap();
+
+    let (state, id) = (&swarm.state, &swarm.id);
+    let shown = swarm.manager.member_diff(state, id, "builder").await;
+    let check = Some("test -f new.txt");
+    let merged = swarm.manager.merge_member(state, id, "builder", check);
+    let merged = merged.await.map_err(|refused| refused.to_string());
+
+    assert_eq!(shown.unwrap()["stat"], "?? new.txt");
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        assert!(merged.unwrap_err().contains("Pre-merge check failed"));
+        return;
+    }
+    merged.unwrap();
+    assert!(swarm.project.join("new.txt").exists());
+}
+
+/// Recodeing's folder for data can be in a home folder that is a repository itself.
+#[tokio::test]
+async fn a_member_whose_worktree_lost_its_git_is_not_taken_for_a_repository_around_it() {
+    let swarm = Swarm::new().await;
+    let home = swarm._temp.path().join("home");
+    init_git_repo(&home);
+    fs::write(home.join("shared.txt"), PRIVATE).unwrap();
+    fs::write(swarm.folder.join("new.txt"), "work\n").unwrap();
+    fs::remove_file(swarm.folder.join(".git")).unwrap();
+    let commits = git(&home, &["for-each-ref"]);
+
+    let state = &swarm.state;
+    let shown = swarm.manager.member_diff(state, &swarm.id, "builder").await;
+    let merged = swarm.merge().await;
+    let kill = json!({ "action": "kill", "name": "builder" });
+    let ended = swarm.action(kill).await;
+
+    for answer in [shown, merged, ended] {
+        let refused = answer.unwrap_err();
+        assert!(refused.contains(NO_GIT), "{refused}");
+        assert!(!refused.contains(PRIVATE), "{refused}");
+    }
+    assert_eq!(git(&home, &["for-each-ref"]), commits);
+    assert_eq!(git(&home, &["diff", "--name-only"]), "shared.txt");
+    assert!(swarm.folder.join("new.txt").exists());
 }

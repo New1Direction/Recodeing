@@ -178,14 +178,18 @@ pub(super) async fn apply_worktree_branch_snapshot(
 }
 
 pub(super) async fn cleanup_temp_worktree(project: &Path, wt_dir: &Path, branch: &str) {
-    let path = wt_dir.to_string_lossy();
-    let _ = worktree_list::change(project, &["remove", "--force", &path]).await;
+    let _ = worktree_list::remove(project, wt_dir).await;
     if branch.starts_with("recode/") {
         let _ = git(project, &["branch", "-D", branch]).await;
     }
 }
 
+/// Whether the folder `candidate` is one of the worktrees of `project`'s threads. A link in its place is none: it leads to
+/// what is somebody else's.
 pub(super) fn path_strictly_inside_worktrees(project: &Path, candidate: &Path) -> bool {
+    if recode_tools::check_in_place(candidate).is_err() {
+        return false;
+    }
     let base = project.join(".recode").join("worktrees");
     match (fs::canonicalize(&base), fs::canonicalize(candidate)) {
         (Ok(c_base), Ok(c_cand)) => c_cand != c_base && c_cand.starts_with(&c_base),

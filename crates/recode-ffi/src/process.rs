@@ -20,7 +20,10 @@ pub use files::{
     list_directory_prefix, open_child_directory, open_directory, open_regular_beneath,
 };
 pub use signals::is_ignored;
-pub use staging::{register_staged_mount, unregister_staged_mount};
+pub use staging::{
+    clone_open_file_to_dir, clone_or_copy_file, mount_overlayfs, reflink_file,
+    register_staged_mount, unmount_overlayfs, unregister_staged_mount,
+};
 
 const OK: i32 = 0;
 const SYSTEM_ERROR: i32 = -3;
@@ -87,6 +90,7 @@ struct JailOpts {
     protected_paths: *const *const c_char,
     unreadable_paths: *const *const c_char,
     git_guard_root: *const c_char,
+    project_root: *const c_char,
 }
 
 #[repr(C)]
@@ -506,7 +510,7 @@ pub fn wrap_jail_with_protected(
     argv: &[OsString],
 ) -> Result<Vec<OsString>, NativeError> {
     let policy = JailPolicy {
-        root,
+        root: &root.canonicalize().unwrap_or_else(|_| root.into()),
         writable: &[],
         protected,
         unreadable: &[],
@@ -519,7 +523,8 @@ pub fn wrap_jail_with_protected(
 /// What a workspace-write jail lets a command do, besides writing its temp folder.
 #[derive(Clone, Copy, Debug)]
 pub struct JailPolicy<'a> {
-    /// The folder the command may write under: the project root.
+    /// The folder the command may write under: the project root, resolved when the work began. A link on the way to it
+    /// was put there since, and is refused.
     pub root: &'a Path,
     /// More folders the command may write under. Each must exist.
     pub writable: &'a [PathBuf],
@@ -601,6 +606,7 @@ pub fn wrap_jail_with_policy(
         } else {
             ptr::null()
         },
+        project_root: root.as_ptr(),
     };
     let mut raw = ptr::null_mut();
     checked(
@@ -633,161 +639,4 @@ pub fn jail_main(argv: &[OsString]) -> Result<i32, NativeError> {
     // SAFETY: the pointer array and its NUL-terminated strings live for the call. On success the
     // launcher replaces this process; on failure it returns an exit status without retaining them.
     Ok(unsafe { rcn_jail_main(argc, ptrs.as_mut_ptr()) })
-}
-
-/// Clone a regular file using copy-on-write (`clonefile` on macOS APFS, `FICLONE` on Linux),
-/// falling back to a regular byte copy if copy-on-write is unsupported.
-pub fn clone_or_copy_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        if let (Ok(src_c), Ok(dst_c)) = (
-            CString::new(src.as_os_str().as_bytes()),
-            CString::new(dst.as_os_str().as_bytes()),
-        ) {
-            // CLONE_NOFOLLOW (0x0001 == libc::FSOPT_NOFOLLOW) avoids following a symlink swapped onto `src`.
-            // SAFETY: both pointers are valid NUL-terminated C strings for the call duration.
-            let rc =
-                unsafe { libc::clonefile(src_c.as_ptr(), dst_c.as_ptr(), libc::FSOPT_NOFOLLOW) };
-            if rc == 0 {
-                return Ok(());
-            }
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if reflink_file(src, dst).is_ok() {
-            return Ok(());
-        }
-    }
-    std::fs::copy(src, dst).map(|_| ())
-}
-
-/// Clone a regular file on Linux via `FICLONE` ioctl without following symlinks (`O_NOFOLLOW`).
-#[cfg(target_os = "linux")]
-pub fn reflink_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    use std::fs::OpenOptions;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    const FICLONE: libc::Ioctl = 0x4004_9409_u64 as libc::Ioctl;
-    let src_file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(src)?;
-    let dst_file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dst)?;
-    // SAFETY: both file descriptors are valid open files owned by this frame; FICLONE mutates only dst's extents.
-    let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) };
-    if rc != 0 {
-        let err = std::io::Error::last_os_error();
-        drop(dst_file);
-        let _ = std::fs::remove_file(dst);
-        return Err(err);
-    }
-    if let Ok(meta) = src_file.metadata() {
-        let _ = dst_file.set_permissions(meta.permissions());
-    }
-    Ok(())
-}
-
-/// Reflink is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
-#[cfg(not(target_os = "linux"))]
-pub fn reflink_file(_src: &Path, _dst: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "FICLONE reflink is only supported on Linux",
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn validate_overlay_component(path: &Path) -> std::io::Result<String> {
-    let s = path.to_str().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "overlayfs path must be valid UTF-8",
-        )
-    })?;
-    if s.is_empty() || s.contains(',') || s.contains(':') || s.contains('\0') {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "overlayfs path contains forbidden delimiter or NUL",
-        ));
-    }
-    Ok(s.to_owned())
-}
-
-/// Mount a Linux kernel `overlayfs` view at `merged`.
-#[cfg(target_os = "linux")]
-pub fn mount_overlayfs(
-    lower: &Path,
-    upper: &Path,
-    work: &Path,
-    merged: &Path,
-) -> std::io::Result<()> {
-    let lower_s = validate_overlay_component(lower)?;
-    let upper_s = validate_overlay_component(upper)?;
-    let work_s = validate_overlay_component(work)?;
-    let opts = format!("lowerdir={lower_s},upperdir={upper_s},workdir={work_s}");
-    let source = CString::new("overlay")
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad source"))?;
-    let target = CString::new(merged.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad merged path"))?;
-    let fstype = CString::new("overlay")
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad fstype"))?;
-    let data = CString::new(opts)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad mount opts"))?;
-    // SAFETY: all pointers are valid NUL-terminated C strings for the synchronous mount syscall.
-    let rc = unsafe {
-        libc::mount(
-            source.as_ptr(),
-            target.as_ptr(),
-            fstype.as_ptr(),
-            0,
-            data.as_ptr().cast(),
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-/// Overlayfs mounting is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
-#[cfg(not(target_os = "linux"))]
-pub fn mount_overlayfs(
-    _lower: &Path,
-    _upper: &Path,
-    _work: &Path,
-    _merged: &Path,
-) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "overlayfs is only supported on Linux",
-    ))
-}
-
-/// Detach an active Linux `overlayfs` mount via `umount2(..., MNT_DETACH)`.
-#[cfg(target_os = "linux")]
-pub fn unmount_overlayfs(merged: &Path) -> std::io::Result<()> {
-    let target = CString::new(merged.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad mount path"))?;
-    // SAFETY: `target` is a valid NUL-terminated C string.
-    let rc = unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-/// Overlayfs unmounting is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
-#[cfg(not(target_os = "linux"))]
-pub fn unmount_overlayfs(_merged: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "overlayfs is only supported on Linux",
-    ))
 }

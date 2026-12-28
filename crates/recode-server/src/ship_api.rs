@@ -628,10 +628,17 @@ async fn ship_git_pr(
     }
 
     let project = state.current_project();
+    let work = match state.work_dir() {
+        Ok(work) => work,
+        Err(error) => {
+            let answer = json!({ "error": "no_folder", "message": error.to_string() });
+            return json_response(&state, StatusCode::INTERNAL_SERVER_ERROR, answer);
+        }
+    };
     let rep = compute_preflight(&project).await;
     let mut findings = rep.git_findings;
     if !rep.is_git_repo {
-        findings = match ship_release::first_commit_files(&project).await {
+        findings = match ship_release::first_commit_files(&project, &work).await {
             Ok(files) => ship_release::scan(&project, files.into_iter().collect(), None).await,
             Err(error) => vec![format!("The first commit: not checked ({error})")],
         };
@@ -668,7 +675,8 @@ async fn ship_git_pr(
         }
     }
 
-    let shipped = match ship_commit::commit(&project, req.branch.as_deref(), commit_msg).await {
+    let branch = req.branch.as_deref();
+    let shipped = match ship_commit::commit(&project, &work, branch, commit_msg).await {
         Ok(shipped) => shipped,
         Err(stopped) => {
             let message = redact_string(&stopped.message).0;

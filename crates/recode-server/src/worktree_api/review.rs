@@ -1,8 +1,7 @@
 //! What a person decides about a thread: check it again, merge it or reject it.
 
 use super::git::{
-    Changes, cleanup_temp_worktree, is_git_repo, path_strictly_inside_worktrees,
-    read_worktree_diff_detail,
+    Changes, cleanup_temp_worktree, path_strictly_inside_worktrees, read_worktree_diff_detail,
 };
 use super::verify::{rejected_beside, run_verify_step};
 use super::{WorktreeThread, derive_title, now_ms, resolve_server_pref_dir, update_thread_record};
@@ -157,7 +156,8 @@ pub(crate) async fn merge_thread(
 
     let project = state.current_project();
     let wt_dir = PathBuf::from(&thr.worktree_path);
-    if !wt_dir.is_dir() || !is_git_repo(&wt_dir).await {
+    // One that Git cannot use is refused at the commit, with the reason.
+    if !wt_dir.is_dir() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,

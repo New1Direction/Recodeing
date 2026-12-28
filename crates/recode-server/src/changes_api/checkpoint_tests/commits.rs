@@ -3,6 +3,7 @@
 use super::{Project, git};
 use crate::changes_api::commit::commit_everything;
 use crate::tests::test_state;
+use crate::theirs::Theirs;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -31,6 +32,19 @@ async fn a_commit_of_everything_has_everything_and_says_when_there_is_nothing() 
     let (status, answer) = project.commit().await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(answer["error"], "nothing_to_commit");
+}
+
+/// A project can lie in a folder that the commands of an agent somewhere else may write.
+#[tokio::test]
+async fn nothing_behind_a_link_in_the_place_of_the_project_is_committed() {
+    let project = Project::open().await;
+    let theirs = Theirs::like(&project.root(), "main");
+    theirs.take_place(&project.root());
+
+    let (status, answer) = project.commit().await;
+
+    assert!(!status.is_success(), "{answer}");
+    theirs.assert_untouched();
 }
 
 #[tokio::test]

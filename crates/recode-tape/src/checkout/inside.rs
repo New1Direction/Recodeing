@@ -9,7 +9,7 @@
 //!
 //! - One in a folder that Git ignores is not looked for: what Git ignores counts as no work.
 
-use super::{CommitError, git};
+use super::{CommitError, git_at_top};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -60,8 +60,8 @@ pub fn clean_submodules(folder: &Path) -> Result<(), String> {
             continue;
         }
         let submodule = folder.join(name);
-        git(&submodule, &["reset", "-q", "--hard"])?;
-        git(&submodule, &["clean", "-q", "-ffd"])?;
+        git_at_top(&submodule, &["reset", "-q", "--hard"])?;
+        git_at_top(&submodule, &["clean", "-q", "-ffd"])?;
         clean_submodules(&submodule)?;
     }
     Ok(())
@@ -75,7 +75,7 @@ fn quoted(names: &[String]) -> String {
 /// The folders in `folder` with a repository of their own. A submodule that was never fetched has none.
 fn repositories_in(folder: &Path) -> Result<Vec<String>, String> {
     let mut candidates = BTreeSet::new();
-    let known = git(folder, &["ls-files", "--stage", "-z"])?;
+    let known = git_at_top(folder, &["ls-files", "--stage", "-z"])?;
     for (about, path) in known.split('\0').filter_map(|entry| entry.split_once('\t')) {
         if about.starts_with("160000") {
             candidates.insert(path.to_owned());
@@ -88,7 +88,7 @@ fn repositories_in(folder: &Path) -> Result<Vec<String>, String> {
         }
     }
     let status = ["status", "--porcelain=v2", "-z", "--untracked-files=all"];
-    let unknown = git(folder, &status)?;
+    let unknown = git_at_top(folder, &status)?;
     let unknown = unknown
         .split('\0')
         .filter_map(|line| line.strip_prefix("? "));
@@ -99,9 +99,8 @@ fn repositories_in(folder: &Path) -> Result<Vec<String>, String> {
 }
 
 fn is_repository(folder: &Path) -> bool {
-    // Named, because Git would otherwise go on to the repository around it.
     folder.join(".git").symlink_metadata().is_ok()
-        && git(folder, &["--git-dir", ".git", "rev-parse", "--git-dir"]).is_ok()
+        && git_at_top(folder, &["rev-parse", "--git-dir"]).is_ok()
 }
 
 /// Whether everything in a submodule is as its remote has it.
@@ -112,7 +111,7 @@ fn can_be_fetched(submodule: &Path) -> Result<bool, String> {
         "--untracked-files=normal",
         "--ignore-submodules=none",
     ];
-    if !git(submodule, &status)?.trim().is_empty() {
+    if !git_at_top(submodule, &status)?.trim().is_empty() {
         return Ok(false);
     }
     // `FETCH_HEAD` is where a commit is that was fetched on its own. Most have none.
@@ -127,14 +126,14 @@ fn can_be_fetched(submodule: &Path) -> Result<bool, String> {
         "--tags",
         "FETCH_HEAD",
     ];
-    Ok(git(submodule, &own)?.trim() == "0")
+    Ok(git_at_top(submodule, &own)?.trim() == "0")
 }
 
 /// The folders that `.gitmodules` names.
 fn submodules_of(folder: &Path) -> BTreeSet<String> {
     let names = ["config", "--file", ".gitmodules", "-z", "--get-regexp"];
     // Without the file, or with one that Git cannot read, there are none.
-    let listed = git(folder, &[&names[..], &[r"^submodule\..*\.path$"]].concat());
+    let listed = git_at_top(folder, &[&names[..], &[r"^submodule\..*\.path$"]].concat());
     let listed = listed.unwrap_or_default();
     let paths = listed
         .split('\0')
@@ -144,6 +143,7 @@ fn submodules_of(folder: &Path) -> BTreeSet<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::git;
     use super::*;
     use std::fs;
     use std::path::PathBuf;

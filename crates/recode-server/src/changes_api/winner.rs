@@ -17,7 +17,7 @@
 use super::checkpoints::{self, Going, WithoutATurn, carry_out, failed, refusal};
 pub(crate) use super::checkpoints::{Answer, to_the_end};
 use super::snapshot::{self, MOST_NAMES, SnapshotError, Store, is_same_file, names};
-use crate::{Shared, project_git};
+use crate::{Shared, project_git, worktree_list};
 use axum::http::StatusCode;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
@@ -80,6 +80,7 @@ pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Va
     }
     state.refuse_during_a_turn(KEEPING.before).await?;
     let store = checkpoints::open(state, &project).await.map_err(cannot)?;
+    refuse_replaced(&winner)?;
     let (changes, not_applied) = changes_of(&store, &winner).await?;
     let paths: Vec<PathBuf> = changes.keys().cloned().collect();
     let is_there = changes.iter().filter(|(_, change)| change.new.is_some());
@@ -97,6 +98,7 @@ pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Va
 
     let wanted = snapshot::save_only(&store, winner.folder, &to_write).await;
     let wanted = wanted.map_err(cannot)?;
+    refuse_replaced(&winner)?;
     if let Some(gone) = to_write.iter().find(|path| !wanted.has(path)) {
         return Err(cannot(SnapshotError::Changing(gone.clone())));
     }
@@ -126,6 +128,13 @@ pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Va
 
 fn cannot(cause: SnapshotError) -> Answer {
     failed(FAILED, &cause)
+}
+
+/// The folders of the variants are among the temporary files, where the commands of another agent can put a link in the
+/// place of one. Git is given such a folder by its name, so this is looked at before it is read and again after that.
+fn refuse_replaced(winner: &Winner<'_>) -> Result<(), Answer> {
+    let refused = |why| conflict("variant_unreadable", &format!("{}: {why}.", winner.name));
+    worktree_list::check_place(winner.folder).map_err(refused)
 }
 
 fn conflict(error: &str, said: &str) -> Answer {

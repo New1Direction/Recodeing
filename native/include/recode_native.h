@@ -262,6 +262,10 @@ typedef struct rcn_jail_opts {
                                           in a folder of that name: what git runs or follows
                                           later. It may remove them. Only where a protected path
                                           can be kept (macOS); refused elsewhere */
+  const char *project_root;            /* the project, or NULL: a writable root that the caller resolved when
+                                          its work began. A symlink on the way to it took the place of a
+                                          directory since then, and gives RCN_E_INVAL. Only one in "/" is
+                                          followed, where just the system makes any */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {
@@ -279,7 +283,9 @@ rcn_status rcn_jail_probe(rcn_jail_caps *out);
 /* Build the argv that runs `argv` inside a jail, using `self_exe` (the path of the recode binary)
  * as launcher:   self_exe  __jail  <encoded options>  --  argv...
  * The option encoding is private to this library. Paths are made absolute and resolved through
- * symlinks first. RCN_E_UNSUPPORTED when the request cannot be enforced here (for example
+ * symlinks first. A symlink that lies where the command may write leads to no writable root: an
+ * earlier command could have made it, so the launcher then refuses to run anything.
+ * RCN_E_UNSUPPORTED when the request cannot be enforced here (for example
  * RCN_NET_LOOPBACK on a kernel that cannot do it); the caller decides whether to refuse or to run
  * unconfined. The result is released with rcn_argv_free. Thread-safe. */
 rcn_status rcn_jail_wrap(const char *self_exe, const rcn_jail_opts *opts, const char *const *argv,

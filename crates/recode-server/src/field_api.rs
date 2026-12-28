@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio::process::Child;
@@ -66,14 +66,42 @@ fn origin_of(url: &str) -> String {
     }
 }
 
+/// The folder of what Chrome keeps, which also decides what it does.
+enum Profile {
+    /// In the project, for the next session.
+    Kept(PathBuf),
+    /// Where no command can write. It goes with the session.
+    Fresh(tempfile::TempDir),
+}
+
+impl Profile {
+    fn fresh(state: &Shared) -> Result<Self, String> {
+        let dirs = state.resolve_dirs();
+        let dirs = dirs.ok_or("there is no folder for its profile: HOME is not set")?;
+        let made = recode_gate::work_folder(&dirs.browser_profiles(), "recode-field-");
+        let made = made.map_err(|e| format!("Failed creating the Field Chrome profile: {e}"))?;
+        Ok(Self::Fresh(made))
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Kept(folder) => folder,
+            Self::Fresh(folder) => folder.path(),
+        }
+    }
+
+    fn is_kept(&self) -> bool {
+        matches!(self, Self::Kept(_))
+    }
+}
+
 struct FieldSession {
     child: Child,
     ws: CdpWs,
     next_id: u64,
     cdp_port: u16,
     active_target_id: String,
-    profile_dir: PathBuf,
-    persistent_profile: bool,
+    profile: Profile,
     visible: bool,
     url: String,
     title: String,
@@ -124,18 +152,15 @@ impl FieldManager {
             let _ = s.ws.close(None).await;
             let _ = s.child.kill().await;
             let _ = s.child.wait().await;
-            if !s.persistent_profile {
-                let _ = std::fs::remove_dir_all(&s.profile_dir);
-            }
         }
     }
 
+    /// `kept` is the folder of a profile that stays. Without one the session gets a fresh one.
     async fn ensure_started_with_opts(
         &self,
-        client: &reqwest::Client,
+        state: &Shared,
         visible: bool,
-        persistent_profile: bool,
-        persistent_dir: PathBuf,
+        kept: Option<PathBuf>,
         restart_on_mismatch: bool,
     ) -> Result<(), String> {
         let need_restart = {
@@ -143,18 +168,14 @@ impl FieldManager {
             if let Some(ref mut s) = guard.session {
                 if let Ok(None) = s.child.try_wait() {
                     if restart_on_mismatch
-                        && (s.visible != visible || s.persistent_profile != persistent_profile)
+                        && (s.visible != visible || s.profile.is_kept() != kept.is_some())
                     {
                         true
                     } else {
                         return Ok(());
                     }
                 } else {
-                    if let Some(d) = guard.session.take()
-                        && !d.persistent_profile
-                    {
-                        let _ = std::fs::remove_dir_all(&d.profile_dir);
-                    }
+                    guard.session = None;
                     false
                 }
             } else {
@@ -167,24 +188,13 @@ impl FieldManager {
         let Some(bin) = find_chrome_binary() else {
             return Err("Google Chrome / Chromium was not found on this machine.".to_string());
         };
-        let profile_dir = if persistent_profile {
-            persistent_dir
-        } else {
-            let mut rand_bytes = [0_u8; 6];
-            let _ = getrandom::fill(&mut rand_bytes);
-            std::env::temp_dir().join(format!("recode-field-{}", hex::encode(rand_bytes)))
-        };
         let mut last_err = String::new();
         for _attempt in 0..2 {
-            match spawn_chrome_once(
-                client,
-                &bin,
-                profile_dir.clone(),
-                persistent_profile,
-                visible,
-            )
-            .await
-            {
+            let profile = match &kept {
+                Some(folder) => Profile::Kept(folder.clone()),
+                None => Profile::fresh(state)?,
+            };
+            match spawn_chrome_once(&state.http_client, &bin, profile, visible).await {
                 Ok(sess) => {
                     let mut guard = self.inner.lock().await;
                     guard.session = Some(sess);
@@ -201,8 +211,8 @@ impl FieldManager {
         Err(last_err)
     }
 
-    async fn ensure_started(&self, client: &reqwest::Client) -> Result<(), String> {
-        self.ensure_started_with_opts(client, false, false, PathBuf::new(), false)
+    async fn ensure_started(&self, state: &Shared) -> Result<(), String> {
+        self.ensure_started_with_opts(state, false, None, false)
             .await
     }
 
@@ -229,7 +239,7 @@ impl FieldManager {
                     "running": true,
                     "chrome_available": chrome_available,
                     "visible": s.visible,
-                    "persistent_profile": s.persistent_profile,
+                    "persistent_profile": s.profile.is_kept(),
                     "active_target_id": s.active_target_id,
                     "url": s.url,
                     "origin": origin,

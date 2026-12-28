@@ -65,6 +65,58 @@ async fn dashboard_starts_with_default_model_when_no_flags_given() {
     );
 }
 
+/// What can be read without a browser is still checked.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_check_says_why_the_browser_did_not_show_the_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let page = "<!doctype html><title>Board</title><h1>Internal Server Error</h1>";
+    std::fs::write(project.join("index.html"), page).unwrap();
+    let mock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-ask-choice.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .args(["dashboard", "--port", "0", "--project"])
+        .arg(&project)
+        .arg("--mock")
+        .arg(mock)
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("state"))
+        .env("RECODE_PRESS_AUTOSTART", "0")
+        .env("RECODE_CHROME_BIN", "/usr/bin/false")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let link = async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if let Ok(link) = url::Url::parse(line.trim()) {
+                return link;
+            }
+        }
+        panic!("the dashboard gives no address");
+    };
+    let link = timeout(Duration::from_secs(20), link).await.unwrap();
+    let origin = format!("http://127.0.0.1:{}", link.port().unwrap());
+    let checked = reqwest::Client::new()
+        .post(format!("{origin}/api/visual/audit"))
+        .bearer_auth(link.fragment().unwrap())
+        .header("Origin", &origin)
+        .json(&json!({"synthesize": false}))
+        .send();
+    let answer: Value = checked.await.unwrap().json().await.unwrap();
+    assert_eq!(answer["browser_captured"], false, "{answer}");
+    assert_eq!(answer["screenshot_path"], Value::Null, "{answer}");
+    let findings = answer["findings"].to_string();
+    let why = "The browser did not show the page: the browser has ended";
+    assert!(findings.contains(why), "{findings}");
+    assert!(findings.contains("internal server error"), "{findings}");
+}
+
 #[test]
 fn demo_rejects_project_and_model_overrides() {
     let home = tempfile::tempdir().unwrap();

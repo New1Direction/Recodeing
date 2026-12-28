@@ -32,10 +32,12 @@ mod materials_api;
 mod memory_api;
 mod oracle_model;
 mod page_files;
+mod page_look;
 mod page_script;
 mod panels_api;
 mod permissions_api;
 mod pressings_api;
+mod preview_files;
 mod preview_origin;
 mod project_fs;
 mod project_git;
@@ -63,6 +65,9 @@ mod swarm_assets;
 mod swarm_runtime;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+#[path = "../tests/theirs/mod.rs"]
+mod theirs;
 mod toolbox_api;
 mod toolbox_run;
 mod toolbox_trust;

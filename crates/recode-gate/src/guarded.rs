@@ -15,7 +15,7 @@
 //! | `cloud_credentials` | `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json` |
 //! | `git_hosting` | `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.gitconfig`, `~/.config/git` |
 //! | `net_credentials` | `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials*`, `~/.gem/credentials`, any `.netrc` or `.htpasswd` |
-//! | `git_internals` | `.git/config` and `.git/hooks` (also under `.git/modules`) |
+//! | `git_internals` | `.git/config` and `.git/hooks` (also under `.git/modules`); for file tools, everything named `.git` and all that is in it |
 //! | `product_settings` | The user settings file, `cloud.env` next to it, user pedals and rack tools, the data directory (secrets, tapes, the database), and `.recode/settings.json` in any project |
 //! | `shell_startup` | `~/.bashrc`, `~/.zshrc`, `~/.profile` and their relatives, fish config, `/etc/profile` and friends |
 //!
@@ -42,6 +42,7 @@
 //! (`rm ~/.ssh/*`) is checked by the directory the pattern is in, so a pattern in an unguarded
 //! directory (`rm .env*`) is not caught.
 
+mod git_folders;
 mod saved_keys;
 
 use crate::error::GateError;
@@ -266,9 +267,9 @@ pub struct GuardedSet {
     projects_in_product_dirs: GlobSet,
     /// The directories that [`SAVED_KEYS`] are in.
     key_dirs: Vec<PathBuf>,
-    /// The home directory, project roots and Recodeing's own folders, which a link target found
-    /// in a store must not hold: hiding it would hide them.
-    never_hidden: Vec<PathBuf>,
+    /// The home directory, project roots and Recodeing's own folders. A link target found in a
+    /// store must not hold one: hiding it would hide them.
+    places: Vec<PathBuf>,
     /// The home directory, as given and resolved: where a store's links may lead to be followed.
     homes: Vec<PathBuf>,
 }
@@ -465,7 +466,7 @@ impl GuardedSet {
                 std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone()),
             ]
         };
-        let never_hidden = dirs
+        let places = dirs
             .home
             .iter()
             .chain(&dirs.roots)
@@ -487,7 +488,7 @@ impl GuardedSet {
             command_unreadable,
             projects_in_product_dirs: GlobSet::empty(),
             key_dirs: dirs.data.iter().chain(&dirs.config).cloned().collect(),
-            never_hidden,
+            places,
             homes,
         })
     }
@@ -514,12 +515,7 @@ impl GuardedSet {
             if real.is_dir() {
                 links_leading_out(&real, &self.homes)
                     .into_iter()
-                    .filter(|target| {
-                        !self
-                            .never_hidden
-                            .iter()
-                            .any(|kept| kept.starts_with(target))
-                    })
+                    .filter(|target| !self.places.iter().any(|place| place.starts_with(target)))
                     .for_each(&mut add);
             }
             add(real);

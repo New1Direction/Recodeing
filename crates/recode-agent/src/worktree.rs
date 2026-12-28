@@ -2,10 +2,10 @@
 
 use recode_core::CancellationToken;
 use recode_tape::checkout;
+use recode_tools::{HeldFolder, check_in_place};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
@@ -158,9 +158,11 @@ impl WorktreeLease {
         };
         let branch = format!("{prefix}/{safe_id}-{}-{seq}", std::process::id());
 
+        // The person can keep temporary files on another disk, behind a link. Any other link was made by a command.
+        let temp = std::env::temp_dir().canonicalize()?;
         let temp_dir = tempfile::Builder::new()
             .prefix("recode-worktree-")
-            .tempdir()?;
+            .tempdir_in(temp)?;
         // Git names its bookkeeping entry after the checkout's folder name, so every checkout
         // gets a unique one instead of a shared `wt`.
         let checkout_path = temp_dir
@@ -210,15 +212,16 @@ impl WorktreeLease {
     pub fn diff_and_status(&self) -> Result<WorktreeDiff, WorktreeError> {
         let known = ["diff", "--name-only", "-z", "--no-renames", &self.base];
         let new = ["ls-files", "-z", "--others", "--exclude-standard"];
+        let folder = held(&self.path)?;
         let mut changed_files = Vec::new();
         for list in [&known[..], &new] {
-            let listed = git_output(&self.path, list)?;
+            let listed = git_in(folder.as_ref(), list)?;
             let names = listed.split('\0').filter(|name| !name.is_empty());
             changed_files.extend(names.map(str::to_owned));
         }
         changed_files.sort();
         changed_files.dedup();
-        let diff = git_output(&self.path, &["diff", &self.base])?;
+        let diff = git_in(folder.as_ref(), &["diff", &self.base])?;
         Ok(WorktreeDiff {
             changed_files,
             diff,
@@ -228,24 +231,26 @@ impl WorktreeLease {
     /// Stage all changes and commit them if the worktree has uncommitted modifications.
     /// Returns `Ok(true)` when a new commit was created.
     pub fn commit_if_dirty(&self, message: &str) -> Result<bool, WorktreeError> {
-        let status = git_output(&self.path, &["status", "--porcelain"])?;
+        let folder = held(&self.path)?;
+        let status = git_in(folder.as_ref(), &["status", "--porcelain"])?;
         if status.trim().is_empty() {
             return Ok(false);
         }
-        git_output(&self.path, &["add", "-A"])?;
-        git_commit(&self.path, message)?;
+        git_in(folder.as_ref(), &["add", "-A"])?;
+        git_commit(folder.as_ref(), message)?;
         Ok(true)
     }
 
     /// Commit everything that is in the worktree. After an `Ok`, its branch has all the work that is there.
     fn commit_all(&self, message: &str) -> Result<(), String> {
-        let settings = if has_git_identity(&self.path) {
+        let folder = HeldFolder::open(&self.path)?;
+        let settings = if has_git_identity(folder.as_ref()) {
             &[]
         } else {
             checkout::OWN_NAME
         };
-        checkout::commit_all(&self.path, &self.branch, settings, message)
-            .map_err(|why| why.to_string())
+        checkout::commit_all(folder.as_ref(), &self.branch, settings, message)
+            .map_err(|why| why.in_folder(&self.path).to_string())
     }
 
     /// Commit what the task `id` left, which ended with `error`: the folder is removed after this, so only the branch
@@ -268,8 +273,10 @@ impl WorktreeLease {
     /// On conflict, runs `git merge --abort` so the root working tree stays clean and keeps
     /// the branch alive for inspection.
     pub fn merge_into_root(&mut self) -> Result<MergeOutcome, WorktreeError> {
+        let held = held(&self.root)?;
+        let root = held.as_ref();
         let ahead = git_output(
-            &self.root,
+            root,
             &["rev-list", "--count", &format!("HEAD..{}", self.branch)],
         )?;
         if ahead.trim() == "0" {
@@ -279,8 +286,8 @@ impl WorktreeLease {
             });
         }
 
-        refuse_open_merge(&self.root)?;
-        match git_merge_no_ff(&self.root, &self.branch) {
+        refuse_open_merge(root)?;
+        match git_merge_no_ff(root, &self.branch) {
             Ok(()) => {
                 self.merged = true;
                 Ok(MergeOutcome::Merged {
@@ -289,7 +296,7 @@ impl WorktreeLease {
             }
             Err(details) => {
                 self.merged = false;
-                checkout::undo_merge(&self.root).map_err(|why| WorktreeError::Git {
+                checkout::undo_merge(root).map_err(|why| WorktreeError::Git {
                     command: "git merge --abort".to_string(),
                     message: format!(
                         "your project is still in the middle of merging `{}`, which had stopped at: {details}. Undoing it failed: {why}",
@@ -315,15 +322,19 @@ impl WorktreeLease {
             return;
         }
         self.cleaned = true;
-        let path = self.path.to_string_lossy();
-        let _ = checkout::change_worktrees(&self.root, &["remove", "--force", &path]);
+        // Git removes what is at the path, and behind a link that can be the work of another agent. Only the link goes
+        // with the folder that it is in.
+        if check_in_place(&self.path).is_ok() {
+            let path = self.path.to_string_lossy();
+            let _ = checkout::change_worktrees(&self.root, &["remove", "--force", &path]);
+        }
+        if let Some(temp_dir) = self.temp_dir.take() {
+            let _ = temp_dir.close();
+        }
         let _ = checkout::change_worktrees(&self.root, &["prune"]);
         // On a detached `HEAD` the merge is on no branch, so this one stays.
         if self.merged && matches!(checkout::current_branch(&self.root), Ok(Some(_))) {
             let _ = checkout::git(&self.root, &["branch", "-d", &self.branch]);
-        }
-        if let Some(temp_dir) = self.temp_dir.take() {
-            let _ = temp_dir.close();
         }
     }
 }
@@ -485,9 +496,22 @@ fn sanitize_branch_segment(raw: &str) -> String {
     }
 }
 
-/// Not [`checkout::git`]: the error names the command and has all that Git said, also of a folder that is gone.
+/// The folder itself, also when a link takes its place: the commands of another agent can put one there.
+fn held(folder: &Path) -> Result<HeldFolder, WorktreeError> {
+    HeldFolder::open(folder).map_err(|why| WorktreeError::Io(std::io::Error::other(why)))
+}
+
+/// In a worktree, [at the top](checkout::AT_TOP) of it.
+fn git_in(worktree: &Path, args: &[&str]) -> Result<String, WorktreeError> {
+    git_output(worktree, &[&[checkout::AT_TOP], args].concat())
+}
+
+/// Not [`checkout::git`]: the error names the command and has all that Git said.
 fn git_output(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let output = Command::new("git").arg("-C").arg(dir).args(args).output()?;
+    let output = checkout::git_command()
+        .args(args)
+        .current_dir(dir)
+        .output()?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -515,9 +539,9 @@ fn has_git_identity(dir: &Path) -> bool {
 
 fn git_commit(dir: &Path, message: &str) -> Result<(), WorktreeError> {
     if has_git_identity(dir) {
-        git_output(dir, &["commit", "-m", message])?;
+        git_in(dir, &["commit", "-m", message])?;
     } else {
-        git_output(
+        git_in(
             dir,
             &[
                 "-c",
@@ -535,8 +559,8 @@ fn git_commit(dir: &Path, message: &str) -> Result<(), WorktreeError> {
 
 /// Not [`checkout::git`]: it would cut a long list of conflicts.
 fn git_merge_no_ff(dir: &Path, branch: &str) -> Result<(), String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir);
+    let mut cmd = checkout::git_command();
+    cmd.current_dir(dir);
     if !has_git_identity(dir) {
         cmd.args(["-c", "user.name=Recodeing", "-c", "user.email=recode@local"]);
     }

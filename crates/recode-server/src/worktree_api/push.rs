@@ -7,15 +7,16 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use recode_core::Coded;
 use recode_tape::outgoing::{self, Checked, OutgoingError, Public};
+use recode_tools::HeldFolder;
 use serde_json::json;
 use std::path::Path;
 
 /// Look at what a push of `rev` ([`outgoing::check`]) to `origin` would send, and push that. The branch
 /// follows the one at `origin` then, as after `git push -u`.
 pub(crate) async fn send(folder: &Path, rev: &str) -> Result<(), OutgoingError> {
-    let (folder, rev) = (folder.to_path_buf(), rev.to_owned());
-    aside(move || {
-        let checked = outgoing::check(&folder, &rev, "origin")?;
+    let rev = rev.to_owned();
+    in_place(folder, move |folder| {
+        let checked = outgoing::check(folder, &rev, "origin")?;
         checked.following().send()
     })
     .await
@@ -51,12 +52,25 @@ pub(crate) fn refusal(state: &Shared, refused: &OutgoingError) -> Response {
 
 /// Do in `project` what a plain `git push` does, and answer the request for it.
 pub(crate) async fn push_plainly(state: &Shared, project: &Path) -> Response {
-    let folder = project.to_path_buf();
-    let sent = aside(move || outgoing::check_default(&folder)?.send_with_words()).await;
-    match sent {
+    let push = |folder: &Path| outgoing::check_default(folder)?.send_with_words();
+    match in_place(project, push).await {
         Ok(said) => json_response(state, StatusCode::OK, json!({ "ok": true, "output": said })),
         Err(refused) => refusal(state, &refused),
     }
+}
+
+/// `work` in `folder` while that is held: what a link leads to that took its place is not pushed.
+async fn in_place<T: Send + 'static>(
+    folder: &Path,
+    work: impl FnOnce(&Path) -> Result<T, OutgoingError> + Send + 'static,
+) -> Result<T, OutgoingError> {
+    let folder = folder.to_path_buf();
+    aside(move || {
+        let held = HeldFolder::open(&folder);
+        let held = held.map_err(|why| OutgoingError::NotChecked(why.into()))?;
+        work(held.as_ref())
+    })
+    .await
 }
 
 async fn aside<T: Send + 'static>(

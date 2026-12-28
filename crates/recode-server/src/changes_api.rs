@@ -11,6 +11,7 @@ use axum::{
 };
 use recode_core::Coded;
 use recode_gate::programs;
+use recode_tape::checkout::command_with_git;
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
@@ -249,7 +250,7 @@ pub(crate) async fn get_pr_status(
         );
     }
     let branch = current_branch(&project).await;
-    let mut cmd = Command::new("gh");
+    let mut cmd = Command::from(command_with_git("gh"));
     cmd.args([
         "pr",
         "view",
@@ -464,7 +465,7 @@ pub(crate) async fn get_ci_logs(
     let mut run_name = String::from("CI run");
 
     if run_id.is_none() {
-        let mut list_cmd = Command::new("gh");
+        let mut list_cmd = Command::from(command_with_git("gh"));
         list_cmd
             .args([
                 "run",
@@ -504,7 +505,7 @@ pub(crate) async fn get_ci_logs(
         );
     };
 
-    let mut view_cmd = Command::new("gh");
+    let mut view_cmd = Command::from(command_with_git("gh"));
     view_cmd
         .args(["run", "view", &id_str, "--log-failed"])
         .current_dir(&project);

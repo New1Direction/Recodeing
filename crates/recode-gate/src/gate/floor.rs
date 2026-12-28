@@ -104,7 +104,7 @@ impl Inner {
         let writes = each_once(written.map(|path| path.as_path()), base);
         self.workspace_stage(&input.tool, &writes, verdict);
         self.own_command_stage(&input.tool, &writes, verdict);
-        self.guarded_write(&input.tool, &writes)
+        self.guarded_write(input, base, &writes)
             .or_else(|| self.guarded_read(input, base))
             .or_else(|| self.command_stage(input, base, report?, verdict))
     }
@@ -200,10 +200,20 @@ impl Inner {
         })
     }
 
-    /// Stage 2: guarded files.
-    fn guarded_write(&self, tool: &str, writes: &[NormalPath]) -> Option<Block> {
-        let hit = writes.iter().find_map(|path| self.guarded.check(path))?;
-        let path = hit.path.display().to_string();
+    /// Stage 2: guarded files. Of a command, only what it says it writes is known.
+    fn guarded_write(
+        &self,
+        input: &FloorInput,
+        base: &Path,
+        writes: &[NormalPath],
+    ) -> Option<Block> {
+        let by_tool = input.facts.writes.iter().map(|path| path.as_path());
+        let by_tool = each_once(by_tool, base);
+        let by_tool = by_tool
+            .iter()
+            .find_map(|path| self.guarded.check_for_file_tool(path));
+        let hit = by_tool.or_else(|| writes.iter().find_map(|path| self.guarded.check(path)))?;
+        let (tool, path) = (&input.tool, hit.path.display().to_string());
         let lift = if hit.category == "settings" {
             format!(
                 "They listed it themselves under `gate.guarded_files` (`{}`) and can take it off that list.",

@@ -1,6 +1,7 @@
 //! What is pushed is what was looked at, and it gets where a plain `git push` would put it.
 #![cfg(unix)]
 
+mod held_names;
 mod outgoing_repo;
 
 use outgoing_repo::{Repo, found, git, key, passes, pattern, setting};
@@ -265,6 +266,22 @@ fn a_push_that_names_nothing_ends_as_git_would_have_ended_it() {
             state(by_git.path()),
             "{branch} {settings:?}"
         );
+    }
+}
+
+#[test]
+fn a_settings_file_of_old_counts_where_a_link_leads_to_the_repository() {
+    let repo = Repo::new();
+    repo.git(&["branch", "side"]);
+    repo.git(&["config", "--unset-all", "remote.origin.url"]);
+    let old_file = "URL: ../origin.git\nPush: refs/heads/side:refs/heads/moved\n";
+    repo.write(".git/remotes/origin", old_file);
+    held_names::keep_repository_at(&repo.work, &repo.top.path().join("kept"));
+
+    for name in held_names::names_of(&repo.work.canonicalize().unwrap()) {
+        let push = check_default(&name).unwrap().push();
+        let sent = push.get_args().last().unwrap().to_string_lossy();
+        assert!(sent.ends_with(":refs/heads/moved"), "{name:?}: {push:?}");
     }
 }
 

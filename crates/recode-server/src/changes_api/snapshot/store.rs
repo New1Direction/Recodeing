@@ -12,6 +12,8 @@
 
 use super::SnapshotError;
 use crate::project_git::{look, os_str};
+use recode_tape::checkout::git_command;
+use recode_tools::check_in_place;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -73,7 +75,7 @@ pub(in crate::changes_api) struct Store {
 impl Store {
     /// The repository for `project`, made when it is not there yet, for this process alone.
     pub async fn open(data: &Path, project: &Path) -> Result<Self, SnapshotError> {
-        let project = project.canonicalize().map_err(files)?;
+        let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         private_folder(&dir).map_err(files)?;
         // Without links, to tell what is below it.
@@ -103,7 +105,7 @@ impl Store {
 
     /// The repository for `project` to look at, or `None` when nothing was ever saved.
     pub fn look_at(data: &Path, project: &Path) -> Result<Option<Self>, SnapshotError> {
-        let project = project.canonicalize().map_err(files)?;
+        let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         Ok(dir.join(ATTRIBUTES).exists().then(|| Self {
             project,
@@ -118,7 +120,7 @@ impl Store {
     /// nothing in it yet. The one of the project stays as it is.
     pub fn aside(&self, folder: &Path) -> Result<Self, SnapshotError> {
         let aside = Self {
-            project: folder.canonicalize().map_err(files)?,
+            project: in_place(folder)?,
             dir: self.dir.clone(),
             borrowed: self.borrowed.clone(),
             index: INDEX_ASIDE,
@@ -132,7 +134,7 @@ impl Store {
         // The project's objects can only be used in the same format. Older Git knows one format.
         let format = in_project(&self.project, &["rev-parse", "--show-object-format"]).await;
         let format = format.map_or_else(|_| "sha1".to_owned(), |out| first_line(&out.stdout));
-        let mut command = alone(Command::new("git"));
+        let mut command = alone(Command::from(git_command()));
         command.args(["init", "--quiet", "--bare", "--template="]);
         if format != "sha1" {
             command.arg(format!("--object-format={format}"));
@@ -168,7 +170,7 @@ impl Store {
     ) -> Result<std::process::Output, SnapshotError> {
         let objects = beside.join("objects");
         std::fs::create_dir_all(&objects).map_err(files)?;
-        let mut command = Command::new("git");
+        let mut command = Command::from(git_command());
         command
             .args(args)
             .current_dir(folder)
@@ -258,7 +260,7 @@ impl Store {
     }
 
     fn command(&self, args: &[&str], objects: Objects) -> Command {
-        let mut command = alone(Command::new("git"));
+        let mut command = alone(Command::from(git_command()));
         for setting in SETTINGS {
             command.args(["-c", setting]);
         }
@@ -461,6 +463,12 @@ pub(super) fn remove(file: &Path) -> Result<(), SnapshotError> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(files(error)),
         _ => Ok(()),
     }
+}
+
+/// Where `folder` is, unless a link took its place: that leads to files which are not to be saved or written over.
+fn in_place(folder: &Path) -> Result<PathBuf, SnapshotError> {
+    check_in_place(folder).map_err(|why| SnapshotError::Files(why.to_string()))?;
+    folder.canonicalize().map_err(files)
 }
 
 pub(super) fn files(error: std::io::Error) -> SnapshotError {

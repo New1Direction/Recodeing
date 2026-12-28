@@ -183,7 +183,7 @@ impl Agent {
     ) -> Result<(), Stop> {
         for path in facts.reads.iter().chain(&facts.writes) {
             let normal = recode_gate::paths::normalize(path, &self.root);
-            if let Some(hit) = self.guarded.check(&normal) {
+            if let Some(hit) = self.guarded.check_for_file_tool(&normal) {
                 return Err(failed(format!(
                     "protected path: {} ({})",
                     hit.path.display(),

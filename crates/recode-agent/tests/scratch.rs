@@ -164,6 +164,40 @@ async fn a_symlink_in_the_scratch_folder_cannot_lead_out_of_it() {
     assert!(!f.elsewhere.join("probe.py").exists());
 }
 
+/// It lies among the temporary files, where commands may write: one can put a link in its place.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_that_took_the_place_of_the_scratch_folder_is_not_followed() {
+    let f = folders();
+    fs::write(f.elsewhere.join("private.txt"), "of the person").unwrap();
+    fs::remove_dir(&f.scratch).unwrap();
+    std::os::unix::fs::symlink(&f.elsewhere, &f.scratch).unwrap();
+    let write = |path: PathBuf| MockStep::tool("write_file", json!({"path": path, "content": "x"}));
+    let read = |path: PathBuf| MockStep::tool("read_file", json!({"path": path}));
+
+    let out = results(
+        &f.project,
+        Some(&f.scratch),
+        vec![
+            write(f.scratch.join("probe.py")),
+            read(f.scratch.join("private.txt")),
+            // By where the link leads.
+            write(f.elsewhere.join("probe.py")),
+            read(f.elsewhere.join("private.txt")),
+        ],
+    )
+    .await;
+
+    for said in &out {
+        assert!(said.contains("is_error: true"), "{said}");
+        assert!(!said.contains("of the person"), "{said}");
+    }
+    let link = f.scratch.to_str().unwrap();
+    assert!(out[0].contains("a link took the place of"), "{}", out[0]);
+    assert!(out[0].contains(link), "{}", out[0]);
+    assert!(!f.elsewhere.join("probe.py").exists());
+}
+
 #[tokio::test]
 async fn without_a_scratch_folder_paths_outside_the_project_are_refused_as_before() {
     let f = folders();

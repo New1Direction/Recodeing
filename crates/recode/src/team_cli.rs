@@ -4,6 +4,7 @@
 //! no-push defaults) and `.agents/skills/*/SKILL.md` into Git so every teammate inherits the
 //! team's guardrails on `git pull` with zero vendor cloud lock-in and SHA-256 trust review.
 
+use crate::github_cli::write_in;
 use crate::permissions;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand, ValueEnum};
@@ -218,31 +219,21 @@ pub(crate) fn init_team(
             settings_path.display()
         );
     }
-    if let Some(parent) = settings_path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
     let mut created = Vec::new();
 
     let jsonc = render_team_settings_jsonc(max_micro_usd, gate, network);
-    std::fs::write(&settings_path, jsonc)
-        .with_context(|| format!("failed to write {}", settings_path.display()))?;
+    write_in(project, &settings_path, &jsonc)?;
     created.push(settings_path);
 
     let gitignore_path = project.join(".recode").join(".gitignore");
     if !gitignore_path.exists() {
-        std::fs::write(&gitignore_path, RECODE_DIR_GITIGNORE)
-            .with_context(|| format!("failed to write {}", gitignore_path.display()))?;
+        write_in(project, &gitignore_path, RECODE_DIR_GITIGNORE)?;
         created.push(gitignore_path);
     }
 
     if discover_repo_skills(project).is_empty() {
-        let skill_dir = project.join(".agents").join("skills").join("team-verify");
-        std::fs::create_dir_all(&skill_dir)
-            .with_context(|| format!("failed to create {}", skill_dir.display()))?;
-        let skill_path = skill_dir.join("SKILL.md");
-        std::fs::write(&skill_path, STARTER_SKILL_MD)
-            .with_context(|| format!("failed to write {}", skill_path.display()))?;
+        let skill_path = project.join(".agents/skills/team-verify/SKILL.md");
+        write_in(project, &skill_path, STARTER_SKILL_MD)?;
         created.push(skill_path);
     }
 
@@ -481,5 +472,22 @@ mod tests {
             collect_status(&dirs, &project).unwrap().trust,
             ProjectSettingsTrust::NotTrusted
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_for_a_team_is_written_where_a_link_leads() {
+        for place in [".recode", ".agents", ".agents/skills"] {
+            let top = tempfile::tempdir().unwrap();
+            let (project, outside) = (top.path().join("project"), top.path().join("outside"));
+            std::fs::create_dir_all(project.join(place).parent().unwrap()).unwrap();
+            std::fs::create_dir(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, project.join(place)).unwrap();
+
+            let made = init_team(&project, 5.0, TeamGateArg::Ask, TeamNetworkArg::Deny, true);
+
+            assert!(made.unwrap_err().to_string().contains("link"), "{place}");
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{place}");
+        }
     }
 }

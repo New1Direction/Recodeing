@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use recode_gate::programs::{self, RunError};
+use recode_tape::checkout::git_command;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -150,7 +151,7 @@ fn resolve_repo_url(raw: &str) -> Result<(String, String, String), String> {
 }
 
 fn cache_base() -> PathBuf {
-    std::env::temp_dir().join("recode-librarian")
+    recode_tools::temporary_folder().join("recode-librarian")
 }
 
 async fn list_cached_repos(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -162,7 +163,9 @@ async fn list_cached_repos(State(state): State<Arc<Shared>>, headers: HeaderMap)
     if let Ok(entries) = fs::read_dir(&base) {
         for entry in entries.flatten().take(24) {
             let path = entry.path();
-            if !path.join(".git").exists() {
+            // A link is no clone: a command made it.
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if !is_folder || !path.join(".git").exists() {
                 continue;
             }
             let slug = entry.file_name().to_string_lossy().into_owned();
@@ -243,24 +246,30 @@ async fn query_external_repo(
     }
 
     let base = cache_base();
-    if let Err(e) = fs::create_dir_all(&base) {
-        return json_response(
+    let no_folder = |why: String| {
+        json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "cache_error", "message": format!("Cache dir error: {e}") }),
-        );
-    }
+            json!({ "error": "cache_error", "message": format!("Cache dir error: {why}") }),
+        )
+    };
     let dir_name = match &rev {
         Some(r) => format!("{slug}__{}", r.replace('/', "_")),
         None => slug,
     };
     let repo_dir = base.join(dir_name);
+    if let Err(moved) = recode_tools::check_place(&repo_dir) {
+        return no_folder(moved.to_string());
+    }
+    if let Err(e) = fs::create_dir_all(&base) {
+        return no_folder(e.to_string());
+    }
     if req.refresh && repo_dir.exists() {
         let _ = fs::remove_dir_all(&repo_dir);
     }
     if !repo_dir.join(".git").exists() {
         // Not `worktree_commit::git`: a server that does not answer is given up after a while, and Git asks nobody.
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::from(git_command());
         if display.starts_with("local:") {
             cmd.args(["-c", "protocol.file.allow=always"]);
         } else {
@@ -307,6 +316,9 @@ async fn query_external_repo(
         }
     }
 
+    if let Err(moved) = recode_tools::check_in_place(&repo_dir) {
+        return no_folder(moved.to_string());
+    }
     let commit = git_short_line(&repo_dir, &["rev-parse", "--short", "HEAD"])
         .await
         .unwrap_or_else(|| "HEAD".into());

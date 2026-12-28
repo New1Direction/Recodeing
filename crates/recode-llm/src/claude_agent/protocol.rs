@@ -38,6 +38,10 @@ pub fn apply_isolation_env(cmd: &mut Command) {
         .env("MAX_MCP_OUTPUT_TOKENS", "200000")
         .env("CLAUDE_CODE_POLISHED_DEWDROP", "drop")
         .env("CLAUDE_CODE_ENTRYPOINT", "recode")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
         .env_remove("CLAUDE_CODE_SIMPLE")
         .env_remove("CLAUDE_CODE_EFFORT_LEVEL")
         .env_remove("MCP_TOOL_TIMEOUT");

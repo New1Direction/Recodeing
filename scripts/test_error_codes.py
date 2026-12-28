@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # How many functions of each crate that others can call answer with a text for an error. Only lower these.
 STRING_ERRORS = {
     "recode": 5,
-    "recode-agent": 45,
+    "recode-agent": 41,
     "recode-bots": 5,
     "recode-core": 4,
     "recode-ext": 18,

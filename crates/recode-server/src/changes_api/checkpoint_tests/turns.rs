@@ -1,6 +1,8 @@
 //! A rewind next to a turn of the agent, to another rewind, and to a tab that is closed.
 
 use super::Project;
+use crate::theirs::Theirs;
+use futures_util::{Sink, Stream, StreamExt};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -56,11 +58,15 @@ struct Chat {
 
 impl Chat {
     async fn open() -> Self {
+        Self::open_in("live").await
+    }
+
+    async fn open_in(mode: &str) -> Self {
         let project = Project::open().await;
         let dir = project.dir.clone();
         drop(project);
         let agent = script(dir.path().join("agent"), AGENT);
-        let project = Project::serve(dir, "live", false, agent.clone()).await;
+        let project = Project::serve(dir, mode, false, agent.clone()).await;
         Self { project, agent }
     }
 
@@ -70,7 +76,10 @@ impl Chat {
     }
 
     /// The page's connection to the chat.
-    async fn connect(&self) -> impl futures_util::Sink<Message, Error = impl std::fmt::Debug> {
+    async fn connect(
+        &self,
+    ) -> impl Sink<Message, Error = impl std::fmt::Debug> + Stream<Item = impl std::fmt::Debug>
+    {
         let address = format!("{}/session", self.project.base.replace("http:", "ws:"));
         let mut request = address.into_client_request().unwrap();
         let headers = request.headers_mut();
@@ -83,7 +92,7 @@ impl Chat {
     }
 }
 
-async fn say(page: &mut (impl futures_util::Sink<Message> + Unpin), text: &str) {
+async fn say(page: &mut (impl Sink<Message> + Unpin), text: &str) {
     let line = json!({ "type": "user", "message": { "content": text } }).to_string();
     let sent = futures_util::SinkExt::send(page, Message::Text(line.into())).await;
     assert!(sent.is_ok(), "the message was sent");
@@ -174,6 +183,30 @@ async fn a_second_rewind_waits_for_the_first() {
     assert_eq!(project.read("a.txt").unwrap(), "one\n");
     project.rewind(&safety(&first)).await;
     assert_eq!(project.read("a.txt").unwrap(), "an hour of work\n");
+}
+
+/// A project can lie in a folder that the commands of an agent somewhere else may write.
+#[tokio::test]
+async fn a_chat_does_not_start_behind_a_link_in_the_place_of_its_project() {
+    for mode in ["live", "demo"] {
+        let chat = Chat::open_in(mode).await;
+        let root = chat.project.root();
+        let theirs = Theirs::like(&root, "main");
+        theirs.take_place(&root);
+
+        let mut page = Box::pin(chat.connect().await);
+        let told = tokio::time::timeout(A_MOMENT, page.next()).await;
+        // The page can be told that there is no session, and closed: then this message goes nowhere.
+        let line = json!({ "type": "user", "message": { "content": "write something" } });
+        let line = Message::Text(line.to_string().into());
+        let _ = futures_util::SinkExt::send(&mut page, line).await;
+        tokio::time::sleep(A_MOMENT).await;
+
+        assert_eq!(chat.got(), "", "{mode}: no agent was started");
+        theirs.assert_untouched();
+        let told = format!("{told:?}");
+        assert!(told.contains("Could not start Recode"), "{mode}: {told}");
+    }
 }
 
 #[tokio::test]

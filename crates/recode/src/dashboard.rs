@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use recode_server::EditorSelection;
+use recode_tape::checkout::command_with_git;
 use serde::Deserialize;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -49,15 +50,15 @@ pub fn seed_demo_project(project: &Path) -> Result<()> {
     } else {
         "git"
     };
-    let _ = std::process::Command::new(git)
+    let _ = command_with_git(git)
         .args(["init", "-q"])
         .current_dir(project)
         .status();
-    let _ = std::process::Command::new(git)
+    let _ = command_with_git(git)
         .args(["add", "-A"])
         .current_dir(project)
         .status();
-    let _ = std::process::Command::new(git)
+    let _ = command_with_git(git)
         .args([
             "-c",
             "user.name=Recodeing Demo",
@@ -213,52 +214,72 @@ pub(crate) fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
     Ok(page)
 }
 
-pub(crate) fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
-    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
+pub(crate) fn open_desktop_window(
+    url: &str,
+    work_dir: &Path,
+    project: &Path,
+) -> Result<tempfile::TempDir> {
+    let launch_dir = recode_gate::work_folder(work_dir, "recode-open-")
         .context("cannot create a private directory for the dashboard launch page")?;
-    let page = write_launch_page(launch_dir.path(), url)?;
+    let launch_real = launch_dir
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|_| launch_dir.path().to_path_buf());
+    let page = write_launch_page(&launch_real, url)?;
     let page_url = url::Url::from_file_path(&page)
         .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
     let app_flag = format!("--app={page_url}");
-    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Arc.app/Contents/MacOS/Arc",
+    let app_candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
+        vec![
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            PathBuf::from("/Applications/Arc.app/Contents/MacOS/Arc"),
         ]
     } else if cfg!(target_os = "linux") {
-        &[
+        [
             "google-chrome",
             "chromium",
             "chromium-browser",
             "microsoft-edge",
         ]
+        .into_iter()
+        .filter_map(|name| recode_tools::installed_program(name, project))
+        .collect()
     } else {
-        &[]
+        Vec::new()
     };
-    for bin in app_candidates {
-        if let Ok(child) = std::process::Command::new(bin)
-            .arg(&app_flag)
+    let safe_path = recode_tools::safe_path_env(Some(project))
+        .unwrap_or_else(|| std::ffi::OsString::from("/usr/bin:/bin"));
+    for bin in &app_candidates {
+        let mut cmd = std::process::Command::new(bin);
+        cmd.arg(&app_flag)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+            .stderr(std::process::Stdio::null());
+        if cfg!(target_os = "linux") {
+            cmd.env("PATH", &safe_path);
+        }
+        if let Ok(child) = cmd.spawn() {
             drop(child);
             return Ok(launch_dir);
         }
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
+    let opener: Option<PathBuf> = if cfg!(target_os = "macos") {
+        Some(PathBuf::from("/usr/bin/open"))
     } else {
-        "xdg-open"
+        recode_tools::installed_program("xdg-open", project)
     };
-    let _ = std::process::Command::new(opener)
-        .arg(&page)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    if let Some(opener) = opener {
+        let mut cmd = std::process::Command::new(opener);
+        cmd.arg(&page)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if cfg!(target_os = "linux") {
+            cmd.env("PATH", &safe_path);
+        }
+        let _ = cmd.spawn();
+    }
     Ok(launch_dir)
 }
 

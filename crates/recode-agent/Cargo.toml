@@ -41,7 +41,6 @@ tempfile.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
 which.workspace = true
-url.workspace = true
 
 [dev-dependencies]
 recode-tools = { workspace = true, features = ["vm-room"] }

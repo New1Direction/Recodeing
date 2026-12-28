@@ -103,10 +103,12 @@ fn message_to_reviewed_patch_to_pull_request() {
     // The lead's second wake saw the worker's evidence, fenced as data.
     let ctx = std::fs::read_to_string(h.fake.join("lead_ctx_2.md")).unwrap();
     assert!(ctx.contains("<task-evidence>") && ctx.contains("+hello fixed"));
-    // Usage: confirmed counts from the runs, never invented.
-    let totals = runs::requests_since(h.ctl.conn(), &bot.id, 0).unwrap();
-    assert_eq!(totals.reserved_or_unknown, 0);
-    assert!(totals.confirmed >= 4);
+    // Usage: confirmed counts from the runs, never invented. The lead was counted when it started.
+    let totals = |h: &Harness| runs::requests_since(h.ctl.conn(), &bot.id, 0).unwrap();
+    h.until(20, "every run said what it used", |h| {
+        totals(h).reserved_or_unknown == 0
+    });
+    assert!(totals(&h).confirmed >= 4);
 }
 
 #[test]

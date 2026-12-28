@@ -20,6 +20,7 @@ use crate::snapshot;
 use crate::util::{atomic_write, nonce, now_ms};
 use crate::{db, orb, tasks};
 use anyhow::{Context, Result, bail};
+use recode_tape::checkout::git_command;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::fs::File;
@@ -487,7 +488,7 @@ impl Host {
                 [..16],
         );
         if cache.join(".git").exists() {
-            let st = Command::new("git")
+            let st = git_command()
                 .arg("-C")
                 .arg(&cache)
                 .args(["fetch", "-q", "origin"])
@@ -495,10 +496,8 @@ impl Host {
             if !st.success() {
                 bail!("git fetch {source} failed");
             }
-            let target = git_ref
-                .map(|r| format!("origin/{r}"))
-                .unwrap_or_else(|| "origin/HEAD".into());
-            let st = Command::new("git")
+            let target = git_ref.map_or_else(|| "origin/HEAD".into(), |r| format!("origin/{r}"));
+            let st = git_command()
                 .arg("-C")
                 .arg(&cache)
                 .args(["reset", "-q", "--hard", &target])
@@ -508,7 +507,7 @@ impl Host {
             }
         } else {
             std::fs::create_dir_all(cache.parent().unwrap())?;
-            let mut c = Command::new("git");
+            let mut c = git_command();
             c.args(["clone", "-q"]);
             if let Some(r) = git_ref {
                 c.args(["--branch", r]);
@@ -822,7 +821,7 @@ impl Host {
             }
         };
         crate::isolation::verify_container(&cid, NETWORK)?;
-        let commit = Command::new("git")
+        let commit = git_command()
             .arg("-C")
             .arg(repo)
             .args(["rev-parse", "HEAD"])
@@ -854,7 +853,7 @@ impl Host {
         let tmp = self.home.join("orbs").join(&r.name).join("clone");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp)?;
-        let st = Command::new("git")
+        let st = git_command()
             .args(["clone", "-q", "--no-hardlinks"])
             .arg(repo)
             .arg(tmp.join("project"))
@@ -868,7 +867,7 @@ impl Host {
             |row| row.get(0),
         )?;
         if let Some(url) = url {
-            Command::new("git")
+            git_command()
                 .arg("-C")
                 .arg(tmp.join("project"))
                 .args(["remote", "set-url", "origin", &url])

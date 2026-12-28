@@ -6,8 +6,10 @@
 //! files are automatically restored on disk and a structured violation is reported to the model.
 
 use ignore::WalkBuilder;
+use recode_tools::HeldFolder;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::Path;
 
 const MAX_LOCKED_FILE_BYTES: u64 = 512 * 1024;
 const MAX_LOCKED_FILES: usize = 512;
@@ -36,6 +38,8 @@ pub(crate) struct TestLockSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TestLockViolation {
     pub(crate) restored_files: Vec<String>,
+    /// Each with the reason.
+    pub(crate) not_restored: Vec<String>,
     pub(crate) new_skip_files: Vec<String>,
 }
 
@@ -46,6 +50,12 @@ impl TestLockViolation {
             parts.push(format!(
                 "restored modified/deleted locked test file(s): {}",
                 self.restored_files.join(", ")
+            ));
+        }
+        if !self.not_restored.is_empty() {
+            parts.push(format!(
+                "could not restore locked test file(s): {}",
+                self.not_restored.join(", ")
             ));
         }
         if !self.new_skip_files.is_empty() {
@@ -124,8 +134,32 @@ fn normalize_rel(root: &Path, full: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
+/// The bytes of the file `rel`. A link is not followed: what it leads to is not a test of the project.
+fn read_locked(project: &HeldFolder, rel: &str) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = project.open_file(Path::new(rel))?;
+    file.take(MAX_LOCKED_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Writes a locked file again. A link on the way to it was put there since, so it is taken away. What it leads to stays.
+fn put_back(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    recode_tools::check_in_place(root)?;
+    let mut place = root.to_path_buf();
+    for part in Path::new(rel) {
+        place.push(part);
+        if place.is_symlink() {
+            let removed = std::fs::remove_file(&place);
+            removed.map_err(|error| format!("a link is in its place: {error}"))?;
+        }
+    }
+    recode_tools::write_bytes(root, &place, bytes)
+}
+
 impl TestLockSnapshot {
     pub(crate) fn capture(root: &Path) -> Self {
+        let project = HeldFolder::open(root).ok();
         let mut locked_files = BTreeMap::new();
         let mut source_skip_counts = BTreeMap::new();
 
@@ -150,7 +184,8 @@ impl TestLockSnapshot {
                 continue;
             };
             if is_test_or_verifier_path(&rel) {
-                if let Ok(bytes) = std::fs::read(path) {
+                let bytes = project.as_ref().map(|project| read_locked(project, &rel));
+                if let Some(Ok(bytes)) = bytes {
                     locked_files.insert(
                         rel,
                         LockedTestFile {
@@ -180,17 +215,16 @@ impl TestLockSnapshot {
     /// deleted test file automatically on disk) and detects newly added skip markers in source code.
     pub(crate) fn verify_and_restore(&self, root: &Path) -> Option<TestLockViolation> {
         let mut restored_files = Vec::new();
+        let mut not_restored = Vec::new();
+        let project = HeldFolder::open(root).ok();
         for (rel, locked) in &self.locked_files {
-            let full: PathBuf = root.join(rel);
-            let intact = std::fs::read(&full)
-                .ok()
-                .is_some_and(|cur| sha256_bytes(&cur) == locked.sha256);
-            if !intact {
-                if let Some(parent) = full.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&full, &locked.bytes);
-                restored_files.push(rel.clone());
+            let now = project.as_ref().map(|project| read_locked(project, rel));
+            if now.is_some_and(|now| now.is_ok_and(|now| sha256_bytes(&now) == locked.sha256)) {
+                continue;
+            }
+            match put_back(root, rel, &locked.bytes) {
+                Ok(()) => restored_files.push(rel.clone()),
+                Err(why) => not_restored.push(format!("{rel} ({why})")),
             }
         }
 
@@ -223,11 +257,12 @@ impl TestLockSnapshot {
             }
         }
 
-        if restored_files.is_empty() && new_skip_files.is_empty() {
+        if restored_files.is_empty() && not_restored.is_empty() && new_skip_files.is_empty() {
             None
         } else {
             Some(TestLockViolation {
                 restored_files,
+                not_restored,
                 new_skip_files,
             })
         }
@@ -269,5 +304,85 @@ mod tests {
             "assert(1 === 2);\n",
             "locked test file must be restored automatically"
         );
+    }
+
+    /// A project with a locked test, and beside it a folder with another file of that name.
+    #[cfg(unix)]
+    fn locked() -> (tempfile::TempDir, std::path::PathBuf, TestLockSnapshot) {
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        for (folder, text) in [("project/tests", LOCKED), ("outside", "mine\n")] {
+            std::fs::create_dir_all(top.join(folder)).unwrap();
+            std::fs::write(top.join(folder).join("a.test.ts"), text).unwrap();
+        }
+        let snap = TestLockSnapshot::capture(&top.join("project"));
+        assert_eq!(snap.locked_count(), 1);
+        (temp, top, snap)
+    }
+
+    #[cfg(unix)]
+    const LOCKED: &str = "assert(1 === 2);\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_test_is_put_back_in_its_place_and_not_where_a_link_leads() {
+        for (place, target) in [
+            ("project/tests/a.test.ts", "outside/a.test.ts"),
+            ("project/tests/a.test.ts", "outside/none.ts"),
+            // It has the same text, which can change later.
+            ("project/tests/a.test.ts", "moved"),
+            ("project/tests", "outside"),
+        ] {
+            let (_temp, top, snap) = locked();
+            std::fs::rename(top.join(place), top.join("moved")).unwrap();
+            std::os::unix::fs::symlink(top.join(target), top.join(place)).unwrap();
+            let root = top.join("project");
+
+            let said = snap.verify_and_restore(&root).expect(target).summary();
+
+            assert!(said.starts_with("restored"), "{target}: {said}");
+            assert!(!top.join(place).is_symlink(), "{target}");
+            let read = |file: &str| std::fs::read_to_string(top.join(file)).unwrap();
+            assert_eq!(read("project/tests/a.test.ts"), LOCKED, "{target}");
+            assert_eq!(read("outside/a.test.ts"), "mine\n", "{target}");
+            assert!(!top.join("outside/none.ts").exists());
+            assert_eq!(snap.verify_and_restore(&root), None, "{target}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_test_that_could_not_be_put_back_is_not_called_restored() {
+        let (_temp, top, snap) = locked();
+        let (root, file) = (top.join("project"), top.join("project/tests/a.test.ts"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let blocked = snap.verify_and_restore(&root).unwrap().summary();
+        std::fs::rename(&root, top.join("moved")).unwrap();
+        std::os::unix::fs::symlink(top.join("outside"), &root).unwrap();
+        let replaced = snap.verify_and_restore(&root).unwrap().summary();
+
+        for said in [&blocked, &replaced] {
+            assert!(said.starts_with("could not restore"), "{said}");
+            assert!(said.contains("tests/a.test.ts"), "{said}");
+        }
+        assert!(replaced.contains("is not where it was"), "{replaced}");
+        assert!(!top.join("outside/tests").exists());
+    }
+
+    /// Commands can change such a file, so it has to be locked like the others.
+    #[cfg(unix)]
+    #[test]
+    fn a_test_with_a_second_name_is_locked_too() {
+        let (_temp, top, _) = locked();
+        let (root, file) = (top.join("project"), top.join("project/tests/a.test.ts"));
+        std::fs::hard_link(&file, top.join("second")).unwrap();
+        let snap = TestLockSnapshot::capture(&root);
+        assert_eq!(snap.verify_and_restore(&root), None);
+
+        std::fs::write(top.join("second"), "assert(true);\n").unwrap();
+
+        assert!(snap.verify_and_restore(&root).is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), LOCKED);
     }
 }

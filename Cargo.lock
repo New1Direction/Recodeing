@@ -2946,7 +2946,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "url",
  "which",
 ]
 
@@ -3234,17 +3233,23 @@ name = "recode-tools"
 version = "1.32.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "getrandom 0.4.3",
  "hex",
  "ignore",
  "recode-core",
  "recode-ext",
  "recode-ffi",
+ "recode-gate",
  "recode-tape",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "which",
 ]
 
 [[package]]

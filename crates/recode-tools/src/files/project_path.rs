@@ -1,6 +1,8 @@
 //! Turn a path the model gave into a path inside the project, or refuse it.
 
+use recode_core::Coded;
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 /// Longest path text accepted before it is resolved; the resolved path has its own limits.
@@ -75,6 +77,110 @@ fn outside(requested: &Path) -> String {
         "`{}` is outside the project; give paths relative to the project root, such as `src/main.rs`{hint}",
         requested.display()
     )
+}
+
+/// Why a file tool does not use a path. Its text says all of it.
+#[derive(Debug, thiserror::Error)]
+pub enum PathRefused {
+    #[error("path is outside the project")]
+    Outside,
+    #[error("parent traversal is not allowed")]
+    StepUp,
+    #[error("symlinks are not supported by these tools")]
+    Link,
+    #[error("the project is not where it was: a link took the place of {}", .0.display())]
+    Replaced(PathBuf),
+    #[error("cannot inspect {}: {why}", .path.display())]
+    Unknown { path: PathBuf, why: io::Error },
+    #[error("cannot remove {}: {why}", .path.display())]
+    NotRemoved { path: PathBuf, why: io::Error },
+}
+
+impl Coded for PathRefused {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Outside => "path_outside_project",
+            Self::StepUp => "path_steps_up",
+            Self::Link => "path_through_link",
+            Self::Replaced(_) => "project_replaced",
+            Self::Unknown { .. } => "path_unknown",
+            Self::NotRemoved { .. } => "path_not_removed",
+        }
+    }
+}
+
+/// For a caller that answers with a text.
+impl From<PathRefused> for String {
+    fn from(refused: PathRefused) -> String {
+        refused.to_string()
+    }
+}
+
+/// Refuse a `path` outside `root`, one that a symlink leads to, and any path at all once the project
+/// is not where it was.
+pub(super) fn check_path(root: &Path, path: &Path) -> Result<(), PathRefused> {
+    let relative = path.strip_prefix(root).map_err(|_| PathRefused::Outside)?;
+    check_in_place(root)?;
+    let mut current = root.to_path_buf();
+    for part in relative.components() {
+        match part {
+            Component::CurDir => continue,
+            Component::Normal(name) => current.push(name),
+            _ => return Err(PathRefused::StepUp),
+        }
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Err(PathRefused::Link),
+            Ok(_) => {}
+            Err(why) if why.kind() == ErrorKind::NotFound => {}
+            Err(why) => return Err(PathRefused::Unknown { path: current, why }),
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a project folder that was replaced since it was resolved. A command can have put a link in its place or in that
+/// of a folder above it: the project can be a worktree in another one, whose commands may write all of the way to it.
+/// What is written there would go wherever the link leads.
+///
+/// A link in `/` is followed. Only the system makes those, such as `/tmp` on macOS.
+pub fn check_in_place(root: &Path) -> Result<(), PathRefused> {
+    let mut place = PathBuf::new();
+    for part in root.components() {
+        place.push(part);
+        if place.parent() == Some(Path::new("/")) {
+            continue;
+        }
+        match fs::symlink_metadata(&place) {
+            Ok(found) if found.is_symlink() => return Err(PathRefused::Replaced(place)),
+            Ok(_) => {}
+            Err(why) => return Err(PathRefused::Unknown { path: place, why }),
+        }
+    }
+    Ok(())
+}
+
+/// [`check_in_place`] for a `folder` that can be gone, or not there yet: for the nearest one above it that is there.
+pub fn check_place(folder: &Path) -> Result<(), PathRefused> {
+    let mut above = folder.ancestors();
+    let there = above.find(|folder| folder.symlink_metadata().is_ok());
+    check_in_place(there.unwrap_or(folder))
+}
+
+/// The folder for temporary files. The person can keep it on another disk, behind a link, which is followed here. Any
+/// link inside it was made by a command.
+pub fn temporary_folder() -> PathBuf {
+    let folder = std::env::temp_dir();
+    folder.canonicalize().unwrap_or(folder)
+}
+
+/// `root` as the system knows it: with the link in `/` followed that [`check_in_place`] lets through, and no other.
+pub(crate) fn with_real_top(root: &Path) -> io::Result<PathBuf> {
+    if !root.is_absolute() {
+        return Ok(root.to_path_buf());
+    }
+    let mut parts = root.components();
+    let top: PathBuf = parts.by_ref().take(2).collect();
+    Ok(top.canonicalize()?.join(parts.as_path()))
 }
 
 #[cfg(test)]

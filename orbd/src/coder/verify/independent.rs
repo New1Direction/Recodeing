@@ -3,6 +3,7 @@
 use crate::coder::{PROJECT_ROOT, Run, excerpt, run_dir, shell_quote};
 use crate::host::{Host, OrbRec};
 use anyhow::{Context, Result, bail};
+use recode_tape::checkout::git_command;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -96,7 +97,7 @@ pub(crate) fn independent_check(
     if !have_source {
         // No prepared snapshot: copy a clean clone of the source in.
         let tmp = stage.join("src");
-        let st = Command::new("git")
+        let st = git_command()
             .args(["clone", "-q", "--no-hardlinks"])
             .arg(&rec.repo)
             .arg(tmp.join("project"))

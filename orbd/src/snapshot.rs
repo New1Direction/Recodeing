@@ -8,12 +8,12 @@
 use crate::paths::OrbPaths;
 use crate::util::{now_ms, sha256_file, sha256_hex};
 use anyhow::{Context, Result, bail};
+use recode_tape::checkout::git_command;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub const KEY_SCHEMA: &str = "orbd-env-key/v2-isolated";
 pub const SNAPSHOT_TTL_MS: i64 = 72 * 3600 * 1000;
@@ -95,11 +95,7 @@ impl KeyComponents {
 }
 
 fn git(project: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(args)
-        .output()?;
+    let out = git_command().arg("-C").arg(project).args(args).output()?;
     if !out.status.success() {
         bail!(
             "git {}: {}",
@@ -304,6 +300,7 @@ pub fn check_not_inside(m: &SnapshotManifest, orb: &OrbPaths) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn repo() -> PathBuf {
         let d = std::env::temp_dir().join(format!("orbd-snap-{}", crate::util::nonce()));

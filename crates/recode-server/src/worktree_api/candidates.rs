@@ -10,6 +10,7 @@ use super::{
     ArmTempWorktree, AttemptSummary, CandidateArmConfig, ThreadRunContext, WorkerExecConfig,
     now_ms, random_short_id, update_thread_record,
 };
+use crate::project_fs::create_project_dir;
 use crate::stop_signal::StopSignal;
 use crate::worktree_commit::{OWN_NAME, commit_all};
 use crate::worktree_list;
@@ -84,12 +85,12 @@ pub(super) async fn run_isolated_candidate_arm(
     } = cfg;
     let short = random_short_id();
     let arm_branch = format!("recode/cand-{short}");
-    let arm_dir = ctx_project
-        .join(".recode")
-        .join("worktrees")
-        .join(format!("cand-{short}"));
+    let no_worktree = |why| format!("Could not create candidate worktree `{arm_branch}`: {why}");
+    let worktrees = create_project_dir(&ctx_project, Path::new(worktree_list::IN_PROJECT));
+    let worktrees = worktrees.map_err(no_worktree)?;
+    let arm_dir = worktrees.join(format!("cand-{short}"));
     let added = worktree_list::add(&ctx_project, &arm_branch, &arm_dir, &base_commit).await;
-    added.map_err(|why| format!("Could not create candidate worktree `{arm_branch}`: {why}"))?;
+    added.map_err(no_worktree)?;
 
     let started = Instant::now();
     let model_name = model.clone().unwrap_or_else(|| "default".to_string());
@@ -260,8 +261,8 @@ async fn keep_branch(project: &Path, arm: &ArmTempWorktree) -> String {
     if let Err(why) = commit_all(wt_dir, branch, OWN_NAME, message).await {
         return format!("`{label}` in {folder}, because {why}");
     }
-    match worktree_list::change(project, &["remove", "--force", &folder]).await {
-        Ok(_) => format!("`{label}` on branch `{branch}`"),
+    match worktree_list::remove(project, wt_dir).await {
+        Ok(()) => format!("`{label}` on branch `{branch}`"),
         Err(why) => format!(
             "`{label}` on branch `{branch}`, with its folder {folder}, which Git did not remove: {why}"
         ),

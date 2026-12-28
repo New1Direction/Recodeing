@@ -8,7 +8,7 @@
 
 use crate::checks::{self, Shell};
 use crate::state_reply::{Refusal, respond};
-use crate::{Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, json_response, preview_files, status_response};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -124,19 +124,10 @@ fn max_pins_reached() -> Refusal {
     Refusal::new(StatusCode::CONFLICT, "max_pins_reached")
 }
 
-fn safe_rel_file(project: &Path, raw_rel: &str) -> Option<PathBuf> {
-    let rel = Path::new(raw_rel.trim_start_matches('/'));
-    for c in rel.components() {
-        if !matches!(c, Component::Normal(_)) {
-            return None;
-        }
-    }
-    let full = project.join(rel);
-    let meta = fs::symlink_metadata(&full).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return None;
-    }
-    Some(full)
+/// What is in the page that a pin is about, which is read as a preview shows it.
+fn page_of(project: &Path, target: &str) -> Option<String> {
+    let asked = Path::new(target.trim_start_matches('/'));
+    String::from_utf8(preview_files::read(project, asked).ok()?).ok()
 }
 
 fn extract_auto_landmarks(html: &str) -> Vec<String> {
@@ -215,14 +206,12 @@ async fn evaluate_pin(state: &Shared, project: &Path, pin: &mut BehavioralPin) -
             passed
         }
         _ => {
-            let Some(file_path) = safe_rel_file(project, &pin.target) else {
+            let Some(content) = page_of(project, &pin.target) else {
                 pin.last_passed = Some(false);
-                pin.last_detail = Some(format!("Pinned file `{}` is missing.", pin.target));
-                return false;
-            };
-            let Ok(content) = fs::read_to_string(&file_path) else {
-                pin.last_passed = Some(false);
-                pin.last_detail = Some(format!("Could not read `{}`.", pin.target));
+                pin.last_detail = Some(format!(
+                    "Pinned file `{}` is missing or cannot be read.",
+                    pin.target
+                ));
                 return false;
             };
             let mut missing = Vec::new();
@@ -322,14 +311,13 @@ async fn pin_state(state: &Shared, req: CreatePinReq) -> Result<Value, Refusal> 
 }
 
 fn landmarks_of(project: &Path, target: &str) -> Result<Vec<String>, Refusal> {
-    let page = safe_rel_file(project, target).ok_or_else(|| {
+    let html = page_of(project, target).ok_or_else(|| {
         let message = format!("Target file `{target}` not found to pin.");
         Refusal::Other(
             StatusCode::BAD_REQUEST,
             json!({ "error": "missing_target", "message": message }),
         )
     })?;
-    let html = fs::read_to_string(page).unwrap_or_default();
     Ok(extract_auto_landmarks(&html))
 }
 

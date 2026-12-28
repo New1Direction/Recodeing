@@ -27,14 +27,17 @@ fn staged_workspace_copy_skips_sensitive_files_and_symlinks() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     fs::write(root.join("app.py"), "print('ok')\n").unwrap();
+    fs::write(root.join(".gitignore"), ".env\n").unwrap();
     fs::write(root.join(".env"), "SECRET=supersecret\n").unwrap();
     fs::create_dir_all(root.join(".ssh")).unwrap();
     fs::write(root.join(".ssh/id_rsa"), "PRIVATE").unwrap();
     fs::create_dir_all(root.join(".git")).unwrap();
     fs::write(root.join(".git/config"), "[core]").unwrap();
+    fs::create_dir_all(root.join("sub/.GIT")).unwrap();
+    fs::write(root.join("sub/.GIT/HEAD"), "ref: refs/heads/main\n").unwrap();
 
     let (staged, count) = stage_safe_workspace_copy(root).unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 2);
     assert!(staged.path().join("app.py").exists());
     assert_eq!(
         fs::read_to_string(staged.path().join("app.py")).unwrap(),
@@ -49,6 +52,7 @@ fn staged_workspace_copy_skips_sensitive_files_and_symlinks() {
     assert!(!staged.path().join(".env").exists());
     assert!(!staged.path().join(".ssh/id_rsa").exists());
     assert!(!staged.path().join(".git/config").exists());
+    assert!(!staged.path().join("sub/.GIT/HEAD").exists());
 }
 
 #[test]
@@ -56,6 +60,7 @@ fn mock_driver_boots_execs_and_stops_cleanly() {
     if resolve_any_node().is_none() {
         return;
     }
+    let _staging = staging();
     let tmp = TempDir::new().unwrap();
     let proj = tmp.path().join("project");
     fs::create_dir_all(&proj).unwrap();
@@ -122,7 +127,12 @@ rl.on("line", (line) => {
     let handle = SandboxHandle::start_with_script(tmp.path(), &preset, Some(&driver)).unwrap();
     std::thread::scope(|scope| {
         let run = scope.spawn(|| handle.exec(begun.to_str().unwrap(), None, 60_000));
+        let started = Instant::now();
         while !begun.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "timed out waiting for busy_driver exec"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         let from = Instant::now();
@@ -221,5 +231,126 @@ fn dropping_worker_process_terminates_child() {
     assert!(
         !alive,
         "worker child pid {pid} should be terminated on Drop"
+    );
+}
+
+#[test]
+fn staged_workspace_is_not_in_the_temporary_folder() {
+    let _staging = staging();
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(root.join("app.txt"), "ok\n").unwrap();
+
+    let work_dir = Dirs::from_env().unwrap().work_dir();
+    let system_tmp = std::env::temp_dir()
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let staged = stage_workspace(&root).unwrap();
+    let staged_real = staged.path().canonicalize().unwrap();
+    let work_real = work_dir.canonicalize().unwrap();
+
+    assert!(
+        staged_real.starts_with(&work_real),
+        "expected staged copy under {}, got {}",
+        work_real.display(),
+        staged_real.display()
+    );
+    assert!(
+        !staged_real.starts_with(&system_tmp),
+        "staged copy must not live in temp dir {}: {}",
+        system_tmp.display(),
+        staged_real.display()
+    );
+}
+
+#[test]
+fn sandbox_worker_does_not_trust_system_temp_or_compile_cache() {
+    if resolve_any_node().is_none() {
+        return;
+    }
+    let _staging = staging();
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("project");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("hello.txt"), "hi\n").unwrap();
+    let driver = tmp.path().join("env_driver.mjs");
+    fs::write(
+        &driver,
+        r#"import readline from "node:readline";
+let mountDir = null;
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  const req = JSON.parse(line);
+  if (req.op === "boot") {
+    mountDir = req.mount_dir;
+    process.stdout.write(JSON.stringify({ ok: true, event: "ready", boot_ms: 1 }) + "\n");
+  } else if (req.op === "exec") {
+    const info = {
+      mount_dir: mountDir,
+      tmpdir: process.env.TMPDIR || "",
+      disable_cc: process.env.NODE_DISABLE_COMPILE_CACHE || "",
+      cc: process.env.NODE_COMPILE_CACHE || "",
+      node_opts: process.env.NODE_OPTIONS || "",
+      node_path: process.env.NODE_PATH || "",
+    };
+    process.stdout.write(JSON.stringify({ ok: true, id: req.id, stdout: JSON.stringify(info), stderr: "", exit_code: 0, duration_ms: 1 }) + "\n");
+  } else if (req.op === "stop") {
+    process.stdout.write(JSON.stringify({ ok: true, id: req.id, stopped: true }) + "\n");
+    process.exit(0);
+  }
+});
+"#,
+    )
+    .unwrap();
+
+    let work_dir = Dirs::from_env().unwrap().work_dir();
+    let preset = SandboxPreset::builtin_default();
+    let handle = SandboxHandle::start_with_script(&proj, &preset, Some(&driver)).unwrap();
+    let out = handle.exec("env", None, 5000).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    let work_real = work_dir.canonicalize().unwrap();
+    let mount_real = Path::new(info["mount_dir"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    let worker_tmp_real = Path::new(info["tmpdir"].as_str().unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(
+        mount_real.starts_with(&work_real),
+        "mount_dir={} must live under {}",
+        mount_real.display(),
+        work_real.display()
+    );
+    assert!(
+        worker_tmp_real.starts_with(&work_real),
+        "worker TMPDIR={} must live under {}",
+        worker_tmp_real.display(),
+        work_real.display()
+    );
+    assert_eq!(info["disable_cc"], "1");
+    assert_eq!(info["cc"], "");
+    assert_eq!(info["node_opts"], "");
+    assert_eq!(info["node_path"], "");
+    handle.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn run_pooled_exec_refuses_a_replaced_project_folder() {
+    let _staging = staging();
+    let tmp = TempDir::new().unwrap();
+    let top = tmp.path().canonicalize().unwrap();
+    let outside = top.join("outside");
+    let link = top.join("project");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("private.txt"), "secret\n").unwrap();
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    let out = run_pooled_exec(&link, "ls /work", None, false, 5000);
+    let text = format!("{:?}", out.parts);
+    assert!(out.is_error, "expected refusal, got: {text}");
+    assert!(
+        text.contains("a link took the place of"),
+        "expected replaced-project refusal, got: {text}"
     );
 }

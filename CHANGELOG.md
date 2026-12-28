@@ -13,11 +13,22 @@ All notable changes to **Recodeing** are documented in this file.
 ### Changed
 
 - **An agent asks before it changes one of the project's commands (skills).** This covers `.recode/riffs`, `.recode/skills`, `.agents/skills` and `.claude/skills` in the default permission mode, because such a file changes what runs when you type the command later. A run in which nobody can answer, such as `-p` or `-x`, refuses the change and says so. `--full-auto` and `--gate free` allow it, and so does a rule in `gate.rules`.
+- **Page checks, previews and pins read files of the project only.** Links that stay inside it work in previews now. A file whose name says that it holds a secret, such as `app.key` or `.npmrc`, is refused.
+- **On macOS a command can empty the project, the temp folder or a `booth.writable` folder, and cannot remove, move or replace the folder itself.** It was like that on Linux already. See [Safety](docs/SAFETY.md).
+- **The agent's file tools leave everything named `.git` alone, and what is in it.** The agent uses git for that. `git_internals` in `gate.unguarded_files` lifts it.
+- **A link in the place of an agent's folder is not followed.** The thread or run stops and names the link. That is also so for one from before you moved your project and left a link behind: open the project where it is now. A worktree whose `.git` is gone is refused too, with the command that puts it back.
+- **What Recodeing prepares for another program is kept in its own data folder.** That covers updates, a page you put online, toolbox scripts, a new browser profile, Linux sandbox copies and runtime, bake-off snapshots, VM room archives, the dashboard launch page and the settings for a Gemini plan. They were among the temporary files or cache.
+- A checkpoint is put back in the project's own files only, and `--lock-tests` says when a test could not be restored.
+- New files that an agent writes get the permissions of any other new file. Only you could read them before.
+- Git, as Recodeing starts it, no longer takes a folder for a repository only because it is laid out like one (`safe.bareRepository`). A project that is a bare repository itself is refused.
 
 ### Fixed
 
 - Starting after a crash no longer takes longer and longer the more agents were at work. With 10,000 it took 10.7 seconds and takes 0.4; 100,000 take under 4.
 - `recode undo` takes back changes to a project's own commands, presets, rules, themes and toolbox scripts in `.recode`. It passed over them before, so a command that an agent changed could not be put back.
+- A page check answers dialogs, says what went wrong in the page when it takes no steps, and lays out the phone view as a phone does.
+- On a Mac, a page check no longer leaves a copy of Chrome among the temporary files.
+- A remote agent that you stop is listed as stopped. It could be listed as ready for review when it ended quickly.
 
 ## [1.32.0] - 2026-12-27
 

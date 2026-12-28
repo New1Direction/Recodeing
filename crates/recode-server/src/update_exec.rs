@@ -180,13 +180,13 @@ async fn install(state: &Shared, version: Option<String>) -> Response {
         home.join(".local/bin")
     };
 
-    let temp = match recode_tools::private_tempdir("recode-1click-update-", None) {
+    let temp = match state.work_folder("recode-1click-update-") {
         Ok(t) => t,
         Err(e) => {
             return json_response(
                 state,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": format!("cannot create temporary update folder: {e}") }),
+                json!({ "error": format!("cannot create a folder for the update: {e}") }),
             );
         }
     };

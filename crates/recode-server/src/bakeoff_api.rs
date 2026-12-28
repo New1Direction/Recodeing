@@ -21,8 +21,9 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use recode_ext::state_file::{StateFile, StateFileError, Store};
 use recode_gate::programs;
-use recode_tape::checkout::said_by;
+use recode_tape::checkout::{git_command, said_by};
 use recode_tape::redact::redact_string;
+use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -187,8 +188,8 @@ use bakeoff_base::{add_worktrees, drop_worktrees, ensure_git_base_sha};
 
 /// Not `worktree_commit::git`: Git can name the reason after a warning for each file, and that would cut it off.
 async fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args);
+    let mut command = Command::from(git_command());
+    command.current_dir(dir).args(args);
     finish(command).await
 }
 
@@ -323,7 +324,17 @@ async fn start_bakeoff(
     }
     let project = state.current_project();
     let id = format!("bake_{}", random_short_id());
-    let base_sha = match ensure_git_base_sha(&project, &id).await {
+    let work = match state.work_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "git_init_failed", "message": e.to_string() }),
+            );
+        }
+    };
+    let base_sha = match ensure_git_base_sha(&project, &work, &id).await {
         Ok(s) => s,
         Err(e) => {
             return json_response(
@@ -334,7 +345,8 @@ async fn start_bakeoff(
         }
     };
 
-    let sides = match add_worktrees(&project, &id, &base_sha).await {
+    let made = add_worktrees(&std::env::temp_dir(), &project, &id, &base_sha).await;
+    let sides = match made {
         Ok(sides) => sides,
         Err(e) => {
             return json_response(
@@ -446,11 +458,34 @@ async fn start_bakeoff(
 /// Whether `line` exits with 0 in `folder`. That is all of its answer: what it prints is not kept, and must not come out
 /// where the dashboard writes, which is a log file in the Mac app. A server that it leaves running is not waited for.
 async fn passes(line: &str, folder: &Path, limit: Duration) -> bool {
+    let Ok(held) = HeldFolder::open(folder) else {
+        return false;
+    };
     let mut check = Command::new("sh");
-    check.args(["-lc", line]).current_dir(folder);
+    check.args(["-lc", line]).current_dir(&held);
     check.stdout(Stdio::null()).stderr(Stdio::null());
     let ended = programs::status_within(&mut check, limit).await;
     ended.is_ok_and(|status| status.success())
+}
+
+/// Runs the agent of a variant in `folder` until it ends.
+async fn run_agent(
+    state: &Shared,
+    folder: &Path,
+    spec: &VariantSpec,
+    prompt: &str,
+) -> Result<std::process::Output, String> {
+    let agent = state.agent_in(folder).map_err(|error| error.to_string());
+    let (mut agent, _held) = agent?;
+    agent.args(["--full-auto", "--no-push"]);
+    for (name, value) in [("--provider", &spec.provider), ("--model", &spec.model)] {
+        if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            agent.args([name, value]);
+        }
+    }
+    agent.args(["-p", prompt]);
+    let ended = programs::output_within(&mut agent, NO_LIMIT).await;
+    ended.map_err(|error| error.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -469,21 +504,7 @@ async fn run_variant_worker(
         Some(h) if !h.trim().is_empty() => format!("{prompt}\n\nApproach guidance: {}", h.trim()),
         _ => prompt,
     };
-    let mut cmd = Command::new(&state.config.executable);
-    cmd.args(["--full-auto", "--no-push"]);
-    if let Some(ref p) = spec.provider
-        && !p.trim().is_empty()
-    {
-        cmd.args(["--provider", p.trim()]);
-    }
-    if let Some(ref m) = spec.model
-        && !m.trim().is_empty()
-    {
-        cmd.args(["--model", m.trim()]);
-    }
-    cmd.arg("-p").arg(&full_prompt).current_dir(&wt);
-
-    let out = programs::output_within(&mut cmd, NO_LIMIT).await;
+    let out = run_agent(&state, &wt, &spec, &full_prompt).await;
     let ok = out.as_ref().is_ok_and(|o| o.status.success());
     let log_raw = match &out {
         Ok(o) => format!(
@@ -692,6 +713,9 @@ fn serve_bakeoff_preview(
 #[cfg(test)]
 #[path = "bakeoff_loss_tests.rs"]
 mod loss_tests;
+#[cfg(all(test, unix))]
+#[path = "bakeoff_swapped_tests.rs"]
+mod swapped_tests;
 
 #[cfg(test)]
 mod tests {

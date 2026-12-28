@@ -49,6 +49,15 @@ async fn text_turn_runs_through_fake_gemini_and_prints_reply() {
 
     let runs = fake.recorded_runs();
     assert_eq!(runs.len(), 1);
+    // They say what `gemini` starts, so they are not among the temporary files, where a command could change them.
+    for name in ["GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_SYSTEM_MD"] {
+        let file = Path::new(runs[0].env[name].as_str().unwrap());
+        assert!(
+            file.starts_with(dir.path().join("recode-home/data")),
+            "{file:?}"
+        );
+        assert!(!file.exists(), "{file:?}");
+    }
     assert!(
         runs[0]
             .args

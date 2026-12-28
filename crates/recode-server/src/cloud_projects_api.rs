@@ -20,10 +20,10 @@ use recode_bots::notify;
 use recode_bots::store::bots::{self, BotUpdate};
 use recode_core::Coded;
 use recode_core::spend_ceiling::Offered;
+use recode_tape::checkout::{command_with_git, git_command};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,7 +213,7 @@ fn is_too_broad(canonical: &Path) -> bool {
 }
 
 fn probe_gh_auth() -> (bool, Option<String>) {
-    let Ok(out) = Command::new("gh").args(["auth", "status"]).output() else {
+    let Ok(out) = command_with_git("gh").args(["auth", "status"]).output() else {
         return (false, None);
     };
     if !out.status.success() {
@@ -294,14 +294,14 @@ fn clone_into(clone_url: &str, dest: &Path, is_github: bool) -> Result<(), Strin
     // Prefer `gh repo clone` when signed in so private GitHub repos clone cleanly without prompts.
     let gh_ok = is_github && probe_gh_auth().0;
     let output = if gh_ok {
-        Command::new("gh")
+        command_with_git("gh")
             .args(["repo", "clone", clone_url])
             .arg(dest)
             .args(["--", "--depth", "1"])
             .output()
     } else {
         // Not `checkout::git`: it would ask at the terminal of the dashboard for a login.
-        Command::new("git")
+        git_command()
             .env("GIT_TERMINAL_PROMPT", "0")
             .args(["clone", "--depth", "1", "--", clone_url])
             .arg(dest)

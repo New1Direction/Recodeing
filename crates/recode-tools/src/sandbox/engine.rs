@@ -16,6 +16,8 @@ pub(super) fn ensure_installed(
     npm_bin: &Path,
     node_bin: &Path,
     runtime_dir: &Path,
+    work_dir: &Path,
+    project: Option<&Path>,
 ) -> Result<(), String> {
     let installed_pkg = runtime_dir.join("node_modules/unkernel/package.json");
     if is_installed(&installed_pkg) {
@@ -29,25 +31,50 @@ pub(super) fn ensure_installed(
     if is_installed(&installed_pkg) {
         return Ok(());
     }
+    let npm_tmp = recode_gate::work_folder(work_dir, "recode-sandbox-npm-")
+        .map_err(|err| format!("Could not create sandbox setup folder: {err}"))?;
     let package = format!("unkernel@{UNKERNEL_VERSION}");
     let mut cmd = Command::new(npm_bin);
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("npm_config_")
+        {
+            cmd.env_remove(&key);
+        }
+    }
     cmd.args([
         "install",
         "--no-audit",
         "--no-fund",
         "--ignore-scripts",
         "--save-exact",
+        "--userconfig=/dev/null",
         "--loglevel=error",
         package.as_str(),
     ])
     .current_dir(runtime_dir)
+    .env("TMPDIR", npm_tmp.path())
+    .env("NPM_CONFIG_GLOBALCONFIG", "/dev/null")
+    .env("NODE_DISABLE_COMPILE_CACHE", "1")
+    .env_remove("NODE_COMPILE_CACHE")
+    .env_remove("NODE_OPTIONS")
+    .env_remove("NODE_PATH")
     .stdin(Stdio::null());
-    if let Some(node_dir) = node_bin.parent() {
-        let existing = std::env::var_os("PATH").unwrap_or_default();
-        let paths = std::iter::once(node_dir.to_path_buf()).chain(std::env::split_paths(&existing));
-        if let Ok(joined) = std::env::join_paths(paths.collect::<Vec<PathBuf>>()) {
-            cmd.env("PATH", joined);
-        }
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(node_dir) = node_bin.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        paths.push(node_dir.to_path_buf());
+    }
+    if let Some(existing) = crate::installed::safe_path_env(project) {
+        paths.extend(std::env::split_paths(&existing).filter(|dir| !dir.as_os_str().is_empty()));
+    }
+    if let Ok(joined) = std::env::join_paths(&paths)
+        && !joined.is_empty()
+    {
+        cmd.env("PATH", joined);
+    } else {
+        cmd.env("PATH", "/usr/bin:/bin");
     }
     let out = cmd
         .output()

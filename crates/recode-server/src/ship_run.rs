@@ -8,34 +8,49 @@
 //! So only Git itself is stopped then, and a hook that it started can go on.
 
 use recode_gate::programs::{self, RunError};
+use recode_tape::checkout::command_with_git;
 use recode_tape::redact::redact_string;
+use recode_tools::HeldFolder;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 use tokio::process::Command;
 
-/// Run `bin` in `folder`. The answer is whether it went well, and what it said.
+/// Run `bin` in `folder`, which was made for it. The answer is whether it went well, and what it said.
 pub(super) async fn run_bounded(
     bin: &str,
     arguments: &[&str],
     folder: &Path,
     limit: Duration,
 ) -> Result<(bool, String), String> {
-    let (went_well, said) = answered(bin, arguments, folder, limit).await?;
+    let mut command = command_in(bin, arguments, folder);
+    // The person's home can be a repository. Its branch and its last message are not for the page that is sent.
+    if let Some(around) = folder.parent() {
+        command.env("GIT_CEILING_DIRECTORIES", around);
+    }
+    let (went_well, said) = answered(command, bin, limit).await?;
     Ok((went_well, redact_string(said.join("\n").trim()).0))
+}
+
+fn command_in(bin: &str, arguments: &[&str], folder: &Path) -> Command {
+    let mut command = Command::from(command_with_git(bin));
+    command.args(arguments).current_dir(folder);
+    // Nobody is at a terminal here to answer `git`.
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH");
+    command
 }
 
 /// As [`run_bounded`], with its output and its errors apart. Nothing is taken out of them.
 async fn answered(
+    mut command: Command,
     bin: &str,
-    arguments: &[&str],
-    folder: &Path,
     limit: Duration,
 ) -> Result<(bool, [String; 2]), String> {
-    let mut command = Command::new(bin);
-    command.args(arguments).current_dir(folder);
-    // Nobody is at a terminal here to answer `git`.
-    command.env("GIT_TERMINAL_PROMPT", "0");
     let ended = programs::output_within(&mut command, limit).await;
     let ended = ended.map_err(|error| match error {
         RunError::Timeout { .. } => format!(
@@ -65,7 +80,11 @@ pub(crate) async fn open_pull_request(
     if is_draft {
         arguments.push("--draft");
     }
-    let (went_well, said) = answered("gh", &arguments, folder, PULL_REQUEST_LIMIT).await?;
+    // It can be the folder of an agent, which the commands of another one may have replaced.
+    let held = HeldFolder::open(folder)?;
+    let command = command_in("gh", &arguments, held.as_ref());
+    let asked = answered(command, "gh", PULL_REQUEST_LIMIT).await;
+    let (went_well, said) = asked?;
     if went_well {
         return Ok(redact_string(&address_in(&said)).0);
     }

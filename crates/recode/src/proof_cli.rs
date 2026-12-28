@@ -14,6 +14,7 @@ use recode_core::dollars::{Digits, dollars};
 use recode_core::paths::Dirs;
 use recode_ext::settings;
 use recode_store::monitor_snapshot;
+use recode_tape::checkout::{command_with_git, git_command};
 use recode_tape::outgoing::{check_texts, credentials, text_of};
 use recode_tape::redact::redact_string;
 use serde::Serialize;
@@ -92,7 +93,7 @@ fn git_stdout(project: &Path, args: &[&str]) -> Result<String> {
 
 /// Not `checkout::git`: a diff need not be UTF-8, and the half of one that Git printed is not why it failed.
 fn git_output(project: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("git")
+    let out = git_command()
         .args(args)
         .current_dir(project)
         .output()
@@ -358,7 +359,7 @@ fn stamp_github_pr(
         ("the text of the pull request", body),
     ])?;
     // Update an existing open PR for this branch if one exists; otherwise create a new PR.
-    let existing = Command::new("gh")
+    let existing = command_with_git("gh")
         .args(["pr", "view", "--json", "url", "--jq", ".url"])
         .current_dir(project)
         .output();
@@ -367,7 +368,7 @@ fn stamp_github_pr(
     {
         let existing_url = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if !existing_url.is_empty() {
-            let mut child = Command::new("gh")
+            let mut child = command_with_git("gh")
                 .args(["pr", "edit", "--body-file", "-"])
                 .current_dir(project)
                 .stdin(Stdio::piped())
@@ -390,7 +391,7 @@ fn stamp_github_pr(
     }
 
     let create_args = build_pr_create_args(branch, base_ref, title);
-    let mut child = Command::new("gh")
+    let mut child = command_with_git("gh")
         .args(&create_args)
         .current_dir(project)
         .stdin(Stdio::piped())

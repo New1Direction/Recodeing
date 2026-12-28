@@ -35,8 +35,9 @@ test-proc: $(BUILD)/test_proc $(BUILD)/test_spawn_cost
 test-proc-loop: $(BUILD)/test_proc_loop
 	./$(BUILD)/test_proc_loop
 
-test-jail: $(BUILD)/test_jail
+test-jail: $(BUILD)/test_jail $(BUILD)/test_jail_places
 	./$(BUILD)/test_jail
+	./$(BUILD)/test_jail_places
 
 test-tape: $(BUILD)/test_tape
 	./$(BUILD)/test_tape
@@ -56,11 +57,12 @@ $(BUILD)/test_spawn_cost: tests/test_spawn_cost.c $(PROC) $(COMMON) include/reco
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_spawn_cost.c $(PROC) $(COMMON) $(LDLIBS)
 
-# The jail test binary is its own launcher. It runs jailed commands with plain fork/exec so it
-# does not depend on the proc module.
-$(BUILD)/test_jail: tests/test_jail.c tests/jail_helper.c tests/jail_helper.h $(JAIL) $(COMMON) include/recode_native.h
+# The jail test binaries are their own launchers. They run jailed commands with plain fork/exec so
+# they do not depend on the proc module.
+$(BUILD)/test_jail $(BUILD)/test_jail_places: $(BUILD)/%: tests/%.c tests/jail_runner.h tests/jail_helper.c \
+		tests/jail_helper.h $(JAIL) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_jail.c tests/jail_helper.c $(JAIL) $(COMMON) $(LDLIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< tests/jail_helper.c $(JAIL) $(COMMON) $(LDLIBS)
 
 $(BUILD)/test_tape: tests/test_tape.c $(TAPE) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)

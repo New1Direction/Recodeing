@@ -7,6 +7,7 @@
 //! active session model (`oracle_model`) for a visual UX critique.
 
 use crate::oracle_model::{self, Ask};
+use crate::page_look::{self, View};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -14,20 +15,17 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
-use recode_gate::programs::{self, Program};
 use recode_tape::redact::redact_string;
+use recode_tools::PageFiles;
+use recode_tools::browser::{address_of, find_headless_browser, project_page};
 use serde::Deserialize;
 use serde_json::json;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
-const BROWSER_TIMEOUT: Duration = Duration::from_secs(18);
-const PAGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A page can be this long. A longer one is not checked.
 const MOST_OF_A_PAGE: usize = 32 * 1024 * 1024;
 
@@ -45,61 +43,14 @@ struct VisualAuditReq {
     synthesize: Option<bool>,
 }
 
-fn find_headless_browser() -> Option<PathBuf> {
-    if let Some(env_bin) = std::env::var_os("RECODE_CHROME_BIN").map(PathBuf::from)
-        && env_bin.is_file()
-    {
-        return Some(env_bin);
-    }
-    for mac_path in [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    ] {
-        let p = PathBuf::from(mac_path);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    for bin in [
-        "chromium",
-        "chromium-browser",
-        "google-chrome",
-        "brave-browser",
-    ] {
-        if let Ok(found) = which::which(bin) {
-            return Some(found);
-        }
-    }
-    None
-}
-
+/// The address of the page that is to be checked, and its file if it is one.
 fn resolve_safe_target(
     project: &Path,
     raw: Option<&str>,
 ) -> Result<(String, Option<PathBuf>), String> {
-    let trimmed = raw.map(str::trim).filter(|s| !s.is_empty());
-    let Some(t) = trimmed else {
-        for candidate in [
-            "index.html",
-            "public/index.html",
-            "dist/index.html",
-            "ui/index.html",
-        ] {
-            let p = project.join(candidate);
-            if p.is_file() {
-                let canon = p.canonicalize().map_err(|e| e.to_string())?;
-                return Ok((format!("file://{}", canon.display()), Some(canon)));
-            }
-        }
-        return Err(
-            "Provide a loopback URL (`http://127.0.0.1:PORT`) or project-relative `.html` path."
-                .into(),
-        );
-    };
-
-    if t.starts_with("http://") || t.starts_with("https://") {
+    let asked = raw.map(str::trim).filter(|s| !s.is_empty());
+    let is_address = |t: &&str| t.starts_with("http://") || t.starts_with("https://");
+    if let Some(t) = asked.filter(is_address) {
         let parsed = Url::parse(t).map_err(|_| "Invalid URL.".to_string())?;
         let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
         if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
@@ -111,33 +62,8 @@ fn resolve_safe_target(
         return Ok((parsed.to_string(), None));
     }
 
-    let rel = Path::new(t.trim_start_matches("./"));
-    if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir))
-    {
-        return Err("Relative HTML path cannot leave the project directory.".into());
-    }
-    let ext = rel
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !matches!(ext.as_str(), "html" | "htm" | "svg") {
-        return Err("Local visual audit file must be `.html`, `.htm`, or `.svg`.".into());
-    }
-    let joined = project.join(rel);
-    let canon = joined
-        .canonicalize()
-        .map_err(|_| format!("File `{t}` not found in workspace."))?;
-    let canon_proj = project
-        .canonicalize()
-        .unwrap_or_else(|_| project.to_path_buf());
-    if !canon.starts_with(&canon_proj) {
-        return Err("Target file resolves outside the workspace.".into());
-    }
-    Ok((format!("file://{}", canon.display()), Some(canon)))
+    let (file, _) = project_page(project, asked)?;
+    Ok((address_of(&file)?, Some(file)))
 }
 
 fn inspect_dom_html(html: &str) -> Vec<String> {
@@ -206,77 +132,42 @@ async fn run_visual_audit(
     };
 
     let is_mobile = req.viewport.as_deref() == Some("mobile");
-    let window_size = if is_mobile { "390,844" } else { "1280,800" };
+    let size = if is_mobile { (390, 844) } else { (1280, 800) };
+    let window_size = format!("{}x{}", size.0, size.1);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let captures_dir = project.join(".recode").join("captures");
-    let _ = fs::create_dir_all(&captures_dir);
-    let file_name = format!(
-        "visual-audit-{}-{ts}.png",
-        if is_mobile { "mobile" } else { "desktop" }
-    );
-    let shot_abs = captures_dir.join(&file_name);
-    let shot_rel = format!(".recode/captures/{file_name}");
+    let viewport = if is_mobile { "mobile" } else { "desktop" };
+    let shot_rel = format!(".recode/captures/visual-audit-{viewport}-{ts}.png");
 
-    let mut browser_captured = false;
     let mut dom_html = String::new();
-
-    if let Some(browser) = find_headless_browser() {
-        let profile_dir = std::env::temp_dir().join(format!("recode-vis-profile-{ts}"));
-        let _ = fs::create_dir_all(&profile_dir);
-        let shot_arg = format!("--screenshot={}", shot_abs.display());
-        let size_arg = format!("--window-size={window_size}");
-        let data_arg = format!("--user-data-dir={}", profile_dir.display());
-
-        let mut shot = Command::new(&browser);
-        shot.args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            &size_arg,
-            &data_arg,
-            &shot_arg,
-            &target_url,
-        ]);
-        if programs::output_within(&mut shot, BROWSER_TIMEOUT)
-            .await
-            .is_ok_and(|out| out.status.success())
-            && shot_abs.is_file()
-        {
-            browser_captured = true;
-        }
-
-        let mut dom = Command::new(&browser);
-        dom.args([
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            &data_arg,
-            "--dump-dom",
-            &target_url,
-        ]);
-        // All of it: what is looked for could be in the part that is left out.
-        let read = async {
-            let browser = Program::listened_to(&mut dom)?.whole(MOST_OF_A_PAGE);
-            browser.output_within(&[], PAGE_TIMEOUT).await
+    // What the browser says about the page, or why it did not show it.
+    let mut said = Vec::new();
+    let mut browser_captured = false;
+    if let Some(bin) = find_headless_browser(&project) {
+        let view = View {
+            bin: &bin,
+            size,
+            is_mobile,
+            picture: &shot_rel,
         };
-        if let Ok(out) = read.await
-            && out.status.success()
-        {
-            dom_html = String::from_utf8_lossy(&out.stdout).into_owned();
+        match page_look::look(&state, &project, &target_url, view).await {
+            Ok(seen) => {
+                browser_captured = true;
+                dom_html = seen.html;
+                said = seen.errors;
+            }
+            Err(why) => said.push(format!("The browser did not show the page: {why}.")),
         }
-        let _ = fs::remove_dir_all(&profile_dir);
     }
 
     if dom_html.is_empty()
         && let Some(local) = &local_file
-        && let Ok(raw) = fs::read_to_string(local)
+        && let Ok(files) = PageFiles::of(&project)
+        && let Ok(raw) = files.read(local, MOST_OF_A_PAGE)
     {
-        dom_html = raw;
+        dom_html = String::from_utf8_lossy(&raw).into_owned();
     }
 
     let mut findings = if dom_html.is_empty() {
@@ -284,6 +175,7 @@ async fn run_visual_audit(
     } else {
         inspect_dom_html(&dom_html)
     };
+    findings.extend(said.iter().map(|said| redact_string(said).0));
     let runtime_errors = super::runtime_telemetry_api::load_project_errors(&state, &project);
     match &runtime_errors {
         Ok(errors) => findings.extend(
@@ -328,7 +220,7 @@ async fn run_visual_audit(
         json!({
             "ok": true,
             "target": target_url,
-            "viewport": if is_mobile { "mobile" } else { "desktop" },
+            "viewport": viewport,
             "browser_captured": browser_captured,
             "screenshot_path": browser_captured.then_some(shot_rel),
             "runtime_error_count": runtime_errors.ok().map(|errors| errors.len()),

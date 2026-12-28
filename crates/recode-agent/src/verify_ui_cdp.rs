@@ -1,25 +1,59 @@
-//! Dependency-free Loopback Chrome DevTools Protocol (CDP) Driver for Multi-Step `verify_ui`
-//! (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) + Inline E2E Video Stitcher.
+//! What `verify_ui` does with a page in the browser: it looks at it, or takes the steps it was given (`click`, `fill`,
+//! `press`, `wait_for`, `assert_text`, `screenshot`). Pictures of it are kept in `.recode/captures/`, and with `ffmpeg`
+//! those of the steps become a film.
 //!
-//! Connects strictly to an ephemeral `127.0.0.1:<port>` spawned by local headless Chromium
-//! (`DevToolsActivePort`), speaks RFC 6455 WebSocket framing directly over `tokio::net::TcpStream`,
-//! captures live `Runtime.exceptionThrown`, `console.error`, and HTTP `>= 400` responses, saves
-//! step-by-step Retina PNG proofs into `.recode/captures/`, and optionally stitches multi-step
-//! flows into an inline `.mp4` E2E clip via `ffmpeg` when installed.
+//! [`recode_tools::browser`] starts the browser and keeps it from what is outside the project.
 
-use crate::browser::{Browser, LoopbackWs};
-use base64::Engine;
 use recode_gate::programs::output_within;
+use recode_tools::browser::{self, Browser, BrowserError};
+use recode_tools::{installed_program, write_bytes};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
+use tokio::time::timeout;
 
 const MAX_STEPS: usize = 16;
+pub(crate) const CAPTURES: &str = ".recode/captures";
+/// How long a page may take in one view.
+const LONGEST_LOOK: Duration = Duration::from_secs(35);
+/// How long a page is waited for that is only looked at.
+const LONGEST_LOAD: Duration = Duration::from_secs(10);
+/// Steps begin after this time in any case. They can wait for what they need.
+const LONGEST_LOAD_BEFORE_STEPS: Duration = Duration::from_secs(3);
 /// How long joining the frames to a film may take.
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// A size to look at a page in.
+pub(crate) struct View {
+    name: &'static str,
+    size: (u32, u32),
+    is_mobile: bool,
+}
+
+pub(crate) const DESKTOP: View = View {
+    name: "desktop",
+    size: (1280, 800),
+    is_mobile: false,
+};
+pub(crate) const MOBILE: View = View {
+    name: "mobile",
+    size: (390, 844),
+    is_mobile: true,
+};
+
+/// A page, and what it is looked at with.
+pub(crate) struct Visit<'a> {
+    pub bin: &'a Path,
+    pub project: &'a Path,
+    /// Where the browser has its profile.
+    pub profiles: &'a Path,
+    pub address: &'a str,
+    /// In the names of its pictures, so that each visit has its own.
+    pub ts: u128,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +73,8 @@ pub(crate) struct UiVerifyStep {
     pub ms: Option<u64>,
 }
 
+/// What a visit showed.
+#[derive(Default)]
 pub(crate) struct CdpFlowOutcome {
     pub dom_html: String,
     pub screenshots: Vec<String>,
@@ -67,24 +103,25 @@ fn slug_label(raw: &str) -> String {
     }
 }
 
-async fn capture_png(
-    ws: &mut LoopbackWs,
-    captures_dir: &Path,
-    fname: &str,
-) -> Result<String, String> {
-    let shot = ws
-        .call("Page.captureScreenshot", json!({ "format": "png" }))
-        .await?;
-    let b64 = shot
-        .get("data")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "CDP Page.captureScreenshot returned no image data".to_owned())?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| format!("PNG base64 decode failed: {e}"))?;
-    fs::write(captures_dir.join(fname), &bytes)
-        .map_err(|e| format!("Failed writing screenshot: {e}"))?;
-    Ok(format!(".recode/captures/{fname}"))
+/// The pictures of one visit.
+struct Pictures<'a> {
+    visit: &'a Visit<'a>,
+    frames: Vec<Vec<u8>>,
+    /// Where they are in the project.
+    kept: Vec<String>,
+}
+
+impl Pictures<'_> {
+    async fn take(&mut self, browser: &mut Browser, name: &str) -> Result<(), String> {
+        let picture = browser.picture().await?;
+        let kept = format!("{CAPTURES}/{name}-{}.png", self.visit.ts);
+        let project = self.visit.project;
+        write_bytes(project, &project.join(&kept), &picture)
+            .map_err(|error| format!("cannot keep a picture of the page: {error}"))?;
+        self.frames.push(picture);
+        self.kept.push(kept);
+        Ok(())
+    }
 }
 
 fn selector_finder_js(sel: &str) -> Result<String, String> {
@@ -101,13 +138,10 @@ fn selector_finder_js(sel: &str) -> Result<String, String> {
 }
 
 async fn run_single_step(
-    ws: &mut LoopbackWs,
+    browser: &mut Browser,
     step: &UiVerifyStep,
     idx: usize,
-    ts: u128,
-    captures_dir: &Path,
-    abs_frames: &mut Vec<PathBuf>,
-    screenshots: &mut Vec<String>,
+    pictures: &mut Pictures<'_>,
 ) -> Result<String, String> {
     let action = step.action.trim().to_ascii_lowercase();
     match action.as_str() {
@@ -122,7 +156,7 @@ async fn run_single_step(
             let js = format!(
                 "(() => {{ const el = {finder}; if (!el) return {{ ok: false, err: 'Element not found: ' + {sel_label} }}; if (el.disabled) return {{ ok: false, err: 'Element is disabled: ' + {sel_label} }}; el.scrollIntoView({{ block: 'center' }}); el.click(); return {{ ok: true }}; }})()"
             );
-            let res = ws.eval_js(&js).await?;
+            let res = browser.eval_js(&js).await?;
             if res.get("ok").and_then(Value::as_bool) != Some(true) {
                 return Err(res
                     .get("err")
@@ -130,11 +164,9 @@ async fn run_single_step(
                     .unwrap_or("click failed")
                     .to_owned());
             }
-            tokio::time::sleep(Duration::from_millis(120)).await;
-            let fname = format!("verify-step-{}-{}-{ts}.png", idx + 1, slug_label(sel));
-            let rel = capture_png(ws, captures_dir, &fname).await?;
-            abs_frames.push(captures_dir.join(&fname));
-            screenshots.push(rel);
+            browser.wait(Duration::from_millis(120)).await;
+            let name = format!("verify-step-{}-{}", idx + 1, slug_label(sel));
+            pictures.take(browser, &name).await?;
             Ok(format!("Step {}: clicked `{sel}`", idx + 1))
         }
         "fill" => {
@@ -150,7 +182,7 @@ async fn run_single_step(
             let js = format!(
                 "(() => {{ const el = {finder}; if (!el) return {{ ok: false, err: 'Input not found: ' + {sel_label} }}; el.focus(); const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const desc = Object.getOwnPropertyDescriptor(proto, 'value'); if (desc && desc.set) desc.set.call(el, {val_json}); else el.value = {val_json}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return {{ ok: true }}; }})()"
             );
-            let res = ws.eval_js(&js).await?;
+            let res = browser.eval_js(&js).await?;
             if res.get("ok").and_then(Value::as_bool) != Some(true) {
                 return Err(res
                     .get("err")
@@ -170,7 +202,7 @@ async fn run_single_step(
             let js = format!(
                 "(() => {{ const el = {target_expr}; if (!el) return {{ ok: false, err: 'Target for press not found' }}; el.dispatchEvent(new KeyboardEvent('keydown', {{ key: {key_json}, bubbles: true, cancelable: true }})); el.dispatchEvent(new KeyboardEvent('keyup', {{ key: {key_json}, bubbles: true }})); if ({key_json} === 'Enter' && el.form && el.form.requestSubmit) el.form.requestSubmit(); return {{ ok: true }}; }})()"
             );
-            let res = ws.eval_js(&js).await?;
+            let res = browser.eval_js(&js).await?;
             if res.get("ok").and_then(Value::as_bool) != Some(true) {
                 return Err(res
                     .get("err")
@@ -178,13 +210,13 @@ async fn run_single_step(
                     .unwrap_or("press failed")
                     .to_owned());
             }
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            browser.wait(Duration::from_millis(120)).await;
             Ok(format!("Step {}: pressed `{key}`", idx + 1))
         }
         "wait_for" => {
             let max_ms = step.ms.unwrap_or(2500).clamp(50, 5000);
             if step.selector.is_none() && step.value.is_none() {
-                tokio::time::sleep(Duration::from_millis(max_ms)).await;
+                browser.wait(Duration::from_millis(max_ms)).await;
                 return Ok(format!("Step {}: waited {max_ms}ms", idx + 1));
             }
             let check_js = if let Some(sel) = step.selector.as_deref() {
@@ -201,10 +233,10 @@ async fn run_single_step(
             };
             let rounds = (max_ms / 100).max(1);
             for _ in 0..rounds {
-                if ws.eval_js(&check_js).await.ok() == Some(Value::Bool(true)) {
+                if browser.eval_js(&check_js).await.ok() == Some(Value::Bool(true)) {
                     return Ok(format!("Step {}: condition satisfied", idx + 1));
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                browser.wait(Duration::from_millis(100)).await;
             }
             Err(format!("Step {}: timed out waiting ({max_ms}ms)", idx + 1))
         }
@@ -219,7 +251,7 @@ async fn run_single_step(
             let js = format!(
                 "(document.documentElement.innerText || document.documentElement.textContent || '').toLowerCase().includes({needle})"
             );
-            if ws.eval_js(&js).await? != Value::Bool(true) {
+            if browser.eval_js(&js).await? != Value::Bool(true) {
                 return Err(format!(
                     "Step {}: expected text `{expected}` not present in live DOM",
                     idx + 1
@@ -229,10 +261,8 @@ async fn run_single_step(
         }
         "screenshot" => {
             let lbl = step.label.as_deref().unwrap_or("capture");
-            let fname = format!("verify-step-{}-{}-{ts}.png", idx + 1, slug_label(lbl));
-            let rel = capture_png(ws, captures_dir, &fname).await?;
-            abs_frames.push(captures_dir.join(&fname));
-            screenshots.push(rel);
+            let name = format!("verify-step-{}-{}", idx + 1, slug_label(lbl));
+            pictures.take(browser, &name).await?;
             Ok(format!("Step {}: captured screenshot `{lbl}`", idx + 1))
         }
         other => Err(format!(
@@ -241,126 +271,148 @@ async fn run_single_step(
     }
 }
 
-async fn maybe_stitch_mp4(frames: &[PathBuf], captures_dir: &Path, ts: u128) -> Option<String> {
+/// Joins the pictures to a film. They are written once more for it, where no command can put others in their place.
+async fn film_of(pictures: &Pictures<'_>) -> Option<String> {
+    let Pictures { visit, frames, .. } = pictures;
     if frames.len() < 2 {
         return None;
     }
-    let ffmpeg = which::which("ffmpeg").ok()?;
-    let concat_list = captures_dir.join(format!(".concat-{ts}.txt"));
-    let mut manifest = String::new();
-    for f in frames {
-        let escaped = f.display().to_string().replace('\'', "'\\''");
-        manifest.push_str(&format!("file '{escaped}'\nduration 1.1\n"));
+    let ffmpeg = installed_program("ffmpeg", visit.project)?;
+    let folder = browser::private_folder(visit.profiles).ok()?;
+    let mut list = String::new();
+    for (at, frame) in frames.iter().enumerate() {
+        fs::write(folder.path().join(format!("{at}.png")), frame).ok()?;
+        list.push_str(&format!("file '{at}.png'\nduration 1.1\n"));
     }
-    if let Some(last) = frames.last() {
-        let escaped = last.display().to_string().replace('\'', "'\\''");
-        manifest.push_str(&format!("file '{escaped}'\n"));
-    }
-    fs::write(&concat_list, manifest).ok()?;
-    let out_name = format!("verify-flow-{ts}.mp4");
-    let out_abs = captures_dir.join(&out_name);
+    // The time of the last one counts only when another follows.
+    list.push_str(&format!("file '{}.png'\n", frames.len() - 1));
+    fs::write(folder.path().join("list.txt"), list).ok()?;
     let mut command = Command::new(ffmpeg);
-    command
-        .args(["-y", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&concat_list)
-        .args([
-            "-vf",
-            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&out_abs);
-    let made = output_within(&mut command, FFMPEG_TIMEOUT).await;
-    let status = made.ok()?.status;
-    let _ = fs::remove_file(&concat_list);
-    (status.success() && out_abs.is_file()).then(|| format!(".recode/captures/{out_name}"))
+    command.current_dir(folder.path()).args([
+        "-y",
+        "-f",
+        "concat",
+        "-i",
+        "list.txt",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "film.mp4",
+    ]);
+    let made = output_within(&mut command, FFMPEG_TIMEOUT).await.ok()?;
+    if !made.status.success() {
+        return None;
+    }
+    let film = fs::read(folder.path().join("film.mp4")).ok()?;
+    let kept = format!("{CAPTURES}/verify-flow-{}.mp4", visit.ts);
+    write_bytes(visit.project, &visit.project.join(&kept), &film).ok()?;
+    Some(kept)
 }
 
-pub(crate) async fn execute_cdp_flow(
-    browser_bin: &Path,
-    target_url: &str,
-    viewport: &str,
-    steps: &[UiVerifyStep],
-    captures_dir: &Path,
-    ts: u128,
-) -> Result<CdpFlowOutcome, String> {
-    if steps.len() > MAX_STEPS {
-        return Err(format!(
-            "verify_ui supports at most {MAX_STEPS} steps per call"
-        ));
-    }
-    let _ = fs::create_dir_all(captures_dir);
-    let (width, height, is_mobile) = if viewport == "mobile" {
-        (390, 844, true)
-    } else {
-        (1280, 800, false)
-    };
-    let mut browser = Browser::open(browser_bin, width, height).await?;
-    let ws = &mut browser.ws;
-    ws.set_view(width, height, is_mobile, 2.0).await;
-    ws.go(target_url).await?;
-
-    let mut screenshots = Vec::new();
-    let mut abs_frames = Vec::new();
-    let mut step_logs = Vec::new();
-
-    let init_name = format!("verify-step-0-initial-{ts}.png");
-    if let Ok(rel) = capture_png(ws, captures_dir, &init_name).await {
-        abs_frames.push(captures_dir.join(&init_name));
-        screenshots.push(rel);
-    }
-
-    for (idx, step) in steps.iter().enumerate() {
-        match run_single_step(
-            ws,
-            step,
-            idx,
-            ts,
-            captures_dir,
-            &mut abs_frames,
-            &mut screenshots,
-        )
-        .await
-        {
-            Ok(msg) => step_logs.push(msg),
-            Err(err) => {
-                ws.runtime_errors.push(err);
-                break;
-            }
+impl Visit<'_> {
+    fn pictures(&self) -> Pictures<'_> {
+        Pictures {
+            visit: self,
+            frames: Vec::new(),
+            kept: Vec::new(),
         }
     }
 
-    let final_name = format!("verify-ui-{viewport}-{ts}.png");
-    if let Ok(rel) = capture_png(ws, captures_dir, &final_name).await {
-        abs_frames.push(captures_dir.join(&final_name));
-        screenshots.push(rel);
+    async fn browser(&self, view: &View) -> Result<Browser, BrowserError> {
+        Browser::open(self.bin, self.project, self.profiles, view.size).await
     }
 
-    let dom_html = ws
-        .eval_js("document.documentElement ? document.documentElement.outerHTML : ''")
-        .await
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default();
+    /// Looks at the page in each of `views`. The second part says why that is not all, if so.
+    pub(crate) async fn look(&self, views: &[View]) -> (CdpFlowOutcome, Option<String>) {
+        let mut seen = CdpFlowOutcome::default();
+        let mut pictures = self.pictures();
+        let looked = async {
+            let mut browser = self.browser(&views[0]).await?;
+            for view in views {
+                let looked = look_in(view, &mut browser, &mut pictures, &mut seen);
+                let looked = timeout(LONGEST_LOOK, looked).await;
+                seen.runtime_errors.clone_from(&browser.errors);
+                looked.map_err(|_| {
+                    let seconds = LONGEST_LOOK.as_secs();
+                    format!("the {} view took longer than {seconds} seconds", view.name)
+                })??;
+            }
+            Ok(())
+        };
+        let why = looked.await.err();
+        seen.screenshots = pictures.kept;
+        (seen, why)
+    }
 
-    let runtime_errors = std::mem::take(&mut ws.runtime_errors);
-    drop(browser);
-    let video_capture = maybe_stitch_mp4(&abs_frames, captures_dir, ts).await;
+    /// Takes `steps` in the page, up to the first that fails.
+    pub(crate) async fn take(
+        &self,
+        view: &View,
+        steps: &[UiVerifyStep],
+    ) -> Result<CdpFlowOutcome, String> {
+        if steps.len() > MAX_STEPS {
+            return Err(format!(
+                "verify_ui supports at most {MAX_STEPS} steps per call"
+            ));
+        }
+        let mut browser = self.browser(view).await?;
+        browser.set_view(view.size, view.is_mobile, 2.0).await?;
+        browser.go(self.address, LONGEST_LOAD_BEFORE_STEPS).await?;
 
-    Ok(CdpFlowOutcome {
-        dom_html,
-        screenshots,
-        video_capture,
-        runtime_errors,
-        step_logs,
-    })
+        let mut pictures = self.pictures();
+        let first = pictures.take(&mut browser, "verify-step-0-initial").await;
+        let mut step_logs = Vec::new();
+        let mut failed = None;
+        for (idx, step) in steps.iter().enumerate() {
+            match run_single_step(&mut browser, step, idx, &mut pictures).await {
+                Ok(msg) => step_logs.push(msg),
+                Err(err) => {
+                    failed = Some(err);
+                    break;
+                }
+            }
+        }
+        let name = format!("verify-ui-{}", view.name);
+        let last = pictures.take(&mut browser, &name).await;
+        let (dom_html, unread) = match browser.text().await {
+            Ok(text) => (text, None),
+            Err(why) => (String::new(), Some(why.into())),
+        };
+        let mut runtime_errors = std::mem::take(&mut browser.errors);
+        let others = [first.err(), failed, last.err(), unread];
+        runtime_errors.extend(others.into_iter().flatten());
+        drop(browser);
+        Ok(CdpFlowOutcome {
+            dom_html,
+            video_capture: film_of(&pictures).await,
+            screenshots: pictures.kept,
+            runtime_errors,
+            step_logs,
+        })
+    }
+}
+
+async fn look_in(
+    view: &View,
+    browser: &mut Browser,
+    pictures: &mut Pictures<'_>,
+    seen: &mut CdpFlowOutcome,
+) -> Result<(), String> {
+    browser.set_view(view.size, view.is_mobile, 1.0).await?;
+    browser.go(pictures.visit.address, LONGEST_LOAD).await?;
+    if seen.dom_html.is_empty() {
+        seen.dom_html = browser.text().await?;
+    }
+    let name = format!("verify-ui-{}", view.name);
+    pictures.take(browser, &name).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LoopbackWs, selector_finder_js, slug_label};
+    use super::{selector_finder_js, slug_label};
 
     #[test]
     fn builds_safe_selector_js_for_css_and_text_queries() {
@@ -372,6 +424,5 @@ mod tests {
             .unwrap_or_default();
         assert!(txt.contains("\"create account\""));
         assert_eq!(slug_label("text=Save & Continue!"), "text-save---continue");
-        let _ = std::mem::size_of::<LoopbackWs>();
     }
 }

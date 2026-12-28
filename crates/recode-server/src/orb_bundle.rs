@@ -13,6 +13,9 @@
 //! - A branch is only moved forward, and never one that is checked out. Work that does not follow from
 //!   what is on the branch gets a branch with a number.
 
+use crate::project_fs::create_project_dir;
+use recode_tape::checkout::{AT_TOP, git_command};
+use recode_tools::HeldFolder;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -20,6 +23,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(20);
+const BUNDLES: &str = "recode-orb-bundles";
 /// How many names for a branch are tried, `orb/1`, `orb/1-2` and so on.
 const MOST_NAMES: u32 = 50;
 /// The mode git gives a repository inside another one.
@@ -62,11 +66,11 @@ impl Landed {
 /// Not `worktree_commit::git`: it has a time limit, a name of its own for commits and maybe an index of its own, and
 /// what Git says is read here, so it has to be in English.
 async fn git_output(folder: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, String> {
-    let mut command = Command::new("git");
+    let held = HeldFolder::open(folder)?;
+    let mut command = Command::from(git_command());
     command
-        .arg("-C")
-        .arg(folder)
         .args(args)
+        .current_dir(&held)
         // What it says is read below.
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -102,14 +106,13 @@ async fn git(folder: &Path, args: &[&str], index: Option<&Path>) -> Result<Strin
 
 /// Stages all there is. One file that git cannot take does not keep the others out, and is named in the
 /// answer.
-async fn stage_all(folder: &Path, index: Option<&Path>) -> Result<Vec<String>, String> {
-    let add = [
-        "-c",
-        "advice.addEmbeddedRepo=false",
-        "add",
-        "-A",
-        "--ignore-errors",
-    ];
+async fn stage_all(
+    folder: &Path,
+    at: &[&str],
+    index: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let quietly = ["-c", "advice.addEmbeddedRepo=false"];
+    let add = [at, &quietly, &["add", "-A", "--ignore-errors"]].concat();
     let done = git_output(folder, &add, index).await?;
     let said = String::from_utf8_lossy(&done.stderr);
     let refused = staging_errors(&said);
@@ -161,11 +164,17 @@ async fn tree_of_all(project: &Path, index: &Path) -> Result<(String, Vec<String
         crate::project_git::copy_index(&its_index, index)
             .map_err(|error| format!("its index could not be read ({error})"))?;
     }
-    let mut left_out = stage_all(project, Some(index)).await?;
+    let mut left_out = stage_all(project, &[], Some(index)).await?;
     let tree = git(project, &["write-tree"], Some(index)).await?;
     let listed = git(project, &["ls-files", "-s"], Some(index)).await?;
     left_out.extend(repositories_inside(&listed));
     Ok((tree, left_out))
+}
+
+/// The folder of the bundles, among the temporary files. A command can have put a link there, which is refused.
+pub(super) fn bundles() -> std::io::Result<PathBuf> {
+    let made = create_project_dir(&recode_tools::temporary_folder(), Path::new(BUNDLES));
+    made.map_err(std::io::Error::other)
 }
 
 /// Packs `HEAD` and what is uncommitted into `<temp>/recode-orb-bundles/<orb_id>-in.bundle`.
@@ -177,8 +186,7 @@ pub(super) async fn pack_workspace_bundle(
     let head_tree = git(project, &["rev-parse", "HEAD^{tree}"], None).await?;
     let is_shallow = git(project, &["rev-parse", "--is-shallow-repository"], None).await? == "true";
 
-    let dir = std::env::temp_dir().join("recode-orb-bundles");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = bundles().map_err(|error| error.to_string())?;
     let index = dir.join(format!("{orb_id}.index"));
     let _ = fs::remove_file(&index);
     let staged = tree_of_all(project, &index).await;
@@ -283,24 +291,27 @@ pub(super) async fn import_source_into_branch(
     if !source.exists() {
         return Err("The remote agent's bundle or worktree does not exist on disk.".into());
     }
+    if source.is_dir() {
+        // It is a worktree of this repository, which has its commits and its branches already.
+        let head = git(source, &[AT_TOP, "rev-parse", "HEAD"], None).await?;
+        return Ok(Landed {
+            branch: land(project, &head, branch).await?,
+            commit: git(project, &["rev-parse", "--short", &head], None).await?,
+            others: Vec::new(),
+        });
+    }
     // Saving the agent's last commit and a dashboard pull can overlap, even across worktrees.
     // Each fetch needs its own refs so that one pull cannot delete what the other just fetched.
     let pull = super::mint_token("pull", 12);
     let kept = format!("refs/recode-orb-back/{branch}/{pull}");
     let (its_head, its_branches) = (format!("{kept}/head"), format!("{kept}/branches/"));
     let from = source.to_string_lossy().into_owned();
-    let mut fetch = vec![
-        "fetch".into(),
-        "-q".into(),
-        "--no-write-fetch-head".into(),
-        from,
+    let (head, branches) = (
         format!("+HEAD:{its_head}"),
-    ];
-    // A worktree's branches are in this repository already.
-    if source.is_file() {
-        fetch.push(format!("+refs/heads/*:{its_branches}*"));
-    }
-    let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
+        format!("+refs/heads/*:{its_branches}*"),
+    );
+    let fetch = ["fetch", "-q", "--no-write-fetch-head"];
+    let fetch = [&fetch[..], &[&from, &head, &branches]].concat();
     git(project, &fetch, None).await?;
 
     let head = git(project, &["rev-parse", &its_head], None).await?;
@@ -336,9 +347,8 @@ pub(super) async fn import_source_into_branch(
 
 /// Where the work of the agent `id` is kept once it came back from another machine.
 pub(super) fn returned_bundle(id: &str) -> PathBuf {
-    std::env::temp_dir()
-        .join("recode-orb-bundles")
-        .join(format!("{id}-out.bundle"))
+    let bundles = recode_tools::temporary_folder().join(BUNDLES);
+    bundles.join(format!("{id}-out.bundle"))
 }
 
 /// The bundle's bytes for a service that takes at most `most`. The error says why nothing is started:
@@ -357,7 +367,9 @@ pub(super) fn sendable(bundle: &WorkspaceBundle, most: Option<u64>) -> Result<Ve
             most / 1024
         ));
     }
-    fs::read(&bundle.bundle_path).map_err(|error| {
+    let path = &bundle.bundle_path;
+    let read = recode_tools::read_bytes(path.parent().unwrap_or(path), path, usize::MAX);
+    read.map_err(|error| {
         format!("Nothing was started: the packed project could not be read ({error}).")
     })
 }
@@ -365,13 +377,15 @@ pub(super) fn sendable(bundle: &WorkspaceBundle, most: Option<u64>) -> Result<Ve
 /// Commits what the agent left uncommitted in its worktree, so that its branch has all of its work.
 /// Says what is not in the commit.
 pub(super) async fn commit_what_is_left(worktree: &Path) -> Result<Vec<String>, String> {
-    let mut left_out = stage_all(worktree, None).await?;
-    let changed = git(worktree, &["diff", "--cached", "--raw", "HEAD"], None).await?;
+    let mut left_out = stage_all(worktree, &[AT_TOP], None).await?;
+    let changed = [AT_TOP, "diff", "--cached", "--raw", "HEAD"];
+    let changed = git(worktree, &changed, None).await?;
     left_out.extend(repositories_inside(&changed));
     if changed.is_empty() {
         return Ok(left_out);
     }
     let commit = [
+        AT_TOP,
         "-c",
         "user.name=Recodeing",
         "-c",

@@ -16,13 +16,13 @@ mod auto_verify;
 mod bytes;
 mod image_kind;
 mod patch;
-mod project_path;
+pub(crate) mod project_path;
 mod vm_exec;
 
 use bytes::write_file;
-pub use bytes::{project_file, read_bytes, write_bytes};
+pub use bytes::{project_file, read_bytes, remove_file, write_bytes};
 pub use image_kind::detect_valid_image;
-use project_path::project_relative;
+use project_path::{check_path, project_relative};
 
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
@@ -325,11 +325,8 @@ impl PreparedCall {
             };
         }
         if self.name == "write_file" {
-            if let Err(error) = check_path(root, &self.path) {
-                return ToolOutput::error(error);
-            }
-            let message = match write_file(&self.path, self.content.as_deref().unwrap_or_default())
-            {
+            let content = self.content.as_deref().unwrap_or_default();
+            let message = match write_file(root, &self.path, content) {
                 Ok(msg) => msg,
                 Err(error) => return ToolOutput::error(error),
             };
@@ -361,7 +358,7 @@ impl PreparedCall {
         check_path(root, &self.path)?;
         match self.name.as_str() {
             "list_files" => list_files(root, &self.path, options),
-            "write_file" => write_file(&self.path, self.content.as_deref().unwrap_or_default()),
+            "write_file" => write_file(root, &self.path, self.content.as_deref().unwrap_or("")),
             "delete_file" => delete_file(root, &self.path),
             "move_file" => {
                 let dst = self
@@ -637,29 +634,6 @@ fn prepare_inner(
         impact,
         patch: None,
     })
-}
-
-fn check_path(root: &Path, path: &Path) -> Result<(), String> {
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|_| "path is outside the project")?;
-    let mut current = root.to_path_buf();
-    for part in relative.components() {
-        match part {
-            Component::CurDir => continue,
-            Component::Normal(name) => current.push(name),
-            _ => return Err("parent traversal is not allowed".into()),
-        }
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err("symlinks are not supported by these tools".into());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("cannot inspect {}: {error}", current.display())),
-        }
-    }
-    Ok(())
 }
 
 fn list_files(root: &Path, path: &Path, options: &ExecutionOptions) -> Result<String, String> {
@@ -955,7 +929,7 @@ fn read_open_bytes(file: File, max_bytes: usize) -> Result<Vec<u8>, String> {
         return Err("path is not a regular file".into());
     }
     let mut bytes = Vec::new();
-    file.take((max_bytes + 1) as u64)
+    file.take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|error| format!("cannot read file: {error}"))?;
     if bytes.len() > max_bytes {

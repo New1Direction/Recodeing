@@ -102,3 +102,88 @@ async fn librarian_subagent_clones_external_repo_read_only_and_blocks_writes_and
     assert!(final_req_json.contains("src/lib.rs:1"));
     assert!(!final_req_json.contains("topsecret"));
 }
+
+/// The clones are among the temporary files, under names that a command can know before.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_librarian_does_not_read_where_a_link_leads() {
+    let temp = tempfile::tempdir().unwrap();
+    let top = temp.path().canonicalize().unwrap();
+    for name in ["upstream", "private", "project"] {
+        let folder = top.join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("notes.md"), format!("of {name}\n")).unwrap();
+        git(&folder, &["init", "-q"]);
+        git(&folder, &["add", "."]);
+        git(&folder, &["commit", "-qm", "one"]);
+    }
+    let ask = |rev: &str| {
+        let asked = json!({
+            "repo": format!("file://{}", top.join("upstream").display()),
+            "question": "What do the notes say?",
+            "rev": rev,
+        });
+        MockStep::tool("librarian_subagent", asked)
+    };
+    // The first question says where the clones are.
+    git(&top.join("upstream"), &["branch", "first"]);
+    git(&top.join("upstream"), &["branch", "second"]);
+    let read = || {
+        [
+            MockStep::tool("read_file", json!({"path": "notes.md"})),
+            MockStep::text("Read."),
+        ]
+    };
+    let helper = MockProvider::with_steps("mock", [read(), read()].concat());
+    let helper = Arc::new(helper);
+    let steps = vec![
+        ask("first"),
+        MockStep::text("Done."),
+        ask("second"),
+        MockStep::text("Done."),
+    ];
+    let lead = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(lead.clone(), "lead", &top.join("project"), &top).unwrap();
+    agent.set_delegate_backend(helper.clone(), "helper");
+    agent.turn("ask", |_| {}).await.unwrap();
+    let clones = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join("recode-librarian");
+    let first = fs::read_dir(&clones)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let first = first
+        .filter(|clone| clone.to_string_lossy().ends_with("__first"))
+        .find(|clone| {
+            let config = fs::read_to_string(clone.join(".git/config")).unwrap_or_default();
+            config.contains(&*top.to_string_lossy())
+        })
+        .unwrap();
+    let second = first.to_string_lossy().replace("__first", "__second");
+    std::os::unix::fs::symlink(top.join("private"), &second).unwrap();
+
+    agent.turn("ask again", |_| {}).await.unwrap();
+
+    let answer = format!(
+        "{:?}",
+        lead.requests()
+            .last()
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .blocks
+    );
+    let seen = format!("{:?}", helper.requests());
+    fs::remove_file(&second).unwrap();
+    fs::remove_dir_all(&first).unwrap();
+    assert!(
+        seen.contains("of upstream") && !seen.contains("of private"),
+        "{seen}"
+    );
+    assert!(
+        answer.contains("is_error: true") && answer.contains("a link"),
+        "{answer}"
+    );
+}

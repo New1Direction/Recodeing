@@ -25,6 +25,7 @@ use super::ship_consent::{KeysInFiles, without_public_keys};
 use crate::project_git;
 use recode_core::paths::sensitive_project_component;
 use recode_tape::checkout::everything::WORKTREES;
+use recode_tape::checkout::git_command;
 use recode_tape::outgoing::{self, Found, MAX_SCANNED_BYTES, shortened, shown_path};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -130,9 +131,14 @@ pub(super) async fn git_changes(project: &Path, has_remote: bool) -> Result<GitC
     })
 }
 
-/// What the first commit of a folder that is no repository yet would have. The folder stays as it is.
-pub(super) async fn first_commit_files(project: &Path) -> Result<Vec<PathBuf>, String> {
-    let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
+/// What the first commit of a folder that is no repository yet would have. The folder stays as it is. `work` is
+/// [`crate::Shared::work_dir`]: Git runs what the settings of a repository name, also of the empty one here.
+pub(super) async fn first_commit_files(
+    project: &Path,
+    work: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let scratch = recode_gate::work_folder(work, "recode-look-");
+    let scratch = scratch.map_err(|error| error.to_string())?;
     git(scratch.path(), None, &["init", "-q"]).await?;
     uncommitted_files(project, Some(&scratch.path().join(".git"))).await
 }
@@ -171,7 +177,7 @@ async fn git(folder: &Path, repository: Option<&Path>, args: &[&str]) -> Result<
         // The page asks for this as soon as a project is open, so nothing that the project names may run.
         None => project_git::look(folder, args).await,
         Some(repository) => {
-            let mut command = Command::new("git");
+            let mut command = Command::from(git_command());
             command.arg("--git-dir").arg(repository);
             command.arg("--work-tree").arg(folder).args(args);
             command

@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_RULES_APPLY: usize = 10;
@@ -309,7 +308,7 @@ pub(crate) async fn apply_learn_rules(
 }
 
 async fn run_arena_arm(
-    executable: &std::path::Path,
+    state: &Shared,
     project: &std::path::Path,
     task: &str,
     verify_cmd: Option<&str>,
@@ -333,7 +332,13 @@ async fn run_arena_arm(
         None => format!("{lead_p}/{lead_m}"),
     };
 
-    let mut cmd = Command::new(executable);
+    let (mut cmd, _held) = match state.agent_in(project) {
+        Ok(agent) => agent,
+        Err(error) => {
+            let excerpt = format!("Nothing was run: {error}");
+            return json!({ "label": label, "ok": false, "elapsed_ms": Value::Null, "excerpt": excerpt });
+        }
+    };
     cmd.arg("--provider")
         .arg(lead_p)
         .arg("--model")
@@ -342,8 +347,7 @@ async fn run_arena_arm(
         .arg("--gate")
         .arg("ask")
         .arg("-x")
-        .arg(task)
-        .current_dir(project);
+        .arg(task);
 
     if let (Some(sp), Some(sm)) = (sub_p, sub_m.as_deref()) {
         cmd.env("RECODE_SUBAGENT_PROVIDER", sp)
@@ -490,10 +494,9 @@ pub(crate) async fn run_arena(
     };
 
     let project = state.current_project();
-    let exe = state.config.executable.clone();
     let (arm_a, arm_b) = tokio::join!(
-        run_arena_arm(&exe, &project, &task, verify_cmd.as_deref(), &req.mix_a),
-        run_arena_arm(&exe, &project, &task, verify_cmd.as_deref(), &req.mix_b)
+        run_arena_arm(&state, &project, &task, verify_cmd.as_deref(), &req.mix_a),
+        run_arena_arm(&state, &project, &task, verify_cmd.as_deref(), &req.mix_b)
     );
 
     json_response(
@@ -506,4 +509,33 @@ pub(crate) async fn run_arena(
             "arm_b": arm_b,
         }),
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::theirs::{MOVED, Theirs, checkout_at, program};
+
+    /// A project can lie in a folder that the commands of an agent somewhere else may write.
+    #[tokio::test]
+    async fn no_mix_is_run_behind_a_link_in_the_place_of_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = checkout_at(&dir.path().canonicalize().unwrap().join("project"));
+        let agent = dir.path().join("agent");
+        program(&agent, "echo work > page.txt");
+        let state = crate::tests::test_state("live", None);
+        let mut state = Arc::try_unwrap(state).ok().expect("the only owner");
+        state.config.executable = agent;
+        let mix = json!({ "provider": "anthropic", "model": "claude-sonnet-5-5" });
+        let mix: MixSpec = serde_json::from_value(mix).unwrap();
+        let ran = run_arena_arm(&state, &project, "a task", None, &mix).await;
+        assert_eq!(ran["ok"], true, "{ran}");
+        let theirs = Theirs::like(&project, "main");
+        theirs.take_place(&project);
+
+        let ran = run_arena_arm(&state, &project, "a task", None, &mix).await;
+
+        assert!(ran["excerpt"].as_str().unwrap().contains(MOVED), "{ran}");
+        theirs.assert_untouched();
+    }
 }

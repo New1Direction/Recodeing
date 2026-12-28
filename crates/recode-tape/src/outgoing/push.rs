@@ -2,6 +2,7 @@
 
 use super::git::{End, Git, Running, not_checked};
 use super::{Goal, MAX_NAME_CHARS, OutgoingError, Public, TIME_LIMIT, look, shown, shown_path};
+use crate::checkout::{WHOLE_PATH, git_command, path_in};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -64,7 +65,7 @@ impl Checked {
     /// No tag goes along (`push.followTags`), and no commit of a submodule: nobody looked at those. Where the
     /// settings say to push one along, Git stops instead if the submodule has not been pushed.
     pub fn push(&self) -> Command {
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command.current_dir(&self.folder);
         if self.is_mirror {
             // Such a remote takes no names. They say here what Git would have made of the setting.
@@ -422,8 +423,8 @@ impl Git<'_> {
     fn has_old_settings(&self, remote: &str) -> Result<bool, OutgoingError> {
         for folder in ["remotes", "branches"] {
             let file = format!("{folder}/{remote}");
-            let file = self.answer(&["rev-parse", "--git-path", &file])?.concat();
-            if self.folder.join(file).is_file() {
+            let file = self.line(&["rev-parse", WHOLE_PATH, "--git-path", &file])?;
+            if self.folder.join(path_in(&file)).is_file() {
                 return Ok(true);
             }
         }
@@ -569,6 +570,7 @@ mod tests {
         thread::sleep(Duration::from_secs(5));
         assert!(!left.exists(), "the hook went on");
         let there = Git::new(&there, TIME_LIMIT);
-        assert!(there.answer(&["for-each-ref"]).unwrap().is_empty());
+        let refs = there.answer(&["--git-dir", ".", "for-each-ref"]);
+        assert!(refs.unwrap().is_empty());
     }
 }

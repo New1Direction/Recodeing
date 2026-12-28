@@ -1003,7 +1003,7 @@ pub(crate) async fn run_toolbox_tool(
     };
     let (script, args) = script;
     let payload = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
-    let out = match toolbox_run::run(&project, &script, &payload).await {
+    let out = match toolbox_run::run(&state, &project, &script, &payload).await {
         Ok(out) => out,
         Err(toolbox_run::RunError::Spawn) => {
             return json_response(

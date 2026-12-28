@@ -6,6 +6,7 @@ use super::{
     MAX_BATCH_TASKS, MAX_BODY_BYTES, ThreadRunContext, WorktreeManager, WorktreeThread,
     derive_title, now_ms, random_short_id, resolve_server_pref_dir, update_thread_record,
 };
+use crate::project_fs::create_project_dir;
 use crate::run_access::RunAccess;
 use crate::worktree_commit::has_commit;
 use crate::worktree_list;
@@ -16,7 +17,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::json;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,10 +95,8 @@ pub(super) async fn add_thread_worktree(
     branch_name: &str,
     folder: &str,
 ) -> Result<PathBuf, String> {
-    let wt_root = project.join(".recode").join("worktrees");
-    fs::create_dir_all(&wt_root)
-        .map_err(|error| format!("{} could not be made: {error}", wt_root.display()))?;
-    let wt_dir = wt_root.join(folder);
+    let worktrees = create_project_dir(project, Path::new(worktree_list::IN_PROJECT))?;
+    let wt_dir = worktrees.join(folder);
     worktree_list::add(project, branch_name, &wt_dir, "HEAD").await?;
     Ok(wt_dir)
 }

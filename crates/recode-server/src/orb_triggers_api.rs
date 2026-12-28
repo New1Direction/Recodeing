@@ -26,6 +26,7 @@ use axum::response::Response;
 use axum::routing::{delete, post};
 use recode_core::Coded;
 use recode_core::spend_ceiling::Offered;
+use recode_tape::checkout::command_with_git;
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -278,7 +279,7 @@ async fn start_new_issues(state: &Arc<Shared>, rule: &OrbTriggerRule) -> Result<
 }
 
 async fn open_issues(project: &Path, label: &str) -> Result<Vec<Issue>, String> {
-    let listed = Command::new("gh")
+    let listed = Command::from(command_with_git("gh"))
         .current_dir(project)
         .args(["issue", "list", "--state", "open", "--label", label])
         .args(["--limit", "200", "--json", "number,title,body,url"])

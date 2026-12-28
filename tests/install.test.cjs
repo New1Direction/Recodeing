@@ -106,6 +106,8 @@ function install({ root, home, machine, release, env = {}, extraPath = [] }) {
 
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
 const count = (text, part) => text.split(part).length - 1;
+// What the installer left in the home folder of what it downloaded.
+const unpacked = (home) => fs.readdirSync(home).filter((name) => name.startsWith(".recode"));
 
 test("installs recode, puts its folder on PATH in the shell's profile once, and says what to run next", () => {
   const { root, home } = scratch();
@@ -240,13 +242,48 @@ test("an interrupted command copy leaves the installed command intact", () => {
   // Model a cross-filesystem move stopped after the first few bytes.
   const stopped = interruptedInstall(root, home, release, {
     mv: `case "$1" in
-  */tmp.*/recode) head -c 5 "$1" > "$2"; kill -TERM "$INSTALLER_PID" ;;
+  */.recode-install.*/recode) head -c 5 "$1" > "$2"; kill -TERM "$INSTALLER_PID" ;;
   *) exec /bin/mv "$@" ;;
 esac
 `,
   });
   assert.equal(stopped.status, 143, stopped.stderr);
   assert.equal(read(path.join(bin, "recode")), "original");
+  assert.deepEqual(fs.readdirSync(bin), ["recode"]);
+  assert.deepEqual(unpacked(home), []);
+});
+
+test("what was checked is not unpacked in the folder for temporary files, where a command of an agent can change it", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  const tools = path.join(root, "tools");
+  const seen = path.join(root, "unpacked-in");
+  fs.mkdirSync(tools);
+  fs.writeFileSync(
+    path.join(tools, "tar"),
+    `#!/bin/sh\necho "$4" >> '${seen}'\nexec /usr/bin/tar "$@"\n`,
+    { mode: 0o755 },
+  );
+
+  const r = install({ root, home, machine: MAC, release, extraPath: [tools] });
+
+  assert.equal(r.status, 0, r.err);
+  const folders = read(seen).trim().split("\n");
+  assert.equal(folders.length, 2);
+  for (const folder of folders) assert.ok(folder.startsWith(`${home}/`), folder);
+  assert.deepEqual(unpacked(home), []);
+});
+
+test("a home folder that takes no new folder does not stop the install", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, LINUX, { app: false });
+  const bin = path.join(root, "bin");
+  fs.chmodSync(home, 0o500);
+
+  const r = install({ root, home, machine: LINUX, release, env: { RECODE_INSTALL_DIR: bin } });
+
+  fs.chmodSync(home, 0o700);
+  assert.equal(r.status, 0, r.err);
   assert.deepEqual(fs.readdirSync(bin), ["recode"]);
 });
 
@@ -282,7 +319,7 @@ test("a stop of the installer and all that it started leaves the app and the com
     const fake = fakeUname(root, MAC);
     const slow = {
       command: `case "$1" in
-  */tmp.*/recode) head -c 5 "$1" > "$2"; kill -TERM 0 ;;
+  */.recode-install.*/recode) head -c 5 "$1" > "$2"; kill -TERM 0 ;;
   *) exec /bin/mv "$@" ;;
 esac
 `,
@@ -310,6 +347,7 @@ case "$1" in */Applications/Recodeing.app) kill -TERM 0 ;; esac
     assert.deepEqual(fs.readdirSync(path.dirname(app)), ["Recodeing.app"], moment);
     assert.equal(read(path.join(bin, "recode")), before, moment);
     assert.deepEqual(fs.readdirSync(bin), ["recode"], moment);
+    assert.deepEqual(unpacked(home), [], moment);
   }
 });
 

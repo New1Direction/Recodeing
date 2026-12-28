@@ -7,6 +7,11 @@ fn set_git_identity(dir: &Path) {
     run_git_checked(dir, &["config", "user.email", "config@local"]).unwrap();
 }
 
+/// What a bare repository has. Git uses one only when it is named.
+fn refs_in(repository: &Path) -> String {
+    run_git_checked(repository, &["--git-dir", ".", "for-each-ref"]).unwrap()
+}
+
 #[test]
 fn a_login_in_a_command_or_in_what_git_says_is_hidden() {
     let dir = tempfile::tempdir().unwrap();
@@ -27,7 +32,7 @@ fn a_key_in_a_commit_made_by_hand_is_not_pushed_after_it_was_removed() {
     let remote = tmp.path().join("remote.git");
     fs::create_dir_all(&remote).unwrap();
     run_git_checked(&remote, &["init", "--bare"]).unwrap();
-    let tips = || run_git_checked(&remote, &["for-each-ref"]).unwrap();
+    let tips = || refs_in(&remote);
     let key = format!("sk-ant-api03-{}", "A".repeat(48));
     let commit = |dir: &Path, name: &str, text: Option<&str>| {
         match text {
@@ -84,7 +89,7 @@ fn a_branch_named_like_a_key_is_not_pushed_and_a_pushed_one_is_followed() {
     assert!(told.starts_with("Your changes are committed"), "{told}");
     assert!(told.contains("nothing was pushed"), "{told}");
     assert!(!told.contains(&key), "{told}");
-    assert_eq!(run_git_checked(&remote, &["for-each-ref"]).unwrap(), "");
+    assert_eq!(refs_in(&remote), "");
     // Nothing is new to commit now, so the error is about the push alone.
     let again = push_config_repo(&dir, None, false).unwrap_err();
     assert!(!again.to_string().contains("committed"), "{again}");
@@ -198,8 +203,7 @@ fn a_new_address_has_nothing_of_what_the_old_one_had() {
     assert_eq!(refused.code(), "outgoing_credential", "{error}");
     assert!(error.to_string().contains("notes.json"), "{error}");
     assert!(!error.to_string().contains(&key), "{error}");
-    let there = run_git_checked(Path::new(&new), &["for-each-ref"]).unwrap();
-    assert_eq!(there, "");
+    assert_eq!(refs_in(Path::new(&new)), "");
 }
 
 #[test]
@@ -211,7 +215,7 @@ fn a_new_address_is_the_one_that_is_pushed_to() {
         run_git_checked(&bare, &["init", "--bare"]).unwrap();
         bare.display().to_string()
     });
-    let has = |bare: &str| run_git_checked(Path::new(bare), &["for-each-ref"]).unwrap();
+    let has = |bare: &str| refs_in(Path::new(bare));
     // The second one is what an earlier version left: `origin` is the new address, and a push goes to the old.
     for (name, first) in [("one", &old), ("two", &new)] {
         let dir = tmp.path().join(name);

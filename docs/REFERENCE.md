@@ -170,7 +170,10 @@ bot's verify command always run with it off and with no extra folders but
 `booth.writable` in your settings lists more folders commands in the booth may write, besides the
 project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
 starts with `~/`, and the folder must exist; otherwise the run stops before anything runs, with
-the code `booth_writable_invalid`. When a write is refused, the `--- booth ---` line names these
+the code `booth_writable_invalid`. Commands can empty such a folder but not remove it. An entry may
+lead through a link, unless that link is in a folder that commands may write: a command could have
+made it, so commands are refused until you name the folder itself. When a write is refused, the
+`--- booth ---` line names these
 folders too. Worktree tasks and `recode acp` use the same folders. With the booth off the setting
 is not used or checked. A project's settings file can set it only once you trust that file.
 

@@ -27,8 +27,9 @@ There are three ways in:
 
 ## What the machine sees
 
-Before the machine starts, Recodeing copies the project into a temporary folder only you can read
-(`0700`) and mounts it at `/work`. Nothing is copied back. The copy leaves out `.git`, files your
+Before the machine starts, Recodeing copies the project into a private folder (`0700`) inside its
+data folder (`~/.local/share/recode/work/`) and mounts it at `/work`. Nothing is copied back. The
+copy leaves out `.git`, files your
 `.gitignore` ignores, links, and the files Recodeing treats as secrets anywhere in the project, by
 name: `.env` and `.env.*`, `.envrc`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`, `.recode`,
 `.npmrc`, `.pypirc`, `.netrc`, `.htpasswd`, `.dockercfg`, `.git-credentials`, `.gitconfig`,
@@ -67,10 +68,12 @@ commands apply only once you trust that exact file (`recode mcp project-trust in
 ## Requirements
 
 - macOS or Linux, with **Node.js 24 or newer** and `npm` beside it or on your `PATH`
-  (`brew install node` on macOS). `RECODE_NODE_BIN` names the Node.js to use.
+  (`brew install node` on macOS). `RECODE_NODE_BIN` names the Node.js to use; a `node` or `npm`
+  located inside the project or a temporary folder is passed over.
 - The internet, the first time: Recodeing installs `unkernel` `0.3.0-261129-61519ce` with npm into
-  `~/.cache/recode/sandbox-runtime/`, telling npm to run none of the package's install scripts.
-  Recodeing asks `unkernel` to cache downloaded distributions in `~/.cache/recode/sandbox-images/`.
+  `~/.local/share/recode/sandbox-runtime/`, telling npm to run none of the package's install
+  scripts. Recodeing asks `unkernel` to cache downloaded distributions in
+  `~/.local/share/recode/sandbox-images/`.
 
 ## Limits
 
@@ -95,15 +98,10 @@ commands apply only once you trust that exact file (`recode mcp project-trust in
   next, and edits you make to the project after it started are not seen. At most 4 are kept. One
   idle for 5 minutes is stopped only when a later `vm_exec` call notices.
 - **Temporary copies can outlive the run.** Nothing stops the model's machines or removes their
-  copies when Recodeing exits, so `recode-sandbox-work-*` folders can stay in your temporary
-  folder until the system clears it.
+  copies when Recodeing exits, so `recode-sandbox-work-*` folders can stay in
+  `~/.local/share/recode/work/` until a later run removes leftovers older than 24 hours.
 - **Large projects are cut short.** Past 5,000 files, 256 KiB a file or 32 MiB in all, files are
   left out of the copy, and only a count says so.
-- **Run as root on Linux, the copy is an overlay instead.** With the right to mount, Recodeing
-  mounts an overlay of the live project rather than copying it. Its hiding of secrets skips files
-  `.gitignore` ignores, so a gitignored `.env` or key file is visible at `/work`, and it stops
-  hiding after 5,000 files. The overlay has no size caps. A process killed with `SIGKILL` leaves
-  it mounted.
 - **Timeouts are soft.** A `vm_exec` command may run 1 to 300 seconds (60 by default), enforced
   inside the Node.js process; one that ignores it hangs the call. Starting the machine,
   downloading a distribution, setup commands and the first `npm install` have no time limit. A

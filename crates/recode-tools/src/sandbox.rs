@@ -4,278 +4,29 @@
 //! and sensitive paths excluded before mounting read/write inside the guest at `/work`.
 
 mod engine;
+mod staging;
 mod worker;
 
-use crate::{private_tempdir, redact_complete_output};
-use ignore::WalkBuilder;
+use crate::redact_complete_output;
 use recode_core::ToolOutput;
-use recode_core::paths::{Dirs, sensitive_project_path};
+use recode_core::paths::Dirs;
 use recode_core::sandbox::{MountMode, SandboxDistro, SandboxPreset};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+pub use staging::{
+    StagedWorkspace, StagingBackend, cleanup_all_staged_workspaces, stage_workspace,
+    stage_workspace_with_limits,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use worker::{Life, WorkerProcess};
+use worker::{Life, WORKER_JS, WorkerProcess};
 
-/// Workspace staging mechanism used to isolate sandbox file modifications from the host repo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StagingBackend {
-    OverlayFs,
-    Reflink,
-    HardlinkOrCopy,
-}
-
-struct TrackedStage {
-    id: u64,
-    tempdir_path: PathBuf,
-    mount_point: Option<PathBuf>,
-    mount_slot: Option<usize>,
-}
-
-static NEXT_STAGE_ID: AtomicU64 = AtomicU64::new(1);
-static STAGE_REGISTRY: OnceLock<Mutex<Vec<TrackedStage>>> = OnceLock::new();
-
-fn stage_registry() -> &'static Mutex<Vec<TrackedStage>> {
-    STAGE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-/// Tear down any currently registered staged workspaces (best-effort cleanup on shutdown).
-pub fn cleanup_all_staged_workspaces() {
-    let entries: Vec<TrackedStage> = {
-        let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *guard)
-    };
-    for entry in entries {
-        if let Some(mp) = &entry.mount_point {
-            let _ = recode_ffi::unmount_overlayfs(mp);
-        }
-        if let Some(slot) = entry.mount_slot {
-            recode_ffi::unregister_staged_mount(slot);
-        }
-        let _ = std::fs::remove_dir_all(&entry.tempdir_path);
-    }
-}
-
-/// RAII handle for a host-isolated staged workspace directory.
-pub struct StagedWorkspace {
-    backend: StagingBackend,
-    files_staged: usize,
-    work_path: PathBuf,
-    mount_point: Option<PathBuf>,
-    mount_slot: Option<usize>,
-    registry_id: u64,
-    tempdir: Option<tempfile::TempDir>,
-}
-
-impl StagedWorkspace {
-    pub fn path(&self) -> &Path {
-        &self.work_path
-    }
-
-    pub fn backend(&self) -> StagingBackend {
-        self.backend
-    }
-
-    pub fn files_staged(&self) -> usize {
-        self.files_staged
-    }
-
-    /// Unmount any overlayfs view and delete temporary staging storage immediately.
-    pub fn teardown(&mut self) {
-        {
-            let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
-            guard.retain(|entry| entry.id != self.registry_id);
-        }
-        if let Some(mp) = self.mount_point.take() {
-            let _ = recode_ffi::unmount_overlayfs(&mp);
-        }
-        if let Some(slot) = self.mount_slot.take() {
-            recode_ffi::unregister_staged_mount(slot);
-        }
-        if let Some(dir) = self.tempdir.take() {
-            let _ = dir.close();
-        }
-    }
-}
-
-impl Drop for StagedWorkspace {
-    fn drop(&mut self) {
-        self.teardown();
-    }
-}
-
-const MAX_STAGE_FILE_BYTES: u64 = 256 * 1024;
-const MAX_STAGE_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_STAGE_FILES: usize = 5_000;
 const MAX_CMD_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_CHARS: usize = 48 * 1024;
 const WORKER_VERSION: &str = "recode-sandbox-worker-v1";
-
-const WORKER_JS: &str = r#"import { createRequire } from "node:module";
-import readline from "node:readline";
-import path from "node:path";
-
-let vm = null;
-let shuttingDown = false;
-
-function respond(obj) {
-  process.stdout.write(JSON.stringify(obj) + "\n");
-}
-
-async function shutdown(code = 0) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  const forceTimer = setTimeout(() => process.exit(code), 1500);
-  forceTimer.unref();
-  try {
-    if (vm && typeof vm.stop === "function") {
-      await vm.stop();
-    }
-  } catch {
-    // Best-effort cleanup during exit.
-  }
-  vm = null;
-  process.exit(code);
-}
-
-function cap(str, limit = 65536) {
-  if (typeof str !== "string") return "";
-  return str.length > limit ? str.slice(0, limit) + "\n...[output clipped]" : str;
-}
-
-async function handleBoot(req) {
-  const start = Date.now();
-  if (req.cache_dir) {
-    process.env.UNKERNEL_CACHE_DIR = req.cache_dir;
-  }
-  const runtimeDir = req.runtime_dir || process.cwd();
-  const reqPkg = path.join(runtimeDir, "package.json");
-  const require = createRequire(reqPkg);
-  const pkgPath = require.resolve("unkernel");
-  const sdk = await import(pkgPath);
-
-  const distroName = req.distro === "debian" ? "debian" : req.distro === "none" ? null : "alpine";
-  const opts = {
-    log: () => {},
-  };
-  if (distroName) {
-    opts.distro = await sdk.fetchDistro(distroName);
-  }
-  if (typeof req.mem_mb === "number" && req.mem_mb >= 48) {
-    opts.memoryMiB = req.mem_mb;
-  }
-  if (req.network === true && typeof sdk.directBackend === "function") {
-    opts.net = sdk.directBackend();
-  }
-  if (req.mount_dir && typeof sdk.nodeFs === "function") {
-    opts.mounts = { "/work": sdk.nodeFs(req.mount_dir) };
-  }
-
-  vm = await sdk.createKernel(opts);
-  if (Array.isArray(req.setup_commands)) {
-    for (const cmd of req.setup_commands) {
-      if (typeof cmd === "string" && cmd.trim().length > 0) {
-        const res = await vm.exec("/bin/sh", ["-c", cmd], { cwd: req.mount_dir ? "/work" : "/" });
-        if ((res?.exitCode ?? 0) !== 0) {
-          throw new Error(`Setup step failed (${cmd}): ${cap(res?.stderr || res?.stdout, 512)}`);
-        }
-      }
-    }
-  }
-  respond({
-    ok: true,
-    event: "ready",
-    boot_ms: Date.now() - start,
-    distro: req.distro || "alpine",
-  });
-}
-
-async function handleExec(req) {
-  if (!vm) {
-    respond({ ok: false, id: req.id, error: "Sandbox is not running." });
-    return;
-  }
-  const start = Date.now();
-  const timeoutMs = Math.max(1000, Math.min(300000, Number(req.timeout_ms) || 60000));
-  const cwd = typeof req.workdir === "string" && req.workdir.length > 0 ? req.workdir : "/work";
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await vm.exec("/bin/sh", ["-c", String(req.command || "")], {
-      cwd,
-      signal: controller.signal,
-    });
-    respond({
-      ok: true,
-      id: req.id,
-      stdout: cap(res?.stdout || ""),
-      stderr: cap(res?.stderr || ""),
-      exit_code: typeof res?.exitCode === "number" ? res.exitCode : 0,
-      duration_ms: Date.now() - start,
-    });
-  } catch (err) {
-    const timedOut = controller.signal.aborted;
-    respond({
-      ok: false,
-      id: req.id,
-      error: timedOut
-        ? `Command timed out after ${Math.round(timeoutMs / 1000)}s.`
-        : String(err?.message || err),
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on("line", async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let req;
-  try {
-    req = JSON.parse(trimmed);
-  } catch {
-    respond({ ok: false, error: "Invalid request JSON." });
-    return;
-  }
-  try {
-    if (req.op === "boot") {
-      await handleBoot(req);
-    } else if (req.op === "exec") {
-      await handleExec(req);
-    } else if (req.op === "stop") {
-      if (vm && typeof vm.stop === "function") {
-        await vm.stop();
-      }
-      vm = null;
-      respond({ ok: true, id: req.id, stopped: true });
-      void shutdown(0);
-    } else {
-      respond({ ok: false, id: req.id, error: `Unknown op: ${req.op}` });
-    }
-  } catch (err) {
-    respond({ ok: false, id: req.id, error: String(err?.message || err) });
-  }
-});
-
-rl.on("close", () => {
-  void shutdown(0);
-});
-process.stdin.on("end", () => {
-  void shutdown(0);
-});
-process.on("SIGTERM", () => {
-  void shutdown(0);
-});
-process.on("SIGINT", () => {
-  void shutdown(0);
-});
-"#;
 
 /// Runtime metadata for a running sandbox instance.
 #[derive(Clone, Debug, Serialize)]
@@ -304,6 +55,7 @@ pub struct SandboxHandle {
     boot_ms: u64,
     staged_files: usize,
     _staged: Option<StagedWorkspace>,
+    _worker_tmp: tempfile::TempDir,
     worker: Mutex<WorkerProcess>,
     life: Life,
 }
@@ -316,12 +68,19 @@ fn parse_node_major(version_stdout: &str) -> Option<u32> {
 }
 
 fn node_major_version(bin: &Path) -> Option<u32> {
-    let out = Command::new(bin)
-        .arg("-v")
+    let probe_tmp = crate::work_folder("recode-sandbox-probe-").ok();
+    let mut cmd = Command::new(bin);
+    cmd.arg("-v")
+        .env("NODE_DISABLE_COMPILE_CACHE", "1")
+        .env_remove("NODE_COMPILE_CACHE")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    if let Some(dir) = &probe_tmp {
+        cmd.env("TMPDIR", dir.path());
+    }
+    let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -329,11 +88,17 @@ fn node_major_version(bin: &Path) -> Option<u32> {
     parse_node_major(&text)
 }
 
-fn path_candidates(binary: &str) -> Vec<PathBuf> {
+fn path_candidates(binary: &str, project: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            out.push(dir.join(binary));
+            if !dir.is_absolute() {
+                continue;
+            }
+            let candidate = dir.join(binary);
+            if crate::installed::is_out_of_reach_of_sandbox(&candidate, project) {
+                out.push(candidate);
+            }
         }
     }
     out
@@ -341,311 +106,87 @@ fn path_candidates(binary: &str) -> Vec<PathBuf> {
 
 /// Locate any executable Node binary with version >= 24 (required by `unkernel`).
 pub fn resolve_node24() -> Option<PathBuf> {
+    resolve_node24_for(None).map(|(bin, _)| bin)
+}
+
+fn resolve_node24_for(project: Option<&Path>) -> Option<(PathBuf, bool)> {
     let mut candidates = Vec::new();
     if let Some(override_bin) = std::env::var_os("RECODE_NODE_BIN")
         && !override_bin.is_empty()
     {
-        candidates.push(PathBuf::from(override_bin));
+        candidates.push((PathBuf::from(override_bin), true));
     }
-    candidates.extend(path_candidates("node"));
-    candidates.push(PathBuf::from("/opt/homebrew/bin/node"));
-    candidates.push(PathBuf::from("/usr/local/bin/node"));
+    candidates.extend(
+        path_candidates("node", project)
+            .into_iter()
+            .map(|p| (p, false)),
+    );
+    candidates.push((PathBuf::from("/opt/homebrew/bin/node"), false));
+    candidates.push((PathBuf::from("/usr/local/bin/node"), false));
 
-    for candidate in candidates {
+    for (candidate, explicit) in candidates {
         if candidate.is_file()
             && let Some(major) = node_major_version(&candidate)
             && major >= 24
         {
-            return Some(candidate);
+            return Some((candidate, explicit));
         }
     }
     None
 }
 
+#[cfg(test)]
 fn resolve_any_node() -> Option<PathBuf> {
-    if let Some(node24) = resolve_node24() {
-        return Some(node24);
-    }
-    path_candidates("node").into_iter().find(|p| p.is_file())
+    resolve_any_node_for(None)
 }
 
-fn resolve_npm_for_node(node_bin: &Path) -> Option<PathBuf> {
+fn resolve_any_node_for(project: Option<&Path>) -> Option<PathBuf> {
+    if let Some((node24, _)) = resolve_node24_for(project) {
+        return Some(node24);
+    }
+    path_candidates("node", project)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+fn resolve_npm_for_node(
+    node_bin: &Path,
+    explicit_node: bool,
+    project: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(dir) = node_bin.parent() {
         let sibling = dir.join("npm");
-        if sibling.is_file() {
+        if sibling.is_file()
+            && (explicit_node || crate::installed::is_out_of_reach_of_sandbox(&sibling, project))
+        {
             return Some(sibling);
         }
     }
-    path_candidates("npm").into_iter().find(|p| p.is_file())
+    path_candidates("npm", project)
+        .into_iter()
+        .find(|p| p.is_file())
 }
 
 /// Plain-English runtime readiness status for UI banners.
 pub fn node_runtime_status() -> (bool, String) {
+    node_runtime_status_for(None)
+}
+
+/// Plain-English runtime readiness status, filtering `PATH` against `project` as well as temp folders.
+pub fn node_runtime_status_for(project: Option<&Path>) -> (bool, String) {
     if let Some(driver) = std::env::var_os("RECODE_SANDBOX_DRIVER")
         && Path::new(&driver).is_file()
     {
         return (true, "Custom sandbox driver configured.".into());
     }
-    match resolve_node24() {
-        Some(bin) => (true, format!("Ready (Node {})", bin.display())),
+    match resolve_node24_for(project) {
+        Some((bin, _)) => (true, format!("Ready (Node {})", bin.display())),
         None => (
             false,
             "Needs Node.js 24 or newer once to run the sandbox (macOS: `brew install node`)."
                 .into(),
         ),
     }
-}
-
-/// Stage a safe copy of `root` using the fastest safe backend for the current OS.
-pub fn stage_workspace(root: &Path) -> Result<StagedWorkspace, String> {
-    stage_workspace_with_limits(
-        root,
-        MAX_STAGE_FILES,
-        MAX_STAGE_FILE_BYTES,
-        MAX_STAGE_TOTAL_BYTES,
-    )
-}
-
-/// Stage a workspace with explicit file-count and byte limits (for testing and benchmarking).
-pub fn stage_workspace_with_limits(
-    root: &Path,
-    max_files: usize,
-    max_file_bytes: u64,
-    max_total_bytes: u64,
-) -> Result<StagedWorkspace, String> {
-    #[cfg(target_os = "linux")]
-    if let Ok(ws) = try_stage_overlayfs(root, max_files) {
-        return Ok(ws);
-    }
-    stage_walk_copy(root, max_files, max_file_bytes, max_total_bytes)
-}
-
-fn register_staged_workspace(
-    tempdir: tempfile::TempDir,
-    work_path: PathBuf,
-    mount_point: Option<PathBuf>,
-    mount_slot: Option<usize>,
-    backend: StagingBackend,
-    files_staged: usize,
-) -> StagedWorkspace {
-    let registry_id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
-        guard.push(TrackedStage {
-            id: registry_id,
-            tempdir_path: tempdir.path().to_path_buf(),
-            mount_point: mount_point.clone(),
-            mount_slot,
-        });
-    }
-    StagedWorkspace {
-        backend,
-        files_staged,
-        work_path,
-        mount_point,
-        mount_slot,
-        registry_id,
-        tempdir: Some(tempdir),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn try_stage_overlayfs(root: &Path, max_files: usize) -> Result<StagedWorkspace, String> {
-    let root = root
-        .canonicalize()
-        .map_err(|err| format!("Cannot resolve workspace root: {err}"))?;
-    let tempdir = private_tempdir("recode-sandbox-work-", None)
-        .map_err(|err| format!("Could not create overlay staging dir: {err}"))?;
-    let upper = tempdir.path().join("upper");
-    let work = tempdir.path().join("work");
-    let merged = tempdir.path().join("merged");
-    std::fs::create_dir_all(&upper)
-        .and_then(|_| std::fs::create_dir_all(&work))
-        .and_then(|_| std::fs::create_dir_all(&merged))
-        .map_err(|err| format!("Could not initialize overlayfs dirs: {err}"))?;
-
-    let slot = recode_ffi::register_staged_mount(&merged);
-    if let Err(err) = recode_ffi::mount_overlayfs(&root, &upper, &work, &merged) {
-        if let Some(s) = slot {
-            recode_ffi::unregister_staged_mount(s);
-        }
-        return Err(format!("overlayfs mount failed: {err}"));
-    }
-
-    let cleanup_mount = || {
-        let _ = recode_ffi::unmount_overlayfs(&merged);
-        if let Some(s) = slot {
-            recode_ffi::unregister_staged_mount(s);
-        }
-    };
-
-    // Hide `.git` inside the overlay view (whiteout in `upper` without touching `root`).
-    if root.join(".git").symlink_metadata().is_ok()
-        && let Err(err) = remove_overlay_entry(&merged.join(".git"))
-    {
-        cleanup_mount();
-        return Err(format!("Could not whiteout .git in overlay: {err}"));
-    }
-
-    let mut files_staged = 0usize;
-    let mut builder = WalkBuilder::new(&root);
-    builder
-        .hidden(false)
-        .git_ignore(true)
-        .follow_links(false)
-        .filter_entry(|entry| entry.file_name() != ".git");
-
-    for item in builder.build() {
-        let entry = match item {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let src_path = entry.path();
-        if src_path == root {
-            continue;
-        }
-        let Ok(rel) = src_path.strip_prefix(&root) else {
-            continue;
-        };
-        let Some(kind) = entry.file_type() else {
-            continue;
-        };
-        if sensitive_project_path(rel) || kind.is_symlink() {
-            if let Err(err) = remove_overlay_entry(&merged.join(rel)) {
-                cleanup_mount();
-                return Err(format!("Could not mask protected entry in overlay: {err}"));
-            }
-            continue;
-        }
-        if kind.is_file() {
-            files_staged = files_staged.saturating_add(1);
-            if files_staged >= max_files {
-                break;
-            }
-        }
-    }
-
-    Ok(register_staged_workspace(
-        tempdir,
-        merged.clone(),
-        Some(merged),
-        slot,
-        StagingBackend::OverlayFs,
-        files_staged,
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn remove_overlay_entry(path: &Path) -> std::io::Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
-    }
-}
-
-fn stage_walk_copy(
-    root: &Path,
-    max_files: usize,
-    max_file_bytes: u64,
-    max_total_bytes: u64,
-) -> Result<StagedWorkspace, String> {
-    let staged = private_tempdir("recode-sandbox-work-", None)
-        .map_err(|err| format!("Could not create sandbox workspace copy: {err}"))?;
-    let mut files_copied = 0usize;
-    let mut total_bytes = 0u64;
-    let mut try_reflink = cfg!(target_os = "linux");
-    let mut used_cow = false;
-
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(false)
-        .git_ignore(true)
-        .follow_links(false)
-        .filter_entry(|entry| entry.file_name() != ".git");
-
-    for item in builder.build() {
-        let entry = match item {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        let src_path = entry.path();
-        if src_path == root {
-            continue;
-        }
-        let Ok(rel) = src_path.strip_prefix(root) else {
-            continue;
-        };
-        // Links and special files are not staged. The listing gave the type of every entry.
-        let kind = entry.file_type();
-        if sensitive_project_path(rel) || !kind.is_some_and(|kind| kind.is_dir() || kind.is_file())
-        {
-            continue;
-        }
-        let dst_path = staged.path().join(rel);
-        if kind.is_some_and(|kind| kind.is_dir()) {
-            let _ = std::fs::create_dir_all(&dst_path);
-            continue;
-        }
-        let Some(meta) = std::fs::symlink_metadata(src_path)
-            .ok()
-            .filter(|meta| meta.is_file())
-        else {
-            continue;
-        };
-        let len = meta.len();
-        if len > max_file_bytes || total_bytes.saturating_add(len) > max_total_bytes {
-            continue;
-        }
-        if files_copied >= max_files {
-            break;
-        }
-        if let Some(parent) = dst_path.parent()
-            && std::fs::create_dir_all(parent).is_err()
-        {
-            continue;
-        }
-        let staged_ok = if try_reflink {
-            match recode_ffi::reflink_file(src_path, &dst_path) {
-                Ok(()) => {
-                    used_cow = true;
-                    true
-                }
-                Err(_) => {
-                    try_reflink = false;
-                    std::fs::copy(src_path, &dst_path).is_ok()
-                }
-            }
-        } else if cfg!(target_os = "macos") {
-            let ok = recode_ffi::clone_or_copy_file(src_path, &dst_path).is_ok();
-            if ok {
-                used_cow = true;
-            }
-            ok
-        } else {
-            std::fs::copy(src_path, &dst_path).is_ok()
-        };
-        if staged_ok {
-            files_copied += 1;
-            total_bytes = total_bytes.saturating_add(len);
-        }
-    }
-
-    let backend = if used_cow {
-        StagingBackend::Reflink
-    } else {
-        StagingBackend::HardlinkOrCopy
-    };
-    let work_path = staged.path().to_path_buf();
-    Ok(register_staged_workspace(
-        staged,
-        work_path,
-        None,
-        None,
-        backend,
-        files_copied,
-    ))
 }
 
 #[cfg(test)]
@@ -665,31 +206,24 @@ fn write_if_changed(path: &Path, contents: &str) -> Result<(), String> {
         .map_err(|err| format!("Could not write {}: {err}", path.display()))
 }
 
-enum RuntimeTarget {
-    DriverOverride {
-        node_bin: PathBuf,
-        script_path: PathBuf,
-        runtime_dir: PathBuf,
-        cache_dir: PathBuf,
-    },
-    UnkernelManaged {
-        node_bin: PathBuf,
-        script_path: PathBuf,
-        runtime_dir: PathBuf,
-        cache_dir: PathBuf,
-    },
+struct RuntimeInfo {
+    node_bin: PathBuf,
+    script_path: PathBuf,
+    runtime_dir: PathBuf,
+    cache_dir: PathBuf,
+    work_dir: PathBuf,
 }
 
-fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeTarget, String> {
-    let dirs = Dirs::from_env().ok();
-    let runtime_dir = dirs
-        .as_ref()
-        .map(Dirs::sandbox_runtime_dir)
-        .unwrap_or_else(|| std::env::temp_dir().join("recode-sandbox-runtime"));
-    let cache_dir = dirs
-        .as_ref()
-        .map(Dirs::sandbox_images_dir)
-        .unwrap_or_else(|| std::env::temp_dir().join("recode-sandbox-images"));
+fn ensure_runtime_with_script(
+    project_root: &Path,
+    script_override: Option<&Path>,
+) -> Result<RuntimeInfo, String> {
+    let dirs = Dirs::from_env().map_err(|err| {
+        format!("Could not determine Recodeing data directory for sandbox runtime: {err}")
+    })?;
+    let runtime_dir = dirs.sandbox_runtime_dir();
+    let cache_dir = dirs.sandbox_images_dir();
+    let work_dir = dirs.work_dir();
 
     let override_path = script_override
         .map(PathBuf::from)
@@ -702,20 +236,21 @@ fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeT
                 script_path.display()
             ));
         }
-        let node_bin = resolve_any_node()
+        let node_bin = resolve_any_node_for(Some(project_root))
             .ok_or_else(|| "Node.js is required to run the sandbox driver.".to_string())?;
-        return Ok(RuntimeTarget::DriverOverride {
+        return Ok(RuntimeInfo {
             node_bin,
             script_path,
             runtime_dir,
             cache_dir,
+            work_dir,
         });
     }
 
-    let node_bin = resolve_node24().ok_or_else(|| {
+    let (node_bin, explicit_node) = resolve_node24_for(Some(project_root)).ok_or_else(|| {
         "Instant Sandbox needs Node.js 24 or newer (macOS: `brew install node`).".to_string()
     })?;
-    let npm_bin = resolve_npm_for_node(&node_bin)
+    let npm_bin = resolve_npm_for_node(&node_bin, explicit_node, Some(project_root))
         .ok_or_else(|| "Could not locate `npm` alongside Node.js 24+.".to_string())?;
 
     std::fs::create_dir_all(&runtime_dir)
@@ -734,13 +269,20 @@ fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeT
     let worker_script = runtime_dir.join(format!("{WORKER_VERSION}.mjs"));
     write_if_changed(&worker_script, WORKER_JS)?;
 
-    engine::ensure_installed(&npm_bin, &node_bin, &runtime_dir)?;
+    engine::ensure_installed(
+        &npm_bin,
+        &node_bin,
+        &runtime_dir,
+        &work_dir,
+        Some(project_root),
+    )?;
 
-    Ok(RuntimeTarget::UnkernelManaged {
+    Ok(RuntimeInfo {
         node_bin,
         script_path: worker_script,
         runtime_dir,
         cache_dir,
+        work_dir,
     })
 }
 
@@ -755,26 +297,37 @@ impl SandboxHandle {
         preset: &SandboxPreset,
         script_override: Option<&Path>,
     ) -> Result<Self, String> {
+        let root_held = crate::HeldFolder::open(project_root)?;
+        Self::start_held(&root_held, preset, script_override)
+    }
+
+    fn start_held(
+        root_held: &crate::HeldFolder,
+        preset: &SandboxPreset,
+        script_override: Option<&Path>,
+    ) -> Result<Self, String> {
         let preset = preset.clone().validate_and_normalize()?;
-        let runtime = ensure_runtime_with_script(script_override)?;
-        let (node_bin, script_path, runtime_dir, cache_dir) = match runtime {
-            RuntimeTarget::DriverOverride {
-                node_bin,
-                script_path,
-                runtime_dir,
-                cache_dir,
-            }
-            | RuntimeTarget::UnkernelManaged {
-                node_bin,
-                script_path,
-                runtime_dir,
-                cache_dir,
-            } => (node_bin, script_path, runtime_dir, cache_dir),
-        };
+        let runtime = ensure_runtime_with_script(root_held.path(), script_override)?;
+        let RuntimeInfo {
+            node_bin,
+            script_path,
+            runtime_dir,
+            cache_dir,
+            work_dir,
+        } = runtime;
+
+        let worker_tmp = recode_gate::work_folder(&work_dir, "recode-sandbox-tmp-")
+            .map_err(|err| format!("Could not create sandbox temp directory: {err}"))?;
 
         let (staged_ws, staged_files) = match preset.mount {
             MountMode::Copy => {
-                let ws = stage_workspace(project_root)?;
+                let ws = staging::stage_held_workspace(
+                    root_held,
+                    staging::MAX_STAGE_FILES,
+                    staging::MAX_STAGE_FILE_BYTES,
+                    staging::MAX_STAGE_TOTAL_BYTES,
+                )
+                .map_err(|err| err.to_string())?;
                 let count = ws.files_staged();
                 (Some(ws), count)
             }
@@ -783,11 +336,18 @@ impl SandboxHandle {
 
         let mut cmd = Command::new(&node_bin);
         cmd.arg(&script_path)
+            .env("TMPDIR", worker_tmp.path())
+            .env("NODE_DISABLE_COMPILE_CACHE", "1")
+            .env_remove("NODE_COMPILE_CACHE")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if runtime_dir.exists() {
             cmd.current_dir(&runtime_dir);
+        } else {
+            cmd.current_dir(worker_tmp.path());
         }
 
         let mut child = cmd
@@ -826,6 +386,7 @@ impl SandboxHandle {
             boot_ms: resp.boot_ms.unwrap_or(0),
             staged_files,
             _staged: staged_ws,
+            _worker_tmp: worker_tmp,
             life: worker.life(),
             worker: Mutex::new(worker),
         })
@@ -912,6 +473,9 @@ impl SandboxHandle {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PoolKey {
+    #[cfg(unix)]
+    root_id: (u64, u64),
+    #[cfg(not(unix))]
     root: PathBuf,
     preset_id: String,
     network: bool,
@@ -980,13 +544,22 @@ pub fn run_pooled_exec(
     network: bool,
     timeout_ms: u64,
 ) -> ToolOutput {
+    let root_held = match crate::HeldFolder::open(root) {
+        Ok(held) => held,
+        Err(err) => return ToolOutput::error(err.to_string()),
+    };
+    #[cfg(unix)]
+    let root_id = match root_held.identity() {
+        Ok(id) => id,
+        Err(err) => return ToolOutput::error(format!("Cannot inspect project folder: {err}")),
+    };
     // This tool does not read the person's trust, so a project preset's setup commands never
     // run here (the call decides the network), and the result says so.
     let (mut preset, held_back) = match Dirs::from_env() {
         Ok(dirs) => {
             let set = recode_ext::sandboxes::discover(
                 &dirs,
-                Some(root),
+                Some(root_held.as_ref()),
                 &recode_ext::sandboxes::no_trust,
             );
             let held_back = set
@@ -1004,9 +577,11 @@ pub fn run_pooled_exec(
     };
     preset.network = network;
 
-    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let key = PoolKey {
-        root: canonical_root.clone(),
+        #[cfg(unix)]
+        root_id,
+        #[cfg(not(unix))]
+        root: root_held.path().to_path_buf(),
         preset_id: preset.id.clone(),
         network,
     };
@@ -1021,7 +596,7 @@ pub fn run_pooled_exec(
 
     let handle = match existing {
         Some(h) => h,
-        None => match SandboxHandle::start(&canonical_root, &preset) {
+        None => match SandboxHandle::start_held(&root_held, &preset, None) {
             Ok(started) => {
                 let arc = Arc::new(started);
                 if let Ok(mut guard) = pool().lock() {

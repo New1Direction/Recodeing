@@ -25,7 +25,7 @@ pub(crate) async fn run_routine(
         Ok(routine) => routine,
         Err(refusal) => return refusal.answer(&state),
     };
-    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
+    if let Err(err) = state.field_manager.ensure_started(&state).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     let mut logs = Vec::new();

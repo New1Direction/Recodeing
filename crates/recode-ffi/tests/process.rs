@@ -201,6 +201,74 @@ fn jail_wrapper_hides_paths_only_where_the_host_can() {
     }
 }
 
+/// The project can be a worktree in another one, whose commands may write all of the way to it.
+#[test]
+fn a_link_that_took_the_place_of_a_folder_above_the_project_is_refused() {
+    use recode_core::config::BoothNetwork;
+    use recode_ffi::{JailPolicy, NativeError, wrap_jail_with_policy};
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    if !recode_ffi::probe_jail().unwrap().fs_confine {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    for folder in ["above/project", "outside/project"] {
+        fs::create_dir_all(top.join(folder)).unwrap();
+    }
+    let root = top.join("above/project");
+    let policy = JailPolicy {
+        root: &root,
+        writable: &[],
+        protected: &[],
+        unreadable: &[],
+        git_guard: false,
+        network: BoothNetwork::Deny,
+    };
+    let wrapped = || wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &["true".into()]);
+    let as_it_was = wrapped().unwrap();
+    assert!(as_it_was.contains(&root.clone().into()), "{as_it_was:?}");
+
+    fs::rename(top.join("above"), top.join("gone")).unwrap();
+    symlink(top.join("outside"), top.join("above")).unwrap();
+
+    let refused = wrapped();
+    assert!(
+        matches!(refused, Err(NativeError::Native { status: -1, .. })),
+        "{refused:?}"
+    );
+}
+
+/// Bots keep their worktrees in the data folder, which a person can have put behind a link.
+#[test]
+fn a_folder_that_was_not_resolved_is_resolved_by_the_plain_wrapper() {
+    use recode_ffi::wrap_jail;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    if !recode_ffi::probe_jail().unwrap().fs_confine {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(top.join("data/worktree")).unwrap();
+    symlink(top.join("data"), top.join("link")).unwrap();
+
+    let wrapped = wrap_jail(
+        Path::new("/bin/sh"),
+        &top.join("link/worktree"),
+        &["true".into()],
+    )
+    .unwrap();
+
+    assert!(
+        wrapped.contains(&top.join("data/worktree").into()),
+        "{wrapped:?}"
+    );
+}
+
 #[test]
 fn sandbox_probe_returns_host_capabilities() {
     let caps = recode_ffi::probe_jail().unwrap();

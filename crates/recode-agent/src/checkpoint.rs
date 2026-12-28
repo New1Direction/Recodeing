@@ -9,7 +9,6 @@ use recode_gate::GateRequest;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use tokio::sync::mpsc;
 
@@ -103,6 +102,11 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+fn is_missing(path: &Path) -> bool {
+    let found = path.symlink_metadata();
+    found.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn resolve_safe_relative(root: &Path, raw: &str) -> Result<(String, PathBuf), String> {
     let p = Path::new(raw);
     if p.is_absolute() || raw.trim().is_empty() {
@@ -124,38 +128,52 @@ fn resolve_safe_relative(root: &Path, raw: &str) -> Result<(String, PathBuf), St
     if normalized.as_os_str().is_empty() {
         return Err("checkpoint path cannot be empty".into());
     }
-    let full = root.join(&normalized);
-    if full.exists() {
-        let meta = fs::symlink_metadata(&full)
-            .map_err(|err| format!("failed inspecting `{raw}`: {err}"))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("checkpoint refuses symlink `{raw}`"));
-        }
-        if meta.is_dir() {
-            return Err(format!(
-                "checkpoint expects regular files, `{raw}` is a directory"
-            ));
-        }
+    let name = normalized.to_string_lossy().into_owned();
+    let full = recode_tools::project_file(root, &name)
+        .map_err(|why| format!("checkpoint refuses `{raw}`: {why}"))?;
+    if full.is_dir() {
+        return Err(format!(
+            "checkpoint expects regular files, `{raw}` is a directory"
+        ));
     }
-    // Check ancestors for symlinks up to project root.
-    let mut cursor = full.parent();
-    while let Some(dir) = cursor {
-        if dir == root {
-            break;
-        }
-        if dir.exists() {
-            let meta = fs::symlink_metadata(dir)
-                .map_err(|err| format!("failed checking parent of `{raw}`: {err}"))?;
-            if meta.file_type().is_symlink() {
-                return Err(format!("checkpoint refuses symlink ancestor in `{raw}`"));
-            }
-        }
-        cursor = dir.parent();
-    }
-    Ok((normalized.to_string_lossy().into_owned(), full))
+    Ok((name, full))
 }
 
 impl Agent {
+    /// The file of the project that `raw` names, with its name there.
+    fn checkpoint_file(&self, raw: &str) -> Result<(String, PathBuf), String> {
+        let (rel, full) = resolve_safe_relative(&self.root, raw)?;
+        let normal = recode_gate::paths::normalize(&full, &self.root);
+        match self.guarded.check_for_file_tool(&normal) {
+            None => Ok((rel, full)),
+            Some(hit) => Err(format!(
+                "protected path: {} ({})",
+                hit.path.display(),
+                hit.category
+            )),
+        }
+    }
+
+    /// What a checkpoint keeps of the file `raw`: its bytes, or nothing when there is no such file now.
+    fn checkpoint_of(&self, raw: &str) -> Result<(String, Option<Vec<u8>>), String> {
+        let (rel, full) = self.checkpoint_file(raw)?;
+        if is_missing(&full) {
+            return Ok((rel, None));
+        }
+        let bytes = recode_tools::read_bytes(&self.root, &full, MAX_FILE_BYTES)
+            .map_err(|why| format!("`{rel}` cannot be kept in a checkpoint: {why}"))?;
+        Ok((rel, Some(bytes)))
+    }
+
+    /// Writes the file at `full` as it was, or removes it when there was none.
+    fn put_back(&self, full: &Path, was: Option<&[u8]>) -> Result<(), String> {
+        match was {
+            Some(bytes) => recode_tools::write_bytes(&self.root, full, bytes),
+            None if is_missing(full) => Ok(()),
+            None => Ok(recode_tools::remove_file(&self.root, full)?),
+        }
+    }
+
     pub(crate) async fn call_checkpoint(
         &self,
         call: &ToolCall,
@@ -223,32 +241,10 @@ impl Agent {
                 };
                 let mut snap = BTreeMap::new();
                 for raw in paths {
-                    let (rel, full) = match resolve_safe_relative(&self.root, &raw) {
-                        Ok(pair) => pair,
+                    match self.checkpoint_of(&raw) {
+                        Ok((rel, bytes)) => snap.insert(rel, bytes),
                         Err(msg) => return Ok(ToolOutput::error(msg)),
                     };
-                    let normal = recode_gate::paths::normalize(&full, &self.root);
-                    if let Some(hit) = self.guarded.check(&normal) {
-                        return Ok(ToolOutput::error(format!(
-                            "protected path: {} ({})",
-                            hit.path.display(),
-                            hit.category
-                        )));
-                    }
-                    let bytes = if full.exists() {
-                        let data = fs::read(&full).map_err(|err| {
-                            AgentError::Session(format!("failed reading `{rel}`: {err}"))
-                        })?;
-                        if data.len() > MAX_FILE_BYTES {
-                            return Ok(ToolOutput::error(format!(
-                                "file `{rel}` exceeds 256 KiB per-file checkpoint limit"
-                            )));
-                        }
-                        Some(data)
-                    } else {
-                        None
-                    };
-                    snap.insert(rel, bytes);
                 }
                 let file_count = snap.len();
                 let mut guard = self
@@ -284,45 +280,26 @@ impl Agent {
                         "checkpoint `{name}` does not exist"
                     )));
                 };
+                // All of them first: when one is refused, none is changed.
+                let mut places = Vec::new();
+                for (rel, was) in &files {
+                    match self.checkpoint_file(rel) {
+                        Ok((_, full)) => places.push((rel, full, was.as_deref())),
+                        Err(msg) => return Ok(ToolOutput::error(msg)),
+                    }
+                }
                 let mut restored = Vec::new();
                 let mut removed = Vec::new();
-                for (rel, content_opt) in &files {
-                    let (_, full) = match resolve_safe_relative(&self.root, rel) {
-                        Ok(pair) => pair,
-                        Err(msg) => return Ok(ToolOutput::error(msg)),
-                    };
-                    let normal = recode_gate::paths::normalize(&full, &self.root);
-                    if let Some(hit) = self.guarded.check(&normal) {
+                for (rel, full, was) in places {
+                    if let Err(why) = self.put_back(&full, was) {
+                        let done = [restored, removed].concat().join(", ");
                         return Ok(ToolOutput::error(format!(
-                            "protected path: {} ({})",
-                            hit.path.display(),
-                            hit.category
+                            "`{rel}` was not put back: {why}. Done before it: {done}"
                         )));
                     }
-                    match content_opt {
-                        Some(bytes) => {
-                            if let Some(parent) = full.parent() {
-                                fs::create_dir_all(parent).map_err(|err| {
-                                    AgentError::Session(format!(
-                                        "failed creating parent dirs for `{rel}`: {err}"
-                                    ))
-                                })?;
-                            }
-                            fs::write(&full, bytes).map_err(|err| {
-                                AgentError::Session(format!("failed restoring `{rel}`: {err}"))
-                            })?;
-                            restored.push(rel.clone());
-                        }
-                        None => {
-                            if full.exists() {
-                                fs::remove_file(&full).map_err(|err| {
-                                    AgentError::Session(format!(
-                                        "failed removing `{rel}` created after checkpoint: {err}"
-                                    ))
-                                })?;
-                            }
-                            removed.push(rel.clone());
-                        }
+                    match was {
+                        Some(_) => restored.push(rel.clone()),
+                        None => removed.push(rel.clone()),
                     }
                 }
                 Ok(ToolOutput::ok(

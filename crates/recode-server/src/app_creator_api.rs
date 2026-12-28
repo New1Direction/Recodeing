@@ -13,16 +13,16 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use recode_tape::checkout::git_command;
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
-const MAX_PREVIEW_BYTES: u64 = 12 * 1024 * 1024;
 
 #[path = "business_templates.rs"]
 mod business_templates;
@@ -291,6 +291,8 @@ async fn create_new_app(
             json!({ "error": "mkdir_failed", "message": e.to_string() }),
         );
     }
+    // The person can keep the apps on another disk, behind a link: the project is where that leads.
+    let app_dir = app_dir.canonicalize().unwrap_or(app_dir);
     if let Err(msg) = scaffold_files(&app_dir, &title, &idea, template) {
         return json_response(
             &state,
@@ -302,7 +304,7 @@ async fn create_new_app(
     let _ = git(&app_dir, &["init"]).await;
     let _ = git(&app_dir, &["add", "."]).await;
     // Not `worktree_commit::git`: the names are in the environment, which wins over what the person has set there.
-    let _ = Command::new("git")
+    let _ = Command::from(git_command())
         .arg("-C")
         .arg(&app_dir)
         .args(["commit", "-m", "Initial app scaffold"])
@@ -314,9 +316,8 @@ async fn create_new_app(
         .output()
         .await;
 
-    let canonical = app_dir.canonicalize().unwrap_or_else(|_| app_dir.clone());
-    let canonical_str = canonical.to_string_lossy().into_owned();
-    let project_name = canonical
+    let canonical_str = app_dir.to_string_lossy().into_owned();
+    let project_name = app_dir
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(&slug)
@@ -331,7 +332,7 @@ async fn create_new_app(
     }
 
     if let Ok(mut guard) = state.project_dir.write() {
-        *guard = canonical;
+        *guard = app_dir;
     }
     if let Some(manager) = state.live_manager.clone() {
         let _ = manager.start_fresh_take(&state).await;
@@ -482,31 +483,12 @@ fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Res
         return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => {
-                let s = part.to_string_lossy().to_ascii_lowercase();
-                if s.starts_with(".env") || matches!(s.as_str(), ".git" | ".recode" | ".ssh") {
-                    return status_response(state, StatusCode::FORBIDDEN);
-                }
-            }
-            _ => return status_response(state, StatusCode::BAD_REQUEST),
-        }
-    }
-
-    let root = state.current_project();
-    let candidate = root.join(rel);
-    let Ok(meta) = fs::symlink_metadata(&candidate) else {
-        return status_response(state, StatusCode::NOT_FOUND);
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_PREVIEW_BYTES {
-        return status_response(state, StatusCode::NOT_FOUND);
-    }
-    let Ok(bytes) = fs::read(&candidate) else {
-        return status_response(state, StatusCode::NOT_FOUND);
+    let bytes = match crate::preview_files::read(&state.current_project(), rel) {
+        Ok(bytes) => bytes,
+        Err(code) => return status_response(state, code),
     };
 
-    let ext = candidate
+    let ext = rel
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")

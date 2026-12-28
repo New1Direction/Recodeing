@@ -432,5 +432,7 @@ mod loss_tests;
 mod review_tests;
 #[cfg(all(test, unix))]
 mod stop_tests;
+#[cfg(all(test, unix))]
+mod swapped_tests;
 #[cfg(test)]
 mod tests;

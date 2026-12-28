@@ -68,7 +68,7 @@ flowchart TD
 | `recode-studio` | The engines behind the built-in riffs: charts, diagrams, scroll scenes, page measurements, evidence checks, experiments, image providers, web reading. Decides no permission | core |
 | `recode-mcp` | MCP client behind one small trait | core, ext, ffi, tape |
 | `recode-decider` | Adapter and offline evaluator for a local closed-choice server. The dashboard's `Auto` mode asks it which way to route a prompt; the agent does not use it. See its README for limits | core |
-| `recode-tools` | The built-in tools (`docs/TOOLS.md`) | core, ext, ffi, tape |
+| `recode-tools` | The built-in tools (`docs/TOOLS.md`), and the browser that opens a project's pages | core, ext, ffi, gate, tape |
 | `recode-press` | Pressings: pages agents publish, kept with every version and served sandboxed | core, tape |
 | `recode-bots` | Persistent coding agents: one lasting conversation, a lead agent and a controller | core, ffi, tape |
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
@@ -152,6 +152,7 @@ what it depends on, its tests and, outside the core, its limits. If it can be le
 | ChatGPT plan sign-in | `~/.local/share/recode/chatgpt-auth.json`, mode `0600`; see `docs/CHATGPT_PLAN.md` |
 | Claude plan state | `~/.local/share/recode/claude-agent.json`, mode `0600` (non-secret metadata only); see `docs/CLAUDE_AGENT.md` |
 | Gemini plan state | `~/.local/share/recode/gemini-agent.json`, mode `0600` (non-secret metadata only); see `docs/GEMINI_AGENT.md` |
+| Files made ready for another program, and profiles of page checks | `~/.local/share/recode/{work,browser}/`, each for as long as it is needed |
 | Logs | `~/.cache/recode/logs/recode.log` |
 
 `RECODE_HOME` moves all of it under one directory. Tests always set it.

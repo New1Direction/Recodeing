@@ -3,10 +3,7 @@
 use crate::{Shared, status_response};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
-const MAX_PREVIEW_BYTES: u64 = 12 * 1024 * 1024;
+use std::path::Path;
 
 pub(super) fn serve_worktree_file(
     state: &Shared,
@@ -21,28 +18,11 @@ pub(super) fn serve_worktree_file(
         return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => {
-                let s = part.to_string_lossy().to_ascii_lowercase();
-                if s.starts_with(".env") || matches!(s.as_str(), ".git" | ".recode" | ".ssh") {
-                    return status_response(state, StatusCode::FORBIDDEN);
-                }
-            }
-            _ => return status_response(state, StatusCode::BAD_REQUEST),
-        }
-    }
-    let candidate = PathBuf::from(wt_str).join(rel);
-    let Ok(meta) = fs::symlink_metadata(&candidate) else {
-        return status_response(state, StatusCode::NOT_FOUND);
+    let bytes = match crate::preview_files::read(Path::new(wt_str), rel) {
+        Ok(bytes) => bytes,
+        Err(code) => return status_response(state, code),
     };
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_PREVIEW_BYTES {
-        return status_response(state, StatusCode::NOT_FOUND);
-    }
-    let Ok(bytes) = fs::read(&candidate) else {
-        return status_response(state, StatusCode::NOT_FOUND);
-    };
-    let ext = candidate
+    let ext = rel
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")

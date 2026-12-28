@@ -3,7 +3,7 @@
 //! Scaffolds `.github/workflows/recode.yml` so repositories get zero-API-key SHA-256 PR Proof
 //! Receipts on every pull request plus spend-capped `@recode <task>` responses on Issues and PRs.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
 use recode_core::dollars::{Digits, dollars, micro_usd};
 use serde::Serialize;
@@ -227,6 +227,13 @@ jobs:\n\
     ))
 }
 
+/// Writes a file that a setup command makes in `project`, with the folders above it. An agent that worked there can have
+/// left a link in the place of one of them, which is refused.
+pub(crate) fn write_in(project: &Path, path: &Path, text: &str) -> Result<()> {
+    recode_tools::write_bytes(project, path, text.as_bytes())
+        .map_err(|why| anyhow!("failed to write {}: {why}", path.display()))
+}
+
 pub(crate) fn init_workflow(
     project: &Path,
     max_usd: f64,
@@ -236,8 +243,7 @@ pub(crate) fn init_workflow(
     autofix_ci: bool,
     force: bool,
 ) -> Result<PathBuf> {
-    let wf_dir = project.join(".github").join("workflows");
-    let wf_path = wf_dir.join("recode.yml");
+    let wf_path = project.join(".github/workflows/recode.yml");
     if wf_path.exists() && !force {
         bail!(
             "{} already exists; pass `--force` to overwrite it",
@@ -245,10 +251,7 @@ pub(crate) fn init_workflow(
         );
     }
     let yaml = render_workflow_yaml(max_usd, verify, provider, action_ref, autofix_ci)?;
-    std::fs::create_dir_all(&wf_dir)
-        .with_context(|| format!("failed to create {}", wf_dir.display()))?;
-    std::fs::write(&wf_path, yaml)
-        .with_context(|| format!("failed to write {}", wf_path.display()))?;
+    write_in(project, &wf_path, &yaml)?;
     Ok(wf_path)
 }
 
@@ -424,5 +427,22 @@ mod tests {
             "the action reads a plain number"
         );
         assert!(written(0.004).is_err(), "it was written as 0.00");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workflow_is_not_written_where_a_link_leads() {
+        for place in [".github", ".github/workflows"] {
+            let top = tempfile::tempdir().unwrap();
+            let (project, outside) = (top.path().join("project"), top.path().join("outside"));
+            std::fs::create_dir_all(project.join(place).parent().unwrap()).unwrap();
+            std::fs::create_dir(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, project.join(place)).unwrap();
+
+            let made = init_workflow(&project, 5.0, "true", "openai", "v1.10.0", false, true);
+
+            assert!(made.unwrap_err().to_string().contains("link"), "{place}");
+            assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{place}");
+        }
     }
 }

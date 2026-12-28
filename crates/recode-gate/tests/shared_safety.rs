@@ -138,7 +138,8 @@ async fn files_are_guarded_as_the_shared_cases_say() {
             for path in texts(&case, "paths") {
                 let path = world.path(path);
                 // What the agent asks before a file tool reads (recode-agent/src/agent/tool_finish.rs).
-                let read = gate.guarded().check(&normalize(&path, &world.base));
+                let normal = normalize(&path, &world.base);
+                let read = gate.guarded().check_for_file_tool(&normal);
                 let facts = CallFacts {
                     writes: vec![path.clone()],
                     ..CallFacts::default()
@@ -229,4 +230,27 @@ async fn commands_are_answered_as_the_shared_cases_say() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The booth keeps what git runs or follows from a command. The rest of a `.git` folder a command may change as before.
+#[tokio::test]
+async fn a_command_may_change_what_a_file_tool_leaves_alone_in_a_git_folder() {
+    let world = World::new();
+    let gate = world.gate("free", None);
+    for command in [
+        "rm .git/index.lock",
+        "rm -rf vendor/lib/.git",
+        "echo build >> .git/info/exclude",
+    ] {
+        let facts = CallFacts {
+            command: Some(command.to_string()),
+            command_cwd: Some(world.base.join("project")),
+            ..CallFacts::default()
+        };
+        let decision = world.decide(&gate, "execute_command", facts).await;
+        assert!(
+            matches!(decision, Decision::Allow),
+            "{command}: {decision:?}"
+        );
+    }
 }

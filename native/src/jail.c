@@ -3,15 +3,18 @@
  *
  *   rcn_jail_wrap  turns a request into the launcher command line
  *                      self_exe __jail --mode ro|rw --net deny|loopback|allow
- *                               [--rw ROOT]... [--ro PROTECTED]... [--hide UNREADABLE]...
- *                               [--git ROOT]... -- argv...
+ *                               [--rw ROOT]... [--link DIRECTORY]... [--ro PROTECTED]...
+ *                               [--hide UNREADABLE]... [--git ROOT]... -- argv...
  *   rcn_jail_main  runs in that re-executed, single-threaded process: it reads the options back,
  *                  confines itself through the per-OS back end, then execs the command.
  *
  * Every path is its own argv element, so no path can be mistaken for an option or for the end of
- * the options. The launcher resolves each path again instead of trusting what it was handed: a
- * command line written by hand, or a directory swapped for a symlink between wrap and launch, is
- * still judged by where it really points.
+ * the options. The launcher resolves each path again instead of trusting what it was handed, so a
+ * command line written by hand is still judged by where it really points.
+ *
+ * What a path leads to can be the doing of an earlier command. A link on the way to a writable
+ * root therefore counts only when it lies where the command may not write. wrap notes where each
+ * one lies (--link), and the launcher decides, because only it knows the command's TMPDIR.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -19,6 +22,7 @@
 
 #include "jail_internal.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +36,8 @@
 /* More roots, or more protected paths, than any real project lists. Each new path is compared
  * with every earlier one, so without a ceiling a hostile list would buy minutes of work. */
 #define JAIL_MAX_PATHS 4096u
+/* More links than on any real path. The system gives up at about as many. */
+#define JAIL_MAX_LINKS 40u
 
 /* ---- string lists ------------------------------------------------------------------------ */
 
@@ -68,6 +74,7 @@ void rcn_strlist_free(rcn_strlist *list) {
 
 static void plan_free(rcn_jail_plan *plan) {
   rcn_strlist_free(&plan->roots);
+  rcn_strlist_free(&plan->links);
   rcn_strlist_free(&plan->guarded);
   rcn_strlist_free(&plan->hidden);
   rcn_strlist_free(&plan->git);
@@ -82,17 +89,105 @@ int rcn_jail_path_within(const char *path, const char *dir) {
   return path[n] == '\0' || path[n] == '/';
 }
 
-int rcn_jail_add_temp_dir(rcn_strlist *dirs, const char *candidate) {
+int rcn_jail_within_any(const char *path, const rcn_strlist *dirs) {
+  for (size_t i = 0; i < dirs->len; i++) {
+    if (rcn_jail_path_within(path, dirs->items[i])) return 1;
+  }
+  return 0;
+}
+
+const char *rcn_jail_loose_link(const rcn_strlist *links, const rcn_jail_plan *plan, const rcn_strlist *temps) {
+  for (size_t i = 0; i < links->len; i++) {
+    const char *dir = links->items[i];
+    int in_root = plan->mode == RCN_JAIL_WORKSPACE_WRITE && rcn_jail_within_any(dir, &plan->roots);
+    if (in_root || rcn_jail_within_any(dir, temps)) return dir;
+  }
+  return NULL;
+}
+
+/* Add a path to a list of the plan, once. A list that would grow past JAIL_MAX_PATHS distinct
+ * paths is RCN_E_UNSUPPORTED. */
+static rcn_status list_once(rcn_strlist *list, const char *path) {
+  if (rcn_strlist_has(list, path)) return RCN_OK;
+  if (list->len >= JAIL_MAX_PATHS) return RCN_E_UNSUPPORTED;
+  return rcn_strlist_add(list, path) == 0 ? RCN_OK : RCN_E_NOMEM;
+}
+
+static rcn_status unresolved(int err) {
+  if (err == ENOMEM) return RCN_E_NOMEM;
+  rcn_set_errno(err);
+  return RCN_E_INVAL;
+}
+
+/* A copy of `path`, which has no link in it, spelled as it is on the disk. */
+static rcn_status as_on_disk(const char *path, char **out) {
+  if (path[0] == '\0') path = "/";
+#ifdef __APPLE__
+  *out = realpath(path, NULL); /* the usual volume takes a name in any case */
+#else
+  *out = strdup(path);
+#endif
+  return *out != NULL ? RCN_OK : unresolved(errno);
+}
+
+/* Follow `path` to where it leads, as realpath does, and add the directory that each link on the
+ * way lies in to `links`. */
+static rcn_status follow(const char *path, char **out, rcn_strlist *links) {
+  char at[PATH_MAX] = ""; /* as far as it has led: no link in it, and empty for the root */
+  char rest[PATH_MAX];    /* what is left of the way */
+  char next[PATH_MAX], target[PATH_MAX];
+  unsigned followed = 0;
+  if (path[0] != '/' && getcwd(at, sizeof at) == NULL) return unresolved(errno);
+  if (strcmp(at, "/") == 0) at[0] = '\0';
+  if (snprintf(rest, sizeof rest, "%s", path) >= (int)sizeof rest) return unresolved(ENAMETOOLONG);
+  for (;;) {
+    const char *name = rest + strspn(rest, "/");
+    size_t len = strcspn(name, "/");
+    const char *after = name + len;
+    if (len == 0) return as_on_disk(at, out);
+    ssize_t size = -1; /* the length of the link's target, and -1 when this is no link */
+    if (len == 2 && strncmp(name, "..", len) == 0) {
+      char *slash = strrchr(at, '/');
+      if (slash != NULL) *slash = '\0';
+    } else if (len != 1 || name[0] != '.') {
+      int written = snprintf(next, sizeof next, "%s/%.*s", at, (int)len, name);
+      if (written < 0 || (size_t)written >= sizeof next) return unresolved(ENAMETOOLONG);
+      size = readlink(next, target, sizeof target - 1);
+      if (size < 0 && errno != EINVAL) return unresolved(errno);
+      if (size < 0) memcpy(at, next, strlen(next) + 1);
+    }
+    if (size < 0) {
+      memmove(rest, after, strlen(after) + 1);
+      continue;
+    }
+    if (++followed > JAIL_MAX_LINKS) return unresolved(ELOOP);
+    char *dir = NULL;
+    rcn_status status = as_on_disk(at, &dir);
+    if (status == RCN_OK) status = list_once(links, dir);
+    free(dir);
+    if (status != RCN_OK) return status;
+    target[size] = '\0';
+    if (snprintf(next, sizeof next, "%s%s", target, after) >= (int)sizeof next) return unresolved(ENAMETOOLONG);
+    memcpy(rest, next, strlen(next) + 1);
+    if (target[0] == '/') at[0] = '\0';
+  }
+}
+
+int rcn_jail_add_temp_dir(const rcn_jail_plan *plan, rcn_strlist *dirs, const char *candidate) {
   if (candidate == NULL || candidate[0] != '/') return 0;
-  char *real = realpath(candidate, NULL);
-  if (real == NULL) return errno == ENOMEM ? -1 : 0;
+  char *real = NULL;
+  rcn_strlist links = {0};
+  rcn_status status = follow(candidate, &real, &links);
   struct stat st;
   /* TMPDIR comes from the environment. It must not be able to hand the command the whole disk. */
-  int usable = strcmp(real, "/") != 0 && stat(real, &st) == 0 && S_ISDIR(st.st_mode) &&
-               !rcn_strlist_has(dirs, real);
-  int rc = usable ? rcn_strlist_add(dirs, real) : 0;
+  int usable = status == RCN_OK && strcmp(real, "/") != 0 && stat(real, &st) == 0 && S_ISDIR(st.st_mode) &&
+               rcn_jail_loose_link(&links, plan, dirs) == NULL;
+  /* A link in the very directory that it leads to could be changed as well. */
+  for (size_t i = 0; usable && i < links.len; i++) usable = !rcn_jail_path_within(links.items[i], real);
+  if (usable) status = list_once(dirs, real);
+  rcn_strlist_free(&links);
   free(real);
-  return rc;
+  return status == RCN_E_NOMEM ? -1 : 0;
 }
 
 /* realpath into a fresh string. A path that cannot be resolved is RCN_E_INVAL, with the reason in
@@ -184,21 +279,39 @@ static rcn_status resolve_lenient(const char *path, char **out) {
   return status;
 }
 
-/* Resolve one path and add it to a list of the plan, once. A list that would grow past
- * JAIL_MAX_PATHS distinct paths is RCN_E_UNSUPPORTED. */
+/* Resolve one path and add it to a list of the plan, once. */
 static rcn_status plan_add(rcn_strlist *list, const char *path, int must_exist) {
   if (path[0] == '\0') return RCN_E_INVAL;
   char *resolved = NULL;
   rcn_status status = must_exist ? resolve_existing(path, &resolved) : resolve_lenient(path, &resolved);
   if (status != RCN_OK) return status;
-  if (!rcn_strlist_has(list, resolved)) {
-    if (list->len >= JAIL_MAX_PATHS) {
-      status = RCN_E_UNSUPPORTED;
-    } else if (rcn_strlist_add(list, resolved) != 0) {
-      status = RCN_E_NOMEM;
-    }
-  }
+  status = list_once(list, resolved);
   free(resolved);
+  return status;
+}
+
+/* Add a writable root. The directories of the links that led to it are kept beside it, because
+ * only the launcher knows every place where the command may write. */
+static rcn_status plan_add_root(rcn_jail_plan *plan, const char *path) {
+  char *real = NULL;
+  rcn_status status = path[0] != '\0' ? follow(path, &real, &plan->links) : RCN_E_INVAL;
+  if (status == RCN_OK) status = list_once(&plan->roots, real);
+  free(real);
+  return status;
+}
+
+/* Add a root that was resolved before. No link is followed to it now: one that is on the way took the place of a
+ * directory since. Only the system makes any in "/", such as /tmp on macOS. */
+static rcn_status plan_add_resolved(rcn_jail_plan *plan, const char *path) {
+  char *real = NULL;
+  rcn_strlist links = {0};
+  rcn_status status = path[0] != '\0' ? follow(path, &real, &links) : RCN_E_INVAL;
+  for (size_t i = 0; status == RCN_OK && i < links.len; i++) {
+    if (strcmp(links.items[i], "/") != 0) status = unresolved(ELOOP);
+  }
+  if (status == RCN_OK) status = list_once(&plan->roots, real);
+  rcn_strlist_free(&links);
+  free(real);
   return status;
 }
 
@@ -245,6 +358,7 @@ static rcn_status encode(const char *self_exe, const rcn_jail_plan *plan, const 
             add_pair(out, "--mode", choice_word(MODES, COUNT(MODES), plan->mode)) != 0 ||
             add_pair(out, "--net", choice_word(NETWORKS, COUNT(NETWORKS), plan->network)) != 0;
   for (size_t i = 0; !bad && i < plan->roots.len; i++) bad = add_pair(out, "--rw", plan->roots.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->links.len; i++) bad = add_pair(out, "--link", plan->links.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_pair(out, "--ro", plan->guarded.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->hidden.len; i++) bad = add_pair(out, "--hide", plan->hidden.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->git.len; i++) bad = add_pair(out, "--git", plan->git.items[i]) != 0;
@@ -266,9 +380,9 @@ static rcn_status plan_from_opts(const rcn_jail_opts *opts, rcn_jail_plan *plan)
   plan->mode = known.mode;
   plan->network = known.network;
   if (!plan_is_complete(plan)) return RCN_E_INVAL;
-  rcn_status status = RCN_OK;
+  rcn_status status = known.project_root != NULL ? plan_add_resolved(plan, known.project_root) : RCN_OK;
   for (const char *const *p = known.writable_roots; status == RCN_OK && p != NULL && *p != NULL; p++) {
-    status = plan_add(&plan->roots, *p, 1);
+    status = plan_add_root(plan, *p);
   }
   for (const char *const *p = known.protected_paths; status == RCN_OK && p != NULL && *p != NULL; p++) {
     status = plan_add(&plan->guarded, *p, 0);
@@ -335,7 +449,9 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
   } else if (strcmp(name, "--net") == 0) {
     if (choice_value(NETWORKS, COUNT(NETWORKS), value, &plan->network) != 0) status = RCN_E_INVAL;
   } else if (strcmp(name, "--rw") == 0) {
-    status = plan_add(&plan->roots, value, 1);
+    status = plan_add_resolved(plan, value);
+  } else if (strcmp(name, "--link") == 0) {
+    status = list_once(&plan->links, value); /* as it was then: followed again it could lead elsewhere */
   } else if (strcmp(name, "--ro") == 0) {
     status = plan_add(&plan->guarded, value, 0);
   } else if (strcmp(name, "--hide") == 0) {
@@ -351,6 +467,8 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
     snprintf(why, cap, "out of memory");
   } else if (status == RCN_E_UNSUPPORTED) {
     snprintf(why, cap, "more than %u %s paths", JAIL_MAX_PATHS, name);
+  } else if (rcn_last_errno() == ELOOP) {
+    snprintf(why, cap, "a link took the place of %s or of a folder above it", value);
   } else if (rcn_last_errno() != 0) {
     snprintf(why, cap, "%s %s: %s", name, value, strerror(rcn_last_errno()));
   } else {

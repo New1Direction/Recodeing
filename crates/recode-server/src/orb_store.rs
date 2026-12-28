@@ -22,6 +22,8 @@ const KEYS: &str = "orb-fleet-secrets.json";
 
 /// The person stopped it, and it has stopped. What its driver finds out later does not change that.
 pub(super) const STOPPED: &str = "STOPPED";
+/// It ended without having done its task, as far as its driver knows.
+pub(super) const READY_FOR_REVIEW: &str = "READY_FOR_REVIEW";
 /// Nothing of it runs yet.
 pub(super) const PROVISIONING: &str = "PROVISIONING";
 pub(super) const RUNNING: &str = "RUNNING";

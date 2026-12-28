@@ -6,6 +6,7 @@ use crate::stop_signal::StopSignal;
 use recode_gate::programs::{self, RunError};
 use recode_tape::preference::{ReviewFinding, truncate_utf8_bytes};
 use recode_tape::redact::redact_string;
+use recode_tools::HeldFolder;
 use std::path::Path;
 use tokio::process::Command;
 
@@ -38,8 +39,10 @@ pub(super) async fn execute_worker_command(
     if cfg.stop.is_stopped() {
         return Err("Stopped by user".to_string());
     }
+    let held = HeldFolder::open(cfg.work_dir);
+    let held = held.map_err(|why| format!("Failed to launch worker: {why}"))?;
     let mut cmd = Command::new(cfg.exe);
-    cmd.current_dir(cfg.work_dir);
+    cmd.current_dir(&held);
     cmd.args([
         "-x",
         cfg.prompt,

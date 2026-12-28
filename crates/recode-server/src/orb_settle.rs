@@ -12,7 +12,8 @@
 use super::orb_drivers::keep_its_work;
 use super::orb_stop::is_an_agent;
 use super::orb_store::{
-    PROVISIONING, RUNNING, UNKNOWN, append_log, load_store, set_not_started, set_status,
+    PROVISIONING, READY_FOR_REVIEW, RUNNING, UNKNOWN, append_log, load_store, set_not_started,
+    set_status,
 };
 use super::{OrbRecord, logs_dir};
 use crate::Shared;
@@ -99,7 +100,7 @@ async fn settle_here(state: &Shared, orb: &OrbRecord, log: &Path) -> bool {
     if let Some(folder) = &orb.worktree_dir {
         keep_its_work(state, orb, Path::new(folder), log).await;
     }
-    set_status(state, &orb.id, "READY_FOR_REVIEW")
+    set_status(state, &orb.id, READY_FOR_REVIEW)
 }
 
 /// Clears up after an agent that is stopped and whose dashboard is gone. The work of one on this computer

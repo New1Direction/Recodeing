@@ -9,7 +9,6 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::PathBuf;
 use std::sync::Arc;
 use url::Url;
 
@@ -100,18 +99,17 @@ pub(crate) async fn start_browser(
         Some(Json(req)) => (req.url, req.visible, req.persistent_profile),
         None => (String::new(), false, false),
     };
-    // Only a kept session uses the project folder; a fresh one gets a temporary profile.
-    let profile_dir = if persistent {
-        match persistent_profile_dir(&state) {
-            Ok(dir) => dir,
-            Err(err) => return folder_error(err),
-        }
-    } else {
-        PathBuf::new()
+    // Only a kept session uses the project folder.
+    let kept = match persistent
+        .then(|| persistent_profile_dir(&state))
+        .transpose()
+    {
+        Ok(kept) => kept,
+        Err(err) => return folder_error(err),
     };
     if let Err(err) = state
         .field_manager
-        .ensure_started_with_opts(&state.http_client, visible, persistent, profile_dir, true)
+        .ensure_started_with_opts(&state, visible, kept, true)
         .await
     {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
@@ -168,7 +166,7 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
     }
     let global = global_browser_policy(state);
-    if let Err(err) = state.field_manager.ensure_started(&state.http_client).await {
+    if let Err(err) = state.field_manager.ensure_started(state).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     {

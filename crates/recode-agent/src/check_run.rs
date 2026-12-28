@@ -115,6 +115,8 @@ pub(crate) async fn as_the_person(
     cancel: Option<&CancellationToken>,
 ) -> Result<CheckRun, AgentError> {
     let started = Instant::now();
+    let held = recode_tools::HeldFolder::open(root);
+    let held = held.map_err(|why| AgentError::Rolling(format!("cannot start the check: {why}")))?;
     // What the agent's own commands get, so that a check passes here where it passes there.
     let mut environment = recode_tools::command_environment();
     env_allow.add_to(&mut environment);
@@ -124,7 +126,7 @@ pub(crate) async fn as_the_person(
     // `exec 2>&1` first, so errors land in order with the output.
     cmd.arg("-c")
         .arg(format!("exec 2>&1\n{command}"))
-        .current_dir(root)
+        .current_dir(&held)
         .env_clear()
         .envs(environment);
     let run = |passed, exit_code, timed_out, output| CheckRun {
@@ -220,6 +222,23 @@ mod tests {
         assert!(run.ending().starts_with("stopped after"));
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         assert!(!still_running(pid.trim()), "the check's child kept running");
+    }
+
+    /// The commands of another agent can put a link in the place of the folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_does_not_run_behind_a_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let (place, other) = (temp.path().join("place"), temp.path().join("other"));
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&other, &place).unwrap();
+        let none = recode_tools::EnvAllow::default();
+
+        let run = as_the_person(&place, "touch ran", Duration::from_secs(20), &none, None).await;
+
+        let refused = run.map(|run| run.output).unwrap_err().to_string();
+        assert!(refused.contains("is not where it was"), "{refused}");
+        assert!(!other.join("ran").exists());
     }
 
     #[tokio::test]

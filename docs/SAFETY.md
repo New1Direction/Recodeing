@@ -15,6 +15,7 @@ the result before relying on it.
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
 | Retained host-check reference | Holds another private copy of regular files from before a host check, so a later plan can compare them. It is not an authenticated receipt. |
 | Local conversation store | Saves conversations by default. `--no-save` disables conversation storage, but does not remove swarm workspaces. |
+| Page checks: `verify_ui`, `check_page`, the visual check in the dashboard | Open a page in your own Chrome or Chromium, outside the OS sandbox and with a new, empty profile. The page can load from the network. From your disk it gets only files that are in the project, and none whose name says that it holds a secret. It saves no file. |
 | Workspace host and orbs | Store goal state and evidence on the host and run work in configured containers. Model providers can receive relevant project data and scout reports. |
 
 ## Permissions are separate from isolation
@@ -51,34 +52,47 @@ unconfined command on its own; one command at a time can run outside it when you
 ([leaving the sandbox](#leaving-the-sandbox)). When the booth is on only by default, the refusal says that nothing ran
 outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
 says so at the start. The sandbox restricts writes and network, and temporary locations remain
-writable. A command may write inside the project's `.git` folder, so it can commit, branch,
-stash and tag. On macOS the sandbox keeps what git runs or follows later as it is, by name, in
-every place a command may write: the project, folders you add with `booth.writable`, the
-temp folder, and for Go commands [a build cache of the project's own](REFERENCE.md#go-in-the-booth). Nothing named `.git` can be made or changed: a repository has hooks and settings of
-its own, and once it is listed in the project's index a plain `git status` runs them. The temp
-folder is covered because a repository built there could be moved into the project whole. In a
-`.git` folder, `hooks`, `config`, `config.worktree`, `commondir`, `modules` (the repositories of
-submodules) and `worktrees` (the entries of linked worktrees, with each entry's `commondir` and
-settings) cannot be made or changed either. A command can remove any of these, so it can delete
-a build folder that holds a downloaded repository; it cannot put another in its place. The
-project's own hooks and settings cannot be removed.
-On Linux the sandbox cannot keep a path read-only inside the project, so commands there can
-change git's hooks and settings, and a run in a git repository says so at the start.
-`booth.protect_git_dir` keeps the whole of `.git` read-only on macOS as well: no command can then
-commit, and on Linux the setting stops the run. Limits: a command can delete or damage the rest
-of `.git`, your commits included, as it can the project's files, so push before a run nobody
-watches; it can leave an operation half done there, such as a rebase whose next step runs a
-command, so read `git status` before you continue one you did not start; it can lay out a
-repository that has no `.git` folder (a bare one), or change one that is already in the project,
-and git uses that if you run git from inside that folder or push to it (with
-`safe.bareRepository` set to `explicit` in your own git settings, git refuses one it finds by
-being run inside it); the same holds for a repository whose git folder was put under another
-name inside the project (`--separate-git-dir`); what the rule keeps has to be asked for, so
-`git config`, `git remote add`, `git init` and `git clone` (in the project or in the temp
-folder, which includes tests that make repositories of their own), a branch's upstream, a
-submodule, a worktree and a commit inside a submodule run outside the sandbox with your
-approval; and in a linked worktree
-the repository is outside the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
+writable. The folders themselves stay where they are: a command can empty the project, the temp
+folder and a folder of `booth.writable`, and cannot remove, move or replace one. On Linux that
+does not hold for a folder inside another one that commands may write, such as a project in
+`/tmp`. On both systems the commands of one agent can replace a folder inside its project or in
+the temp folder where another agent works, such as a worktree in `.recode/worktrees`. Once a
+link has taken the place of the folder that an agent works in, Recodeing goes on in it no
+further: no command, file tool, check, commit, merge or push follows that link, and what it
+leads to is not shown as the agent's work. In a worktree that has lost its `.git`, Recodeing's
+own git commands are refused, because git would take the repository around it. A command may
+write inside the project's `.git` folder, so it can commit, branch, stash and tag. On macOS the sandbox keeps what git runs or
+follows later as it is, by name, in every place a command may write: the project, folders you
+add with `booth.writable`, the temp folder, and for Go commands [a build cache of the project's
+own](REFERENCE.md#go-in-the-booth). Nothing named `.git` can be made or changed: a repository
+has hooks and settings of its own, and once it is listed in the project's index a plain `git
+status` runs them. The temp folder is covered because a repository built there could be moved
+into the project whole. In a `.git` folder, `hooks`, `config`, `config.worktree`, `commondir`,
+`modules` (the repositories of submodules) and `worktrees` (the entries of linked worktrees,
+with each entry's `commondir` and settings) cannot be made or changed either. A command can
+remove any of these, so it can delete a build folder that holds a downloaded repository; it
+cannot put another by that name in its place. The project's own hooks and settings cannot be
+removed. On Linux the sandbox cannot keep a path read-only inside the project, so commands
+there can change git's hooks and settings, and in a worktree the `.git` that says where its
+repository is; a run in a git repository says so at the start. The agent's file tools leave
+everything named `.git` alone on both systems.
+`booth.protect_git_dir` keeps the whole of `.git` read-only on macOS as well: no command can
+then commit, and on Linux the setting stops the run. Limits: a command can delete or damage the
+rest of `.git`, your commits included, as it can the project's files, so push before a run
+nobody watches; it can leave an operation half done there, such as a rebase whose next step
+runs a command, so read `git status` before you continue one you did not start; it can lay out
+a repository that has no `.git` folder (a bare one), or change one that is already in the
+project, and git uses that if you run git from inside that folder or push to it. Set
+`safe.bareRepository` to `explicit` in your own git settings, and git refuses one it finds by
+being run inside it, as it always does for Recodeing (git 2.38 or later); the same holds for a
+repository whose git folder was put under another name inside the project
+(`--separate-git-dir`); hooks that are files of the project, as with husky (`core.hooksPath`),
+are files that a command can change, and git runs them outside the sandbox when you commit or
+merge, also when you do that in the dashboard; what the rule keeps has to be asked for, so `git
+config`, `git remote add`, `git init` and `git clone` (in the project or in the temp folder,
+which includes tests that make repositories of their own), a branch's upstream, a submodule, a
+worktree and a commit inside a submodule run outside the sandbox with your approval; and in a
+linked worktree the repository is outside the project, so a command there cannot commit. The sandbox restricts reads in one case: on macOS
 it keeps these credential stores unreadable to commands (`gate.hide_credentials`, on by
 default; `gate.deny_secret_reads`, which `--full-auto`, `--gate dev` and `--no-secret-reads` turn on, hides them
 whatever that setting says), and keeps them from being changed or moved: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.netrc`, `~/.pypirc`, `~/.cargo/credentials` and `credentials.toml`, `~/.gem/credentials`, `~/.dockercfg`, and Recodeing's saved keys and sign-ins (`secrets.json`, `chatgpt-auth.json`, `mcp-logins`, `mcp-secrets.json`, `orb-fleet-secrets.json`, `cloud.token` and, in the settings folder, `cloud.env`). Where a link inside one of those stores leads elsewhere (a key file a dotfiles manager keeps in another folder), that place is hidden too, and so is a copy of the saved keys that an unfinished save left behind. With `gate.deny_secret_reads` a command that names a file with keys, Recodeing's own among them, is refused before it runs, on Linux too. A store you lift with `gate.unguarded_files`
@@ -317,16 +331,16 @@ every project file along with the other project trust.
 **Limits:** Trust covers a file's bytes and its place in the project. It does not cover what a
 script runs or reads: a trusted script runs with your permissions, outside the gate and the
 booth, and can do anything you can. What runs is a copy of the bytes that were checked, written
-to a new private folder in the system temporary folder and removed when the script ends, so a
-change to the file after the check does not run. That copy is `$0`: a script that looks for
-files next to itself does not find them there, and should work from the project, its working
-directory. Where the temporary folder does not allow running programs, scripts do not start. A
-script must be a regular executable file directly in `.recode/toolbox/`, at most 1 MiB, and
-neither it nor the folders above it may be a symbolic link. The dashboard can trust a script only
-when it shows all of it: UTF-8 text of at most 64 KiB with nothing hidden. Any other script is
-trusted from the terminal, after you read the file. File trust works on Unix only; elsewhere
-project toolbox scripts do not run from the dashboard and project sandbox presets start without
-network access or setup commands.
+to a new private folder in Recodeing's data folder, where a command in the booth may not write, and
+removed when the script ends, so a change to the file after the check does not run. That copy is
+`$0`: a script that looks for files next to itself does not find them there, and should work from
+the project, its working directory. Where the disk of the data folder does not allow running
+programs, scripts do not start. A script must be a regular executable file directly in
+`.recode/toolbox/`, at most 1 MiB, and neither it nor the folders above it may be a symbolic link.
+The dashboard can trust a script only when it shows all of it: UTF-8 text of at most 64 KiB with
+nothing hidden. Any other script is trusted from the terminal, after you read the file. File trust
+works on Unix only; elsewhere project toolbox scripts do not run from the dashboard and project
+sandbox presets start without network access or setup commands.
 
 ## When text looks like a credential
 
@@ -577,6 +591,6 @@ A command line is read before it runs, and the variables it sets are written out
 line that goes past that is refused in every mode but `bypass`, also when it would do no harm: a script
 of that size has to be put in a file.
 
-[What a taken-over model can do](SAFETY_SUITE.md) lists 25 attacks a model could make if an
+[What a taken-over model can do](SAFETY_SUITE.md) lists 31 attacks a model could make if an
 attacker controlled it, and which of them the default settings and `--full-auto` stop on macOS
 and on Linux. A test runs them on every pull request.

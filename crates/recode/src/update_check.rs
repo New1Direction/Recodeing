@@ -178,6 +178,13 @@ pub(crate) fn save_cache(path: &Path, cache: &UpdateCache) -> Result<()> {
     Ok(())
 }
 
+/// A new folder for the installer, which runs outside the sandbox. No command of an agent can change it there.
+fn folder_for_installer() -> Result<tempfile::TempDir> {
+    let dirs = Dirs::from_env().context("cannot find Recodeing's folder")?;
+    let made = recode_gate::work_folder(&dirs.work_dir(), "recode-update-");
+    made.context("cannot create a folder for the update")
+}
+
 pub(crate) fn fetch_latest_release_tag(timeout_secs: u64) -> Result<String> {
     let timeout_str = timeout_secs.clamp(1, 30).to_string();
     let output = std::process::Command::new("curl")
@@ -385,8 +392,7 @@ pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) ->
             bail!("`brew upgrade recode` failed (exit status {brew_status})");
         }
         if let Some(ref app_dir) = app_dir_override {
-            let temp = recode_tools::private_tempdir("recode-app-update-", None)
-                .context("cannot create temporary directory for Mac app update")?;
+            let temp = folder_for_installer()?;
             let script = temp.path().join("install.sh");
             let scratch_bin = temp.path().join("scratch-bin");
             let _ = std::fs::create_dir_all(&scratch_bin);
@@ -408,8 +414,7 @@ pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) ->
         return Ok(());
     }
 
-    let temp = recode_tools::private_tempdir("recode-update-", None)
-        .context("cannot create temporary directory for update")?;
+    let temp = folder_for_installer()?;
     let script = temp.path().join("install.sh");
     let dl_status = std::process::Command::new("curl")
         .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])

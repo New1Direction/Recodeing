@@ -190,15 +190,16 @@ static void emit_network(seatbelt *sb, int32_t network, const rcn_strlist *areas
  * permission to remove in emit_git_names would otherwise reach a protected path (checked on
  * macOS 26.5: `rm` of a protected `.git/config` went through until it was named here). */
 static void emit_guards(seatbelt *sb, const rcn_strlist *guarded, const rcn_strlist *parents) {
-  if (guarded->len == 0) return;
-  sb_emit(sb, "(deny file-write* file-write-unlink");
-  for (size_t i = 0; i < guarded->len; i++) {
-    sb_emit_path(sb, "subpath", guarded->items[i]);
-    /* On macOS 26 subpath already covers creating the path itself. The literal is kept because
-     * other releases were reported to leave that gap. */
-    sb_emit_path(sb, "literal", guarded->items[i]);
+  if (guarded->len > 0) {
+    sb_emit(sb, "(deny file-write* file-write-unlink");
+    for (size_t i = 0; i < guarded->len; i++) {
+      sb_emit_path(sb, "subpath", guarded->items[i]);
+      /* On macOS 26 subpath already covers creating the path itself. The literal is kept because
+       * other releases were reported to leave that gap. */
+      sb_emit_path(sb, "literal", guarded->items[i]);
+    }
+    sb_emit(sb, ")\n");
   }
-  sb_emit(sb, ")\n");
   sb_emit_rule(sb, "(deny file-write-create file-write-unlink", "literal", parents);
 }
 
@@ -218,10 +219,12 @@ static void emit_guards(seatbelt *sb, const rcn_strlist *guarded, const rcn_strl
  * rule everywhere, there is nowhere to build one: the name it would need is the one refused.
  *
  * Removing is allowed, so that a build or cache folder that holds a repository can be deleted.
- * Taking one of these away gives a command nothing: it cannot put another in its place. The
- * project's own settings and hooks are protected paths as well (emit_guards), which keeps them
- * from being removed. Letters are matched in both cases because the usual macOS volume ignores
- * case. */
+ * A command cannot put another by that name in its place. What it can do is lay the folder around
+ * it out as a repository without a `.git` (a bare one): its settings lie in the folder itself,
+ * where no name gives them away. Recodeing's own git refuses to be run in one (`git_command` in
+ * recode_tape::checkout). The project's own settings and hooks are protected paths as well
+ * (emit_guards), which keeps them from being removed. Letters are matched in both cases because
+ * the usual macOS volume ignores case. */
 #define GIT_C(lower, upper) "[" lower upper "]"
 #define GIT_DOT_GIT "/\\." GIT_C("g", "G") GIT_C("i", "I") GIT_C("t", "T")
 #define GIT_CONFIG GIT_C("c", "C") GIT_C("o", "O") GIT_C("n", "N") GIT_C("f", "F") GIT_C("i", "I") GIT_C("g", "G")
@@ -257,6 +260,25 @@ static int add_parents(rcn_strlist *parents, const char *path) {
   return rc;
 }
 
+/* Add every writable area to `parents`, and what is above it as far as that is writable too: an
+ * area is pinned like a directory above a protected path. The next command may write wherever its
+ * name leads then, so this one must not put a link there. */
+static int add_areas(rcn_strlist *parents, const rcn_strlist *areas) {
+  int rc = 0;
+  for (size_t i = 0; rc == 0 && i < areas->len; i++) {
+    char *path = strdup(areas->items[i]);
+    if (path == NULL) return -1;
+    while (rc == 0 && rcn_jail_within_any(path, areas)) {
+      char *slash = strrchr(path, '/');
+      if (slash[1] == '\0') break; /* the filesystem root stays where it is */
+      if (!rcn_strlist_has(parents, path)) rc = rcn_strlist_add(parents, path);
+      slash[slash == path] = '\0';
+    }
+    free(path);
+  }
+  return rc;
+}
+
 static int add_all(rcn_strlist *to, const rcn_strlist *from) {
   for (size_t i = 0; i < from->len; i++) {
     if (!rcn_strlist_has(to, from->items[i]) && rcn_strlist_add(to, from->items[i]) != 0) return -1;
@@ -265,11 +287,11 @@ static int add_all(rcn_strlist *to, const rcn_strlist *from) {
 }
 
 /* The per-user temp directory, and TMPDIR when the command's environment names another one. */
-static int collect_temp_dirs(rcn_strlist *temps) {
+static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps) {
   char user_temp[PATH_MAX];
   size_t len = confstr(_CS_DARWIN_USER_TEMP_DIR, user_temp, sizeof user_temp);
-  if (len > 0 && len <= sizeof user_temp && rcn_jail_add_temp_dir(temps, user_temp) != 0) return -1;
-  return rcn_jail_add_temp_dir(temps, getenv("TMPDIR"));
+  if (len > 0 && len <= sizeof user_temp && rcn_jail_add_temp_dir(plan, temps, user_temp) != 0) return -1;
+  return rcn_jail_add_temp_dir(plan, temps, getenv("TMPDIR"));
 }
 
 /* Returns SB_OK, SB_NOMEM, or SB_TOO_BIG when the plan does not fit in one profile. */
@@ -279,11 +301,12 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
   if (plan->guarded.len + plan->hidden.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
   rcn_strlist areas = {0};   /* everywhere the command may write */
   rcn_strlist pinned = {0};  /* protected and unreadable paths: neither may change or move */
-  rcn_strlist parents = {0}; /* every directory above one of them */
+  rcn_strlist parents = {0}; /* every directory above one of them, and the areas: they stay where they are */
   int bad = (plan->mode == RCN_JAIL_WORKSPACE_WRITE && add_all(&areas, &plan->roots) != 0) ||
             add_all(&areas, temps) != 0 || add_all(&pinned, &plan->guarded) != 0 ||
             add_all(&pinned, &plan->hidden) != 0;
   for (size_t i = 0; !bad && i < pinned.len; i++) bad = add_parents(&parents, pinned.items[i]) != 0;
+  bad = bad || add_areas(&parents, &areas) != 0;
   if (!bad) {
     sb_emit(sb, PROFILE_BASE);
     sb_emit_rule(sb, "(allow file-write*", "subpath", &areas);
@@ -389,8 +412,11 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   memset(&sb, 0, sizeof sb);
   rcn_strlist temps = {0};
   int rc = -1;
-  int built = collect_temp_dirs(&temps) != 0 ? SB_NOMEM : build_profile(&sb, plan, &temps);
-  if (built == SB_NOMEM) {
+  int built = collect_temp_dirs(plan, &temps) != 0 ? SB_NOMEM : build_profile(&sb, plan, &temps);
+  const char *loose = rcn_jail_loose_link(&plan->links, plan, &temps);
+  if (loose != NULL) {
+    snprintf(why, why_cap, RCN_JAIL_LOOSE_LINK, loose);
+  } else if (built == SB_NOMEM) {
     snprintf(why, why_cap, "out of memory while building the Seatbelt profile");
   } else if (built == SB_TOO_BIG) {
     snprintf(why, why_cap, "the roots, protected and unreadable paths are too many or too long for one Seatbelt profile");
