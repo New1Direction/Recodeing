@@ -156,38 +156,50 @@ async fn changes_view_for(
         None => Default::default(),
     };
     // For isolated worktrees whose agent already committed its edits, include the committed diff
-    // against `base_commit` when working-tree `collect_changes_fast` reports no dirty files.
+    // against `base_commit` split per file when working-tree `collect_changes_fast` has no dirty files.
     if resolved_wt_id.is_some()
         && files.is_empty()
-        && let Ok((changed_paths, raw_diff, _, total_added, total_removed)) =
+        && let Ok((changed_paths, raw_diff, _, _, _)) =
             crate::worktree_api::read_worktree_diff_detail(&target_dir, wt_base_commit.as_deref())
                 .await
         && !changed_paths.is_empty()
     {
-        let redacted_diff = redact_string(&raw_diff).0;
-        let per_file_diff = if changed_paths.len() == 1 {
-            redacted_diff.clone()
-        } else {
-            String::new()
-        };
+        let mut by_file: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for chunk in raw_diff.split("\ndiff --git ") {
+            let section = if chunk.starts_with("diff --git ") {
+                chunk.to_owned()
+            } else if !chunk.trim().is_empty() {
+                format!("diff --git {chunk}")
+            } else {
+                continue;
+            };
+            if let Some(first_line) = section.lines().next()
+                && let Some((_, rhs)) = first_line.rsplit_once(" b/")
+            {
+                by_file.insert(rhs.trim().to_owned(), redact_string(&section).0);
+            }
+        }
         let committed_views: Vec<serde_json::Value> = changed_paths
             .iter()
-            .enumerate()
-            .map(|(idx, path)| {
-                let is_first = idx == 0;
+            .map(|path| {
+                let diff_text = by_file.get(path).cloned().unwrap_or_default();
+                let mut added = 0u64;
+                let mut removed = 0u64;
+                for line in diff_text.lines() {
+                    if line.starts_with('+') && !line.starts_with("+++ ") {
+                        added += 1;
+                    } else if line.starts_with('-') && !line.starts_with("--- ") {
+                        removed += 1;
+                    }
+                }
                 json!({
                     "path": path,
                     "status": "committed",
                     "untracked": false,
-                    "added": if is_first { total_added } else { 0 },
-                    "removed": if is_first { total_removed } else { 0 },
-                    "diff": if !per_file_diff.is_empty() {
-                        per_file_diff.clone()
-                    } else if is_first {
-                        redacted_diff.clone()
-                    } else {
-                        String::new()
-                    },
+                    "added": added,
+                    "removed": removed,
+                    "diff": diff_text,
                     "truncated": false,
                     "hunks": [],
                     "shown": null,

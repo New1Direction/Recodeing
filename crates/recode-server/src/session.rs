@@ -450,24 +450,24 @@ impl LiveSessionManager {
             recode_line::parse_in_line(line, 1),
             Ok(Some(recode_line::InMessage::Cut))
         );
-        let (mut stdin, respawning_needed, first_sent, sent_bytes) = {
+        let (mut stdin, mut epoch, respawning_needed, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
             (
                 guard.stdin.take(),
+                guard.generation,
                 guard.child.is_none() || guard.child_ended,
                 guard.first_sent,
                 guard.sent_bytes,
             )
         };
         if respawning_needed {
-            if let Some(s) = stdin {
-                drop(s);
-            }
+            drop(stdin);
             let mut guard = self.inner.lock().await;
             let resume_id = guard.active_take_id.clone();
             if Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref()).is_err() {
                 return Err(("error", "Could not restart the agent session."));
             }
+            epoch = guard.generation;
             stdin = guard.stdin.take();
         }
         let Some(mut stdin) = stdin else {
@@ -479,7 +479,9 @@ impl LiveSessionManager {
             || !valid_input(line, first_sent)
         {
             let mut guard = self.inner.lock().await;
-            guard.stdin = Some(stdin);
+            if guard.generation == epoch {
+                guard.stdin = Some(stdin);
+            }
             return Err((
                 "input_rejected",
                 "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.",
@@ -488,7 +490,9 @@ impl LiveSessionManager {
 
         if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {
             let mut guard = self.inner.lock().await;
-            guard.child_ended = true;
+            if guard.generation == epoch {
+                guard.child_ended = true;
+            }
             return Err((
                 "error",
                 "The agent's input outcome is unknown; inspect the project before retrying.",
@@ -496,14 +500,16 @@ impl LiveSessionManager {
         }
 
         let mut guard = self.inner.lock().await;
-        guard.sent_bytes += size;
-        guard.first_sent = true;
-        guard.stdin = Some(stdin);
-        if matches!(
-            recode_line::parse_in_line(line, 1),
-            Ok(Some(recode_line::InMessage::User { .. }))
-        ) {
-            guard.active_turn = true;
+        if guard.generation == epoch {
+            guard.sent_bytes += size;
+            guard.first_sent = true;
+            guard.stdin = Some(stdin);
+            if matches!(
+                recode_line::parse_in_line(line, 1),
+                Ok(Some(recode_line::InMessage::User { .. }))
+            ) {
+                guard.active_turn = true;
+            }
         }
         Ok(())
     }
@@ -771,37 +777,39 @@ async fn run_live_session(
         .await;
     }
 
+    let ttl_sleep = bus::wait_share_expiry(ident.remaining_ttl());
+    tokio::pin!(ttl_sleep);
     loop {
         tokio::select! {
+            _ = &mut ttl_sleep, if ident.expires_ms.is_some() => {
+                notice(&mut socket, "closed", "Share link has expired.").await;
+                break;
+            }
             revoked = revocations.recv(), if share_id.is_some() => {
-                if let Ok(rev_id) = revoked && share_id.as_deref() == Some(rev_id.as_str()) {
+                let close = match revoked {
+                    Ok(rev_id) => share_id.as_deref() == Some(rev_id.as_str()),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        !bus::share_is_active(&state, share_id.as_deref()).await
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => false,
+                };
+                if close {
                     notice(&mut socket, "closed", "Share access was revoked by the owner.").await;
                     break;
                 }
             }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
-                    if let Some(sid) = share_id.clone() {
-                        let st = Arc::clone(&state);
-                        let active = tokio::task::spawn_blocking(move || crate::rbac::is_share_active(&st, &sid))
-                            .await
-                            .unwrap_or(false);
-                        if !active {
-                            notice(&mut socket, "closed", "Share link has expired or been revoked.").await;
-                            break;
-                        }
+                    if !bus::share_is_active(&state, share_id.as_deref()).await {
+                        notice(&mut socket, "closed", "Share link has expired or been revoked.").await;
+                        break;
                     }
                     let allowed = match recode_line::parse_in_line(&line, 1) {
                         Ok(Some(msg)) => role.can_send_message(&msg),
                         _ => role == crate::rbac::ShareRole::Owner,
                     };
                     if !allowed {
-                        if let Some(sid) = share_id.clone() {
-                            let st = Arc::clone(&state);
-                            tokio::task::spawn_blocking(move || {
-                                crate::rbac::record_share_event(&st, &sid, "ws_denied", "command forbidden for role");
-                            });
-                        }
+                        bus::audit_share_denied(&state, share_id.as_deref());
                         notice(&mut socket, "input_rejected", "Your share role cannot perform that session action.").await;
                     } else if let Err(refused) = manager.handle_ws_input(&state, &line).await {
                         crate::changes_api::tell_refused(&mut socket, refused, &line).await;
@@ -846,39 +854,6 @@ pub(crate) fn stream_check_test_helper() -> bool {
     assert!(stream.accept(r#"{"type":"result","session_id":null}"#));
     assert!(!stream.accept(r#"{"type":"assistant","session_id":null}"#));
     true
-}
-
-#[cfg(test)]
-mod mode_limit_tests {
-    use super::build_live_args;
-    use std::ffi::OsString;
-
-    fn max_requests(args: &[OsString]) -> Option<u32> {
-        let pos = args.iter().position(|a| a == "--max-requests")?;
-        args.get(pos + 1)?.to_str()?.parse().ok()
-    }
-
-    fn args_for(mode: &str) -> Vec<OsString> {
-        build_live_args(&[], Some("anthropic"), Some("m"), mode, None, None)
-    }
-
-    #[test]
-    fn rush_and_smart_chats_have_no_whole_chat_request_cap() {
-        // The cap spans the whole chat process, so a small one ends a chat after a few turns.
-        assert_eq!(max_requests(&args_for("rush")), None);
-        assert_eq!(max_requests(&args_for("smart")), None);
-    }
-
-    #[test]
-    fn helper_modes_keep_a_cap_sized_for_a_whole_chat() {
-        for mode in ["plan", "deep", "team", "auto"] {
-            let cap = max_requests(&args_for(mode)).expect("helper modes need a shared cap");
-            assert!(
-                cap >= 60,
-                "{mode} cap {cap} would end a chat after a few turns"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

@@ -25,6 +25,18 @@ const MAX_SUBSCRIPTIONS: usize = 32;
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_OUTBOX_ROWS: i64 = 200;
 
+fn is_private_v4(v4: std::net::Ipv4Addr) -> bool {
+    let octets = v4.octets();
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || is_cgnat
+}
+
 fn is_private_push_host(host: &str) -> bool {
     let trimmed = host.trim_matches(|c| c == '[' || c == ']');
     if trimmed == "localhost"
@@ -36,20 +48,14 @@ fn is_private_push_host(host: &str) -> bool {
     }
     if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
         return match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_multicast()
-            }
+            std::net::IpAddr::V4(v4) => is_private_v4(v4),
             std::net::IpAddr::V6(v6) => {
                 v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || v6.is_unique_local()
                     || v6.is_unicast_link_local()
+                    || v6.to_ipv4_mapped().is_some_and(is_private_v4)
             }
         };
     }
@@ -551,6 +557,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ssrf.status(), reqwest::StatusCode::BAD_REQUEST);
+        let ssrf_v6 = client
+            .post(format!("{base}/api/push/subscribe"))
+            .bearer_auth(&token)
+            .header("Origin", &base)
+            .json(&json!({
+                "label": "bad-v6",
+                "endpoint": "https://[::ffff:127.0.0.1]/internal",
+                "keys": { "p256dh": "k", "auth": "a" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssrf_v6.status(), reqwest::StatusCode::BAD_REQUEST);
 
         let sub: Value = client
             .post(format!("{base}/api/push/subscribe"))

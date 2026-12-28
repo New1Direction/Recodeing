@@ -8,11 +8,13 @@
 use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_ALLOWED_APPS: usize = 32;
+const MAX_CMD_OUTPUT_BYTES: u64 = 512 * 1024;
 const OSASCRIPT_TIMEOUT: Duration = Duration::from_secs(8);
 const SCREENCAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -23,14 +25,25 @@ fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, ComputerU
     let mut child = cmd
         .spawn()
         .map_err(|e| ComputerUseError::CommandFailed(e.to_string()))?;
+    // Drain stdout/stderr concurrently so large outputs never block on OS pipe buffers.
+    let stdout_handle = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(MAX_CMD_OUTPUT_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_CMD_OUTPUT_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
     let deadline = Instant::now() + timeout;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                return child
-                    .wait_with_output()
-                    .map_err(|e| ComputerUseError::CommandFailed(e.to_string()));
-            }
+            Ok(Some(st)) => break st,
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
@@ -48,7 +61,18 @@ fn run_bounded(cmd: &mut Command, timeout: Duration) -> Result<Output, ComputerU
                 return Err(ComputerUseError::CommandFailed(e.to_string()));
             }
         }
-    }
+    };
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Typed coded error for capability-gated background computer use.

@@ -46,11 +46,17 @@ pub(crate) struct ShareIdentity {
     pub(crate) role: ShareRole,
     pub(crate) share_id: Option<String>,
     pub(crate) scope: String,
+    pub(crate) expires_ms: Option<u64>,
 }
 
 impl ShareIdentity {
     pub(crate) fn allows_live_session_ws(&self) -> bool {
         self.role == ShareRole::Owner || matches!(self.scope.as_str(), "session" | "workspace")
+    }
+
+    pub(crate) fn remaining_ttl(&self) -> Option<Duration> {
+        let exp = self.expires_ms?;
+        Some(Duration::from_millis(exp.saturating_sub(now_ms())))
     }
 }
 
@@ -469,6 +475,7 @@ pub(crate) fn resolve_token_identity(state: &Shared, candidate: &str) -> Option<
             role: ShareRole::Owner,
             share_id: None,
             scope: "workspace".to_owned(),
+            expires_ms: None,
         });
     }
     let dirs = state.resolve_dirs()?;
@@ -478,6 +485,7 @@ pub(crate) fn resolve_token_identity(state: &Shared, candidate: &str) -> Option<
         role: rec.role,
         share_id: Some(rec.id),
         scope: rec.scope,
+        expires_ms: Some(rec.expires_ms),
     })
 }
 
@@ -777,7 +785,8 @@ mod tests {
             !ShareIdentity {
                 role: ShareRole::Viewer,
                 share_id: Some("s".into()),
-                scope: "plugin".into()
+                scope: "plugin".into(),
+                expires_ms: None,
             }
             .allows_live_session_ws()
         );

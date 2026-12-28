@@ -159,7 +159,11 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/plugin-frame/") ||
     url.pathname.startsWith("/wallpaper/") ||
     url.pathname.startsWith("/preview/") ||
-    url.pathname.startsWith("/pin/")
+    url.pathname.startsWith("/pin/") ||
+    url.pathname.startsWith("/portal/") ||
+    url.pathname.startsWith("/box/") ||
+    url.pathname.startsWith("/shared/") ||
+    url.pathname.startsWith("/jam/")
   ) {
     return;
   }

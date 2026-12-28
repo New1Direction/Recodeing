@@ -124,6 +124,32 @@ impl SessionBus {
     }
 }
 
+pub(super) async fn wait_share_expiry(ttl: Option<std::time::Duration>) {
+    match ttl {
+        Some(d) => tokio::time::sleep(d).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+pub(super) async fn share_is_active(state: &Arc<Shared>, share_id: Option<&str>) -> bool {
+    let Some(sid) = share_id.map(str::to_owned) else {
+        return true;
+    };
+    let st = Arc::clone(state);
+    tokio::task::spawn_blocking(move || crate::rbac::is_share_active(&st, &sid))
+        .await
+        .unwrap_or(false)
+}
+
+pub(super) fn audit_share_denied(state: &Arc<Shared>, share_id: Option<&str>) {
+    if let Some(sid) = share_id.map(str::to_owned) {
+        let st = Arc::clone(state);
+        tokio::task::spawn_blocking(move || {
+            crate::rbac::record_share_event(&st, &sid, "ws_denied", "command forbidden for role");
+        });
+    }
+}
+
 pub(super) async fn fanout(senders: Vec<(u64, mpsc::Sender<String>)>, msg: &str) -> Vec<u64> {
     let mut dead = Vec::new();
     for (id, tx) in senders {
@@ -256,5 +282,24 @@ mod tests {
 
         bus.unsubscribe(id1);
         assert_eq!(bus.subscriber_count(), 0);
+    }
+
+    #[test]
+    fn rush_and_smart_chats_have_no_whole_chat_request_cap() {
+        let max_req = |mode: &str| {
+            let args =
+                super::super::build_live_args(&[], Some("anthropic"), Some("m"), mode, None, None);
+            let pos = args.iter().position(|a| a == "--max-requests")?;
+            args.get(pos + 1)?.to_str()?.parse::<u32>().ok()
+        };
+        assert_eq!(max_req("rush"), None);
+        assert_eq!(max_req("smart"), None);
+        for mode in ["plan", "deep", "team", "auto"] {
+            let cap = max_req(mode).expect("helper modes need a shared cap");
+            assert!(
+                cap >= 60,
+                "{mode} cap {cap} would end a chat after a few turns"
+            );
+        }
     }
 }
