@@ -19,7 +19,9 @@ impl Bench {
         let project = repo();
         fs::write(project.path().join("other.js"), "other\n").unwrap();
         fs::write(project.path().join(".gitignore"), "*.log\n").unwrap();
-        commit_all(project.path(), "more").unwrap().unwrap();
+        commit_all(project.path(), project.path(), "more")
+            .unwrap()
+            .unwrap();
         let origin = tempfile::tempdir().unwrap();
         git(origin.path(), &["init", "-q", "--bare"]).unwrap();
         let address = origin.path().to_str().unwrap();
@@ -43,7 +45,9 @@ impl Bench {
         .unwrap();
         fs::write(worktree.join("README.md"), "fixed\n").unwrap();
         fs::write(worktree.join("fix.js"), "fix\n").unwrap();
-        bench.release = commit_all(&worktree, "fix").unwrap().unwrap();
+        bench.release = commit_all(bench.project.path(), &worktree, "fix")
+            .unwrap()
+            .unwrap();
         bench
     }
 
@@ -115,7 +119,7 @@ fn a_release_takes_the_checkout_of_its_branch_along() {
     assert_eq!(bench.read("README.md"), "fixed\n");
 
     // What somebody does next: the fix stays in.
-    commit_all(bench.project.path(), "my notes")
+    commit_all(bench.project.path(), bench.project.path(), "my notes")
         .unwrap()
         .unwrap();
     assert_eq!(bench.git(&["show", "main:README.md"]), "fixed\n");
@@ -227,7 +231,9 @@ fn a_branch_that_is_being_rebased_is_not_moved() {
     let bench = Bench::new();
     bench.git(&["switch", "-q", "-c", "work", "main~1"]);
     bench.write("other.js", "work\n");
-    commit_all(bench.project.path(), "work").unwrap().unwrap();
+    commit_all(bench.project.path(), bench.project.path(), "work")
+        .unwrap()
+        .unwrap();
     bench.git(&["switch", "-q", "main"]);
     assert!(git(bench.project.path(), &["rebase", "work"]).is_err());
     let half = bench.read("other.js");

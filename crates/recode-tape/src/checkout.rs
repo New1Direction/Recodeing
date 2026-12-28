@@ -19,12 +19,15 @@ use std::process::{Output, Stdio};
 
 pub mod everything;
 mod inside;
+pub(crate) mod pin;
+mod resolved;
 mod start;
 mod worktrees;
 
 pub use inside::{clean_submodules, refuse_inner_work};
+pub use resolved::{Checkout, CheckoutError};
 pub use start::{command_with_git, git_command};
-pub use worktrees::{add_worktree, change_worktrees, drop_unused_worktree};
+pub use worktrees::{add_worktree, change_worktrees, drop_unused_worktree, remove_worktree};
 
 const MAX_REASON_BYTES: usize = 2048;
 
@@ -76,6 +79,99 @@ impl Coded for CommitError {
             Self::Submodule { .. } => "submodule_work",
             Self::Git(_) => "git_refused",
         }
+    }
+}
+
+impl Checkout {
+    /// Commits everything uncommitted in this checkout using its verified admin dir.
+    pub fn commit_all(
+        &self,
+        branch: &str,
+        settings: &[&str],
+        message: &str,
+    ) -> Result<(), CommitError> {
+        inside::refuse_inner_work_in(self)?;
+        let run = |args: &[&str], failed: &str| {
+            self.git(args)
+                .map_err(|why| CommitError::Git(format!("{failed}: {why}")))
+        };
+        let status = run(
+            &["status", "--porcelain", "--untracked-files=normal"],
+            "Git cannot tell what is uncommitted",
+        )?;
+        if !status.trim().is_empty() {
+            run(&["add", "-A"], "the changes could not be staged")?;
+            run(
+                &[settings, &["commit", "-m", message]].concat(),
+                "the changes could not be committed",
+            )?;
+        }
+        let beside = run(
+            &["rev-list", "--count", "HEAD", "--not", branch],
+            &format!("Git cannot tell whether `{branch}` has the work"),
+        )?;
+        match beside.trim() {
+            "0" => Ok(()),
+            count => Err(CommitError::Git(format!(
+                "the folder is not on `{branch}`, which lacks {count} commit(s) made there"
+            ))),
+        }
+    }
+
+    /// Commits on no branch and with no tag in this checkout.
+    pub fn commits_on_no_branch(&self) -> Result<u64, CheckoutError> {
+        let beside = ["rev-list", "--count", "HEAD", "--not"];
+        let kept = ["--branches", "--remotes", "--tags"];
+        let count = self.git(&[&beside[..], &kept].concat())?;
+        count.trim().parse().map_err(|_| CheckoutError::Git(count))
+    }
+
+    /// Uncommitted work, detached commits, and inner repositories/submodules in this checkout.
+    pub fn lost_with(&self) -> Result<Vec<String>, CheckoutError> {
+        let status = self.git(&["status", "--porcelain", "--untracked-files=all"])?;
+        let uncommitted = status.lines().count();
+        let beside = self.commits_on_no_branch()?;
+        let inner = match inside::refuse_inner_work_in(self) {
+            Ok(()) => None,
+            Err(CommitError::Repository { names, .. }) => {
+                Some(format!("the Git repository in {names}"))
+            }
+            Err(CommitError::Submodule { names, .. }) => {
+                Some(format!("what is only in the submodule {names}"))
+            }
+            Err(CommitError::Git(why)) => return Err(CheckoutError::Git(why)),
+        };
+        let uncommitted = (uncommitted > 0).then(|| format!("{uncommitted} uncommitted file(s)"));
+        let beside = (beside > 0).then(|| format!("{beside} commit(s) that are on no branch"));
+        Ok([uncommitted, beside, inner].into_iter().flatten().collect())
+    }
+
+    /// As [`Self::lost_with`], including commits reachable only from `branch`.
+    pub fn lost_with_branch(&self, branch: &str) -> Result<Vec<String>, CheckoutError> {
+        let mut lost = self.lost_with()?;
+        let its_own = format!("refs/heads/{branch}");
+        let but_it = format!("--exclude={branch}");
+        let beside = ["rev-list", "--count", &its_own, "--not", &but_it];
+        let kept = ["--branches", "--remotes", "--tags"];
+        let count = self.git(&[&beside[..], &kept].concat())?;
+        let count: u64 = count
+            .trim()
+            .parse()
+            .map_err(|_| CheckoutError::Git(count))?;
+        if count > 0 {
+            lost.push(format!("{count} commit(s) that only `{branch}` has"));
+        }
+        Ok(lost)
+    }
+
+    /// Refuses uncommitted inner repositories or modified submodules in this checkout.
+    pub fn refuse_inner_work(&self) -> Result<(), CommitError> {
+        inside::refuse_inner_work_in(self)
+    }
+
+    /// Discards uncommitted work in registered submodules using project-side module git dirs.
+    pub fn clean_submodules(&self) -> Result<(), CheckoutError> {
+        inside::clean_submodules_in(self)
     }
 }
 

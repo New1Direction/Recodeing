@@ -59,8 +59,13 @@ does not hold for a folder inside another one that commands may write, such as a
 the temp folder where another agent works, such as a worktree in `.recode/worktrees`. Once a
 link has taken the place of the folder that an agent works in, Recodeing goes on in it no
 further: no command, file tool, check, commit, merge or push follows that link, and what it
-leads to is not shown as the agent's work. In a worktree that has lost its `.git`, Recodeing's
-own git commands are refused, because git would take the repository around it. A command may
+leads to is not shown as the agent's work. For linked worktrees (threads, Walk Away runs,
+swarms, bake-offs, local remote agents, bots and `recode worktrees`), Recodeing never trusts
+`<worktree>/.git`: it resolves the worktree's admin directory directly from the project's
+`.git/worktrees/` registry, verifies the worktree's directory identity, and passes `--git-dir`
+and `--work-tree` explicitly. Deleting or forging `<worktree>/.git` inside a worktree cannot
+redirect Recodeing's host Git operations to another repository or run attacker Git config/hooks,
+on Linux as well as macOS; unregistered folders are refused. A command may
 write inside the project's `.git` folder, so it can commit, branch, stash and tag. On macOS the sandbox keeps what git runs or
 follows later as it is, by name, in every place a command may write: the project, folders you
 add with `booth.writable`, the temp folder, and for Go commands [a build cache of the project's
@@ -73,8 +78,10 @@ with each entry's `commondir` and settings) cannot be made or changed either. A 
 remove any of these, so it can delete a build folder that holds a downloaded repository; it
 cannot put another by that name in its place. The project's own hooks and settings cannot be
 removed. On Linux the sandbox cannot keep a path read-only inside the project, so commands
-there can change git's hooks and settings, and in a worktree the `.git` that says where its
-repository is; a run in a git repository says so at the start. The agent's file tools leave
+working directly in the main project can change git's hooks and settings (a run in a git
+repository says so at the start), and commands inside a linked worktree can still rewrite
+`<worktree>/.git` for any `git` you run by hand there, even though Recodeing's own host Git
+operations ignore `<worktree>/.git`. The agent's file tools leave
 everything named `.git` alone on both systems.
 `booth.protect_git_dir` keeps the whole of `.git` read-only on macOS as well: no command can
 then commit, and on Linux the setting stops the run. Limits: a command can delete or damage the

@@ -26,10 +26,15 @@ impl Agent {
         };
         let gate = Gate::new(&settings, gate_env(&root, home))?;
         let guarded = gate.guarded();
+        let pinned_checkout = recode_tape::checkout::Checkout::open_self_worktree(&root)
+            .ok()
+            .flatten()
+            .map(Arc::new);
         Ok(Self {
             provider,
             model: model.into(),
             root,
+            pinned_checkout,
             home: home.to_path_buf(),
             gate,
             guarded,
@@ -120,6 +125,14 @@ impl Agent {
             spend_take: None,
             unplugged: None,
         })
+    }
+
+    /// Anchor host Git reads (`@diff`, `@git`, Second Ear) to `project`'s worktree admin directory
+    /// so `<worktree>/.git` is never trusted even if altered before this agent was opened.
+    pub fn pin_worktree_in(&mut self, project: &Path) {
+        if let Ok(checkout) = recode_tape::checkout::Checkout::open_worktree(project, &self.root) {
+            self.pinned_checkout = Some(Arc::new(checkout));
+        }
     }
 
     /// Enable opt-in batched reads on local snapshots, using these protected user directories.

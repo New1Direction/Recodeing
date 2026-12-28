@@ -267,11 +267,13 @@ async fn a_repository_without_a_commit_can_be_read() {
     git(folder.path(), &["init", "-q"]);
     fs::write(folder.path().join("new.txt"), "work\n").unwrap();
 
-    let (changed, ..) = read_worktree_diff_detail(folder.path(), None)
+    let (changed, ..) = read_worktree_diff_detail(folder.path(), folder.path(), None)
         .await
         .unwrap();
     assert_eq!(changed, ["new.txt"]);
-    let (_, text) = text_of_changes(folder.path(), None).await.unwrap();
+    let (_, text) = text_of_changes(folder.path(), folder.path(), None)
+        .await
+        .unwrap();
     assert!(text.contains("new.txt"), "{text}");
 }
 
@@ -594,14 +596,14 @@ async fn a_branch_is_not_pushed_without_changes_that_could_not_be_committed() {
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     write_program(&hook, "echo refused by the hook >&2; exit 1");
 
-    let refused = commit_and_push(folder, &run.context.branch, "feat: a file").await;
+    let refused = commit_and_push(&run.project, folder, &run.context.branch, "feat: a file").await;
 
     let refused = refused.expect_err("the pull request would lack new.txt");
     assert!(refused.error.contains("refused by the hook"), "{refused}");
     assert_eq!(git(&remote, &["branch", "--list"]), "");
 
     fs::remove_file(hook).unwrap();
-    let pushed = commit_and_push(folder, &run.context.branch, "feat: a file").await;
+    let pushed = commit_and_push(&run.project, folder, &run.context.branch, "feat: a file").await;
     pushed.unwrap();
     let sent = git(
         &remote,

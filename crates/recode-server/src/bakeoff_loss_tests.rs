@@ -101,7 +101,7 @@ async fn a_variant_that_could_not_be_committed_says_so() {
     let index_lock = project.join(".git/index.lock");
     std::fs::write(&index_lock, "").unwrap();
 
-    let said = commit_variant(&project, "bakeoff/one-a", "Clean").await;
+    let said = commit_variant(&project, &project, "bakeoff/one-a", "Clean").await;
 
     let said = said.expect("page.txt is not committed");
     assert!(said.contains("Not committed on `bakeoff/one-a`"), "{said}");
@@ -110,7 +110,7 @@ async fn a_variant_that_could_not_be_committed_says_so() {
     std::fs::remove_file(index_lock).unwrap();
     for _ in ["with a change", "with nothing left to commit"] {
         assert_eq!(
-            commit_variant(&project, "bakeoff/one-a", "Clean").await,
+            commit_variant(&project, &project, "bakeoff/one-a", "Clean").await,
             None
         );
     }
@@ -127,13 +127,13 @@ async fn changes_that_git_cannot_tell_are_not_shown_as_none() {
         "files_changed": [], "insertions": 0, "deletions": 0, "log_tail": ""
     }))
     .unwrap();
-    refresh_variant_metrics(&project, &base, &mut variant).await;
+    refresh_variant_metrics(&project, &project, &base, &mut variant).await;
     assert_eq!(variant.files_changed, ["page.txt"]);
     assert_eq!((variant.insertions, variant.deletions), (1, 1));
     assert_eq!(variant.changes_unknown, None);
 
     std::fs::write(project.join(".git/index"), "damaged").unwrap();
-    refresh_variant_metrics(&project, &base, &mut variant).await;
+    refresh_variant_metrics(&project, &project, &base, &mut variant).await;
     assert!(variant.changes_unknown.is_some());
     assert_eq!(variant.files_changed, ["page.txt"]);
 }

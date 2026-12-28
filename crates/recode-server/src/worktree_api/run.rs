@@ -95,7 +95,7 @@ async fn first_attempt(
     if ended_by_stop(ctx) {
         return None;
     }
-    let changes = read_worktree_diff_detail(work_dir, base_commit.as_deref()).await;
+    let changes = read_worktree_diff_detail(project_root, work_dir, base_commit.as_deref()).await;
     let (worker_ok, output_text, changes) = result_of_worker(exec_res, changes);
     let (changed_files, diff, files, diff_added, diff_removed) = changes;
     let findings = audit_diff_hygiene(&diff, &changed_files);
@@ -326,7 +326,9 @@ async fn escalate(
         let order = rank_candidates(traces);
         winner_idx = order[0];
         if winner_idx == 1 {
-            attempt.not_taken_over = take_over(work_dir, &strong_arm, base_sha).await.err();
+            attempt.not_taken_over = take_over(project_root, work_dir, &strong_arm, base_sha)
+                .await
+                .err();
         }
         let is_kept = attempt.not_taken_over.is_some();
         if winner_idx == 1 && !is_kept {
@@ -487,6 +489,7 @@ async fn run_demo(ctx: &ThreadRunContext) {
         manager,
         id,
         prompt,
+        project_root,
         work_dir,
         base_commit,
         verify_command,
@@ -516,17 +519,18 @@ async fn run_demo(ctx: &ThreadRunContext) {
         }
     }
     entry_names.sort();
-    let changes = match read_worktree_diff_detail(work_dir, base_commit.as_deref()).await {
-        Ok(changes) => changes,
-        Err(why) => {
-            update_thread_record(manager, id, |t| {
-                t.output_tail = format!("Git cannot tell what was changed: {why}");
-                t.error = Some(t.output_tail.clone());
-                t.status = "failed".to_string();
-            });
-            return;
-        }
-    };
+    let changes =
+        match read_worktree_diff_detail(project_root, work_dir, base_commit.as_deref()).await {
+            Ok(changes) => changes,
+            Err(why) => {
+                update_thread_record(manager, id, |t| {
+                    t.output_tail = format!("Git cannot tell what was changed: {why}");
+                    t.error = Some(t.output_tail.clone());
+                    t.status = "failed".to_string();
+                });
+                return;
+            }
+        };
     let (changed_files, diff, files, added, removed) = changes;
     let findings = audit_diff_hygiene(&diff, &changed_files);
     let (verify_status, _vcode, verify_output, verify_cmd_used) = if verify_command.is_some() {

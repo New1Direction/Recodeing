@@ -6,6 +6,7 @@ use crate::{Shared, json_response};
 use axum::http::StatusCode;
 use axum::response::Response;
 use recode_core::Coded;
+use recode_tape::checkout::Checkout;
 use recode_tape::outgoing::{self, Checked, OutgoingError, Public};
 use recode_tools::HeldFolder;
 use serde_json::json;
@@ -17,6 +18,18 @@ pub(crate) async fn send(folder: &Path, rev: &str) -> Result<(), OutgoingError> 
     let rev = rev.to_owned();
     in_place(folder, move |folder| {
         let checked = outgoing::check(folder, &rev, "origin")?;
+        checked.following().send()
+    })
+    .await
+}
+
+/// Project-anchored [`send`] for a worktree checkout (never reads `<worktree>/.git`).
+pub(crate) async fn send_in(project: &Path, folder: &Path, rev: &str) -> Result<(), OutgoingError> {
+    let (project, folder, rev) = (project.to_path_buf(), folder.to_path_buf(), rev.to_owned());
+    aside(move || {
+        let wt = Checkout::open_in_project(&project, &folder)
+            .map_err(|why| OutgoingError::NotChecked(why.to_string()))?;
+        let checked = outgoing::check_checkout(&wt, &rev, "origin")?;
         checked.following().send()
     })
     .await

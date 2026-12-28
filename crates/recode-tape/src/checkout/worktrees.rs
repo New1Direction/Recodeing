@@ -9,8 +9,10 @@
 //! - The lock is one for this process. Another Recodeing, or Git in a terminal, can still come in between.
 //! - It is one for all projects, and an `add` holds it until the files are there.
 
-use super::git;
+use super::pin::{PinnedDir, check_in_place};
+use super::{Checkout, CheckoutError, git};
 use std::ffi::OsStr;
+use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -79,4 +81,42 @@ pub fn drop_unused_worktree(project: &Path, branch: &str, folder: &Path) {
     let path = folder.to_string_lossy();
     let _ = git(project, &["worktree", "remove", "--force", &path]);
     let _ = git(project, &["branch", "-D", branch]);
+}
+
+/// Removes a registered linked worktree of `project` safely, refusing symlink swaps and handling
+/// the case where a Linux sandboxed command deleted or tampered with `<worktree>/.git` (which makes
+/// `git worktree remove --force` fail Git's own back-pointer validation).
+pub fn remove_worktree(project: &Path, folder: &Path) -> Result<(), CheckoutError> {
+    let _alone = alone();
+    let checkout = Checkout::open_worktree(project, folder)?;
+    if checkout.is_locked() {
+        return Err(CheckoutError::Git("worktree is locked".to_owned()));
+    }
+    let real_folder = checkout.work_tree_pin().real_path().to_path_buf();
+    let path_str = real_folder.to_string_lossy().into_owned();
+    drop(checkout);
+    let project_pin = PinnedDir::open(project)?;
+    match git(
+        project_pin.as_ref(),
+        &["worktree", "remove", "--force", &path_str],
+    ) {
+        Ok(_) => Ok(()),
+        Err(why) if why.contains("validation failed") => {
+            check_in_place(folder)?;
+            let meta = fs::symlink_metadata(&real_folder).map_err(|err| CheckoutError::Io {
+                path: real_folder.clone(),
+                why: err.to_string(),
+            })?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(CheckoutError::Replaced(folder.to_path_buf()));
+            }
+            fs::remove_dir_all(&real_folder).map_err(|err| CheckoutError::Io {
+                path: real_folder,
+                why: err.to_string(),
+            })?;
+            git(project_pin.as_ref(), &["worktree", "prune"]).map_err(CheckoutError::Git)?;
+            Ok(())
+        }
+        Err(why) => Err(CheckoutError::Git(why)),
+    }
 }

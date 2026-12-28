@@ -9,9 +9,165 @@
 //!
 //! - One in a folder that Git ignores is not looked for: what Git ignores counts as no work.
 
-use super::{CommitError, git_at_top};
-use std::collections::BTreeSet;
+use super::{Checkout, CheckoutError, CommitError, git_at_top};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::Path;
+
+/// Project-anchored [`refuse_inner_work`] that never trusts `<worktree>/.git` or
+/// `<worktree>/<submodule>/.git`.
+pub(super) fn refuse_inner_work_in(checkout: &Checkout) -> Result<(), CommitError> {
+    let unknown = |why: CheckoutError| {
+        CommitError::Git(format!("Git cannot tell what is uncommitted: {why}"))
+    };
+    let inner = repositories_in_checkout(checkout).map_err(unknown)?;
+    let submodules = submodules_of_checkout(checkout);
+    let (submodules, others): (Vec<_>, Vec<_>) = inner
+        .into_iter()
+        .partition(|path| submodules.contains_key(path));
+    if !others.is_empty() {
+        return Err(CommitError::Repository {
+            folder: checkout.work_tree_path().to_path_buf(),
+            names: quoted(&others),
+        });
+    }
+    let mut worked_in = Vec::new();
+    let mut sub_map = submodules_of_checkout(checkout);
+    for path in submodules {
+        let Some(name) = sub_map.remove(&path) else {
+            worked_in.push(path);
+            continue;
+        };
+        let resolved = checkout
+            .resolve_submodule(&name, Path::new(&path))
+            .map_err(unknown)?;
+        match resolved {
+            Some(sub_checkout) => {
+                if !can_be_fetched_in(&sub_checkout).map_err(unknown)? {
+                    worked_in.push(path);
+                }
+            }
+            // Submodule git dir not found on the project side: treat conservatively as unverified.
+            None => worked_in.push(path),
+        }
+    }
+    if worked_in.is_empty() {
+        return Ok(());
+    }
+    Err(CommitError::Submodule {
+        folder: checkout.work_tree_path().to_path_buf(),
+        names: quoted(&worked_in),
+    })
+}
+
+/// Project-anchored [`clean_submodules`] using module Git directories from `<admin_dir>/modules/`
+/// or `<common_dir>/modules/`.
+pub(super) fn clean_submodules_in(checkout: &Checkout) -> Result<(), CheckoutError> {
+    let submodules = submodules_of_checkout(checkout);
+    for path in repositories_in_checkout(checkout)? {
+        let Some(name) = submodules.get(&path) else {
+            continue;
+        };
+        let Some(sub_checkout) = checkout.resolve_submodule(name, Path::new(&path))? else {
+            continue;
+        };
+        sub_checkout.git(&["reset", "-q", "--hard"])?;
+        sub_checkout.git(&["clean", "-q", "-ffd"])?;
+        clean_submodules_in(&sub_checkout)?;
+    }
+    Ok(())
+}
+
+fn repositories_in_checkout(checkout: &Checkout) -> Result<Vec<String>, CheckoutError> {
+    let mut candidates = BTreeSet::new();
+    let known = checkout.git(&["ls-files", "--stage", "-z"])?;
+    for (about, path) in known.split('\0').filter_map(|entry| entry.split_once('\t')) {
+        if about.starts_with("160000") {
+            candidates.insert(path.to_owned());
+        }
+        for parent in Path::new(path).ancestors().skip(1) {
+            if parent.as_os_str().is_empty() || !candidates.insert(parent.display().to_string()) {
+                break;
+            }
+        }
+    }
+    let status = ["status", "--porcelain=v2", "-z", "--untracked-files=all"];
+    let unknown = checkout.git(&status)?;
+    let unknown = unknown
+        .split('\0')
+        .filter_map(|line| line.strip_prefix("? "));
+    candidates.extend(unknown.filter_map(|path| path.strip_suffix('/').map(str::to_owned)));
+    candidates.retain(|name| is_repository_in(checkout, Path::new(name)));
+    Ok(candidates.into_iter().collect())
+}
+
+/// Detects an embedded `.git` directory or `gitdir:` pointer file structurally via open descriptors
+/// without executing `git` on untrusted repository config.
+fn is_repository_in(checkout: &Checkout, rel: &Path) -> bool {
+    let Ok(dir) = checkout.work_tree_pin().open_dir_rel(rel) else {
+        return false;
+    };
+    if let Ok(dot_git) = dir.open_child_dir(OsStr::new(".git")) {
+        return dot_git.open_file(Path::new("HEAD")).is_ok();
+    }
+    if let Ok(raw) = dir.read_file_bounded(Path::new(".git"), 8 * 1024) {
+        return std::str::from_utf8(&raw)
+            .ok()
+            .and_then(|s| s.lines().next())
+            .is_some_and(|line| line.starts_with("gitdir:"));
+    }
+    false
+}
+
+fn can_be_fetched_in(submodule: &Checkout) -> Result<bool, CheckoutError> {
+    let status = [
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    if !submodule.git(&status)?.trim().is_empty() {
+        return Ok(false);
+    }
+    let own = [
+        "rev-list",
+        "--count",
+        "--ignore-missing",
+        "HEAD",
+        "--all",
+        "--not",
+        "--remotes",
+        "--tags",
+        "FETCH_HEAD",
+    ];
+    Ok(submodule.git(&own)?.trim() == "0")
+}
+
+/// Maps `submodule_path -> submodule_name` from a verified regular `.gitmodules` file.
+fn submodules_of_checkout(checkout: &Checkout) -> BTreeMap<String, String> {
+    if checkout.open_work_file(Path::new(".gitmodules")).is_err() {
+        return BTreeMap::new();
+    }
+    let names = ["config", "--file", ".gitmodules", "-z", "--get-regexp"];
+    let listed = checkout.git(&[&names[..], &[r"^submodule\..*\.path$"]].concat());
+    let listed = listed.unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for entry in listed.split('\0') {
+        let Some((key, path)) = entry.split_once('\n') else {
+            continue;
+        };
+        let Some(name) = key
+            .strip_prefix("submodule.")
+            .and_then(|rest| rest.strip_suffix(".path"))
+        else {
+            continue;
+        };
+        if !path.is_empty() && !name.is_empty() {
+            out.insert(path.to_owned(), name.to_owned());
+        }
+    }
+    out
+}
 
 /// Refuses a checkout with work that a commit of it would not have, because it is in a repository of its own.
 ///

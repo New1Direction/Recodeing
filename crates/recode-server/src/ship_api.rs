@@ -703,7 +703,7 @@ async fn ship_git_pr(
     }
 
     if req.create_pr && pushed {
-        match ship_run::open_pull_request(&project, pr_title, &pr_body, false).await {
+        match ship_run::open_pull_request(&project, &project, pr_title, &pr_body, false).await {
             Ok(address) => pr_url = Some(address),
             Err(why) => {
                 note = format!(

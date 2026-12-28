@@ -88,7 +88,11 @@ impl WalkAwayManager {
         for arm in &siblings {
             let cached = (arm.id == ended.id).then(|| diff.take()).flatten();
             let diff = cached.unwrap_or_else(|| {
-                collect_worktree_diff(&arm.worktree_path, arm.base_commit.as_deref())
+                collect_worktree_diff(
+                    &arm.project_root,
+                    &arm.worktree_path,
+                    arm.base_commit.as_deref(),
+                )
             });
             let fuse = arm.snapshot_fuse(None);
             let inner = arm.lock_inner();

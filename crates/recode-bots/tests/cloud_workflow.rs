@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 
 struct NoopGitHub;
 impl GitHub for NoopGitHub {
-    fn push(&self, _worktree: &Path, _branch: &str) -> Result<()> {
+    fn push(&self, _project: &Path, _worktree: &Path, _branch: &str) -> Result<()> {
         Ok(())
     }
     fn create_pr(&self, _repo: &str, pr: &PrRequest) -> Result<PullRequest> {

@@ -25,7 +25,7 @@
 //! - Git before 2.31 does not know this way of setting something, and runs the filters. Before 2.26 it
 //!   cannot say where a setting comes from, so nothing is shown.
 
-use recode_tape::checkout::git_command;
+use recode_tape::checkout::{Checkout, git_command};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
@@ -52,15 +52,14 @@ pub(crate) async fn look(project: &Path, args: &[&str]) -> Command {
     looking(git_command, project, args).await
 }
 
-/// As [`look`], [at the top](recode_tape::checkout::AT_TOP) of a checkout. Not with that argument, which would win over the
-/// repository that is not there.
-pub(crate) async fn look_at_top(folder: &Path, args: &[&str]) -> Command {
-    let git = || {
-        let mut git = git_command();
-        git.env("GIT_DIR", ".git");
-        git
-    };
-    looking(git, folder, args).await
+/// As [`look`], pinned to a project-anchored [`Checkout`] so `<worktree>/.git` is never read.
+pub(crate) async fn look_in_checkout(checkout: &Checkout, args: &[&str]) -> Command {
+    looking(
+        || checkout.git_command_env(),
+        checkout.work_tree_cwd(),
+        args,
+    )
+    .await
 }
 
 async fn looking(

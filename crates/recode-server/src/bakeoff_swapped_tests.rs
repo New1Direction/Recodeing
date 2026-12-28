@@ -55,6 +55,7 @@ async fn a_variant_does_nothing_behind_a_link() {
         run_variant_worker(
             shared,
             id,
+            project,
             true,
             folder,
             base_sha,

@@ -98,7 +98,12 @@ async fn settle_here(state: &Shared, orb: &OrbRecord, log: &Path) -> bool {
         "The agent ended while no dashboard was open, so how it ended is not known.",
     );
     if let Some(folder) = &orb.worktree_dir {
-        keep_its_work(state, orb, Path::new(folder), log).await;
+        let project = orb
+            .project
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state.current_project());
+        keep_its_work(state, &project, orb, Path::new(folder), log).await;
     }
     set_status(state, &orb.id, READY_FOR_REVIEW)
 }
@@ -118,7 +123,12 @@ pub(super) async fn settle_stopped(state: &Shared, orb: &OrbRecord) {
     let folder = orb.worktree_dir.as_deref().map(Path::new);
     if let Some(folder) = folder.filter(|folder| orb.driver == "local_orb" && folder.is_dir()) {
         let log = logs_dir(state).join(format!("{}.log", orb.id));
-        keep_its_work(state, orb, folder, &log).await;
+        let project = orb
+            .project
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state.current_project());
+        keep_its_work(state, &project, orb, folder, &log).await;
     }
     if let Some(watch) = ours {
         finish(&file, watch);

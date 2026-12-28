@@ -72,6 +72,7 @@ impl WalkAwayManager {
             .find_handle(run_id)
             .ok_or_else(|| format!("unknown run `{run_id}`"))?;
         Ok(collect_worktree_diff(
+            &handle.project_root,
             &handle.worktree_path,
             handle.base_commit.as_deref(),
         ))
@@ -332,6 +333,7 @@ impl WalkAwayManager {
             view.gate_blocked,
         );
         execute_finish_line(
+            &handle.project_root,
             &handle.worktree_path,
             &handle.branch,
             handle.base_commit.as_deref(),
@@ -588,7 +590,11 @@ impl WalkAwayManager {
         state_override: Option<WalkAwayRunState>,
     ) {
         let diff = precomputed_diff.unwrap_or_else(|| {
-            collect_worktree_diff(&handle.worktree_path, handle.base_commit.as_deref())
+            collect_worktree_diff(
+                &handle.project_root,
+                &handle.worktree_path,
+                handle.base_commit.as_deref(),
+            )
         });
         let fuse = handle.snapshot_fuse(None);
         let (

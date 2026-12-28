@@ -12,7 +12,7 @@
 
 use super::SnapshotError;
 use crate::project_git::{look, os_str};
-use recode_tape::checkout::git_command;
+use recode_tape::checkout::{Checkout, git_command};
 use recode_tools::check_in_place;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -159,21 +159,20 @@ impl Store {
         self.dir.join(name)
     }
 
-    /// Run Git in `folder`, which is the project or a worktree of it, as the person would. Its index and
-    /// what it stores go to the folder `beside`, so nothing changes in the repository.
+    /// Run Git in `checkout`, which is the project or a verified worktree of it, as the person would.
+    /// Its index and what it stores go to the folder `beside`, so nothing changes in the repository.
     pub async fn git_beside(
         &self,
         beside: &Path,
-        folder: &Path,
+        checkout: &Checkout,
         args: &[&str],
         input: Vec<u8>,
     ) -> Result<std::process::Output, SnapshotError> {
         let objects = beside.join("objects");
         std::fs::create_dir_all(&objects).map_err(files)?;
-        let mut command = Command::from(git_command());
+        let mut command = Command::from(checkout.git_command());
         command
             .args(args)
-            .current_dir(folder)
             .env("GIT_INDEX_FILE", beside.join("index"))
             .env("GIT_OBJECT_DIRECTORY", objects)
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.borrowed)

@@ -3221,6 +3221,7 @@ dependencies = [
  "recode-core",
  "recode-ffi",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",

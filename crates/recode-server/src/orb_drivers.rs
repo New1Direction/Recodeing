@@ -259,7 +259,14 @@ impl Driver {
         let micro_usd = self.orb.cap_micro_usd();
         match run_here(&self.state, &self.orb, &folder, &self.log_file, micro_usd).await {
             Ok(succeeded) => {
-                keep_its_work(&self.state, &self.orb, &folder, &self.log_file).await;
+                keep_its_work(
+                    &self.state,
+                    &self.project,
+                    &self.orb,
+                    &folder,
+                    &self.log_file,
+                )
+                .await;
                 Ended::In(if succeeded {
                     "COMPLETED"
                 } else {
@@ -272,9 +279,15 @@ impl Driver {
 }
 
 /// Puts what an agent on this computer did on its branch, once it has ended.
-pub(super) async fn keep_its_work(state: &Shared, orb: &OrbRecord, folder: &Path, log: &Path) {
+pub(super) async fn keep_its_work(
+    state: &Shared,
+    project: &Path,
+    orb: &OrbRecord,
+    folder: &Path,
+    log: &Path,
+) {
     let place = folder.display();
-    match commit_what_is_left(folder).await {
+    match commit_what_is_left(project, folder).await {
         Ok(left_out) => {
             for left_out in left_out {
                 append_log(
@@ -288,8 +301,8 @@ pub(super) async fn keep_its_work(state: &Shared, orb: &OrbRecord, folder: &Path
             &format!("What it changed is not on its branch yet, only in `{place}`: {error}"),
         ),
     }
-    // The worktree is part of the project's repository, so this puts it on a branch of the project.
-    let landed = import_source_into_branch(folder, folder, &orb.branch).await;
+    // Anchor worktree import to `project`, never reading `<worktree>/.git`.
+    let landed = import_source_into_branch(project, folder, &orb.branch).await;
     let commit = match landed {
         Ok(landed) => {
             append_log(log, &landed.said());

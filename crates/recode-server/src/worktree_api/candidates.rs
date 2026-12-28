@@ -106,7 +106,7 @@ pub(super) async fn run_isolated_candidate_arm(
     })
     .await;
 
-    let changes = read_worktree_diff_detail(&arm_dir, Some(&base_commit)).await;
+    let changes = read_worktree_diff_detail(&ctx_project, &arm_dir, Some(&base_commit)).await;
     let (worker_ok, output_text, changes) = result_of_worker(exec_res, changes);
     let (changed_files, diff, _files, diff_added, diff_removed) = changes;
     let findings = audit_diff_hygiene(&diff, &changed_files);
@@ -171,7 +171,9 @@ pub(super) async fn run_best_of_n(ctx: &ThreadRunContext, exe: &Path, base_sha: 
     let traces: Vec<CandidateTrace> = arms.iter().map(|a| a.trace.clone()).collect();
     let order = rank_candidates(&traces);
     let winner_idx = order[0];
-    let not_taken_over = take_over(work_dir, &arms[winner_idx], base_sha).await.err();
+    let not_taken_over = take_over(project_root, work_dir, &arms[winner_idx], base_sha)
+        .await
+        .err();
     let is_kept = not_taken_over.is_some();
     let pairs_recorded = record_best_of_n(ctx, &arms, &order);
     let winner_trace = &arms[winner_idx].trace;
@@ -258,7 +260,7 @@ async fn keep_branch(project: &Path, arm: &ArmTempWorktree) -> String {
     } = arm;
     let folder = wt_dir.to_string_lossy();
     let message = "recode: an attempt that was finished when its thread was stopped";
-    if let Err(why) = commit_all(wt_dir, branch, OWN_NAME, message).await {
+    if let Err(why) = commit_all(project, wt_dir, branch, OWN_NAME, message).await {
         return format!("`{label}` in {folder}, because {why}");
     }
     match worktree_list::remove(project, wt_dir).await {
@@ -272,11 +274,12 @@ async fn keep_branch(project: &Path, arm: &ArmTempWorktree) -> String {
 /// Puts the best attempt into the thread's worktree. An `Err` is what the person reads when that did not succeed.
 /// The attempt's worktree is the only place with its work then, and must stay.
 pub(super) async fn take_over(
+    project: &Path,
     work_dir: &Path,
     best: &ArmTempWorktree,
     base_sha: &str,
 ) -> Result<(), String> {
-    apply_worktree_branch_snapshot(work_dir, &best.wt_dir, &best.branch, base_sha)
+    apply_worktree_branch_snapshot(project, work_dir, &best.wt_dir, &best.branch, base_sha)
         .await
         .map_err(|why| {
             format!(

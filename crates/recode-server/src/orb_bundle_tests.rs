@@ -225,12 +225,15 @@ async fn what_an_agent_left_is_committed_and_the_rest_is_named() {
         &project,
         "echo edit >> a; echo n > new; git init -q empty; echo s > empty/s",
     );
-    let left_out = commit_what_is_left(&project).await.unwrap();
+    let left_out = commit_what_is_left(&project, &project).await.unwrap();
     assert_eq!(left_out.len(), 1, "{left_out:?}");
     assert!(left_out[0].contains("empty"), "{left_out:?}");
     let files = sh(&project, "git show --name-only --format= HEAD");
     assert_eq!(files, "a\nnew");
-    assert!(commit_what_is_left(&project).await.is_ok(), "nothing new");
+    assert!(
+        commit_what_is_left(&project, &project).await.is_ok(),
+        "nothing new"
+    );
 }
 
 /// The folder for temporary files can be in a project.
@@ -244,8 +247,8 @@ async fn nothing_is_committed_around_a_folder_that_lost_its_git() {
     let is_now = || sh(&project, "git status --porcelain; git rev-parse HEAD");
     let before = is_now();
 
-    let committed = commit_what_is_left(&folder).await;
-    let landed = import_source_into_branch(&folder, &folder, "recode/agent").await;
+    let committed = commit_what_is_left(&project, &folder).await;
+    let landed = import_source_into_branch(&project, &folder, "recode/agent").await;
 
     assert_eq!(is_now(), before);
     assert!(committed.is_err(), "{committed:?}");

@@ -14,7 +14,7 @@
 //!   what is on the branch gets a branch with a number.
 
 use crate::project_fs::create_project_dir;
-use recode_tape::checkout::{AT_TOP, git_command};
+use recode_tape::checkout::{Checkout, git_command};
 use recode_tools::HeldFolder;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,9 +68,26 @@ impl Landed {
 async fn git_output(folder: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, String> {
     let held = HeldFolder::open(folder)?;
     let mut command = Command::from(git_command());
+    command.args(args).current_dir(&held);
+    run_git_command(command, args, index).await
+}
+
+async fn git_output_checkout(
+    wt: &Checkout,
+    args: &[&str],
+    index: Option<&Path>,
+) -> Result<Output, String> {
+    let mut command = Command::from(wt.git_command());
+    command.args(args);
+    run_git_command(command, args, index).await
+}
+
+async fn run_git_command(
+    mut command: Command,
+    args: &[&str],
+    index: Option<&Path>,
+) -> Result<Output, String> {
     command
-        .args(args)
-        .current_dir(&held)
         // What it says is read below.
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -104,21 +121,50 @@ async fn git(folder: &Path, args: &[&str], index: Option<&Path>) -> Result<Strin
     Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
 }
 
+async fn git_checkout(
+    wt: &Checkout,
+    args: &[&str],
+    index: Option<&Path>,
+) -> Result<String, String> {
+    let done = git_output_checkout(wt, args, index).await?;
+    if !done.status.success() {
+        return Err(last_words(&done));
+    }
+    Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
+}
+
 /// Stages all there is. One file that git cannot take does not keep the others out, and is named in the
 /// answer.
-async fn stage_all(
-    folder: &Path,
-    at: &[&str],
-    index: Option<&Path>,
-) -> Result<Vec<String>, String> {
-    let quietly = ["-c", "advice.addEmbeddedRepo=false"];
-    let add = [at, &quietly, &["add", "-A", "--ignore-errors"]].concat();
+async fn stage_all(folder: &Path, index: Option<&Path>) -> Result<Vec<String>, String> {
+    let add = [
+        "-c",
+        "advice.addEmbeddedRepo=false",
+        "add",
+        "-A",
+        "--ignore-errors",
+    ];
     let done = git_output(folder, &add, index).await?;
+    parse_stage_all(&done)
+}
+
+async fn stage_all_checkout(wt: &Checkout, index: Option<&Path>) -> Result<Vec<String>, String> {
+    let add = [
+        "-c",
+        "advice.addEmbeddedRepo=false",
+        "add",
+        "-A",
+        "--ignore-errors",
+    ];
+    let done = git_output_checkout(wt, &add, index).await?;
+    parse_stage_all(&done)
+}
+
+fn parse_stage_all(done: &Output) -> Result<Vec<String>, String> {
     let said = String::from_utf8_lossy(&done.stderr);
     let refused = staging_errors(&said);
     let is_over = said.lines().any(|line| line.starts_with("fatal: "));
     if !done.status.success() && (is_over || refused.is_empty()) {
-        return Err(last_words(&done));
+        return Err(last_words(done));
     }
     Ok(refused)
 }
@@ -164,7 +210,7 @@ async fn tree_of_all(project: &Path, index: &Path) -> Result<(String, Vec<String
         crate::project_git::copy_index(&its_index, index)
             .map_err(|error| format!("its index could not be read ({error})"))?;
     }
-    let mut left_out = stage_all(project, &[], Some(index)).await?;
+    let mut left_out = stage_all(project, Some(index)).await?;
     let tree = git(project, &["write-tree"], Some(index)).await?;
     let listed = git(project, &["ls-files", "-s"], Some(index)).await?;
     left_out.extend(repositories_inside(&listed));
@@ -292,8 +338,9 @@ pub(super) async fn import_source_into_branch(
         return Err("The remote agent's bundle or worktree does not exist on disk.".into());
     }
     if source.is_dir() {
-        // It is a worktree of this repository, which has its commits and its branches already.
-        let head = git(source, &[AT_TOP, "rev-parse", "HEAD"], None).await?;
+        // It is a worktree of this repository, resolved strictly from `project` without reading `<worktree>/.git`.
+        let wt = Checkout::open_in_project(project, source).map_err(String::from)?;
+        let head = git_checkout(&wt, &["rev-parse", "HEAD"], None).await?;
         return Ok(Landed {
             branch: land(project, &head, branch).await?,
             commit: git(project, &["rev-parse", "--short", &head], None).await?,
@@ -376,16 +423,18 @@ pub(super) fn sendable(bundle: &WorkspaceBundle, most: Option<u64>) -> Result<Ve
 
 /// Commits what the agent left uncommitted in its worktree, so that its branch has all of its work.
 /// Says what is not in the commit.
-pub(super) async fn commit_what_is_left(worktree: &Path) -> Result<Vec<String>, String> {
-    let mut left_out = stage_all(worktree, &[AT_TOP], None).await?;
-    let changed = [AT_TOP, "diff", "--cached", "--raw", "HEAD"];
-    let changed = git(worktree, &changed, None).await?;
+pub(super) async fn commit_what_is_left(
+    project: &Path,
+    worktree: &Path,
+) -> Result<Vec<String>, String> {
+    let wt = Checkout::open_in_project(project, worktree).map_err(String::from)?;
+    let mut left_out = stage_all_checkout(&wt, None).await?;
+    let changed = git_checkout(&wt, &["diff", "--cached", "--raw", "HEAD"], None).await?;
     left_out.extend(repositories_inside(&changed));
     if changed.is_empty() {
         return Ok(left_out);
     }
     let commit = [
-        AT_TOP,
         "-c",
         "user.name=Recodeing",
         "-c",
@@ -396,7 +445,7 @@ pub(super) async fn commit_what_is_left(worktree: &Path) -> Result<Vec<String>, 
         "-m",
         "What the remote agent changed",
     ];
-    git(worktree, &commit, None).await.map(|_| left_out)
+    git_checkout(&wt, &commit, None).await.map(|_| left_out)
 }
 
 #[cfg(test)]

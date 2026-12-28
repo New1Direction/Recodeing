@@ -63,12 +63,17 @@ pub(crate) async fn create_thread_pr(
         return json_response(&state, StatusCode::BAD_REQUEST, answer);
     }
 
+    let project = if thr.project_root.as_os_str().is_empty() {
+        state.current_project()
+    } else {
+        thr.project_root.clone()
+    };
     let message = format!("feat: {}", derive_title(&thr.title));
-    if let Err(refused) = commit_and_push(&wt_dir, &thr.branch, &message).await {
+    if let Err(refused) = commit_and_push(&project, &wt_dir, &thr.branch, &message).await {
         return json_response(&state, StatusCode::BAD_REQUEST, refused.view());
     }
 
-    match open_pull_request(&wt_dir, &thr.title, &pr_body, false).await {
+    match open_pull_request(&project, &wt_dir, &thr.title, &pr_body, false).await {
         Ok(url) => {
             update_thread_record(&state.worktree_manager, &id, |t| {
                 t.human_verdict = Some("pr_opened".to_string());
@@ -85,14 +90,15 @@ pub(crate) async fn create_thread_pr(
 
 /// Pushes the thread's branch with everything that is in its worktree. An `Err` says why nothing was pushed.
 pub(super) async fn commit_and_push(
+    project: &Path,
     wt_dir: &Path,
     branch: &str,
     message: &str,
 ) -> Result<(), Refused> {
-    commit_all(wt_dir, branch, &[], message)
+    commit_all(project, wt_dir, branch, &[], message)
         .await
         .map_err(|why| Refused::uncommitted("Nothing was pushed", &why))?;
-    push::send(wt_dir, &format!("refs/heads/{branch}"))
+    push::send_in(project, wt_dir, &format!("refs/heads/{branch}"))
         .await
         .map_err(|why| format!("Could not push branch: {why}").into())
 }

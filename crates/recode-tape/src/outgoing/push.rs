@@ -2,7 +2,8 @@
 
 use super::git::{End, Git, Running, not_checked};
 use super::{Goal, MAX_NAME_CHARS, OutgoingError, Public, TIME_LIMIT, look, shown, shown_path};
-use crate::checkout::{WHOLE_PATH, git_command, path_in};
+use crate::checkout::pin::PinnedDir;
+use crate::checkout::{Checkout, WHOLE_PATH, git_command, path_in};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -20,6 +21,9 @@ const PUSH_LIMIT: Duration = Duration::from_secs(30 * 60);
 #[must_use = "this is what may be pushed, and nothing else"]
 pub struct Checked {
     folder: PathBuf,
+    pinned: Option<PinnedDir>,
+    git_dir: Option<PathBuf>,
+    work_tree_arg: Option<PathBuf>,
     remote: String,
     /// Never empty: a `git push` that names nothing sends what Git's settings say.
     refs: Vec<Ref>,
@@ -60,13 +64,42 @@ impl Ref {
 }
 
 impl Checked {
+    fn cwd(&self) -> &Path {
+        self.pinned
+            .as_ref()
+            .map_or(self.folder.as_path(), AsRef::as_ref)
+    }
+
+    fn git(&self, limit: Duration) -> Git<'_> {
+        Git::with_git_dir(
+            self.cwd(),
+            self.git_dir.as_deref(),
+            self.work_tree_arg.as_deref(),
+            limit,
+        )
+    }
+
     /// The `git push` of this and nothing else, in its folder. Call [`Self::pushed`] when it went well.
     ///
     /// No tag goes along (`push.followTags`), and no commit of a submodule: nobody looked at those. Where the
     /// settings say to push one along, Git stops instead if the submodule has not been pushed.
     pub fn push(&self) -> Command {
         let mut command = git_command();
-        command.current_dir(&self.folder);
+        command.current_dir(self.cwd());
+        if let Some(git_dir) = &self.git_dir {
+            command
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
+                .arg("--git-dir")
+                .arg(git_dir)
+                .arg("--work-tree")
+                .arg(
+                    self.work_tree_arg
+                        .as_deref()
+                        .unwrap_or_else(|| Path::new(".")),
+                );
+        }
         if self.is_mirror {
             // Such a remote takes no names. They say here what Git would have made of the setting.
             let setting = format!("remote.{}.mirror=false", self.remote);
@@ -121,7 +154,7 @@ impl Checked {
 
     fn send_and_tell(&self, limit: Duration) -> Result<String, OutgoingError> {
         let failed = |said: &str| OutgoingError::Failed(shown(said.trim(), MAX_PUSH_CHARS));
-        let git = Git::new(&self.folder, limit);
+        let git = self.git(limit);
         let mut push = self.push();
         git.without_terminal(&mut push)?;
         let running = Running::start_group(push).map_err(|error| match error {
@@ -161,7 +194,7 @@ impl Checked {
         if !self.has_submodules {
             return None;
         }
-        let git = Git::new(&self.folder, TIME_LIMIT);
+        let git = self.git(TIME_LIMIT);
         // Without this list what Git said is shown as it is.
         let files = git
             .output(&["ls-tree", "--full-tree", "-r", "-z", self.id()])
@@ -192,7 +225,7 @@ impl Checked {
         let (Some(branch), Some(pushed)) = (branch, self.refs.first()) else {
             return Ok(());
         };
-        let git = Git::new(&self.folder, TIME_LIMIT);
+        let git = self.git(TIME_LIMIT);
         let settings = [("remote", &self.remote), ("merge", &pushed.to)];
         let mut is_new = false;
         for (name, value) in settings {
@@ -218,7 +251,22 @@ impl Checked {
 /// refuse if something in it is a credential or could not be looked at. `rev` is `HEAD`, for the branch that
 /// is checked out, or the full name of a branch or tag. It gets the same name there.
 pub fn check(folder: &Path, rev: &str, remote: &str) -> Result<Checked, OutgoingError> {
-    let git = Git::new(folder, TIME_LIMIT);
+    check_with(&Git::new(folder, TIME_LIMIT), rev, remote)
+}
+
+/// Project-anchored [`check`] for a verified [`Checkout`] (never reads `<worktree>/.git`).
+pub fn check_checkout(
+    checkout: &Checkout,
+    rev: &str,
+    remote: &str,
+) -> Result<Checked, OutgoingError> {
+    let mut checked = check_with(&Git::for_checkout(checkout, TIME_LIMIT), rev, remote)?;
+    checked.pinned = checkout.work_tree_pin().try_clone().ok();
+    checked.folder = checkout.work_tree_path().to_path_buf();
+    Ok(checked)
+}
+
+fn check_with(git: &Git<'_>, rev: &str, remote: &str) -> Result<Checked, OutgoingError> {
     let name = match rev {
         "HEAD" => git.branch()?.ok_or_else(no_branch)?,
         name if name.starts_with("refs/") => name.to_owned(),
@@ -241,7 +289,33 @@ pub fn check_as(
     branch: &str,
     remote: &str,
 ) -> Result<Checked, OutgoingError> {
-    let git = Git::new(folder, TIME_LIMIT);
+    check_as_with(&Git::new(folder, TIME_LIMIT), rev, branch, remote)
+}
+
+/// Project-anchored [`check_as`] for a verified [`Checkout`] (never reads `<worktree>/.git`).
+pub fn check_as_checkout(
+    checkout: &Checkout,
+    rev: &str,
+    branch: &str,
+    remote: &str,
+) -> Result<Checked, OutgoingError> {
+    let mut checked = check_as_with(
+        &Git::for_checkout(checkout, TIME_LIMIT),
+        rev,
+        branch,
+        remote,
+    )?;
+    checked.pinned = checkout.work_tree_pin().try_clone().ok();
+    checked.folder = checkout.work_tree_path().to_path_buf();
+    Ok(checked)
+}
+
+fn check_as_with(
+    git: &Git<'_>,
+    rev: &str,
+    branch: &str,
+    remote: &str,
+) -> Result<Checked, OutgoingError> {
     let id = git.id(&format!("{rev}^{{commit}}"))?;
     let to = format!("{BRANCHES}{branch}");
     let checked = git.checked(remote, vec![Ref::new(id, &to)])?;
@@ -507,6 +581,9 @@ impl Git<'_> {
     fn found_clean(&self, remote: &str, refs: Vec<Ref>) -> Result<Checked, OutgoingError> {
         Ok(Checked {
             folder: self.folder.to_path_buf(),
+            pinned: None,
+            git_dir: self.git_dir.map(Path::to_path_buf),
+            work_tree_arg: self.work_tree_arg.map(Path::to_path_buf),
             remote: remote.to_owned(),
             refs,
             branch: None,

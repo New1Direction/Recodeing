@@ -587,18 +587,40 @@ fn nothing_is_taken_from_or_put_in_a_repository_around_a_worktree_that_lost_its_
     init_git_repo(&repo);
     let lease = WorktreeLease::create(&repo, "recode/wt", "one", true).unwrap();
     let around = lease.path().parent().unwrap();
-    fs::remove_file(lease.path().join(".git")).unwrap();
     init_git_repo(around);
     fs::write(around.join("shared.txt"), "mine\n").unwrap();
     fs::write(lease.path().join("new.txt"), "work\n").unwrap();
     let commits = git(around, &["for-each-ref"]);
 
-    let shown = lease.diff_and_status();
-    let committed = lease.commit_if_dirty("work");
+    // 1. Forge `<worktree>/.git` to point at `around/.git`: must ignore it and read only the real worktree.
+    fs::write(
+        lease.path().join(".git"),
+        format!("gitdir: {}\n", around.join(".git").display()),
+    )
+    .unwrap();
+    let shown = lease.diff_and_status().unwrap();
+    assert_eq!(shown.changed_files, vec!["new.txt"]);
+    assert_eq!(git(around, &["for-each-ref"]), commits);
 
+    // 2. Delete `<worktree>/.git`: Git stays anchored to `repo/.git/worktrees/<entry>`, never walking up into `around`.
+    fs::remove_file(lease.path().join(".git")).unwrap();
+    let shown = lease.diff_and_status().unwrap();
+    assert_eq!(shown.changed_files, vec!["new.txt"]);
+    assert!(lease.commit_if_dirty("work").unwrap());
+    assert_eq!(git(around, &["for-each-ref"]), commits);
+    let changed = git(around, &["status", "--porcelain"]).1;
+    assert!(changed.contains("shared.txt"), "{changed}");
+
+    // 3. Unregister the worktree from `repo/.git/worktrees`: every operation refuses without touching `around`.
+    fs::remove_dir_all(
+        repo.join(".git/worktrees")
+            .join(lease.path().file_name().unwrap()),
+    )
+    .unwrap();
+    fs::write(lease.path().join("after.txt"), "later\n").unwrap();
+    let shown = lease.diff_and_status();
+    let committed = lease.commit_if_dirty("later");
     assert!(shown.is_err(), "{shown:?}");
     assert!(committed.is_err(), "{committed:?}");
     assert_eq!(git(around, &["for-each-ref"]), commits);
-    let changed = git(around, &["diff", "--name-only"]).1;
-    assert!(changed.contains("shared.txt"), "{changed}");
 }

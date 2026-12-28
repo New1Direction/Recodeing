@@ -113,6 +113,7 @@ pub(super) fn starting_thread(
         prompt: run.prompt.clone(),
         branch: run.branch.clone(),
         worktree_path: run.work_dir.display().to_string(),
+        project_root: run.project_root.clone(),
         isolated_worktree: run.isolated_worktree,
         status: "running".to_string(),
         model: run.model.clone().unwrap_or_else(|| "default".to_string()),

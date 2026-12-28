@@ -28,7 +28,7 @@ fn finish(work: &Path) -> String {
 fn finish_with(work: &Path, text: &str) -> String {
     let request = FinishLineRequest::default();
     let [message, title, body] = ["Add the page", "Add the page", text].map(String::from);
-    let result = execute_finish_line(work, BRANCH, None, message, title, body, &request);
+    let result = execute_finish_line(work, work, BRANCH, None, message, title, body, &request);
     result.err().unwrap_or_default()
 }
 

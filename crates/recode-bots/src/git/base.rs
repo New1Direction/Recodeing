@@ -15,10 +15,15 @@
 //! - Where nobody has the branch checked out, somebody who goes to it in the very moment in which it is moved can
 //!   get the files from before.
 
-use super::{git, has_remote, push_checked, rev_parse, valid_branch};
+use super::{
+    git, git_checkout, has_remote, open_checkout, push_checked, rev_parse, rev_parse_checkout,
+    valid_branch,
+};
 use crate::error::{BotsError, Result};
+use recode_tape::checkout::Checkout;
 use recode_tape::outgoing;
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Names in one message.
@@ -39,7 +44,8 @@ pub fn advance_base_and_push(
             "unsafe base branch `{base_branch}`"
         )));
     }
-    let commit = rev_parse(worktree, commit)?;
+    let wt = open_checkout(repo, worktree)?;
+    let commit = rev_parse_checkout(&wt, commit)?;
     let name = format!("refs/heads/{base_branch}");
     let now = git(repo, &["for-each-ref", "--format=%(objectname)", &name])?;
     let now = now.trim();
@@ -66,8 +72,8 @@ pub fn advance_base_and_push(
     // First, so that a commit that may not be pushed does not become the local base branch either.
     let is_pushed = has_remote(repo, "origin");
     if is_pushed {
-        push_checked(&outgoing::check_as(
-            worktree,
+        push_checked(&outgoing::check_as_checkout(
+            &wt,
             &commit,
             base_branch,
             "origin",
@@ -106,7 +112,7 @@ impl Base<'_> {
         let folders = git(self.repo, &["worktree", "list", "--porcelain"]).map_err(said)?;
         let folders = checkouts(&folders);
         for (folder, _) in folders.iter().filter(|(folder, _)| folder.exists()) {
-            if is_rebased(folder, self.name).map_err(said)? {
+            if is_rebased(self.repo, folder, self.name).map_err(said)? {
                 let place = folder.display();
                 return Err(format!(
                     "it is being rebased in {place}. `git rebase --abort` there stops that. A finished one changes the branch, and this release does not fit on it then"
@@ -125,6 +131,7 @@ impl Base<'_> {
                 "it is checked out in {place}, which is not there now. Bring that folder back, or forget it with `git worktree remove --force`"
             ));
         }
+        let checkout = open_checkout(self.repo, folder).map_err(said)?;
         // What was changed inside a submodule is its own, and a merge does not go there.
         let changed = [
             "status",
@@ -132,7 +139,11 @@ impl Base<'_> {
             "--untracked-files=no",
             "--ignore-submodules=dirty",
         ];
-        if !git(folder, &changed).map_err(said)?.trim().is_empty() {
+        if !git_checkout(&checkout, &changed)
+            .map_err(said)?
+            .trim()
+            .is_empty()
+        {
             return Err(format!(
                 "it is checked out in {place}, with changes that are not committed. `git stash` there puts them aside, and `git stash pop` brings them back afterwards"
             ));
@@ -144,7 +155,7 @@ impl Base<'_> {
                 "it is checked out in {place}, and the release moves the submodule {submodule}, which does not go along by itself. `git switch --detach` there lets the branch go; afterwards go back to it and run `git submodule update`"
             ));
         }
-        let hidden = self.written_over(folder).map_err(said)?;
+        let hidden = self.written_over(&checkout).map_err(said)?;
         if hidden.is_empty() {
             return Ok(());
         }
@@ -165,8 +176,8 @@ impl Base<'_> {
         Ok(links(&git(self.repo, &changes)?))
     }
 
-    /// Files in `folder` that no commit has, ignored ones too, and that the release has new files of the same name for.
-    fn written_over(&self, folder: &Path) -> Result<Vec<String>> {
+    /// Files in `checkout` that no commit has, ignored ones too, and that the release has new files of the same name for.
+    fn written_over(&self, checkout: &Checkout) -> Result<Vec<String>> {
         let added = match self.now {
             "" => git(
                 self.repo,
@@ -189,7 +200,7 @@ impl Base<'_> {
         if added.is_empty() {
             return Ok(Vec::new());
         }
-        let unknown = git(folder, &["ls-files", "-z", "--others"])?;
+        let unknown = git_checkout(checkout, &["ls-files", "-z", "--others"])?;
         let unknown = unknown.split('\0').filter(|name| added.contains(name));
         Ok(unknown.map(str::to_owned).collect())
     }
@@ -211,8 +222,9 @@ impl Base<'_> {
                 Ok(())
             }
             [folder] => {
-                git(
-                    folder,
+                let checkout = open_checkout(self.repo, folder)?;
+                git_checkout(
+                    &checkout,
                     &[
                         // It would put changes aside, and could bring them back with conflicts.
                         "-c",
@@ -280,12 +292,17 @@ fn with_branch(folders: Vec<(PathBuf, Option<String>)>, name: &str) -> Vec<PathB
 
 /// Whether a rebase of the branch `name` waits in `folder`. No branch is checked out then, and the end of the
 /// rebase moves this one.
-fn is_rebased(folder: &Path, name: &str) -> Result<bool> {
+fn is_rebased(repo: &Path, folder: &Path, name: &str) -> Result<bool> {
+    let checkout = open_checkout(repo, folder)?;
     for file in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-        let file = git(folder, &["rev-parse", "--git-path", file])?;
-        match std::fs::read_to_string(folder.join(file.trim_end_matches('\n'))) {
-            Ok(branch) if branch.trim() == name => return Ok(true),
-            Ok(_) => {}
+        match checkout.open_admin_file(Path::new(file)) {
+            Ok(mut handle) => {
+                let mut branch = String::new();
+                handle.read_to_string(&mut branch)?;
+                if branch.trim() == name {
+                    return Ok(true);
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }

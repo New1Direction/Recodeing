@@ -21,8 +21,8 @@ use super::runtime::WalkAwayManager;
 use crate::worktree_api::verify::check_for;
 use recode_core::walkaway::ArmCheck;
 use recode_core::{CancellationToken, ToolCall};
-use recode_tape::checkout::{git_command, said_by};
-use recode_tools::{Booth, ExecutionOptions, HeldFolder};
+use recode_tape::checkout::{Checkout, said_by};
+use recode_tools::{Booth, ExecutionOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -113,7 +113,7 @@ fn check_folder(
     options: &ExecutionOptions,
     starting: impl FnOnce(&str),
 ) -> Checked {
-    let changed = match read_worktree_diff(folder, base) {
+    let changed = match read_worktree_diff(project, folder, base) {
         Ok(diff) => diff.changed_files,
         Err(why) => return Checked::unknown(format!("Git cannot tell what it changed: {why}")),
     };
@@ -123,7 +123,7 @@ fn check_folder(
     let Some(command) = check_for(None, folder, project, &changed) else {
         return Checked::unknown("no test command was found in this project");
     };
-    let kept = match Kept::take(folder) {
+    let kept = match Kept::take(project, folder) {
         Ok(kept) => kept,
         Err(error) => return Checked::unknown(format!("its files could not be kept: {error}")),
     };
@@ -187,9 +187,8 @@ fn run(command: &str, folder: &Path, options: &ExecutionOptions) -> Checked {
 
 /// The files of a worktree that git would commit, as they were at one moment.
 struct Kept {
-    folder: HeldFolder,
-    /// The file that says where the worktree's repository is. A test could point it at one with
-    /// settings of its own, and git runs programs that settings name.
+    checkout: Checkout,
+    /// Canonical `.git` back-pointer derived from the project's verified worktree admin dir.
     link: Vec<u8>,
     /// Holds an index of its own, so the worktree's index stays as the arm left it. It is in the
     /// repository's folder for this worktree, which the tests cannot write, unlike the temp folder.
@@ -198,19 +197,22 @@ struct Kept {
 }
 
 impl Kept {
-    fn take(folder: &Path) -> Result<Self, String> {
+    fn take(project: &Path, folder: &Path) -> Result<Self, String> {
         let text = |error: std::io::Error| error.to_string();
-        let folder = HeldFolder::open(folder)?;
-        let own = git(folder.as_ref(), None, &["rev-parse", "--absolute-git-dir"])?;
+        let checkout = Checkout::open_in_project(project, folder).map_err(String::from)?;
+        let own = checkout.git_dir_path().to_path_buf();
+        let link = format!("gitdir: {}\n", own.display()).into_bytes();
+        let index = tempfile::tempdir_in(&own).map_err(text)?;
         let mut kept = Self {
-            link: std::fs::read(folder.as_ref().join(".git")).map_err(text)?,
-            folder,
-            index: tempfile::tempdir_in(&own).map_err(text)?,
+            checkout,
+            link,
+            index,
             tree: String::new(),
         };
         // Starting from the real index saves reading every file again. Without it git reads them.
-        let index = Path::new(&own).join("index");
-        if crate::project_git::copy_index(&index, &kept.index_file()).is_err() {
+        if let Ok(index_file) = kept.checkout.open_admin_file(Path::new("index"))
+            && crate::project_git::copy_open_index(index_file, &kept.index_file()).is_err()
+        {
             match std::fs::remove_file(kept.index_file()) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(text(error));
@@ -231,7 +233,7 @@ impl Kept {
     }
 
     fn put_link_back(&self) -> std::io::Result<()> {
-        let path = self.folder.as_ref().join(".git");
+        let path = self.checkout.work_tree_cwd().join(".git");
         let found = std::fs::symlink_metadata(&path);
         if found.as_ref().is_ok_and(|found| found.is_file()) && std::fs::read(&path)? == self.link {
             return Ok(());
@@ -255,14 +257,14 @@ impl Kept {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
-        git(self.folder.as_ref(), Some(&self.index_file()), args)
+        git(&self.checkout, Some(&self.index_file()), args)
     }
 }
 
 /// Not `checkout::git`: it can use an index of its own, and nothing is cut from what Git says of the files it stages.
-fn git(folder: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
-    let mut command = git_command();
-    command.args(args).current_dir(folder);
+fn git(checkout: &Checkout, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
+    let mut command = checkout.git_command();
+    command.args(args);
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
@@ -316,18 +318,19 @@ mod tests {
 
     #[test]
     fn a_login_in_what_git_says_is_hidden() {
-        let (_top, _project, folder) = arm();
+        let (_top, project, folder) = arm();
         let alias =
             "!echo no answer from https://someone:not-a-real-one@example.invalid/x >&2; exit 1";
         sh_git(&folder, &["config", "alias.fail", alias]);
-        let said = git(&folder, None, &["fail"]).unwrap_err();
+        let wt = Checkout::open_in_project(&project, &folder).unwrap();
+        let said = git(&wt, None, &["fail"]).unwrap_err();
         assert!(said.starts_with("no answer from https://"), "{said}");
         assert!(!said.contains("not-a-real-one"), "{said}");
     }
 
     #[test]
     fn an_edit_that_only_its_content_shows_is_kept_too() {
-        let (_top, _project, folder) = arm();
+        let (_top, project, folder) = arm();
         sh_git(&folder, &["config", "core.trustctime", "false"]);
         let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let in_that_second = |file: &Path| {
@@ -343,7 +346,7 @@ mod tests {
         std::fs::write(&file, "two\n").unwrap();
         in_that_second(&file);
 
-        let kept = Kept::take(&folder).unwrap();
+        let kept = Kept::take(&project, &folder).unwrap();
         std::fs::write(&file, "left by the tests\n").unwrap();
         kept.put_back().unwrap();
 
@@ -352,14 +355,14 @@ mod tests {
 
     #[test]
     fn what_the_tests_leave_behind_is_put_back_and_the_arms_work_stays() {
-        let (_top, _project, folder) = arm();
+        let (_top, project, folder) = arm();
         // The arm staged one change, left another, and made a file.
         std::fs::write(folder.join("a.txt"), "staged\n").unwrap();
         sh_git(&folder, &["add", "a.txt"]);
         std::fs::write(folder.join("b.txt"), "changed\n").unwrap();
         std::fs::write(folder.join("new.txt"), "new\n").unwrap();
         let before = sh_git(&folder, &["status", "--porcelain"]);
-        let kept = Kept::take(&folder).unwrap();
+        let kept = Kept::take(&project, &folder).unwrap();
         run(
             "echo x > a.txt; rm b.txt new.txt; echo x > left.txt; mkdir -p build d; \
              echo x > build/out; echo x > d/e; rm .git; mkdir .git; echo x > .git/config",

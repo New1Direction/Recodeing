@@ -574,14 +574,18 @@ impl Controller {
             let Some(head) = &source.head_commit else {
                 continue;
             };
-            let conflicts =
-                git::merge_into(&worktree, head, &format!("Combine \"{}\"", source.title))?;
+            let conflicts = git::merge_into(
+                project,
+                &worktree,
+                head,
+                &format!("Combine \"{}\"", source.title),
+            )?;
             if !conflicts.is_empty() {
                 return self.integration_conflict(bot, task, &source, &conflicts);
             }
         }
-        let head = git::rev_parse(&worktree, "HEAD")?;
-        let patch = git::patch(&worktree, &base, &head)?;
+        let head = git::rev_parse_in(project, &worktree, "HEAD")?;
+        let patch = git::patch(project, &worktree, &base, &head)?;
         let path = self
             .task_dir(&bot.id, &task.id)
             .join("artifacts")

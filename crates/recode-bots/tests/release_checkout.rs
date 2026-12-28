@@ -37,7 +37,7 @@ fn unused<T>() -> Result<T> {
 }
 
 impl GitHub for Outside {
-    fn push(&self, _worktree: &Path, _branch: &str) -> Result<()> {
+    fn push(&self, _project: &Path, _worktree: &Path, _branch: &str) -> Result<()> {
         unused()
     }
     fn create_pr(&self, _repo: &str, _pr: &PrRequest) -> Result<PullRequest> {
