@@ -51,6 +51,19 @@ const OUTPUT: [&str; 8] = [
     ".turbo",
     "coverage",
 ];
+/// What of a `.recode` folder is looked at: the files that change how Recodeing works in the project, which
+/// an agent can write, and the database of an app. The settings are not here, because an agent cannot
+/// write them, so a change during a turn is the person's.
+const OWN_FOLDERS: [&str; 7] = [
+    "presets",
+    "riffs",
+    "rules",
+    "sandboxes",
+    "skills",
+    "themes",
+    "toolbox",
+];
+const OWN_FILES: [&str; 2] = ["app-db.json", "rules.md"];
 /// A file saved this shortly before a look can be saved again and keep its time, because some file
 /// systems count in seconds.
 const SETTLED: Duration = Duration::from_secs(2);
@@ -432,6 +445,21 @@ impl Walk<'_> {
             path.parent().into_iter().for_each(|up| self.unseen(up));
             return None;
         };
+        // Its caches and captures are not looked at, nor its worktrees, which hold whole projects. An
+        // app in a folder of the project has a folder of the same name, so each goes by its own path.
+        let is_in_recode = path
+            .parent()
+            .is_some_and(|up| up != self.root && up.file_name().is_some_and(|up| up == ".recode"));
+        if is_in_recode {
+            let kept: &[&str] = if kind.is_dir() {
+                &OWN_FOLDERS
+            } else {
+                &OWN_FILES
+            };
+            if kind.is_symlink() || !kept.contains(&name.as_ref()) {
+                return None;
+            }
+        }
         // Of the link itself, which is not followed.
         let meta = || entry.metadata().ok();
         if kind.is_symlink() {
@@ -442,13 +470,6 @@ impl Walk<'_> {
         }
         if !kind.is_dir() {
             return None;
-        }
-        if name == ".recode" {
-            // Its database is looked at, and its caches and captures are not. An app in a folder of
-            // the project has a file of the same name, so each goes by its own path.
-            let app_db = path.join("app-db.json");
-            let meta = fs::symlink_metadata(&app_db).ok().filter(Metadata::is_file);
-            return meta.map(|meta| Found::File(app_db, Some(meta)));
         }
         if !OUTPUT.contains(&name.as_ref()) {
             return Some(Found::Folder(path));
