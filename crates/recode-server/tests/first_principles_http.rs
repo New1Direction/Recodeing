@@ -167,7 +167,11 @@ async fn first_principles_pillars_work_end_to_end() {
         .await
         .expect("audit json");
     assert_eq!(audit["ok"], true, "{audit}");
-    assert_eq!(audit["findings"].as_array().map(Vec::len), Some(0));
+    assert_eq!(
+        audit["findings"].as_array().map(Vec::len),
+        Some(0),
+        "{audit}"
+    );
 
     // 4. Dirty-Tree Git-Bundle Teleportation -> remote agent worktree -> sync back to the local
     // `orb/<id>` branch

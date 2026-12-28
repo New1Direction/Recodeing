@@ -18,7 +18,7 @@ use tokio::time::timeout;
 const MAX_STEPS: usize = 16;
 pub(crate) const CAPTURES: &str = ".recode/captures";
 /// How long a page may take in one view.
-const LONGEST_LOOK: Duration = Duration::from_secs(18);
+const LONGEST_LOOK: Duration = Duration::from_secs(35);
 /// How long a page is waited for that is only looked at.
 const LONGEST_LOAD: Duration = Duration::from_secs(10);
 /// Steps begin after this time in any case. They can wait for what they need.

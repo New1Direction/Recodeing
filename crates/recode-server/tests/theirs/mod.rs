@@ -47,7 +47,16 @@ pub fn checkout_at(place: &Path) -> PathBuf {
 }
 
 pub fn git(folder: &Path, args: &[&str]) {
-    let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    let who = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+    ];
     let mut git = Command::new("git");
     let done = git.args(who).args(args).current_dir(folder).output();
     let done = done.unwrap();

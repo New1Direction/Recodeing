@@ -44,8 +44,8 @@ use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use url::Url;
 
 /// The first start after an update can take long.
-const LONGEST_START: Duration = Duration::from_secs(15);
-const LONGEST_CALL: Duration = Duration::from_secs(8);
+const LONGEST_START: Duration = Duration::from_secs(20);
+const LONGEST_CALL: Duration = Duration::from_secs(15);
 /// A dev server may have to build a page first.
 const LONGEST_ANSWER: Duration = Duration::from_secs(15);
 /// How often a page is asked whether it has loaded.
@@ -141,13 +141,25 @@ impl Browser {
         let every_file = json!({"patterns": [{"urlPattern": "file://*"}]});
         self.call_within("Fetch.enable", every_file, LONGEST_START)
             .await?;
-        self.call("Browser.setDownloadBehavior", json!({"behavior": "deny"}))
-            .await?;
+        // Chrome answers `Fetch.enable` before the new profile finishes initializing, so the
+        // first profile-touching and target-creating calls also need the startup budget.
+        self.call_within(
+            "Browser.setDownloadBehavior",
+            json!({"behavior": "deny"}),
+            LONGEST_START,
+        )
+        .await?;
         let made = self
-            .call("Target.createTarget", json!({"url": "about:blank"}))
+            .call_within(
+                "Target.createTarget",
+                json!({"url": "about:blank"}),
+                LONGEST_START,
+            )
             .await?;
         let which = json!({"targetId": made["targetId"], "flatten": true});
-        let joined = self.call("Target.attachToTarget", which).await?;
+        let joined = self
+            .call_within("Target.attachToTarget", which, LONGEST_START)
+            .await?;
         let page = joined["sessionId"]
             .as_str()
             .ok_or_else(|| BrowserError::Failed("there is no page".into()))?;

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::time::timeout;
 
-const LONGEST_LOOK: Duration = Duration::from_secs(25);
+const LONGEST_LOOK: Duration = Duration::from_secs(35);
 /// A page that is still loading then is looked at as it is.
 const LONGEST_LOAD: Duration = Duration::from_secs(10);
 
