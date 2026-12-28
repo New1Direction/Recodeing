@@ -13,6 +13,7 @@ pub(crate) const IN_PROJECT: &str = ".recode/worktrees";
 /// Where the two worktrees of each bake-off are, in the folder for temporary files.
 pub(crate) const OF_BAKEOFFS: &str = "recode-bakeoffs";
 /// Where the worktree of each remote agent on this computer is, in the same folder.
+#[cfg(feature = "labs")]
 pub(crate) const OF_ORBS: &str = "recode-orbs";
 /// Where the worktrees of each swarm are, in Recodeing's folder for its data. The name of each begins with [`OF_MEMBER`].
 pub(crate) const OF_SWARMS: &str = "swarms";
