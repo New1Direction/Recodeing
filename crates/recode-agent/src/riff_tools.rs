@@ -88,6 +88,11 @@ pub(crate) const TOOLS: &[RiffTool] = &[
         include_str!("riff_tools/docs/research_parallel.md"),
     ),
     tool(
+        "read_corrections",
+        ReadOnly,
+        include_str!("riff_tools/docs/read_corrections.md"),
+    ),
+    tool(
         "run_trial",
         NonIdempotentEffect,
         include_str!("riff_tools/docs/run_trial.md"),

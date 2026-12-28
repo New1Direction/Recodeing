@@ -2,8 +2,8 @@
 //!
 //! They are kept per project in Recodeing's data folder, never inside the project. A lesson
 //! ([`crate::lessons`]) is what to do; a correction is what went wrong, before anybody knows why. So
-//! nothing is concluded from one here, and no model is told of it: a panel may show them when the
-//! person allows it.
+//! nothing is concluded from one here. A model reads them only when the person types
+//! `/investigate-mistakes`, and a panel shows them only when the person allows it.
 //!
 //! # Limits
 //!

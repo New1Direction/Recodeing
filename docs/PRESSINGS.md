@@ -107,7 +107,8 @@ click **New panel…** on Home. The agent publishes a page that says it is a pan
 | `corrections` | The mistakes you reported, in your words |
 
 **Report a mistake** under a reply in Chat keeps a note of what was wrong. The notes stay on this computer,
-200 for each project, with what looks like a credential taken out. No model is told of them by itself.
+200 for each project, with what looks like a credential taken out. A model reads
+them only when you type [`/investigate-mistakes`](RIFFS.md#investigate-mistakes).
 
 A panel is held more tightly than a page in the gallery, because it is given your data. It can load only its
 own files: no other host, no new tab, no form. It cannot read the dashboard, and its frame cannot be sent to

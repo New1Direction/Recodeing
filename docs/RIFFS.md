@@ -1,7 +1,7 @@
 # Built-in riffs
 
 A riff is a skill: a `SKILL.md` that tells the model how to do one kind of work well. Recodeing
-comes with five, each with tools behind it that do the parts a model gets wrong by hand.
+comes with six, each with tools behind it that do the parts a model gets wrong by hand.
 
 | Type | For | What the program does itself |
 | --- | --- | --- |
@@ -10,11 +10,12 @@ comes with five, each with tools behind it that do the parts a model gets wrong 
 | `/visualize` | Charts, architecture and sequence diagrams, interactive figures | Draws the marks from the numbers, reads them back, lays out diagrams without overlaps, checks that each `file:line` exists |
 | `/cinematic` | Scroll-driven product stories with layered pictures | Rides through the finished page and reports words that are half faded, cut off or on top of each other, and stretches with none. For models that build such a page poorly by hand, compiles it from a list of scenes |
 | `/autoresearch` | Improving one number a command can measure | Repeats the measurement, keeps a change only when it beats the noise, puts files back when not, remembers every trial |
+| `/investigate-mistakes` | Mistakes you reported more than once | Keeps your notes from the model until you type the name, says which notes each earlier lesson came from, and asks you before this command is changed |
 
 For `/design`, `/visualize` and `/cinematic` you do not have to type the name. "Draw a bar chart
 of `results.csv`" is matched to `visualize`, and the model decides whether to load it.
 
-**`/research` and `/autoresearch` run only when you type the name.** They cost more and showed no
+**`/research`, `/autoresearch` and `/investigate-mistakes` run only when you type the name.** The first two cost more and showed no
 measured gain on the largest model tried, and `/autoresearch` runs your commands again and again.
 When a request fits one, Recodeing tells you so once in a conversation. The model is not told, so
 the hint costs nothing.
@@ -57,7 +58,7 @@ suggested. `recode riffs match "..."` shows what would match and why, and `riffs
 turns the suggestions off.
 
 A riff with `disable-model-invocation: true` in its front matter runs only when you type its name.
-`/research` and `/autoresearch` have it, and your own riffs can: other tools know the same key. The
+`/research`, `/autoresearch` and `/investigate-mistakes` have it, and your own riffs can: other tools know the same key. The
 model cannot load such a riff, and is not told that a request fits it; you are. Once you have started it, the
 model can load its sections, also after a compaction. Another riff can still bring in a part of it.
 
@@ -108,6 +109,7 @@ or `run_trial` works like a rule about any other tool.
 | `check_page` | Opens a page, measures it, rides through a scroll story and returns pictures | Runs a browser |
 | `check_sources` | Checks a report, or a list of claims, against its sources | Reads |
 | `research_parallel` | Up to five questions read at the same time | Reads; uses your model |
+| `read_corrections` | The mistakes you reported and the lessons that came from them, after you typed `/investigate-mistakes` | Reads |
 | `run_trial` | One step of a study | Runs your command; edits the listed files |
 | `search_web`, `fetch_page` | Search, and read a public page | Network; off by default |
 
@@ -150,6 +152,30 @@ The program decides whether a change stays, not the model that proposed it. A ch
 the current best by more than the spread between repeats, and by the smallest gain the study set.
 Files named in the measuring command are locked. When a study ends, the first and the best
 version are measured again side by side, because the best of many tries is partly luck.
+
+## Investigate mistakes
+
+**Report a mistake** under a reply in the dashboard keeps a note of what was wrong. When a few have come together:
+
+```
+/investigate-mistakes
+```
+
+It groups the notes by what went wrong, looks for the cause of what came up more than once, and proposes the
+smallest fix for each. It changes nothing until you say which fixes to make. What it records as a lesson names the
+notes it came from, so the next run can say whether the mistake came back.
+
+The command can improve itself too. `/investigate-mistakes refine check the CI logs as well` shows a change to the
+command and what it should do better. If you agree, the changed one is written to
+`.recode/riffs/investigate-mistakes/SKILL.md` and is used in this project in place of the built-in one. To go back,
+use `recode undo` or delete that file.
+
+Whenever an agent changes one of the project's commands, this one or any other, Recodeing asks you first. See
+[what the gate asks about](SAFETY.md#changes-to-a-projects-commands).
+
+**Limits:** the notes are those of the open project, and reach the model only in a conversation in which you typed
+the command. Grouping them, and finding the cause, is the model's judgement. No later note does not prove that a fix
+worked: perhaps nobody did that work since. It runs when you type it, and not by itself.
 
 ## See what happened
 

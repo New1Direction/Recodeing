@@ -1,6 +1,6 @@
 "use strict";
 // "Report a mistake" under a reply: a short form for what was wrong, kept with the project's corrections
-// (corrections_api.rs). It loads when the button is first used. Nothing is sent to a model.
+// (corrections_api.rs). It loads when the button is first used. Nothing is sent to a model until the person types /investigate-mistakes.
 (() => {
   const FORM = "correction-form";
 
@@ -53,7 +53,9 @@
         const answer = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(answer.message || `The dashboard answered ${response.status}.`);
         form.remove();
-        deps.said("Mistake saved", "A Home panel can show what you reported.");
+        deps.said("Mistake saved", answer.total > 1
+          ? `${answer.total} saved in this project. Type /investigate-mistakes to look for a pattern.`
+          : "Once there are more, /investigate-mistakes looks for a pattern.");
       } catch (error) {
         status.textContent = `Not saved. ${error.message}`;
         save.disabled = false;

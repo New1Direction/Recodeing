@@ -1,7 +1,7 @@
 //! Mistakes the person reports with the button under a reply (`/api/corrections`).
 //!
 //! They are kept by [`recode_ext::corrections`]. What looks like a credential is taken out before anything
-//! is saved. No model is told of them.
+//! is saved. A model reads them only when the person types `/investigate-mistakes`.
 
 use crate::state_reply::{Refusal, respond};
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, status_response};
@@ -88,13 +88,15 @@ async fn add(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) 
             Refusal::Other(StatusCode::BAD_REQUEST, body)
         })
         .and_then(|note| {
-            Ok(corrections_of(&state)?.add(NewCorrection {
+            let all = corrections_of(&state)?;
+            let added = all.add(NewCorrection {
                 note,
                 reply: clean(report.reply, MAX_REPLY_CHARS),
                 take_id,
-            })?)
+            })?;
+            Ok(json!({ "correction": added, "total": all.read()?.len() }))
         });
-    respond(&state, added.map(|added| json!({ "correction": added })))
+    respond(&state, added)
 }
 
 async fn remove(

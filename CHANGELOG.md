@@ -8,6 +8,11 @@ All notable changes to **Recodeing** are documented in this file.
 
 - **Live panels on Home.** Ask an agent for one, such as "Add a panel showing what my agents are doing". Home offers it with what it could read, and it reads nothing until you add it. It stays after a restart, shows a new version by itself, and has **Undo last change**. See [Panels on Home](docs/PRESSINGS.md#panels-on-home).
 - **Report a mistake** under a reply keeps a note of what was wrong, for each project. A panel can show the notes if you allow it.
+- **`/investigate-mistakes`** groups the mistakes you reported, looks for the cause of what came up more than once, and proposes the smallest fix. It reads your notes only when you type it. `/investigate-mistakes refine …` improves the command itself, for this project. See [Investigate mistakes](docs/RIFFS.md#investigate-mistakes).
+
+### Changed
+
+- **An agent asks before it changes one of the project's commands (skills).** This covers `.recode/riffs`, `.recode/skills`, `.agents/skills` and `.claude/skills` in the default permission mode, because such a file changes what runs when you type the command later. A run in which nobody can answer, such as `-p` or `-x`, refuses the change and says so. `--full-auto` and `--gate free` allow it, and so does a rule in `gate.rules`.
 
 ### Fixed
 

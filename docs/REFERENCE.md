@@ -85,8 +85,8 @@ a provider; a configured key or model may still be invalid or unavailable.
 
 The default permission mode is `workspace`, and commands run in the booth (`--booth required`,
 the OS sandbox, with no network), unless you choose otherwise. `workspace` edits files and runs
-commands inside the project without asking, and asks before writing outside the project and before
-destructive or outward-facing commands when someone can answer: an interactive terminal, the
+commands inside the project without asking, and asks before writing outside the project, before changing
+one of the project's commands (skills) and before destructive or outward-facing commands when someone can answer: an interactive terminal, the
 dashboard, or `--live-input`. `--gate ask` asks before every change and command. A run that cannot
 ask (`-x`, piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses
 the actions that need a question at once instead of waiting. When the mode is the default only
@@ -116,7 +116,7 @@ One choice, for the terminal and the dashboard. It lasts until you make another:
 | Level | Questions | Commands |
 | --- | --- | --- |
 | `recode access ask` | Before every change and command | In the sandbox, without the network |
-| `recode access project` | Outside the project, and before destructive or outward-facing commands | The same. This is what you get when you choose nothing |
+| `recode access project` | Outside the project, before changing one of the project's commands (skills), and before destructive or outward-facing commands | The same. This is what you get when you choose nothing |
 | `recode access full` | None | No sandbox: with your ordinary permissions, and the network |
 
 `recode access` alone says what is in force. `/access full` in the terminal changes the conversation you are in, and
@@ -520,9 +520,9 @@ Helpers and sub-agents don't run riffs by name.
 
 ## Built-in riffs
 
-`/research`, `/design`, `/visualize`, `/cinematic` and `/autoresearch` come with Recodeing. The
+`/research`, `/design`, `/visualize`, `/cinematic`, `/autoresearch` and `/investigate-mistakes` come with Recodeing. The
 model is told when a request fits `/design`, `/visualize` or `/cinematic` and can load it itself.
-`/research` and `/autoresearch`, and any riff with `disable-model-invocation: true`, run only when you
+`/research`, `/autoresearch` and `/investigate-mistakes`, and any riff with `disable-model-invocation: true`, run only when you
 type the name; when a request fits one, Recodeing tells you. [Built-in riffs](RIFFS.md) describes
 them, their tools and their settings.
 

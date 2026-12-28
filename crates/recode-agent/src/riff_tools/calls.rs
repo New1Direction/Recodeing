@@ -1,5 +1,6 @@
 //! Runs the tools that riffs bring: the gate, the files they write, and what a mistake is answered.
 
+mod corrections;
 mod draw;
 mod page;
 mod picture;
@@ -137,6 +138,10 @@ impl Agent {
                     .await
             }
             "research_parallel" => self.research(tool, &inner, channels, ask, cancel).await,
+            "read_corrections" => {
+                self.read_corrections(tool, &inner, channels, ask, cancel)
+                    .await
+            }
             "run_trial" => self.run_trial(tool, &inner, channels, ask, cancel).await,
             "search_web" => self.search_web(tool, &inner, channels, ask, cancel).await,
             _ => self.fetch_page(tool, &inner, channels, ask, cancel).await,

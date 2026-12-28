@@ -6,11 +6,32 @@
 
 use crate::approvals::CommandKey;
 use crate::gate::{
-    AskKind, AskReason, OPTION_ALLOW_COMMAND, OPTION_ALLOW_ONCE, OPTION_DENY, option_allow_tool,
+    AskReason, OPTION_ALLOW_COMMAND, OPTION_ALLOW_ONCE, OPTION_DENY, option_allow_tool,
 };
 use crate::outside_sandbox::option_allow_outside_sandbox;
 use recode_core::{CallFacts, Question};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Which stage wants the person asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    /// Stage 1: a write outside the project.
+    OutsideWorkspace,
+    /// Stage 2: a change to a command (skill) of the project, which changes what runs later.
+    OwnCommand,
+    /// Stage 3: a destructive or outward-facing command.
+    Command,
+    /// Stage 4: the mode asks about this kind of tool.
+    Mode,
+    /// Stage 5: a rule says ask.
+    Rule,
+    /// Stage 5: a delegate program says ask.
+    Delegate,
+    /// After the stages: the command asks to run outside the sandbox. No mode or rule waives it.
+    OutsideSandbox,
+}
 
 /// How much of a command the question shows.
 const SHOWN_COMMAND_CHARS: usize = 4000;
