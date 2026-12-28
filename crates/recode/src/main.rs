@@ -55,6 +55,7 @@ mod patch_review;
 mod permissions;
 use permissions::Allowed;
 mod plain_chat;
+mod plugin_cli;
 mod press;
 mod project_files;
 mod prompt_context;
@@ -124,6 +125,7 @@ async fn run_command(command: Command) -> Result<()> {
         Command::Evaluate { action } => evaluation::run(action),
         Command::Mcp { action } => mcp::run(action).await,
         Command::Patch { action } => patch_review::run(action),
+        Command::Plugin { action } => plugin_cli::run(action),
         Command::Press { action } => press::run(action).await,
         Command::Skills { action } => skill_review::run(action).await,
         Command::Setup { check, auto } => run_setup(check, auto).await,

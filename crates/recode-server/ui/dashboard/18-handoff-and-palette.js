@@ -310,6 +310,13 @@ function buildCmdkCatalog() {
       run: () => switchView("pressings"),
     },
     {
+      title: "Plugins: Capability-Gated Apps",
+      desc: "Install and manage SHA-256 hash-bound full-stack plugins with SQLite & SSE",
+      cat: "Project",
+      keywords: "plugins apps extensions grants capabilities sqlite pressings",
+      run: () => void window.RecodePlugins?.open(),
+    },
+    {
       title: "Climb: Project Scores",
       desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
       cat: "Project",

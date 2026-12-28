@@ -35,6 +35,7 @@ mod worker;
 
 pub(crate) use git::read_worktree_diff_detail;
 use git::{is_git_repo, read_diff_shortstat, text_of_changes};
+pub(crate) use start::spawn_plugin_thread;
 pub(crate) use worker::thread_permission_args;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
@@ -154,7 +155,7 @@ impl WorktreeManager {
         Ok(())
     }
 
-    fn snapshot(&self) -> Vec<WorktreeThread> {
+    pub(crate) fn snapshot(&self) -> Vec<WorktreeThread> {
         self.threads.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }

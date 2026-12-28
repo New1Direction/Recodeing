@@ -244,6 +244,33 @@ async fn spawn_one_thread(
     list_and_run(state, run, thread).await
 }
 
+/// Spawns one isolated worktree thread on behalf of a plugin that holds `sessions:spawn`.
+pub(crate) async fn spawn_plugin_thread(
+    state: &Arc<Shared>,
+    prompt: String,
+    title: Option<String>,
+    isolated_worktree: bool,
+    verify_command: Option<String>,
+) -> Result<WorktreeThread, recode_press::plugin::PluginError> {
+    let req = CreateThreadRequest {
+        prompt,
+        title,
+        branch: None,
+        isolated_worktree,
+        model: None,
+        mode: Some("smart".to_owned()),
+        strategy: Some("single".to_owned()),
+        verify_command,
+        fast_model: None,
+        strong_model: None,
+        candidates: None,
+        adversarial_review: Some(true),
+    };
+    spawn_one_thread(state, req)
+        .await
+        .map_err(recode_press::plugin::PluginError::Store)
+}
+
 /// Lets a thread run when it is its turn, once it is on the list. An `Err` leaves nothing of it.
 async fn list_and_run(
     state: &Arc<Shared>,

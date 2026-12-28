@@ -36,6 +36,7 @@ mod page_look;
 mod page_script;
 mod panels_api;
 mod permissions_api;
+mod plugins_api;
 mod pressings_api;
 mod preview_files;
 mod preview_origin;
