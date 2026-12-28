@@ -86,7 +86,7 @@ fn built_in_riffs_are_complete_and_only_name_what_exists() {
     assert_eq!(all, expected);
     for riff in book.all(Reach::Used) {
         assert_eq!(riff.source, RiffSource::Builtin);
-        assert_eq!(riff.license.as_deref(), Some("Apache-2.0"));
+        assert_eq!(riff.license.as_deref(), Some("MIT"));
         let sections = book.sections(riff);
         assert!(!sections.contains(&"models".to_string()));
         // A project changes this one by copying its one file, so everything it needs is in there.

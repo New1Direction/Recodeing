@@ -2,7 +2,7 @@
 name: design
 description: Designs and builds web interfaces that look made for their subject. Covers art direction, typography, color, layout, motion, accessibility, and checking the rendered page on desktop and phone. For pages, dashboards, components and restyling, not for backend work.
 argument-hint: "<what to design>"
-license: Apache-2.0
+license: MIT
 metadata:
   recode-version: "1"
   recode-triggers: "landing page; home page; homepage; web page; website; !redesign; !restyle; visual design; art direction; typography; user interface; ui design; !frontend; front end; product page; pricing page; settings page; sign up form; signup form; checkout page; dashboard + design; dashboard + page; dashboard + html; dashboard + build; page + html; responsive; accessible + page; accessible + form; look better; css; empty state; style guide; design system; portfolio; -css parser; -css selector bug"

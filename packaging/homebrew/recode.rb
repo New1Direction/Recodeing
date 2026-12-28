@@ -2,7 +2,7 @@ class Recode < Formula
   desc "Frontier coding agent and full-stack app studio you actually own"
   homepage "https://github.com/New1Direction/Recodeing"
   version "1.32.0"
-  license "MIT OR Apache-2.0"
+  license "MIT"
 
   on_macos do
     on_arm do

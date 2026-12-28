@@ -2,7 +2,7 @@
 name: investigate-mistakes
 description: Finds the mistakes you reported more than once, works out why they happen, checks whether earlier fixes held, and proposes the smallest fix. Type refine and a change to improve this command itself.
 argument-hint: "[what to look at] | refine [what to change]"
-license: Apache-2.0
+license: MIT
 disable-model-invocation: true
 metadata:
   recode-version: "1"

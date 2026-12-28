@@ -2,7 +2,7 @@
 name: research
 description: Answers a question from sources. Reads the primary sources, checks every quote and number against them, settles conflicts between them and writes a cited answer. For questions that need several documents or web pages compared; not for finding code in this project.
 argument-hint: "<question>"
-license: Apache-2.0
+license: MIT
 disable-model-invocation: true
 metadata:
   recode-version: "1"

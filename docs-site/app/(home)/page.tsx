@@ -112,7 +112,7 @@ export default function HomePage() {
           <div className="portal-install" aria-label="Install command">
             <div className="portal-install-label">
               <span>macOS &amp; Linux · CLI + Native Mac App</span>
-              <span>MIT / Apache-2.0</span>
+              <span>MIT</span>
             </div>
             <code>curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
           </div>
@@ -193,7 +193,7 @@ export default function HomePage() {
 
       <footer className="portal-footer">
         <div className="portal-wrap portal-footer-inner">
-          <span>Recodeing Documentation · MIT or Apache-2.0</span>
+          <span>Recodeing Documentation · MIT</span>
           <div className="portal-footer-links">
             <a href="https://new1direction.github.io/Recodeing/">Main Website</a>
             <a href="https://new1direction.github.io/Recodeing/app/">Browser Studio</a>

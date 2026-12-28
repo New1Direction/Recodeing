@@ -2,7 +2,7 @@
 name: cinematic
 description: Builds scroll-driven product stories where layered pictures move with the page, as one light HTML file that also works without motion, scripts or a mouse. For launch pages and product showcases, not for ordinary pages or tools.
 argument-hint: "<product or story>"
-license: Apache-2.0
+license: MIT
 metadata:
   recode-version: "2"
   recode-uses: "design/direction"

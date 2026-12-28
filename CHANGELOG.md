@@ -13,6 +13,7 @@ All notable changes to **Recodeing** are documented in this file.
 ### Changed
 
 - **An agent asks before it changes one of the project's commands (skills).** This covers `.recode/riffs`, `.recode/skills`, `.agents/skills` and `.claude/skills` in the default permission mode, because such a file changes what runs when you type the command later. A run in which nobody can answer, such as `-p` or `-x`, refuses the change and says so. `--full-auto` and `--gate free` allow it, and so does a rule in `gate.rules`.
+- **Recodeing is under the MIT License alone.** It was MIT or Apache-2.0, and the built-in skills were Apache-2.0. Copies of `v1.32.0` and earlier keep the terms they came with. The [notices](THIRD_PARTY_NOTICES.md) now also name the Space Grotesk font (SIL Open Font License) and the redaction rules from `korg-ledger` (MIT).
 
 ### Fixed
 

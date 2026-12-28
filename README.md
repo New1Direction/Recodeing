@@ -8,7 +8,7 @@ Open-source Rust coding agent for macOS and Linux. Its commands run in your oper
 
 [![Release v1.32.0](https://img.shields.io/badge/Release-v1.32.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.32.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 </div>
 
@@ -317,4 +317,4 @@ See [`docs/SAFETY.md`](docs/SAFETY.md) and [`SECURITY.md`](SECURITY.md) for the 
 
 ## License
 
-Dual-licensed under the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option. Adopted procedures under `orbd/agent/skills/` retain their own [MIT notice](orbd/agent/skills/LICENSE).
+[MIT](LICENSE). Parts that came from others keep their own notices, and the bundled Space Grotesk font is under the SIL Open Font License: see [Third-Party Notices](THIRD_PARTY_NOTICES.md). Releases up to `v1.32.0` were offered under MIT or Apache-2.0, and copies of those keep that choice.

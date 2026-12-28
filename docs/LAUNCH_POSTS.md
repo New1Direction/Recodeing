@@ -12,7 +12,7 @@ Attach **`docs/assets/hero-demo.mp4`** (18-second Retina H.264 walkthrough) to X
 `Show HN: Recodeing – Build real web apps or run OS-sandboxed repo tasks (Rust)`
 
 **Text:**
-Hi HN — I built Recodeing (`https://github.com/New1Direction/Recodeing`, MIT / Apache-2.0), a native macOS app, browser builder, and Rust CLI that bridges two worlds:
+Hi HN — I built Recodeing (`https://github.com/New1Direction/Recodeing`, MIT), a native macOS app, browser builder, and Rust CLI that bridges two worlds:
 
 1. **For everyday builders & small businesses (`Builder` mode):** Click a starter (Client Quotes & Invoices, Inventory & Order Tracker, or Booking & Lead Portal) and a complete, working app backed by a built-in JSON collection API (`RecodeDB`) opens in Split Preview in under a second — before spending a single LLM token. Customize anything in plain English, export customer submissions to formula-safe Excel `.csv`, and publish a live HTTPS link in 1 click without touching `git`, `wrangler`, or a terminal.
 2. **For developers (`Pro Dev` mode + `recode` TUI):** Flip one switch (or run `recode` in Terminal) to get OS-level Seatbelt (macOS) and `bwrap`/Landlock (Linux/WSL2) command sandboxing with network off by default, a Kani-verified spend ceiling, per-hunk diff staging & single-line undo, headless CDP visual verification (`verify_ui`) with inline E2E video proofs, isolated remote agents, and live multiplayer `/shared/` rooms.
@@ -33,7 +33,7 @@ Build and launch real apps you actually own — in 60 seconds.
 
 Open a working Quotes, Inventory, or Booking app in `<1s`, tailor it in plain English, test live on your phone via QR, export customer CSVs, and publish a live HTTPS link in 1 click.
 
-Open source (MIT/Apache-2.0), native Mac `.dmg` + Browser:
+Open source (MIT), native Mac `.dmg` + Browser:
 https://new1direction.github.io/Recodeing/
 
 *(Attach `docs/assets/hero-demo.mp4`)*

@@ -4,6 +4,7 @@
   "description": "Sandboxed coding agent Studio for VS Code, Cursor & Windsurf — Fix Problems, 5-Chapter File Tour, Background Worktree Tasks & PR Proof Receipts.",
   "version": "1.32.0",
   "publisher": "recodeing-local",
+  "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
   },

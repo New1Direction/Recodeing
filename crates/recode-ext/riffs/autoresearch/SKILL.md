@@ -2,7 +2,7 @@
 name: autoresearch
 description: Improves one measured number by running experiments. Proposes a hypothesis, changes the allowed files, measures, keeps the change only if it beats the noise, records everything and re-checks the winner at the end. For speed, accuracy, size or cost that a command can measure.
 argument-hint: "<what to improve and how to measure it>"
-license: Apache-2.0
+license: MIT
 disable-model-invocation: true
 metadata:
   recode-version: "1"

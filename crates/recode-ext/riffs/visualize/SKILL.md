@@ -2,7 +2,7 @@
 name: visualize
 description: Draws accurate charts, technical diagrams and interactive scientific figures from data or code. Every mark is computed from the numbers and read back to check it. For benchmark charts, architecture and sequence diagrams, and explorable models, not for page layout.
 argument-hint: "<what to show>"
-license: Apache-2.0
+license: MIT
 metadata:
   recode-version: "2"
   recode-triggers: "bar chart; line chart; scatter plot; scatter; histogram; heatmap; heat map; dot plot; box plot; !visualize; !visualization; !visualisation; !infographic; make + chart; draw + chart; chart + data; chart + csv; chart + benchmark; chart + result; plot + data; plot + csv; plot the; graph + data; architecture diagram; sequence diagram; flow diagram; flowchart; system diagram; draw + diagram; diagram + how; diagram + show; diagram of; data flow; interactive + simulation; interactive + plot; interactive + chart; interactive + figure; explorable; error bar; confidence interval + show; -chart book; -helm chart"
