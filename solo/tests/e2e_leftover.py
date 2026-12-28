@@ -39,10 +39,10 @@ def runner(how="", then="while True: print('tick', flush=True); time.sleep(0.02)
     Python starts them. It goes on for as long as somebody reads what it prints."""
     return f"""import os, subprocess, sys, time
 worker = subprocess.Popen({list(work)!r}{how})
-if not os.path.exists("started"):
-    with open("started", "w") as f: f.write(str(worker.pid))
 with open("worker", "w") as f: f.write(str(worker.pid))
 with open("runner", "w") as f: f.write(str(os.getpid()))
+if not os.path.exists("started"):
+    with open("started", "w") as f: f.write(str(worker.pid))
 {then}
 """
 
@@ -61,6 +61,7 @@ def test_a_worker_without_the_files_of_its_command_is_stopped():
         with Model(script(Say(calls=[command]), *[Say("ok")] * 3)) as model, Place(model, {"a.txt": "a\n", "runner.py": runner()}) as place:
             solo, session = begun(place, **{name: value for name, value in how.items() if name == "booth"})
             worker = int(place.read("started"))
+            wait_for(lambda: place.read("runner"))
             solo.kill(alone=False)
             wait_for(lambda: has_ended(int(place.read("runner"))))
             assert not has_ended(worker), how

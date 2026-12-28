@@ -64,8 +64,18 @@ pub(crate) fn create_project_dir(project: &Path, relative: &Path) -> Result<Path
         match refuse_symlink(&current, &shown)? {
             Some(meta) if meta.is_dir() => {}
             Some(_) => return Err(format!("`{}` is not a directory.", shown.display())),
-            None => fs::create_dir(&current)
-                .map_err(|error| format!("Could not create `{}`: {error}", shown.display()))?,
+            None => match fs::create_dir(&current) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    match refuse_symlink(&current, &shown)? {
+                        Some(meta) if meta.is_dir() => {}
+                        _ => return Err(format!("`{}` is not a directory.", shown.display())),
+                    }
+                }
+                Err(error) => {
+                    return Err(format!("Could not create `{}`: {error}", shown.display()));
+                }
+            },
         }
     }
     Ok(current)
@@ -305,6 +315,26 @@ mod tests {
         assert!(write_project_file(&root, Path::new("../escape.txt"), b"x").is_err());
         assert!(write_project_file(&root, Path::new("/tmp/escape.txt"), b"x").is_err());
         assert!(write_project_file(&root, Path::new(""), b"x").is_err());
+    }
+
+    #[test]
+    fn concurrent_create_project_dir_handles_already_exists() {
+        use std::sync::{Arc, Barrier};
+        let (_temp, root, _outside) = project();
+        let barrier = Arc::new(Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let root = root.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                create_project_dir(&root, Path::new("recode-orbs/nested"))
+            }));
+        }
+        for handle in handles {
+            let created = handle.join().unwrap().unwrap();
+            assert_eq!(created, root.join("recode-orbs/nested"));
+        }
     }
 
     #[test]
