@@ -5278,6 +5278,44 @@
       }
     },
     {
+      "id": "home-panels",
+      "name": "Live panels on Home, made by an agent",
+      "group": "pressings",
+      "tier": "optional",
+      "part": "dashboard",
+      "surfaces": ["dashboard", "mac_app"],
+      "default_state": "on",
+      "files": ["crates/recode-press/src/panel.rs", "crates/recode-press/src/csp.rs", "crates/recode-server/src/panels_api.rs", "crates/recode-store/src/monitor.rs", "crates/recode-server/ui/panels.js", "crates/recode-server/ui/panels.css", "crates/recode-server/ui/project-tools.js"],
+      "tests": ["crates/recode-press/src/panel.rs", "crates/recode-server/src/panels_api_tests.rs", "crates/recode-server/tests/panels.test.cjs"],
+      "depends_on": ["pressings", "home-page"],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "http_routes_dashboard": ["GET /api/panels", "POST /api/panels/pin", "POST /api/panels/unpin", "POST /api/panels/hide", "POST /api/panels/undo", "GET /api/panels/data", "GET /panels.js", "GET /panels.css", "GET /panel-frame/{id}/{version}/", "GET /panel/{id}/{version}/", "GET /panel/{id}/{version}/{*path}"]
+      },
+      "limits": "A panel reads and shows. It cannot save anything, start an agent or change a setting. There are none in the demo, on a cloud dashboard or in the terminal."
+    },
+    {
+      "id": "corrections",
+      "name": "Report a mistake: notes on what was wrong with a reply",
+      "group": "memory",
+      "tier": "optional",
+      "part": "dashboard",
+      "surfaces": ["dashboard", "mac_app"],
+      "default_state": "on",
+      "files": ["crates/recode-ext/src/corrections.rs", "crates/recode-server/src/corrections_api.rs", "crates/recode-server/ui/corrections.js", "crates/recode-server/ui/dashboard/24-toolbox-and-export.js"],
+      "tests": ["crates/recode-ext/src/corrections.rs", "crates/recode-server/src/panels_api_tests.rs"],
+      "depends_on": ["dashboard-chat"],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {
+        "http_routes_dashboard": ["GET|POST /api/corrections", "DELETE /api/corrections/{id}", "GET /corrections.js"]
+      },
+      "limits": "The notes are kept and shown. No model is told of them and nothing is concluded from them. The newest 200 of a project are kept."
+    },
+    {
       "id": "pressings-gallery",
       "name": "Pressings gallery and dashboard view",
       "group": "pressings",

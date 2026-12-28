@@ -49,6 +49,7 @@ node --test crates/recode-server/tests/ship-confirm.test.cjs
 node --test crates/recode-server/tests/refused-message.test.cjs
 node --test crates/recode-server/tests/project-switch.test.cjs
 node --test crates/recode-server/tests/project-tools.test.cjs
+node --test crates/recode-server/tests/panels.test.cjs
 node --test crates/recode-server/tests/labs.test.cjs
 node --test crates/recode-server/tests/relaunch.test.cjs
 node --test crates/recode-server/tests/preview-origin.test.cjs

@@ -119,8 +119,9 @@ pub use journal::{
 };
 pub use messages::{BouncePoint, IndexText, StoredMessage};
 pub use monitor::{
-    AgentSnapshot, ChannelSpendSnapshot, CostSummarySnapshot, FailureHotspot, RunErrorSnapshot,
-    StoreMonitorSnapshot, ToolCallSnapshot, monitor_snapshot,
+    AgentSnapshot, ChannelSpendSnapshot, CostSummarySnapshot, FailureHotspot, ModelSpendSnapshot,
+    RunErrorSnapshot, StoreMonitorSnapshot, ToolCallSnapshot, first_messages, model_spend,
+    monitor_snapshot,
 };
 pub use query::{Include, MAX_QUERY_TERMS, QueryClock, QueryError, ReelQuery, Term};
 pub use reel::{ProjectSearchEntry, ReelEntry, ReelOrder, ReelPage, Snippet};

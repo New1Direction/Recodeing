@@ -165,6 +165,25 @@ inherits the same flags, so it is sandboxed too.
 
 `?theme=light` or `?theme=dark` on the page's URL sets `data-theme` on its `<html>`.
 
+## Panels
+
+A page whose `index.html` has `<meta name="recode-panel" content="NAMES">` in its first 64 KiB asks to be a
+panel on Home. `NAMES` are parted by spaces or commas: `agents`, `costs`, `tools`, `corrections`. A name that a
+version of Recodeing does not have is told to the person. Only the person puts a panel on Home and allows what it
+reads, and an agent has no tool for it.
+
+On Home the page is served under a stricter policy: nothing but its own files, and no new tabs. It sends and
+gets these messages (`recode-panel@v1`):
+
+| Message | From | Holds |
+| --- | --- | --- |
+| `recode:panel:ready` | the page, to `parent` | Asks for the data now |
+| `recode:panel:height` | the page, to `parent` | `px`, kept between 80 and 900 |
+| `recode:panel:data` | Home | `format`, `generated_ms`, `project`, `not_allowed`, and each allowed part by its name |
+
+`pressing_guide` lists the fields of each part. `null` is a value nobody knows. A part that was not allowed is
+absent, and its name is in `not_allowed`.
+
 ## Limits
 
 | Limit | Value |

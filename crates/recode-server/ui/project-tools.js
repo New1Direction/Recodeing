@@ -70,6 +70,35 @@
     }
     render();
   }
+  let panels = null;
+  function loadPanels() {
+    return panels ||= new Promise((resolve, reject) => {
+      const style = Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/panels.css" });
+      const script = Object.assign(document.createElement("script"), { src: "/panels.js", onload: resolve });
+      script.onerror = () => { panels = null; script.remove(); reject(new Error("panels.js did not load")); };
+      document.head.append(style, script);
+    });
+  }
+
+  // Draws Home anew around the panels, which stay where they are: a frame that is moved starts again.
+  // They come after what needs the person, and before the shortcuts and lists.
+  function placeHome(view, shell, deps) {
+    const parts = Array.from(shell.children);
+    const at = parts.findIndex(node => node.classList.contains("rebot-starters"));
+    const rest = document.createElement("div");
+    rest.className = "rebot-shell is-rest";
+    rest.append(...(at < 0 ? [] : parts.slice(at)));
+    const drawn = Array.from(view.children).filter(node => node.classList.contains("rebot-shell"));
+    if (drawn.length) { drawn[0].replaceWith(shell); drawn[1].replaceWith(rest); return; }
+    const slot = document.createElement("section");
+    slot.className = "home-panels";
+    slot.id = "home-panels";
+    slot.setAttribute("aria-label", "Panels");
+    view.replaceChildren(shell, slot, rest);
+    loadPanels().then(() => globalThis.RecodePanels.mount(slot, deps))
+      .catch(error => { slot.textContent = `Panels did not open: ${error.message}`; });
+  }
+
   async function launchTeam(args, ui) {
     const api = await ensureSwarmsLoaded().catch((error) => {
       showMagicToast("Swarms did not open", error.message, "error");
@@ -224,7 +253,7 @@
     return { render };
   }
 
-  globalThis.RecodeProjectTools = { mount, createBoard, launchTeam };
+  globalThis.RecodeProjectTools = { mount, createBoard, launchTeam, placeHome };
 
   async function annotate(file) {
     if (!["image/png","image/jpeg","image/webp"].includes(file.type) || file.size > 16000000)

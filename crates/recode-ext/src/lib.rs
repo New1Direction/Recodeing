@@ -8,6 +8,7 @@
 //! | [`riffs`] | Skills (`SKILL.md` directories): find them, list them, load one. |
 //! | [`riff_book`] | The riffs on disk and the built-in ones together: sections, composition, and which riffs fit a request. |
 //! | [`presets`] | Saved prompts: find them and fill in their arguments. |
+//! | [`corrections`] | Mistakes the person reported about an agent's replies. |
 //! | [`lessons`] | What was learned about a project and checked, recorded by the agent and in the dashboard. |
 //! | [`sandboxes`] | Sandbox presets: built-in, yours and the project's, with what a project may not decide held back. |
 //! | [`replace`] | Giving a place another file without losing what somebody saves meanwhile. |
@@ -35,6 +36,7 @@ pub mod access;
 pub mod allowed_outside;
 pub mod builtin_riffs;
 pub mod charts;
+pub mod corrections;
 pub mod jsonc;
 pub mod lessons;
 pub mod mcp_catalog;

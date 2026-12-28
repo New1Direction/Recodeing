@@ -38,10 +38,12 @@ fn stores(state: &Shared) -> Vec<Store> {
     let of_modules = [
         app_db_api::store(state),
         bakeoff_api::store(state),
+        crate::corrections_api::store(state),
         crate::labs::choice_store(state),
         field_api::store(state),
         lessons_api::store(state),
         materials_api::store(state),
+        crate::panels_api::store(state),
         pins_api::store(state),
         runtime_telemetry_api::store(state),
         ship_api::answers_store(state),

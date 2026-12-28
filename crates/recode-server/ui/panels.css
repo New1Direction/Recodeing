@@ -1,0 +1,122 @@
+/* Home panels (panels.js): the row under Home's own cards. */
+.home-panels {
+  width: 100%;
+  max-width: 680px;
+  margin: 24px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.home-panels.is-wide {
+  max-width: 1080px;
+}
+
+/* Home's cards are in the middle when there is room; the panels part them, so the space goes around all. */
+#home-view > .rebot-shell:has(+ .home-panels) {
+  margin-bottom: 0;
+}
+
+#home-view > .rebot-shell.is-rest {
+  margin-top: 0;
+}
+
+.home-panels-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--coral);
+}
+
+.home-panels-offers,
+.home-panels-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+}
+
+.home-panels-offers:empty,
+.home-panels-grid:empty {
+  display: none;
+}
+
+.home-panel,
+.home-panel-offer {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.home-panel-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+}
+
+.home-panel-offer strong {
+  font-size: 13px;
+}
+
+.home-panel-offer p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.home-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.home-panel-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.home-panel-acts {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.home-panel-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.home-panel-ask[hidden] {
+  display: none;
+}
+
+.home-panel-frame {
+  display: block;
+  width: 100%;
+  height: 260px;
+  border: 0;
+}
+
+@media (max-width: 640px) {
+  .home-panel-bar,
+  .home-panel-offer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

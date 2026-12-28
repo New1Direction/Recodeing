@@ -86,6 +86,42 @@ Agents cannot delete a page. `delete_pressing` only asks: the card shows the req
 **Delete** and **Keep**. A deleted page waits under **Deleted** for 30 days, where **Bring back**
 restores it, and is then removed with its files.
 
+## Panels on Home
+
+Ask for a dashboard in Recodeing itself, such as "Add a panel showing what my agents are doing", or
+click **New panel…** on Home. The agent publishes a page that says it is a panel, and Home offers it:
+
+1. The offer says what the panel could read. **Add to Home** puts it there and allows exactly that.
+   **Not now** stops the offer.
+2. The panel gets new data every five seconds while Home is open, and stays there after a restart.
+3. **Change…** starts a message to the agent about that panel. A new version shows by itself within a few
+   seconds. If it asks to read more, it gets nothing new until you click **Allow**.
+4. **Undo last change** makes the version before it live again. **Remove** takes the panel off Home; the
+   page stays in Pressings.
+
+| A panel can ask for | What it gets |
+| --- | --- |
+| `agents` | Your conversations: title or first words, project, model, state, tokens and cost |
+| `costs` | Totals of tokens and cost, by model and by kind of work |
+| `tools` | Which tools ran, how long they took and which failed |
+| `corrections` | The mistakes you reported, in your words |
+
+**Report a mistake** under a reply in Chat keeps a note of what was wrong. The notes stay on this computer,
+200 for each project, with what looks like a credential taken out. No model is told of them by itself.
+
+A panel is held more tightly than a page in the gallery, because it is given your data. It can load only its
+own files: no other host, no new tab, no form. It cannot read the dashboard, and its frame cannot be sent to
+another address. A value that nobody knows, such as the cost of a model without a price, reaches the panel as
+unknown and not as 0.
+
+**Limits:** `agents`, `costs` and `tools` cover every project on this computer; `corrections` are those of the
+open project. `agents` holds the 50 latest conversations and `tools` the 50 latest calls. Whether numbers are drawn
+correctly is up to the page the agent wrote. A panel cannot save anything, start an agent or change a setting.
+Home holds 12 panels and looks for new ones in the 40 pages that changed last. A panel's scripts use this
+computer's processor without a bound. Browsers have ways to the network that no page policy covers, such as WebRTC.
+Checked in Chromium, not yet in WebKit, which the Mac app uses. There are no panels in the demo, on a
+cloud dashboard or in the terminal.
+
 ## How it works
 
 `recode press serve` is one small server per Mac. It listens on `127.0.0.1` on a port it keeps
@@ -183,7 +219,7 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - A change to the theme or material reaches an open gallery when the dashboard's theme, mode or
   font changes, or when the Pressings view is opened again.
 - Pages have no abilities beyond the sandbox: no storage, no calls to agents or your connectors
-  (slices 4 and 5).
+  (slices 4 and 5). Only a panel on Home is given data.
 - The gallery's key protects the gallery from other websites, not from software running as you.
   Anything that can run commands as you can read the key and act in the gallery as you.
 - A page's files are served whole from memory, so a very large file takes memory while it loads.

@@ -16,6 +16,7 @@
 //! | [`contract`] | The tools of `recode-pressing@v1` |
 //! | [`ops`] | The JSON operations behind the tools |
 //! | [`csp`] | The page sandbox and the guide for writing pages |
+//! | [`panel`] | What a page that Home shows asks to read |
 //! | [`instance`] | One server per data folder: port, lock, token, start-up |
 //! | [`serve`] | `recode press serve`: content, gallery and API |
 //! | [`mcp`] | `recode press mcp`: the tools over MCP |
@@ -32,6 +33,7 @@ pub mod ids;
 pub mod instance;
 pub mod mcp;
 pub mod ops;
+pub mod panel;
 #[cfg(feature = "labs")]
 pub mod proof_card;
 #[cfg(feature = "labs")]
