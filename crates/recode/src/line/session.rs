@@ -34,7 +34,6 @@ pub(super) struct Session<'a> {
 }
 
 /// What arrives beside the turns, and what it has asked for.
-#[derive(Default)]
 pub(super) struct Live {
     /// `None` once it is closed, or if there never was one.
     input: Option<LiveInput>,
@@ -42,6 +41,7 @@ pub(super) struct Live {
     questions_asked: u64,
     shutdown_after_turn: bool,
     is_idle: bool,
+    pause: tokio::sync::watch::Sender<bool>,
 }
 
 /// The questions of the model and of the gate, on their way from the turn.
@@ -55,9 +55,14 @@ struct Asks {
 
 impl Live {
     pub(super) fn new(input: Option<LiveInput>) -> Live {
+        let (pause, _) = tokio::sync::watch::channel(false);
         Live {
             input,
-            ..Live::default()
+            question: None,
+            questions_asked: 0,
+            shutdown_after_turn: false,
+            is_idle: false,
+            pause,
         }
     }
 
@@ -87,6 +92,7 @@ impl Session<'_> {
         agent: &mut Agent,
         live: &mut Live,
     ) -> (RunId, Result<(), AgentError>) {
+        agent.set_pause_receiver(live.pause.subscribe());
         let mut asks = Asks {
             choices: mpsc::channel(1),
             approvals: mpsc::channel(1),
@@ -147,7 +153,7 @@ impl Session<'_> {
         let stays_open = handle_live(
             event,
             &mut self.emitter.borrow_mut(),
-            &self.cancel,
+            (&self.cancel, &live.pause),
             &mut self.waiting.borrow_mut(),
             &mut live.question,
             is_running,

@@ -21,7 +21,6 @@
 1979 crates/recode-gate/tests/pipeline.rs
 951 crates/recode-gate/tests/review.rs
 1881 crates/recode-line/src/encode.rs
-805 crates/recode-line/src/input.rs
 959 crates/recode-line/src/message.rs
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs

@@ -32,6 +32,7 @@ mod page_scripts;
 mod routine_run;
 mod routines;
 mod session;
+mod stream;
 mod tabs;
 mod webmcp;
 
@@ -119,6 +120,8 @@ struct FieldSession {
     network_errors: Vec<Value>,
     dialogs: Vec<Value>,
     last_extract: Option<Value>,
+    viewport_w: f64,
+    viewport_h: f64,
 }
 
 #[derive(Default)]
@@ -259,6 +262,7 @@ impl FieldManager {
                     "network_errors": s.network_errors,
                     "dialogs": s.dialogs,
                     "extract": s.last_extract,
+                    "viewport": { "width": s.viewport_w as u32, "height": s.viewport_h as u32 },
                     "last_error": guard.last_error
                 });
                 (true, s.cdp_port, s.active_target_id.clone(), val)
@@ -395,4 +399,5 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
         .route("/api/field/routines/delete", post(routines::delete_routine))
         .route("/api/field/routines/run", post(routine_run::run_routine))
+        .merge(stream::routes())
 }

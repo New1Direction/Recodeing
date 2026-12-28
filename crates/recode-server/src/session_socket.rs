@@ -54,6 +54,8 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
         }
         InMessage::Answer { .. }
         | InMessage::Cut
+        | InMessage::Pause
+        | InMessage::Resume
         | InMessage::Unsend { .. }
         | InMessage::ShutdownAfterTurn
         | InMessage::Shutdown => first_sent,

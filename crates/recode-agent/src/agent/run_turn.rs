@@ -47,6 +47,7 @@ impl Agent {
             if cancel.is_cancelled() {
                 return Err(interrupted());
             }
+            self.wait_if_paused(cancel, on_update).await?;
             let unplugged_prompt = self.unplugged_prompt();
             let mut request = self.step_request(index, unplugged_prompt.as_deref(), &tools)?;
             // Admitted once the request is whole, so its worst case counts everything it sends,

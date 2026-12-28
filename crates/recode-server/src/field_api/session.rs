@@ -3,7 +3,7 @@
 use super::page_scripts::{
     DISCOVER_SCRIPT, EXTRACT_SCRIPT, TARGET_RESOLVER_PREFIX, WEBMCP_PRELOAD_SCRIPT,
 };
-use super::{FieldSession, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, WebMcpToolView};
+use super::{FieldSession, WebMcpToolView};
 use futures_util::{SinkExt, StreamExt};
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
@@ -353,8 +353,8 @@ impl FieldSession {
         y: f64,
         click_count: u8,
     ) -> Result<(), String> {
-        let cx = x.clamp(0.0, VIEWPORT_WIDTH);
-        let cy = y.clamp(0.0, VIEWPORT_HEIGHT);
+        let cx = x.clamp(0.0, self.viewport_w);
+        let cy = y.clamp(0.0, self.viewport_h);
         for n in 1..=click_count {
             self.cdp_call(
                 "Input.dispatchMouseEvent",

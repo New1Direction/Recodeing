@@ -317,6 +317,23 @@ function buildCmdkCatalog() {
       run: () => void window.RecodePlugins?.open(),
     },
     {
+      title: "Co-op Browser: Live Stream & Click-to-Annotate",
+      desc: "Open live browser split pane and toggle DOM Click-to-Annotate pins",
+      cat: "Browser",
+      keywords: "coop browser live stream annotate pin dom screenshot",
+      run: () => {
+        setSplitView("field");
+        window.RecodeCoopBrowser?.toggleAnnotate();
+      },
+    },
+    {
+      title: "Pause / Resume Active Agent Turn",
+      desc: "Suspend or resume the running agent mid-turn without losing context",
+      cat: "Agent",
+      keywords: "pause resume suspend takeover mid-turn",
+      run: () => window.RecodeCoopBrowser?.toggleAgentPause(),
+    },
+    {
       title: "Climb: Project Scores",
       desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
       cat: "Project",

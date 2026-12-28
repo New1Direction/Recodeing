@@ -16070,6 +16070,46 @@
           "nav-plugins"
         ]
       }
+    },
+    {
+      "id": "coop-live-browser",
+      "name": "Co-op Live Browser stream, viewport presets, Click-to-Annotate & mid-turn Pause/Resume",
+      "group": "browser",
+      "tier": "optional",
+      "part": "dashboard",
+      "surfaces": [
+        "dashboard",
+        "line_protocol"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-server/src/field_api/stream.rs",
+        "crates/recode-server/ui/coop-browser.js",
+        "crates/recode-server/ui/coop-browser.css"
+      ],
+      "tests": [
+        "crates/recode-server/src/field_api/stream.rs",
+        "crates/recode-agent/src/agent/setup.rs"
+      ],
+      "depends_on": [
+        "field-browser"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "http_routes_dashboard": [
+          "GET /api/field/stream",
+          "POST /api/field/viewport",
+          "POST /api/field/inspect-point",
+          "GET /coop-browser.js",
+          "GET /coop-browser.css"
+        ],
+        "palette_items": [
+          "Co-op Browser: Live Stream & Click-to-Annotate",
+          "Pause / Resume Active Agent Turn"
+        ]
+      }
     }
   ]
 }
