@@ -78,11 +78,11 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Task (subagent) | **Overdub** | Opt-in read-only helpers investigate in parallel; editable helpers can return separate bounded proposals from temporary copies. Background helpers are not wired. | partial |
+| Task (subagent) | **Overdub** | Opt-in read-only helpers investigate in parallel; editable helpers can return separate bounded proposals from temporary copies. Single helpers can run in the background during the turn. | partial |
 | — | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
 | — | **Evaluation** (`recode --eval`, `recode evaluate prepare`, `recode evaluate record`, `recode evaluate compare`) | Prepare and compare fixtures from two agents with self-reported conditions, or compare one builder with the swarm. | partial |
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
-| Async Task | **Background overdub** | The same, without waiting for it. | planned |
+| Async Task | **Background overdub** | The parent keeps working while the helper runs. On a saved take, recovery delivers any committed report once and marks unfinished helpers lost. | built |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
 | Rush, Smart, Deep | **Quick**, **Standard**, **Thorough** | Which helpers the agent has in the dashboard: none in Quick and Standard, several in Thorough. In the terminal they work alike. `/mode quick` and `/mode rush` both work; settings and stored data keep the ids `rush`, `smart`, `deep`. | built |
 | Oracle | **Second-model review** | A stronger model asked for a second opinion, a plan or a review. Called Second Ear before; `--pair` and the stored names are unchanged. | planned |

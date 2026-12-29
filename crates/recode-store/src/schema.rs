@@ -22,7 +22,7 @@ use std::time::Duration;
 pub const APPLICATION_ID: i32 = 0x5243_4F44;
 
 /// The schema version this build reads and writes: the number of the last migration.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// One migration that has been applied to a database.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -339,6 +339,26 @@ BEGIN
 END;
 "#,
     },
+    Migration {
+        version: 8,
+        name: "turn-scoped background helper reports",
+        sql: r#"
+CREATE TABLE background_helpers (
+    run_id          TEXT NOT NULL,
+    call_id         TEXT NOT NULL,
+    number          INTEGER NOT NULL CHECK (number > 0),
+    state           TEXT NOT NULL CHECK (state IN ('running','completed','failed','stopped','lost')),
+    pending_report  TEXT,
+    delivered_seq   INTEGER CHECK (delivered_seq > 0),
+    PRIMARY KEY (run_id, call_id),
+    UNIQUE (run_id, number),
+    FOREIGN KEY (run_id, call_id) REFERENCES tool_calls (run_id, call_id),
+    CHECK ((state IN ('running','lost') AND pending_report IS NULL AND delivered_seq IS NULL)
+        OR (state IN ('completed','failed') AND pending_report IS NOT NULL AND delivered_seq IS NULL)
+        OR (state <> 'running' AND pending_report IS NULL AND delivered_seq IS NOT NULL))
+) STRICT;
+"#,
+    },
 ];
 
 const MIGRATIONS_TABLE: &str = "
@@ -553,6 +573,7 @@ mod tests {
         assert_eq!(
             tables(&conn),
             [
+                "background_helpers",
                 "bounces",
                 "bounces_are_never_changed",
                 "bounces_are_never_deleted",

@@ -2,6 +2,23 @@
 
 Recodeing is a native compiled Rust binary (zero Node runtime required) with a built-in split-screen QA/gameplay checklist pane and one-command MCP server exposure so AI agents can inspect the screen, click or press keys deterministically, and check off verification items live.
 
+## Ask a side question
+
+In the interactive terminal, type `/side Which tests cover this change?` while the main
+agent works or when it is idle. Ask a follow-up with another `/side <question>`. Use
+`/side` to see the latest answer again. Only `/side send` shares that answer with the
+main agent, once, as untrusted text. During a turn it joins the steering queue.
+`/side clear` asks the current question to stop and drops the helper's conversation.
+Ctrl-C still targets the main turn.
+
+**Limits.** This read-only helper uses the selected model and shares the main budget.
+It can read allowed project files. It cannot run shell commands, write files, call MCP
+or delegate. It starts with up to 16 KiB of recent chat text from the latest turn
+boundary, including the current question when available. Live tool output and private
+reasoning are excluded. Follow-ups stay in memory. Each thread allows 12 questions,
+each up to 4 KiB and six model requests. The answer preview is capped at 8 KiB.
+Clearing a thread cannot undo a provider request that has already been sent.
+
 ## Split-Screen Checklist TUI (`--checklist`)
 
 Launch the TUI with any standard Markdown task list:

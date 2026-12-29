@@ -131,21 +131,20 @@ impl Provider for GeminiAgentProvider {
         let system_text = join_system_parts(&request.system);
         let is_main = request.channel == Channel::Main;
         let launch_key = LaunchKey::from_request(&request, &system_text);
-        let sent = SentHistory::of(&request.messages);
-
         let existing = if is_main {
             self.live.lock().await.take()
         } else {
             None
         };
-
+        let (sent, matches) =
+            SentHistory::inspect(&request.messages, existing.as_ref().map(|s| s.sent));
         let mut reused_process: Option<GeminiProcess> = None;
         let mut carried_session_id: Option<String> = None;
         let mut resume_prompt: Option<(String, String)> = None;
 
         if let Some(mut session) = existing
             && session.launch_key == launch_key
-            && session.sent.is_prefix_of(&request.messages)
+            && matches
         {
             if !session.waiting_tool_ids.is_empty()
                 && let Some(proc) = session.process.take()

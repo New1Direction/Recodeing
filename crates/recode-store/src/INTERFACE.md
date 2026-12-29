@@ -28,7 +28,7 @@ Depends on `recode-core` only. Everything below is re-exported from the crate ro
 | `.with_clock(fn() -> u64)` | `Store` | Replace the clock (tests) |
 | `.path()`, `.owner()`, `.now_ms()`, `.schema_version()`, `.applied_migrations()` | | |
 
-Constants: `SCHEMA_VERSION` (4), `APPLICATION_ID`, `BUSY_TIMEOUT_MS` (10 000).
+Constants include `SCHEMA_VERSION` (8), `APPLICATION_ID` and `BUSY_TIMEOUT_MS` (10 000).
 
 ## Takes
 
@@ -78,6 +78,8 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `compaction_snapshot(&take)` | `CompactionSnapshot { revision, context_messages, guidance }` in one read transaction. Guidance is unredacted, bounded by `MAX_COMPACTION_GUIDANCE_MESSAGES` and `MAX_COMPACTION_GUIDANCE_BYTES`, and must be checked by the caller. Active, failed or unresolved work and unsupported guidance are refused. |
 | `compaction_source(&take, max_messages, max_bytes)` | `CompactionSource { snapshot, messages }`, the entire effective context and revision in one read transaction. Refuses to truncate; stored JSON size and message count are checked before loading. Messages and guidance are unredacted and can contain sensitive provider and tool data. |
 | `compaction_source_page(&take, expected, offset, max_messages, max_bytes)` | `CompactionSourcePage { snapshot, messages, offset, next_offset }`, a bounded effective-context page. A supplied revision must still match; one oversized next message fails rather than being skipped. The offset is in context order, not sequence order. Messages and guidance are unredacted. |
+| `compaction_snapshot_for_run(&take, &run)` | Inspect the latest running turn only on its owning store after outstanding calls settle. The same guidance bounds and redaction responsibilities apply. |
+| `bounce_automatic(&take, run, &revision, &summary, tokens, refreshed)` | Recheck the idle state or current turn ownership, calls and revision within the write transaction. Append a summary, retain guidance and refresh supplied notes and lessons. Reject over-limit updates atomically. The caller screens text for secrets. |
 | `bounce_if_unchanged(&take, &revision, &summary)` | Atomically rechecks the revision and idle state, then appends the text-only summary, bounce point and fresh copies of effective guidance. Summary and guidance are not indexed. Original messages remain intact and token counts are unknown. Caller must redact first. |
 | `bounces(&take)` | `Vec<BouncePoint>` |
 
@@ -109,6 +111,10 @@ Intent before effect. Hashes are opaque strings the caller makes after redaction
 | `model_call_completed(id, &ModelCallDone { usage, stop, cost_micro_usd, served_by }, Some(&reply))` | `Option<StoredMessage>` | Appends the reply and adds to the take's totals in the same transaction. `ModelCallDone::from_completion` |
 | `model_call_failed(id, &ModelCallFailure { code, message, retryable, cost_micro_usd })` | `()` | `ModelCallFailure::from_error(&LlmError)`: cost is `Some(0)` only for retryable (no-work) errors |
 | `tool_intent(&run, &ToolIntent { call_id, tool, input_hash, effect })` | `ToolCallRecord` | **Call before the tool runs** |
+| `start_helper(&run, call_id, number)` | `()` | Sync an open delegate intent before background dispatch. Only the run owner may register the call once. |
+| `stage_helper_report(&run, call_id, &message, failed)` | `()` | Save a redacted text report before notifying the parent, without interrupting a tool batch. |
+| `background_helpers(&run)` | `Vec<BackgroundHelper>` | Read status and delivery sequence in launch order. |
+| `deliver_helper_report(&run, call_id, stopped)` | `Option<Message>` | Atomically append the saved report and record delivery. Returns `None` on repeat. A stop or loss note is used only if no report was committed. |
 | `tool_result(&run, call_id, &ToolResult { is_error, output_hash, duration_ms })` | `()` | |
 | `resolve_tool_call(&run, call_id, Resolution::Retry | Applied | Failed)` | `()` | Closes an interrupted call |
 | `open_tool_calls(Option<&take>)` | `Vec<ToolCallRecord>` | Intent, no result. Includes calls running right now |
@@ -118,6 +124,11 @@ Intent before effect. Hashes are opaque strings the caller makes after redaction
 
 States: `RunState` `Running | Finished | Failed | Interrupted`; `ModelCallState`
 `Sent | Completed | Failed | Lost`; `ToolOutcome` `Ok | Error | Retry | Applied | Failed`.
+
+**Helper limits.** Reports survive a crash only once staged. Recovery marks running helpers
+lost. On reopen the agent finishes the last interrupted tool batch before delivering reports.
+Reopening never relaunches a worker. Schema 8 adds one table. Older builds refuse the
+migrated database.
 
 **Recovery.** Each open `Store` holds an OS file lock at `<db>.owners/<owner>.lock` (beside the
 real database file: symbolic links in the path are resolved, so stores that open one file under

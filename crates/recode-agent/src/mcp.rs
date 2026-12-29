@@ -122,6 +122,7 @@ pub(super) struct Snapshot {
     pub external: HashMap<String, McpTool>,
     /// The person switched `use_mcp_tool` off, so no tool is reached through it.
     way_is_off: bool,
+    changes: Option<tokio::sync::watch::Receiver<u64>>,
 }
 
 pub(super) fn find_mcp_tools_spec() -> ToolSpec {
@@ -197,11 +198,48 @@ impl Snapshot {
         }
     }
 
-    /// Whether running this call would start the tool's server.
-    pub fn starts_server(&self, call: &ToolCall) -> bool {
-        self.external
-            .get(&call.name)
-            .is_some_and(McpTool::starts_server)
+    /// Keep each reply bound to the catalog the model saw. Refresh only before the next
+    /// request, including when an already-running MCP server changes its listing.
+    pub(super) fn changed(&self) -> bool {
+        self.changes
+            .as_ref()
+            .is_some_and(|rx| rx.has_changed().unwrap_or(true))
+    }
+
+    /// On a large catalog, a newly listed name that sorts early must not displace the
+    /// tools already in the prompt. Only reuse *placement*. Definitions, permissions and
+    /// dispatch handles always come from the fresh, validated snapshot.
+    pub(super) fn refresh(&mut self, mut next: Self) -> Result<(), AgentError> {
+        let can_search = |snapshot: &Self| {
+            ["find_mcp_tools", "use_mcp_tool"].iter().all(|name| {
+                snapshot
+                    .specs
+                    .iter()
+                    .any(|spec| spec.name == *name && !spec.deferred)
+            })
+        };
+        if can_search(self) && can_search(&next) {
+            let inline: HashSet<_> = self
+                .specs
+                .iter()
+                .filter(|s| !s.deferred && matches!(s.source, ToolSource::Mcp { .. }))
+                .map(|s| s.name.as_str())
+                .collect();
+            let mut used = 0;
+            for spec in next
+                .specs
+                .iter_mut()
+                .filter(|s| matches!(s.source, ToolSource::Mcp { .. }))
+            {
+                spec.deferred = !inline.contains(spec.name.as_str());
+                if !spec.deferred {
+                    used += serde_json::to_vec(&spec)?.len();
+                    spec.deferred = used > INLINE_MCP_BYTES;
+                }
+            }
+        }
+        *self = next;
+        Ok(())
     }
 
     /// `off` names servers this conversation turned off: their tools are left out and their
@@ -221,6 +259,8 @@ impl Snapshot {
         });
         let mut external = HashMap::new();
         let mut names: HashSet<String> = specs.iter().map(|spec| spec.name.clone()).collect();
+        // Subscribe before the snapshot so an intervening change cannot be lost.
+        let changes = hub.map(Hub::subscribe);
         let mut deferred_any = false;
         if let Some(hub) = hub {
             let mut tools = hub.ready_tools_except(off).map_err(catalog_error)?;
@@ -278,6 +318,7 @@ impl Snapshot {
             specs,
             external,
             way_is_off: choice.is_off("use_mcp_tool"),
+            changes,
         })
     }
 }

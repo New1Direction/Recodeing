@@ -574,11 +574,12 @@
         make("span", "rc-mcp-cat", p.category || "MCP"),
       );
       if (p.installed) {
-        const stText = p.disabled ? "Paused" : p.secret_configured ? "Active" : "Needs Key";
-        const stCls = p.disabled || !p.secret_configured ? "rc-mcp-pill warn" : "rc-mcp-pill ok";
+        const stText = p.disabled ? "Paused" : p.setup_hint ? "Needs setup" : p.secret_configured ? "Active" : "Needs Key";
+        const stCls = p.disabled || p.setup_hint || !p.secret_configured ? "rc-mcp-pill warn" : "rc-mcp-pill ok";
         titleRow.append(make("span", stCls, stText));
       }
       meta.append(titleRow, make("p", "rc-mcp-desc", p.description || ""));
+      if (p.setup_hint) meta.append(make("p", "rc-mcp-desc", p.setup_hint));
 
       let secretInput = null;
       if (p.secret_env) {

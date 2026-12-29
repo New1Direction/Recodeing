@@ -27,6 +27,7 @@ pub(crate) fn presets_payload(dirs: &Dirs) -> Result<Value> {
                 "title": p.title,
                 "category": p.category,
                 "description": p.description,
+                "setup_hint": entry.and_then(|s| mcp_catalog::setup_hint(p.id, Some(s))),
                 "secret_env": p.secret_env,
                 "secret_configured": secret_configured,
                 "installed": entry.is_some(),
@@ -85,6 +86,9 @@ pub(crate) fn run_presets(dirs: &Dirs, as_json: bool) -> Result<()> {
             let desc = row.get("description").and_then(Value::as_str).unwrap_or("");
             writeln!(stdout, "  {id:<12} {title:<30} [{state}; {auth}]")?;
             writeln!(stdout, "               {desc}")?;
+            if let Some(hint) = row["setup_hint"].as_str() {
+                writeln!(stdout, "               {hint}")?;
+            }
         }
     }
     stdout.flush().context("could not flush stdout")
@@ -106,11 +110,13 @@ pub(crate) fn run_add(
                 .ok()
                 .is_some_and(|v| !v.trim().is_empty())
     });
+    let hint = mcp_catalog::setup_hint(preset.id, None);
     let mut stdout = std::io::stdout().lock();
     if as_json {
         let out = json!({
             "ok": true,
             "id": preset.id,
+            "setup_hint": hint,
             "title": preset.title,
             "secret_env": preset.secret_env,
             "secret_configured": secret_ready,
@@ -122,6 +128,9 @@ pub(crate) fn run_add(
             "Installed MCP integration `{}` ({}) into personal settings.",
             preset.id, preset.title
         )?;
+        if let Some(hint) = hint {
+            writeln!(stdout, "{hint}")?;
+        }
         if let Some(env_key) = preset.secret_env
             && !secret_ready
         {

@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 const MAX_DIFF_LINES: usize = 200;
 
 mod helper_report;
+mod steering;
+use steering::side_command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -122,6 +124,7 @@ pub enum UiAction {
     UndoTurn(Option<String>),
     RedoTurn,
     Handoff(Option<String>),
+    Side(String),
     /// `/mcp` and what followed it.
     Mcp(String),
     Sandbox(SandboxCommand),
@@ -333,6 +336,7 @@ impl AppState {
                     | "/checklist"
                     | "/sandbox"
                     | "/handoff"
+                    | "/side"
                     | "/ralph"
                     | "/critique"
                     | "/graph"
@@ -526,8 +530,9 @@ impl AppState {
                     if trimmed.is_empty() {
                         return UiAction::None;
                     }
-                    // A command waits for the turn to end; a message steers the running turn
-                    // at its next step, and shows now where it was sent.
+                    if let Some(side) = side_command(trimmed) {
+                        return side;
+                    }
                     if trimmed.starts_with('/') || trimmed.starts_with('!') {
                         self.pending_submit = Some(raw);
                     } else {
@@ -794,6 +799,9 @@ impl AppState {
         if trimmed.is_empty() {
             return UiAction::None;
         }
+        if let Some(side) = side_command(trimmed) {
+            return side;
+        }
         self.record_input_history(trimmed);
         if trimmed == "/quit" {
             self.should_quit = true;
@@ -801,7 +809,7 @@ impl AppState {
         }
         if trimmed == "/help" {
             let mut help = String::from(
-                "Commands: /help, /model [provider/model], /copy [code|reply], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /mcp, /update, /rewind, !<cmd>, /quit",
+                "Commands: /help, /model [provider/model], /copy [code|reply], /resume [id], /effort [level], /until <cmd>|off, /web, /undo, /redo, /clear, /status, /cost, /mode [name], /pair, /brief, /thinking, /diff, /shortcuts, /theme [name], /checklist, /sandbox, /handoff [goal], /side [question|send|clear], /mcp, /update, /rewind, !<cmd>, /quit",
             );
             if let Some(riffs) = self.riffs.help_line() {
                 help.push_str(" | ");
@@ -1309,17 +1317,6 @@ impl AppState {
             .any(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))
     }
 
-    /// Messages typed during the turn that the agent has not taken yet.
-    pub fn take_steering(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.steer_outbox)
-    }
-
-    /// Put back messages the turn ended without taking, ahead of any typed since.
-    pub fn return_steering(&mut self, mut undelivered: Vec<String>) {
-        undelivered.append(&mut self.steer_outbox);
-        self.steer_outbox = undelivered;
-    }
-
     pub fn finish_turn(&mut self) -> Option<UiAction> {
         self.status.running = false;
         self.turn_started = None;
@@ -1391,4 +1388,4 @@ fn last_stdout_line(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 #[path = "state_tests.rs"]
-mod tests;
+pub(crate) mod tests;

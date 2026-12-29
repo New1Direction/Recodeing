@@ -1,6 +1,6 @@
 //! Deterministic wire-prefix metering and longest-common-prefix (LCP) cache simulation.
 //!
-//! Used by `recode bench --offline` to measure real prompt-cache hit rates, cache-busting bugs
+//! Used by `recode bench --offline` to estimate prompt-cache hit rates, cache-busting bugs
 //! (such as mid-turn `effort` or `tools` mutations), and tool-output token bloat without calling
 //! external paid APIs. Every request is priced through the exact same `caps::request_cost_micro_usd`
 //! rate tables used in live runs.
@@ -10,14 +10,14 @@ use recode_core::{Block, Message, ModelRequest, Part, Role, Tempo, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Cache block granularity (tokens) for simulated prefix matching (matches DeepSeek/OpenAI 64-tok blocks).
+/// Simulated block size. Real providers can have different cache granularity and thresholds.
 const CACHE_BLOCK_TOKENS: u64 = 64;
 
 /// Canonical wire representation of a `ModelRequest` prefix.
 ///
 /// Order matches provider KV-cache prefix order (`effort` / top-level config → active `tools` →
 /// `system` → `messages`), so mutating `effort`, `tools`, or `system` mid-session invalidates
-/// the cached prefix just as Anthropic/OpenAI/Gemini servers do.
+/// the simulated prefix. Provider wire formats and cache behavior can differ.
 pub fn canonical_prefix_bytes(request: &ModelRequest) -> Vec<u8> {
     let mut out = Vec::with_capacity(4096);
     // Top-level reasoning/effort config sits at the front: mutating it mid-turn busts KV cache.

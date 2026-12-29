@@ -39,11 +39,13 @@ pub(crate) fn with_background(mut spec: ToolSpec) -> ToolSpec {
 }
 
 /// What a running helper was asked to do, for its report and for front ends.
+#[derive(Clone)]
 pub(crate) struct Started {
     pub(crate) tool: String,
     pub(crate) kind: String,
     pub(crate) task: String,
     pub(crate) call_id: String,
+    journal: Option<(std::sync::Arc<recode_store::Store>, recode_core::RunId)>,
 }
 
 struct Running {
@@ -76,16 +78,32 @@ impl Default for Background {
 }
 
 impl Background {
-    /// Run `run` on its own task and return the helper's id: `bg1`, `bg2`, ...
-    pub(crate) fn start(
+    fn reserve(&mut self) -> u32 {
+        self.count += 1;
+        self.count
+    }
+
+    #[cfg(test)]
+    fn start(
         &mut self,
         started: Started,
         run: impl Future<Output = Result<ToolOutput, AgentError>> + Send + 'static,
         cancel: CancellationToken,
     ) -> String {
-        self.count += 1;
-        let id = format!("bg{}", self.count);
+        let id = format!("bg{}", self.reserve());
+        self.launch(id.clone(), started, run, cancel);
+        id
+    }
+
+    fn launch(
+        &mut self,
+        id: String,
+        started: Started,
+        run: impl Future<Output = Result<ToolOutput, AgentError>> + Send + 'static,
+        cancel: CancellationToken,
+    ) {
         let done_id = id.clone();
+        let worker = started.clone();
         let done_tx = self.done_tx.clone();
         let handle = tokio::spawn(async move {
             // A panic in the helper must still end in a result, or the turn would wait forever.
@@ -97,16 +115,19 @@ impl Background {
                         "the helper stopped unexpectedly; no work was retried".into(),
                     ))
                 });
+            let result = match worker.stage(&done_id, &result).await {
+                Ok(()) => result,
+                Err(error) => Err(error),
+            };
             // The receiver lives as long as this set; once it is gone, no turn can take a report.
             let _ = done_tx.send((done_id, result));
         });
         self.running.push(Running {
-            id: id.clone(),
+            id,
             started,
             cancel,
             handle,
         });
-        id
     }
 
     /// Whether no helper is running or waiting to be delivered.
@@ -240,7 +261,10 @@ const STARTED: &str = "Started background helper ";
 
 /// A note for each helper whose start is in the last turn of `messages` and whose report is not:
 /// the process they ran in died, so the report it promised will not arrive.
-pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
+pub(crate) fn notes_for_lost_helpers(
+    messages: &[Message],
+    calls: &[recode_store::ToolCallRecord],
+) -> Vec<Message> {
     // Ids begin again at `bg1` with every turn, so only the last turn counts.
     let turn = messages
         .iter()
@@ -253,13 +277,24 @@ pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
     for message in &messages[turn..] {
         for block in &message.blocks {
             if let Block::ToolResult {
+                call_id,
                 parts,
                 is_error: false,
-                ..
             } = block
                 && let Some(Part::Text { text }) = parts.first()
                 && let Some(rest) = text.strip_prefix(STARTED)
                 && let Some((id, _)) = rest.split_once(' ')
+                && id
+                    .strip_prefix("bg")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some_and(|n| n > 0)
+                && calls.iter().any(|call| {
+                    call.call_id == *call_id
+                        && matches!(
+                            call.tool.as_str(),
+                            "delegate_investigation" | "delegate_edit"
+                        )
+                })
             {
                 lost.push(id.to_owned());
             }
@@ -279,9 +314,43 @@ pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
         .collect()
 }
 
-const UNMETERED: &str = "background helpers are not available when this take has a spend ceiling: \
-     a helper's requests could get your own next request refused. Run the helper without \
-     background";
+impl Started {
+    // A report can become ready before the call's acknowledgement or after the
+    // parent has sent another request. Keep it outside the transcript until a safe point.
+    async fn stage(
+        &self,
+        id: &str,
+        result: &Result<ToolOutput, AgentError>,
+    ) -> Result<(), AgentError> {
+        let Some((db, run)) = &self.journal else {
+            return Ok(());
+        };
+        let (message, failed) = match result {
+            Ok(output) => (report_message(id, self, output)?, output.is_error),
+            Err(error) => (ended_message(id, self, &failed_reason(error)?)?, true),
+        };
+        crate::require_clean(&serde_json::to_value(&message)?)?;
+        let (run, call) = (run.clone(), self.call_id.clone());
+        crate::blocking(db.clone(), move |db| {
+            db.stage_helper_report(&run, &call, &message, failed)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn deliver(&self, message: Message) -> Result<Message, AgentError> {
+        crate::require_clean(&serde_json::to_value(&message)?)?;
+        let Some((db, run)) = &self.journal else {
+            return Ok(message);
+        };
+        let (run, call) = (run.clone(), self.call_id.clone());
+        crate::blocking(db.clone(), move |db| {
+            db.deliver_helper_report(&run, &call, Some(&message))?
+                .ok_or_else(|| AgentError::Session("helper report already delivered".into()))
+        })
+        .await
+    }
+}
 
 impl crate::Agent {
     /// `spec` as offered to the model: with `background` when background helpers are on.
@@ -293,53 +362,51 @@ impl crate::Agent {
         }
     }
 
-    /// Whether a helper call runs in the background. `Err` is the refusal the model sees; a
-    /// `background` field sent while the feature is off is refused like any unknown field.
-    pub(crate) fn background_requested(
-        &self,
-        requested: Option<bool>,
-        invalid: &str,
-    ) -> Result<Result<bool, ToolOutput>, AgentError> {
-        let Some(requested) = requested else {
-            return Ok(Ok(false));
-        };
-        if !self.background_helpers {
-            return Ok(Err(ToolOutput::error(invalid)));
-        }
-        if !requested {
-            return Ok(Ok(false));
-        }
-        // The budget refuses a request whose worst case could pass the ceiling rather than wait
-        // for requests in flight, so a helper's requests could end the parent's turn.
-        if let Some(budget) = &self.budget
-            && budget.spend_ceiling()?.is_some()
-        {
-            return Ok(Err(
-                ToolOutput::error(UNMETERED).with_data(json!({ "code": "background_unmetered" }))
-            ));
-        }
-        Ok(Ok(true))
+    /// None means the model supplied a field disabled for this session.
+    /// Native helpers share their parent's permits and claims. Unmetered external
+    /// workers are refused by prepare_helpers when a spending ceiling applies.
+    pub(crate) fn background_requested(&self, requested: Option<bool>) -> Option<bool> {
+        (requested.is_none() || self.background_helpers).then_some(requested.unwrap_or(false))
     }
 
     /// Start an admitted helper on its own task and return the tool result the model sees now.
-    pub(crate) fn start_background(
+    pub(crate) async fn start_background(
         &self,
         call: &recode_core::ToolCall,
         run: crate::delegate::HelperRun,
+        parent: Option<&recode_core::RunId>,
     ) -> Result<ToolOutput, AgentError> {
         let (run, cancel) = run.detach();
         let kind = run.kind_name();
+        let number = self
+            .background
+            .lock()
+            .map_err(|_| state_unavailable())?
+            .reserve();
+        let id = format!("bg{number}");
+        let journal = if let Some(session) = &self.session {
+            let parent = parent.ok_or_else(state_unavailable)?;
+            let (run, intent) = (parent.clone(), call.id.clone());
+            crate::blocking(session.store.clone(), move |db| {
+                db.start_helper(&run, &intent, number)?;
+                Ok(())
+            })
+            .await?;
+            Some((session.store.clone(), parent.clone()))
+        } else {
+            None
+        };
         let started = Started {
+            journal,
             tool: call.name.clone(),
             kind: kind.to_string(),
             task: run.task().to_string(),
             call_id: call.id.clone(),
         };
-        let id = self
-            .background
+        self.background
             .lock()
-            .map_err(|_| AgentError::Session("background helper state is unavailable".into()))?
-            .start(started, run.run(), cancel);
+            .map_err(|_| state_unavailable())?
+            .launch(id.clone(), started, run.run(), cancel);
         let mut output = ToolOutput::ok(format!(
             "{STARTED}{id} ({kind}). Its report will be added to this \
              conversation when it finishes. If the turn ends first, the helper is stopped and \
@@ -407,7 +474,7 @@ impl crate::Agent {
                 Err(error) => {
                     let reason = failed_reason(&error)?;
                     let message = ended_message(&done.id, &done.started, &reason)?;
-                    self.append_message(&message).await?;
+                    let message = done.started.deliver(message).await?;
                     on_observation(TurnObservation::HelperReport(&message));
                     self.messages.push(message);
                     failed.get_or_insert(AgentError::Stop(format!(
@@ -418,7 +485,7 @@ impl crate::Agent {
                 }
             };
             let message = report_message(&done.id, &done.started, &output)?;
-            self.append_message(&message).await?;
+            let message = done.started.deliver(message).await?;
             on_update(Update::HelperReport {
                 id: &done.id,
                 tool: &done.started.tool,
@@ -514,16 +581,19 @@ impl crate::Agent {
             let message = match &result {
                 Some(Ok(output)) => report_message(&id, &started, output)?,
                 Some(Err(error)) => ended_message(&id, &started, &failed_reason(error)?)?,
-                None => {
-                    stopped.push(id.clone());
-                    ended_message(
-                        &id,
-                        &started,
-                        &format!("was stopped before it finished: {reason}"),
-                    )?
-                }
+                None => ended_message(
+                    &id,
+                    &started,
+                    &format!("was stopped before it finished: {reason}"),
+                )?,
             };
-            self.append_message(&message).await?;
+            let candidate = message.id.clone();
+            let message = started.deliver(message).await?;
+            // Cancellation can race the worker's last database write. A committed
+            // report takes priority over the stop note, including in the notice.
+            if result.is_none() && message.id == candidate {
+                stopped.push(id.clone());
+            }
             if let Some(Ok(output)) = &result {
                 on_update(Update::HelperReport {
                     id: &id,
@@ -570,6 +640,7 @@ mod tests {
             kind: "code".into(),
             task: task.into(),
             call_id: "call_1".into(),
+            journal: None,
         }
     }
 

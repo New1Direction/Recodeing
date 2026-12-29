@@ -25,6 +25,7 @@ mod input;
 mod messages;
 mod rewind;
 mod sandbox;
+mod side;
 mod start;
 mod turn;
 use helpers::{
@@ -80,6 +81,7 @@ pub fn leave_screen() {
 
 /// The open screen, and what is typed into it.
 struct Ui {
+    side: side::Side,
     guard: TerminalGuard,
     state: AppState,
     input: Input,
@@ -88,6 +90,17 @@ struct Ui {
 }
 
 impl Ui {
+    async fn capture_side_start(&mut self, agent: &mut Agent, prompt: &str) {
+        self.side.start = match agent.side_start(prompt).await {
+            Ok(start) => Some(start),
+            Err(error) => {
+                self.state
+                    .push_notice(&format!("Side conversation unavailable: {error}"), true);
+                None
+            }
+        };
+    }
+
     fn draw(&mut self) -> io::Result<()> {
         self.guard.terminal.draw(|frame| draw(frame, &self.state))?;
         Ok(())
@@ -96,6 +109,10 @@ impl Ui {
     /// What to do next. Everything but an action itself is dealt with here.
     async fn next_action(&mut self) -> io::Result<UiAction> {
         tokio::select! {
+            () = self.side.finish(&mut self.state), if self.side.running() => {
+                self.draw()?;
+                Ok(UiAction::None)
+            }
             Some(envelope) = recv_bridge(&mut self.bridge) => {
                 let size = current_size(&self.guard);
                 let action = handle_bridge_envelope(envelope, &mut self.state, size);
@@ -151,6 +168,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     let mut state = start::first_state(agent, &config, &root).await;
     let (_server, bridge) = start::open_bridge(&config, &mut state).unzip();
     let mut ui = Ui {
+        side: side::Side::default(),
         guard,
         state,
         input: Input::until(config.stop.clone()),
@@ -184,8 +202,28 @@ async fn act(
     root: &Path,
     action: UiAction,
 ) -> io::Result<Option<UiAction>> {
+    if matches!(
+        &action,
+        UiAction::SwitchModel(_)
+            | UiAction::SetAccess(_)
+            | UiAction::ResumeTake(_)
+            | UiAction::Handoff(_)
+            | UiAction::Rewind(_)
+            | UiAction::SetEffort(_)
+    ) {
+        ui.side = side::Side::default();
+    }
+    if matches!(&action, UiAction::Side(input) if !matches!(input.as_str(), "" | "clear" | "send"))
+    {
+        ui.capture_side_start(agent, "").await;
+    }
     let state = &mut ui.state;
     match action {
+        UiAction::Side(input) => {
+            if let Some(answer) = ui.side.command(state, &input) {
+                return Ok(Some(state.submit_text(answer)));
+            }
+        }
         UiAction::Quit | UiAction::None | UiAction::CancelTurn | UiAction::AnswerModal(_) => {}
         UiAction::SwitchModel(target) => {
             apply_model_switch(agent, state, &config.model_switcher, &target);

@@ -78,6 +78,17 @@ impl Hub {
         let Some((target, filter, generation)) = claimed else {
             return;
         };
+        // The connector lists capabilities offline. Validate its socket at call time
+        // so a user can start marrowd after opening the session.
+        let marrow_socket = match &target {
+            crate::Target::Stdio(local)
+                if origin == crate::Origin::User
+                    && recode_ext::mcp_catalog::is_marrow_preset(name, &def) =>
+            {
+                local.env.get("MARROW_SOCKET").map(std::path::PathBuf::from)
+            }
+            _ => None,
+        };
 
         let options = &self.inner.options;
         let limit = options.startup_timeout;
@@ -121,6 +132,7 @@ impl Hub {
                 Some(slot) if slot.generation == generation => {
                     slot.identity = Some(client.identity());
                     slot.client = Some(client.clone());
+                    slot.marrow_socket = marrow_socket;
                     slot.listed = Self::filtered(tools, filter.as_ref());
                     slot.filter = filter;
                     slot.state = ServerState::Ready;

@@ -297,7 +297,7 @@ impl Agent {
         }
         if call.name == "delegate_investigation" {
             return self
-                .call_delegate(call, spec, (can_ask, approvals), ask, cancel)
+                .call_delegate(call, spec, (can_ask, approvals), ask, cancel, run)
                 .await;
         }
         if call.name == "delegate_investigations" {
@@ -307,7 +307,7 @@ impl Agent {
         }
         if call.name == "delegate_edit" {
             return self
-                .call_delegate_edit(call, spec, (can_ask, approvals), ask, cancel)
+                .call_delegate_edit(call, spec, (can_ask, approvals), ask, cancel, run)
                 .await;
         }
         if call.name == "delegate_edits" {

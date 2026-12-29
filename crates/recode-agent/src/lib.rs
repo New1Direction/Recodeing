@@ -56,6 +56,8 @@ mod rewind;
 mod scratch;
 mod search_subagent;
 mod second_ear;
+mod side;
+pub use side::{SideStart, SideThread};
 mod session;
 pub use reopen::{ReopenError, check_reopen};
 pub use replay::shown_messages;

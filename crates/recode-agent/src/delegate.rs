@@ -527,17 +527,17 @@ impl Agent {
         interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
+        parent: Option<&recode_core::RunId>,
     ) -> Result<ToolOutput, AgentError> {
         match self
             .prepare_edit(call, spec, interaction, ask, cancel)
             .await?
         {
-            Ok(run) if run.background => self.start_background(call, run),
+            Ok(run) if run.background => self.start_background(call, run, parent).await,
             Ok(run) => run.run().await,
             Err(output) => Ok(output),
         }
     }
-
     pub(crate) async fn call_delegate_edit_batch(
         &self,
         call: &ToolCall,
@@ -762,17 +762,17 @@ impl Agent {
         interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
+        parent: Option<&recode_core::RunId>,
     ) -> Result<ToolOutput, AgentError> {
         match self
             .prepare_investigation(call, spec, interaction, ask, cancel)
             .await?
         {
-            Ok(run) if run.background => self.start_background(call, run),
+            Ok(run) if run.background => self.start_background(call, run, parent).await,
             Ok(run) => run.run().await,
             Err(output) => Ok(output),
         }
     }
-
     pub(crate) async fn call_delegate_batch(
         &self,
         call: &ToolCall,

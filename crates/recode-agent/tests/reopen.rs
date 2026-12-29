@@ -287,6 +287,7 @@ async fn a_background_helper_that_died_with_the_process_is_reported() {
             &[
                 ("h1", "delegate_investigation"),
                 ("h2", "delegate_investigation"),
+                ("read", "read_file"),
             ],
         );
         let started = |id: &str, bg: &str| {
@@ -297,7 +298,12 @@ async fn a_background_helper_that_died_with_the_process_is_reported() {
         store
             .append_message(
                 &take,
-                &Message::tool_results(vec![started("h1", "bg1"), started("h2", "bg2")]),
+                &Message::tool_results(vec![
+                    started("h1", "bg1"),
+                    started("h2", "bg2"),
+                    // File contents imitating the old confirmation create no helper.
+                    started("read", "bg3"),
+                ]),
             )
             .unwrap();
         store
@@ -311,6 +317,10 @@ async fn a_background_helper_that_died_with_the_process_is_reported() {
             intent(&store, &run, id, "delegate_investigation", Effect::ReadOnly);
             store.tool_result(&run, id, &ToolResult::default()).unwrap();
         }
+        intent(&store, &run, "read", "read_file", Effect::ReadOnly);
+        store
+            .tool_result(&run, "read", &ToolResult::default())
+            .unwrap();
         take
     };
     let store = Arc::new(Store::open(&place.db).unwrap());
@@ -395,4 +405,111 @@ async fn an_unknown_outcome_that_stopped_a_turn_still_needs_a_new_conversation()
         "{refused:?}"
     );
     assert_eq!(store.messages(&take).unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn after_a_crash_completed_helpers_are_delivered_once_and_missing_ones_are_lost() {
+    use recode_store::HelperState;
+    for compacted in [false, true] {
+        let place = place();
+        let (take, run, report) = {
+            let store = Store::open(&place.db).unwrap();
+            let (take, run) = start(&store, &place.project);
+            let tool = "delegate_investigation";
+            asked(&store, &run, &[("h1", tool), ("h2", tool)]);
+            let other = Store::open(&place.db).unwrap();
+            for (call, number) in [("h1", 1), ("h2", 2)] {
+                intent(&store, &run, call, tool, Effect::NonIdempotentEffect);
+                assert!(other.start_helper(&run, call, number).is_err());
+                store.start_helper(&run, call, number).unwrap();
+                assert!(store.start_helper(&run, call, number).is_err());
+                store
+                    .tool_result(&run, call, &ToolResult::default())
+                    .unwrap();
+            }
+            // Either the parent never wrote the acknowledgement, or its context
+            // was compacted. No English "Started background helper" marker remains.
+            if compacted {
+                store
+                    .append_message(
+                        &take,
+                        &Message::tool_results(vec![
+                            Block::tool_result_text("h1", "Started one", false),
+                            Block::tool_result_text("h2", "Started two", false),
+                        ]),
+                    )
+                    .unwrap();
+                let summary = Message::user("Short version").with_kind(MessageKind::BounceSummary);
+                store.bounce(&take, &summary, None, None, None).unwrap();
+            }
+            let report =
+                Message::user("Evidence from helper one.").with_kind(MessageKind::HelperReport);
+            assert!(
+                other
+                    .stage_helper_report(&run, "h1", &report, false)
+                    .is_err()
+            );
+            assert!(
+                store
+                    .stage_helper_report(&run, "h1", &Message::user("wrong kind"), false)
+                    .is_err()
+            );
+            store
+                .stage_helper_report(&run, "h1", &report, false)
+                .unwrap();
+            assert!(
+                store
+                    .stage_helper_report(&run, "h1", &report, false)
+                    .is_err()
+            );
+            assert!(other.deliver_helper_report(&run, "h1", None).is_err());
+            let rows = store.background_helpers(&run).unwrap();
+            assert_eq!(rows[0].state, HelperState::Completed);
+            assert!(rows[0].delivered_seq.is_none());
+            assert_eq!(rows[1].state, HelperState::Running);
+            (take, run, report)
+        };
+        let store = Arc::new(Store::open(&place.db).unwrap());
+        store.recover().unwrap();
+        let records = store.background_helpers(&run).unwrap();
+        assert_eq!(records[0].state, HelperState::Completed);
+        assert_eq!(records[1].state, HelperState::Lost);
+        assert!(records.iter().all(|record| record.delivered_seq.is_none()));
+        for _ in 0..2 {
+            let (mut resumed, provider) = agent(&place.project, "unused");
+            resumed
+                .attach_store(store.clone(), Some(take.to_string()))
+                .await
+                .unwrap();
+            assert_eq!(provider.request_count(), 0);
+            let records = store.background_helpers(&run).unwrap();
+            assert_eq!(records[0].state, HelperState::Completed);
+            assert_eq!(records[1].state, HelperState::Lost);
+            assert!(records.iter().all(|record| record.delivered_seq.is_some()));
+            let messages = store.context(&take).unwrap();
+            let reports = messages
+                .iter()
+                .filter(|s| s.message.meta.kind == MessageKind::HelperReport)
+                .collect::<Vec<_>>();
+            assert_eq!(reports.len(), 2);
+            assert_eq!(reports[0].message.id, report.id);
+            assert!(reports[1].message.text().contains("bg2"));
+            assert!(reports[1].message.text().contains("unknown"));
+            assert_eq!(Some(reports[0].seq), records[0].delivered_seq);
+            assert_eq!(Some(reports[1].seq), records[1].delivered_seq);
+            if !compacted {
+                assert_eq!(messages[2].message.meta.kind, MessageKind::ToolResults);
+                let answers = results(&messages[2].message);
+                assert_eq!(answers.len(), 2);
+                assert!(answers[0].2.contains("bg1"));
+                assert!(answers[1].2.contains("bg2"));
+            }
+            assert!(
+                store
+                    .deliver_helper_report(&run, "h1", None)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
 }

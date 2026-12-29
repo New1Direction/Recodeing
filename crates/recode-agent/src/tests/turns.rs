@@ -705,3 +705,81 @@ async fn cliff_aware_mid_turn_compaction_triggers_before_long_prompt_surcharge()
     assert_eq!(reqs[0].effort, None);
     assert_eq!(reqs[2].effort, None);
 }
+
+#[tokio::test]
+async fn saved_mid_turn_compaction_reaches_next_request_and_reopens() {
+    use recode_llm::{MockProvider, MockScript, MockStep};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let db = temp.path().join("test.db");
+    let store = Arc::new(recode_store::Store::open(&db).unwrap());
+    let script = MockScript::new()
+        .with_caps(recode_core::ModelCaps {
+            tools: true,
+            context_window: Some(100_000),
+            ..Default::default()
+        })
+        .step(MockStep::text("First answer"))
+        .step(
+            MockStep::tool(
+                "write_file",
+                serde_json::json!({"path":"lib.txt","content":"updated"}),
+            )
+            .with_usage(recode_core::Usage {
+                input: Some(95_000),
+                ..Default::default()
+            }),
+        )
+        .step(MockStep::text("Done."))
+        .step(MockStep::text("No tests run."));
+    let mock = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(mock.clone(), "model", &root, temp.path()).unwrap();
+    agent.set_verify_before_done(true);
+    agent.set_bounce(recode_core::config::BounceSettings::default());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.turn("First question", |_| {}).await.unwrap();
+    agent.turn("Change lib.txt", |_| {}).await.unwrap();
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    let nudge = requests[3].messages.last().unwrap().text();
+    assert!(nudge.contains("verify-before-done") && nudge.contains("lib.txt"));
+    assert_eq!(
+        requests[2].messages[0].meta.kind,
+        recode_core::MessageKind::BounceSummary
+    );
+    assert_eq!(store.bounces(&take).unwrap().len(), 1);
+    assert!(
+        store
+            .messages(&take)
+            .unwrap()
+            .iter()
+            .any(|m| m.message.text() == "First question")
+    );
+    // The store stamps new messages with their insertion time. Compare the
+    // persisted view to memory, then require exact equality after restart.
+    let expected: Vec<_> = store
+        .context(&take)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.message)
+        .collect();
+    let mut live = agent.messages.clone();
+    for (message, saved) in live.iter_mut().zip(&expected) {
+        if message.meta.created_ms == 0 {
+            message.meta.created_ms = saved.meta.created_ms;
+        }
+    }
+    assert_eq!(live, expected);
+    drop(agent);
+    drop(store);
+    let mut reopened = Agent::new(mock, "model", &root, temp.path()).unwrap();
+    reopened
+        .attach_store(
+            Arc::new(recode_store::Store::open(&db).unwrap()),
+            Some(take.to_string()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reopened.messages, expected);
+}

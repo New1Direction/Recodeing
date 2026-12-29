@@ -72,6 +72,18 @@ impl Turn {
     /// What the person did. Everything else has to wait for the end of the turn.
     fn act(&mut self, ui: &mut Ui, action: UiAction) {
         match action {
+            UiAction::Side(input) => {
+                if let Some(answer) = ui.side.command(&mut ui.state, &input) {
+                    if let Ok(mut queue) = self.steering.lock() {
+                        queue.push_back(answer);
+                        ui.state
+                            .push_notice("Side answer queued for the main conversation.", false);
+                    } else {
+                        ui.state
+                            .push_notice("Side answer could not be queued.", true);
+                    }
+                }
+            }
             UiAction::CancelTurn => self.stop(),
             UiAction::AnswerModal(answer) => self.answer(answer),
             UiAction::Quit => {
@@ -113,6 +125,7 @@ pub(super) async fn submit(
     ui.state.begin_turn();
     ui.draw()?;
     let mut turn = Turn::default();
+    ui.capture_side_start(agent, prompt).await;
     let (sender, mut messages) = mpsc::unbounded_channel::<AgentMsg>();
     let done = run_turn(agent, ui, prompt, &mut turn, sender, &mut messages).await?;
     ui.show_messages(None, &mut messages)?;
@@ -176,6 +189,7 @@ async fn run_turn(
     loop {
         tokio::select! {
             biased;
+            () = ui.side.finish(&mut ui.state), if ui.side.running() => ui.draw()?,
             Some(message) = messages.recv() => ui.show_messages(Some(message), messages)?,
             _ = spinner.tick(), if ui.state.status.running => {
                 ui.state.tick_spinner();

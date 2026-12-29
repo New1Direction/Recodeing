@@ -39,7 +39,7 @@ impl Agent {
         self.turn_requests_started = 0;
         let mut warned_about_context = false;
         let mut last_context: Option<(u64, u64)> = None;
-        let mut turn_start_idx = self.messages.len();
+        let mut evidence = super::finish::TurnEvidence::new(self.messages.len());
         let mut verify_nudged = false;
         let mut second_ear_reviewed = false;
         let mut rolling = self.start_rolling(on_update).await?;
@@ -48,6 +48,9 @@ impl Agent {
                 return Err(interrupted());
             }
             self.wait_if_paused(cancel, on_update).await?;
+            if tools.changed() {
+                tools.refresh(self.offered_tools_for_turn(cancel).await?)?;
+            }
             let unplugged_prompt = self.unplugged_prompt();
             let mut request = self.step_request(index, unplugged_prompt.as_deref(), &tools)?;
             // Admitted once the request is whole, so its worst case counts everything it sends,
@@ -55,11 +58,34 @@ impl Agent {
             // permit counts the request even when this turn returns early or is cancelled.
             let mut in_flight = match &self.budget {
                 Some(budget) => {
-                    let (budget, server_tools) = (budget.clone(), self.offered_server_tools());
+                    let budget = budget.clone();
                     let journaled = self.session.is_some();
-                    let permit = self
-                        .admit_request(&budget, &mut request, server_tools, journaled, on_update)
-                        .await?;
+                    let permit = loop {
+                        let tools = self.offered_server_tools();
+                        match self
+                            .admit_request(&budget, &mut request, tools, journaled, on_update)
+                            .await
+                        {
+                            // A background worker may be holding the room this request needs.
+                            // No request was sent or counted. Wait for its actual cost before
+                            // admitting again with the newly delivered reports in the prompt.
+                            Err(
+                                error @ AgentError::Budget(budget::BudgetError::SpendExhausted {
+                                    ..
+                                }),
+                            ) => {
+                                if self
+                                    .wait_for_helpers(on_update, on_observation, cancel)
+                                    .await?
+                                    == 0
+                                {
+                                    return Err(error);
+                                }
+                                request.messages.clone_from(&self.messages);
+                            }
+                            outcome => break outcome?,
+                        }
+                    };
                     request.max_output_tokens = self.capped_output(permit.output());
                     Some(permit)
                 }
@@ -209,17 +235,12 @@ impl Agent {
                     {
                         continue;
                     }
-                    if !verify_nudged && self.nudge_to_verify(turn_start_idx, on_update).await? {
+                    if !verify_nudged && self.nudge_to_verify(&evidence, on_update).await? {
                         verify_nudged = true;
                         continue;
                     }
                     if self
-                        .second_ear_objects(
-                            turn_start_idx,
-                            &mut second_ear_reviewed,
-                            on_update,
-                            cancel,
-                        )
+                        .second_ear_objects(&evidence, &mut second_ear_reviewed, on_update, cancel)
                         .await?
                     {
                         continue;
@@ -242,7 +263,7 @@ impl Agent {
                     let (results, question_closed) = self
                         .run_calls(
                             &calls,
-                            &mut tools,
+                            &tools,
                             &mut rolling,
                             with,
                             ask,
@@ -256,7 +277,7 @@ impl Agent {
                         .take_results(results, index + 1, question_closed, on_update)
                         .await?
                     {
-                        turn_start_idx = turn_start_idx.min(self.messages.len());
+                        evidence.start = evidence.start.min(self.messages.len());
                         // The last observed size is from before the edit; the next reply
                         // measures the edited context.
                         last_context = None;
@@ -281,14 +302,51 @@ impl Agent {
                             .await?;
                         return Ok(last_context);
                     }
-                    self.compact_if_due(
-                        &mut last_context,
-                        result_bytes,
-                        on_update,
-                        on_observation,
-                        cancel,
-                    )
-                    .await;
+                    if let Some((used, window)) =
+                        self.compact_projection(last_context, result_bytes)
+                        && !cancel.is_cancelled()
+                    {
+                        let saved = evidence.checkpoint(&self.messages);
+                        let edited = rolling.as_ref().is_some_and(|r| r.edited(&self.messages));
+                        match self.compact_step(run, used, cancel).await {
+                            Ok((before, after)) => {
+                                evidence = saved;
+                                evidence.start = self.messages.len();
+                                if let Some(r) = &mut rolling {
+                                    r.checkpoint(edited, evidence.start);
+                                }
+                                last_context = Some((after, window));
+                                on_observation(TurnObservation::Bounced {
+                                    before_tokens: Some(before),
+                                    after_tokens: Some(after),
+                                });
+                                on_update(Update::Notice(
+                                    "Mid-turn automatic context compaction completed.",
+                                ));
+                            }
+                            Err(AgentError::Store(recode_store::StoreError::BadBounce(_)))
+                                if matches!(
+                                    self.bounce.mode,
+                                    recode_core::config::BounceMode::Deterministic
+                                ) =>
+                            {
+                                // No summary request or write took effect. Keep the full
+                                // context if the checkpoint exceeded a storage bound.
+                                on_update(Update::Notice(
+                                    "Context compaction skipped. The summary or guidance exceeded checked storage limits.",
+                                ));
+                            }
+                            Err(error) => {
+                                on_update(Update::Notice(&format!(
+                                    "Mid-turn context compaction failed ({}).",
+                                    error.code()
+                                )));
+                                // Never retry an uncertain request or keep working against
+                                // a snapshot that may have changed behind this process.
+                                return Err(error);
+                            }
+                        }
+                    }
                 }
                 other => {
                     let message = self.stop_message(&other)?;

@@ -147,7 +147,15 @@ async fn under_a_spend_ceiling_a_cli_worker_helper_is_refused_before_it_starts()
             "delegate_investigation",
             json!({"kind": "code", "task": "Where is the status kept?"}),
         ),
+        (
+            "delegate_investigation",
+            json!({"kind": "code", "task": "Where is the status kept?", "background": true}),
+        ),
         ("delegate_edit", json!({"task": "Update status.txt"})),
+        (
+            "delegate_edit",
+            json!({"task": "Update status.txt", "background": true}),
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("project");
@@ -181,6 +189,7 @@ async fn under_a_spend_ceiling_a_cli_worker_helper_is_refused_before_it_starts()
         };
         agent.enable_readonly_delegation(dirs.clone());
         agent.enable_edit_delegation(dirs);
+        agent.enable_background_helpers();
         let mut cli = ExternalCliWorkerConfig::new(ExternalCliKind::Claude);
         cli.binary_override = Some(script);
         agent.set_external_cli_worker(cli);

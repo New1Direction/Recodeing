@@ -56,6 +56,7 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/theme", "List or switch terminal theme"),
     ("/checklist", "Toggle, load, or update QA checklist"),
     ("/sandbox", "Control instant Linux sandbox"),
+    ("/side", "Ask a read-only question beside the current turn"),
     ("/handoff", "Carry context into a new take"),
     ("/mcp", "List MCP servers; /mcp off|on <server>"),
     ("/ralph", "Autonomous loop until checks pass"),

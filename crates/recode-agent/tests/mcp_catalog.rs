@@ -20,6 +20,8 @@ struct Fake {
     starts: Mutex<usize>,
     calls: Mutex<Vec<(String, Value)>>,
     tools: Mutex<Vec<ToolInfo>>,
+    sink: Mutex<Option<EventSink>>,
+    relist_once: Mutex<Option<tokio::sync::watch::Receiver<u64>>>,
 }
 
 struct Link(Arc<Fake>);
@@ -30,9 +32,10 @@ impl Connector for Link {
         &self,
         _: &str,
         _: &Target,
-        _: EventSink,
+        sink: EventSink,
     ) -> Result<Arc<dyn McpClient>, McpError> {
         *self.0.starts.lock().unwrap() += 1;
+        *self.0.sink.lock().unwrap() = Some(sink);
         Ok(Arc::new(Link(self.0.clone())))
     }
 }
@@ -51,6 +54,21 @@ impl McpClient for Link {
         input: Map<String, Value>,
         _: CallOptions,
     ) -> Result<CallResult, McpError> {
+        let relist = self.0.relist_once.lock().unwrap().take();
+        if let Some(mut watch) = relist {
+            let version = *watch.borrow();
+            self.0.tools.lock().unwrap()[1].description = Some("Live revision.".into());
+            let announce = self.0.sink.lock().unwrap().clone().unwrap();
+            announce(recode_mcp::ClientEvent::ToolsChanged);
+            // Invalidation and a completed relist each advance the hub once.
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                watch.wait_for(|v| *v >= version + 2),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
         let mut calls = self.0.calls.lock().unwrap();
         calls.push((name.into(), Value::Object(input)));
         Ok(CallResult {
@@ -315,4 +333,82 @@ async fn a_tool_that_changed_is_shown_again_in_the_same_turn() {
     assert!(sent(&requests[1]).contains("Empties shelf 0."));
     assert_eq!(result(&requests[2]), "ran t00");
     assert_eq!((world.starts(), world.calls().len()), (2, 1));
+}
+
+#[tokio::test]
+async fn on_demand_additions_keep_the_inline_prefix_and_are_discoverable() {
+    let world = World::new(12);
+    world.hub().await.shutdown().await;
+    let steps = vec![
+        MockStep::tool("mcp__shelf__t00", json!({})),
+        MockStep::tool("find_mcp_tools", json!({"query":"new arrival"})),
+        through("mcp__shelf__a01", json!({"id":"7"})),
+        MockStep::text("Done."),
+    ];
+    let (mut agent, provider) = world.agent(GateMode::Free, steps).await;
+    {
+        let mut tools = world.fake.tools.lock().unwrap();
+        tools.remove(11);
+        tools.push(ToolInfo {
+            name: "a01".into(),
+            description: Some("Lookup a new arrival.".into()),
+            input_schema: json!({"type":"object","properties":{"id":{"type":"string"}}}),
+            ..ToolInfo::default()
+        });
+    }
+    agent.turn("Check the new arrival", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let prefix = sent(&requests[0]);
+    assert!(prefix.contains("mcp__shelf__t07"));
+    assert!(!prefix.contains("mcp__shelf__a01"));
+    for request in &requests[1..] {
+        assert_eq!(sent(request), prefix);
+        assert!(!request.tools.iter().any(|s| s.name == "mcp__shelf__t11"));
+    }
+    assert!(result(&requests[2]).contains("new arrival"));
+    assert_eq!(result(&requests[3]), "ran a01");
+    assert_eq!(world.calls().last().unwrap().0, "a01");
+}
+
+#[tokio::test]
+async fn removing_an_inline_tool_never_keeps_a_stale_definition() {
+    let world = World::new(12);
+    world.hub().await.shutdown().await;
+    let steps = vec![
+        MockStep::tool("mcp__shelf__t00", json!({})),
+        MockStep::tool("mcp__shelf__t03", json!({})),
+        MockStep::text("Done."),
+    ];
+    let (mut agent, provider) = world.agent(GateMode::Free, steps).await;
+    world.fake.tools.lock().unwrap().remove(3);
+    agent.turn("Read it", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    assert!(sent(&requests[0]).contains("mcp__shelf__t03"));
+    assert!(!sent(&requests[1]).contains("mcp__shelf__t03"));
+    assert!(!sent(&requests[1]).contains("mcp__shelf__t08"));
+    assert!(world.calls().iter().all(|(name, _)| name != "t03"));
+}
+
+#[tokio::test]
+async fn a_running_server_can_change_its_catalog_between_steps() {
+    let world = World::new(2);
+    let hub = world.hub().await;
+    *world.fake.relist_once.lock().unwrap() = Some(hub.subscribe());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("mcp__shelf__t00", json!({})),
+            MockStep::tool("mcp__shelf__t01", json!({})),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &world.root, Path::new("/")).unwrap();
+    agent.set_gate_mode(GateMode::Free).unwrap();
+    agent.attach_mcp(hub).unwrap();
+    agent.turn("Read it", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    assert!(!sent(&requests[0]).contains("Live revision."));
+    assert!(sent(&requests[1]).contains("Live revision."));
+    assert_eq!(result(&requests[2]), "ran t01");
+    assert_eq!(world.starts(), 1);
 }

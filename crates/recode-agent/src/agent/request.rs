@@ -24,7 +24,12 @@ impl Agent {
     ) -> Result<ModelRequest, AgentError> {
         let mut request = ModelRequest::simple(
             &self.model,
-            Channel::Main,
+            // A read-only question runs independently of the live terminal process.
+            if matches!(self.profile, AgentProfile::SearchSubagent) {
+                Channel::Needle
+            } else {
+                Channel::Main
+            },
             unplugged_prompt.unwrap_or(SYSTEM),
             self.messages.clone(),
         );

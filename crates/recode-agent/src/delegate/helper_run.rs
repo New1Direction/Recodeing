@@ -278,11 +278,10 @@ impl Agent {
                 "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
             )));
         }
-        let background = match self
-            .background_requested(input.background, "invalid helper request; no helper ran")?
-        {
-            Ok(background) => background,
-            Err(output) => return Ok(Err(output)),
+        let Some(background) = self.background_requested(input.background) else {
+            return Ok(Err(ToolOutput::error(
+                "invalid helper request; no helper ran",
+            )));
         };
         let task = clean_text(&input.task)?;
         let prepared = match self
@@ -347,12 +346,10 @@ impl Agent {
                 "helper task must be nonblank and at most 4096 UTF-8 bytes; no helper ran",
             )));
         }
-        let background = match self.background_requested(
-            input.background,
-            "invalid editable helper request; no helper ran",
-        )? {
-            Ok(background) => background,
-            Err(output) => return Ok(Err(output)),
+        let Some(background) = self.background_requested(input.background) else {
+            return Ok(Err(ToolOutput::error(
+                "invalid editable helper request; no helper ran",
+            )));
         };
         let task = clean_text(&input.task)?;
         let prepared = match self

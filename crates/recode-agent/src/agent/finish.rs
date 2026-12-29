@@ -32,6 +32,59 @@ const CHECK_TIMEOUT_MAX: Duration = Duration::from_secs(30 * 60);
 /// The least time a check gets, even when the turn's time limit has already passed.
 const CHECK_TIMEOUT_MIN: Duration = Duration::from_secs(60);
 
+/// Keep observed edits and test outcomes when the model context rolls over.
+/// A generated summary is never evidence that a check passed.
+#[derive(Default)]
+pub(super) struct TurnEvidence {
+    pub start: usize,
+    edits: Vec<String>,
+    last_check: Option<bool>,
+    goal: String,
+}
+
+impl TurnEvidence {
+    pub fn new(start: usize) -> Self {
+        Self {
+            start,
+            ..Default::default()
+        }
+    }
+
+    fn receipt(&self, messages: &[Message]) -> recode_tape::receipt::VerificationReceipt {
+        let mut receipt =
+            recode_tape::receipt::extract_receipt(&messages[self.start.min(messages.len())..]);
+        let new_edits = !receipt.files_modified.is_empty();
+        receipt.files_modified.extend_from_slice(&self.edits);
+        receipt.files_modified.sort();
+        receipt.files_modified.dedup();
+        if !new_edits
+            && receipt.checks_passed == 0
+            && receipt.checks_failed == 0
+            && let Some(passed) = self.last_check
+        {
+            receipt.verified_pass = passed;
+            receipt.checks_failed = usize::from(!passed);
+        }
+        receipt
+    }
+
+    pub fn checkpoint(&self, messages: &[Message]) -> Self {
+        let receipt = self.receipt(messages);
+        let goal = crate::second_ear::turn_goal(messages);
+        Self {
+            edits: receipt.files_modified,
+            last_check: (receipt.verified_pass || receipt.checks_failed > 0)
+                .then_some(receipt.verified_pass),
+            goal: if goal.is_empty() {
+                self.goal.clone()
+            } else {
+                goal
+            },
+            start: 0,
+        }
+    }
+}
+
 /// One keep-rolling / test-lock turn's progress.
 pub(crate) struct Rolling {
     config: Option<KeepRolling>,
@@ -41,10 +94,27 @@ pub(crate) struct Rolling {
     started: Instant,
     /// Where the current round's messages start.
     round_start: usize,
+    edited_before_checkpoint: bool,
     rounds: u32,
     /// The exit code and output of the last failed check.
     last_failure: Option<(Option<i32>, String)>,
     stalled: u8,
+}
+
+impl Rolling {
+    pub(super) fn edited(&self, messages: &[Message]) -> bool {
+        self.config.is_some()
+            && !recode_tape::receipt::extract_receipt(
+                &messages[self.round_start.min(messages.len())..],
+            )
+            .files_modified
+            .is_empty()
+    }
+
+    pub(super) fn checkpoint(&mut self, edited: bool, next: usize) {
+        self.edited_before_checkpoint |= edited;
+        self.round_start = next;
+    }
 }
 
 /// Something that may change files is about to run in this turn. Captures targeted file paths
@@ -114,11 +184,11 @@ fn undo_guard(rolling: &mut Option<Rolling>) -> Option<&mut crate::turn_undo::Tu
 }
 
 impl Agent {
-    /// Asks the second ear about what the turn changed since message `from`. `true` when it wants something changed:
+    /// Asks the second ear about what the turn changed. `true` when it wants something changed:
     /// the model was told, and the turn goes on. `reviewed` is set once it was asked, and it is asked once a turn.
     pub(super) async fn second_ear_objects(
         &mut self,
-        from: usize,
+        evidence: &TurnEvidence,
         reviewed: &mut bool,
         on_update: &mut impl FnMut(Update<'_>),
         cancel: &CancellationToken,
@@ -129,12 +199,15 @@ impl Agent {
         {
             return Ok(false);
         }
-        let receipt = recode_tape::receipt::extract_receipt(&self.messages[from..]);
+        let receipt = evidence.receipt(&self.messages);
         if receipt.files_modified.is_empty() {
             return Ok(false);
         }
         *reviewed = true;
-        let turn_goal = crate::second_ear::turn_goal(&self.messages);
+        let mut turn_goal = crate::second_ear::turn_goal(&self.messages);
+        if turn_goal.is_empty() {
+            turn_goal.clone_from(&evidence.goal);
+        }
         let Some((ear_model, changes_required, report)) = self
             .run_second_ear_review(&receipt.files_modified, &turn_goal, cancel)
             .await?
@@ -162,15 +235,15 @@ impl Agent {
 
     /// Verify-before-done: after a reply that edited files with no passing check since, ask the
     /// model once to run one. Returns whether it asked.
-    pub(crate) async fn nudge_to_verify(
+    pub(super) async fn nudge_to_verify(
         &mut self,
-        turn_start_idx: usize,
+        evidence: &TurnEvidence,
         on_update: &mut impl FnMut(Update<'_>),
     ) -> Result<bool, AgentError> {
         if !self.verify_before_done || !matches!(self.profile, AgentProfile::Normal) {
             return Ok(false);
         }
-        let receipt = recode_tape::receipt::extract_receipt(&self.messages[turn_start_idx..]);
+        let receipt = evidence.receipt(&self.messages);
         if receipt.files_modified.is_empty() || receipt.verified_pass {
             return Ok(false);
         }
@@ -256,6 +329,7 @@ impl Agent {
             lock_violations: 0,
             started: Instant::now(),
             round_start: self.messages.len(),
+            edited_before_checkpoint: false,
             rounds: 0,
             last_failure: None,
             stalled: 0,
@@ -321,6 +395,7 @@ impl Agent {
             .with_kind(recode_core::MessageKind::Harness);
             self.append_message(&msg).await?;
             self.messages.push(msg);
+            run.edited_before_checkpoint = false;
             run.round_start = self.messages.len();
             return Ok(true);
         }
@@ -369,9 +444,10 @@ impl Agent {
         }
         let output = clean_text(&output_tail(&check.output))?;
         let from = run.round_start.min(self.messages.len());
-        let changed = !recode_tape::receipt::extract_receipt(&self.messages[from..])
-            .files_modified
-            .is_empty();
+        let changed = run.edited_before_checkpoint
+            || !recode_tape::receipt::extract_receipt(&self.messages[from..])
+                .files_modified
+                .is_empty();
         let failure = (check.exit_code, output);
         let same = run.last_failure.as_ref() == Some(&failure);
         run.stalled = if !changed && same {
@@ -403,6 +479,7 @@ impl Agent {
         let message = Message::user(text).with_kind(recode_core::MessageKind::Harness);
         self.append_message(&message).await?;
         self.messages.push(message);
+        run.edited_before_checkpoint = false;
         run.round_start = self.messages.len();
         Ok(true)
     }
