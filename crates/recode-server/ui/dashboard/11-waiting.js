@@ -40,12 +40,16 @@ function tagWaiting({ row, delivery, startedTurn, isSent, out }) {
   row.classList.toggle("is-waiting", !startedTurn);
 }
 
-/** Puts `message` in the thread. What starts a turn stands where it stays; what waits stands below what is written. */
-function showWaiting(message) {
+function makeRow(message) {
   const { text, images } = message.shown ?? { text: message.typed.trim(), images: message.images };
   message.row = createEntryElement("user", "You", "task", text, "", { attachments: images });
   tagWaiting(message);
   setActiveThreadTitle(text || message.typed || "Images");
+}
+
+/** Puts `message` in the thread. What starts a turn stands where it stays; what waits stands below what is written. */
+function showWaiting(message) {
+  makeRow(message);
   ui.timeline.insertBefore(message.row, message.startedTurn ? typingIndicatorEl() : null);
   entries += 1;
   if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
@@ -66,11 +70,23 @@ function keepWaiting({ typed, images, delivery }) {
   return message;
 }
 
+/** Shows `message` as the server has it. */
+function blackOut(message) {
+  message.shown = { text: chatImages.splitImageRefs(message.sent).text, images: message.images };
+  if (message.firstSent === false) activeThreadTitle = "";
+  const { row } = message;
+  if (!row) return;
+  makeRow(message);
+  row.replaceWith(message.row);
+}
+
 /** The server has a message, from this page or from another one. The agent gets it next. */
 function noteSent({ id, text, delivery }) {
   const known = waiting.find((message) => message.id === id);
   if (known) {
     Object.assign(known, { isSent: true, sent: text });
+    // The server blacks out what looks like a secret. It does not stay on the page either.
+    if (known.isMine && text !== known.out) blackOut(known);
     if (known.row) tagWaiting(known);
     else showWaiting(known);
     return;

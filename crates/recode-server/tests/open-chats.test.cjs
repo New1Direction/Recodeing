@@ -536,6 +536,23 @@ test("a chat that is let go of while it is being opened gets no line", async () 
   assert.deepEqual(page.lines.map((line) => line.asks.chat), [undefined, "chat-5"]);
 });
 
+test("what the server blacks out in a message is not on the page either", async () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const { page, b } = await withSecond();
+  await say(page, `Use ${token} for it.`);
+  const { id, delivery } = b.got.at(-1);
+  const text = "Use [REDACTED:github_token] for it.";
+  b.keep(dashboard("sent", { id, delivery, text }));
+  await page.settle();
+  const seen = () => [page.thread(), page.$("composer-chat").textContent, page.$("breadcrumb-view").textContent, ...page.list().map((one) => one.textContent)];
+  assert.ok(!seen().some((one) => one.includes(token)), seen().join("\n"));
+  assert.match(page.$("composer-chat").textContent, /^To: Use \[REDACTED/);
+  b.keep(user(text));
+  await page.settle();
+  assert.equal(page.thread().split("REDACTED").length, 2, "it is there once");
+  assert.equal(page.of("waiting.length"), 0);
+});
+
 test("where there is one agent only, a new session starts in place, as before", async () => {
   const page = openPage();
   await page.settle();
