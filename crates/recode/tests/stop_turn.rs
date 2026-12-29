@@ -6,6 +6,8 @@
 mod dashboard;
 
 use dashboard::{Dashboard, Page, is, message};
+use recode_llm::claude_agent::TOOL_PREFIX;
+use recode_llm::claude_agent::testkit::{FakeClaude, FakeScenario};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::time::Duration;
@@ -225,6 +227,87 @@ async fn a_stop_that_comes_too_late_changes_nothing() {
     let sent = last_request(&dash);
     assert_eq!(sent.len(), 3, "{sent:#?}");
     assert!(!dash.sent().contains("stopped this turn"));
+}
+
+/// A page on a chat that uses a Claude plan, with `fake` in the place of Claude Code.
+async fn on_a_claude_plan(fake: &FakeClaude) -> (Dashboard, Page) {
+    let claude = fake.path().to_owned();
+    let mut dash = Dashboard::with(move |_, command| {
+        command.env("RECODE_CLAUDE_PATH", claude);
+    })
+    .await;
+    let chat = dash.own_chat().await;
+    let model = json!({"provider": "claude-agent", "model": "sonnet"});
+    let (status, answer) = dash.call_in(&chat, "model", model).await;
+    assert_eq!(status, 200, "{answer}");
+    let page = dash.page_on(&chat).await;
+    (dash, page)
+}
+
+/// What the one Claude Code that was told `words` was told, line by line.
+fn told_claude(fake: &FakeClaude, words: &str) -> Vec<String> {
+    let runs = fake.recorded_runs().into_iter();
+    let runs = runs.map(|run| run.stdin_messages.iter().map(Value::to_string).collect());
+    let has = |lines: &Vec<String>| lines.iter().any(|line| line.contains(words));
+    let mut found: Vec<Vec<String>> = runs.filter(has).collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    found.remove(0)
+}
+
+#[tokio::test]
+async fn a_reply_from_a_claude_plan_is_stopped_and_the_chat_goes_on() {
+    let fake = FakeClaude::new(FakeScenario {
+        reply_text: "What it says first.".into(),
+        pause_secs: 30.0,
+        ..FakeScenario::default()
+    });
+    let (_dash, mut page) = on_a_claude_plan(&fake).await;
+    page.send(message("m1", "begin")).await;
+    page.until(|event| event["type"] == "stream_event").await;
+    let told = stop(&mut page).await;
+    let is_reply = |event: &&Value| event["type"] == "assistant";
+    assert_eq!(told.iter().filter(is_reply).count(), 1, "{told:#?}");
+
+    fake.set_scenario(FakeScenario {
+        reply_text: "The other thing.".into(),
+        ..FakeScenario::default()
+    });
+    let said = page.turn("m2", "this instead").await;
+    let reply = said.iter().find(is_reply).expect("a reply").to_string();
+    assert!(reply.contains("The other thing."), "{reply}");
+    let last = told_claude(&fake, "this instead").pop().unwrap();
+    let parts = ["What it says first.", "stopped this turn", "this instead"];
+    let found = parts.map(|part| last.find(part).unwrap_or_else(|| panic!("{part}: {last}")));
+    assert!(found.is_sorted(), "{last}");
+}
+
+#[tokio::test]
+async fn a_claude_plan_learns_that_its_command_was_stopped() {
+    let command = json!({"command": dashboard::long_command()});
+    let call = (
+        format!("{TOOL_PREFIX}execute_command"),
+        "toolu_1".into(),
+        command,
+    );
+    let fake = FakeClaude::new(FakeScenario {
+        tool_calls: vec![call],
+        ..FakeScenario::default()
+    });
+    let (dash, mut page) = on_a_claude_plan(&fake).await;
+    page.send(message("m1", "run something long")).await;
+    let project = dash.top.path().join("project");
+    while !project.join("begun.txt").exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    stop(&mut page).await;
+    page.turn("m2", "do not run it").await;
+    let lines = told_claude(&fake, "do not run it");
+    let result = lines.iter().position(|line| line.contains("interrupted"));
+    let result = result.unwrap_or_else(|| panic!("no result: {lines:#?}"));
+    assert!(lines[result].contains("begun"), "{}", lines[result]);
+    let words = lines.iter().position(|line| line.contains("do not run it"));
+    assert!(Some(result) <= words, "{lines:#?}");
+    assert!(!project.join("late.txt").exists());
 }
 
 #[test]
