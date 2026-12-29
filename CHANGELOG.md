@@ -2,6 +2,25 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.35.0] - 2026-12-29
+
+### Added
+
+- **Structured test & build output folding for capped shell runs.** Recognized test and build runners (`cargo test`/`nextest`/`build`/`check`/`clippy`, `pytest`, `go test`, `node --test`, `jest`, `vitest`, `npm`/`pnpm`/`yarn test`) fold passing and progress boilerplate before returning output to the model while keeping all failures, compiler errors, panics, stack traces, and summary lines intact. Secret redaction still runs before folding, and the full unfolded redacted output stays in the overflow log file.
+- **Deterministic per-turn error-loop circuit breaker.** Consecutive identical tool failures (normalized across tool name, target path/command, and line/column/timing noise) append a cache-safe `[Recodeing loop-breaker]` hint at failure #3 without mutating earlier messages, trip non-fatally at failure #5 with `[Recodeing circuit-breaker]`, and short-circuit repeated calls before execution until the model pivots, succeeds, or mid-turn human steering arrives. Opt-in `--max-identical-failures` still aborts fatally when set.
+
+### Changed
+
+- **Single-buffer zero-copy second look for `/undo`.** Turn-undo snapshots now store bytes as `Arc<[u8]>`, reuse a single bounded scratch buffer (`<= 512 KiB`) across reads, and share unchanged `Arc<[u8]>` entries on the second scan without per-file allocations or copies while continuing to read every file.
+- **Pre-request SQLite `fsync` coalescing.** Pre-request take creation, run start, user prompt, riff, guidance, and keep-rolling writes now coalesce into the `model_call_sent` WAL commit rather than syncing separately before each model request, cutting a fresh one-shot turn from 7 to 3 WAL syncs (and subsequent turns from 5 to 3) with crash durability intact across `model_call_sent`, `model_call_completed`, and `end_run`.
+- **Host `PATH` hardening for `git`, `gh`, and `curl`.** Subprocess lookups for `git`, `gh`, and `curl` resolve through Recodeing's safe host path helpers so untrusted workspace or temp directories on `PATH` cannot hijack them.
+
+### Fixed
+
+- **`--max-cost` now prices Claude plan aliases.** Aliases such as `opus`, `sonnet`, `haiku`, `fable`, and `opus[1m]` now map to their underlying pricing models so `--max-cost` enforces spend ceilings accurately instead of treating them as unpriced.
+- **`recode undo` works in projects beyond 1,500 files.** Mutating file tools capture each target's pre-edit contents on demand even when a workspace exceeds the 1,500-file / 16 MiB automatic full-tree snapshot cap, and overflow messages state the exact cap.
+- **Zero CSP violations and non-blocking dashboard errors.** Removed the remaining inline `style="..."` attributes in the dashboard shell and replaced blocking browser `alert()` dialogs across Plugins, Coordinator, and Voice Orb views with inline `role="alert"` banners.
+
 ## [1.34.0] - 2026-12-29
 
 ### Added
