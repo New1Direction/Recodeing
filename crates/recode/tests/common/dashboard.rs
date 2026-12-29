@@ -76,6 +76,10 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
         let input = json!({"command": format!("touch {path}")});
         ("Leaving.", vec![("execute_command", input)])
+    } else if let Some((_, rest)) = last.split_once("please add to ") {
+        let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
+        let input = json!({"command": format!("echo more >> {path}")});
+        ("Adding a line.", vec![("execute_command", input)])
     } else if last.contains("run something long") {
         let input = json!({"command": LONG_COMMAND});
         (

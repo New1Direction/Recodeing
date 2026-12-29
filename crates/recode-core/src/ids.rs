@@ -97,6 +97,15 @@ macro_rules! id_type {
                 &self.0
             }
 
+            /// When it was made, in milliseconds since the Unix epoch.
+            pub fn unix_ms(&self) -> u64 {
+                let time = self.0[$prefix.len()..].bytes().take(ULID_LEN - 16);
+                time.fold(0, |ms, digit| {
+                    let value = CROCKFORD.iter().position(|known| *known == digit);
+                    (ms << 5) | value.unwrap_or(0) as u64
+                })
+            }
+
             /// The first eight characters after the prefix. Enough to tell takes apart on screen.
             pub fn short(&self) -> &str {
                 let body = &self.0[$prefix.len()..];
@@ -166,6 +175,13 @@ mod tests {
         let upper = id.as_str().to_ascii_uppercase().replace("MSG_", "msg_");
         assert_eq!(MessageId::parse(&upper), Ok(id.clone()));
         assert_eq!(id.to_string().parse::<MessageId>(), Ok(id));
+    }
+
+    #[test]
+    fn an_id_says_when_it_was_made() {
+        for ms in [0, 1, 1_798_579_542_937, 0xFFFF_FFFF_FFFF] {
+            assert_eq!(MessageId::from_parts(ms, [0xFF; 10]).unix_ms(), ms);
+        }
     }
 
     #[test]

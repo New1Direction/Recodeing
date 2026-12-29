@@ -15,7 +15,7 @@
 //! - The permission level is one for all of them. A change of it starts every agent again, and ends their turns.
 //! - A chat that is not saved, or that has no message yet, is gone once it is closed.
 
-use super::changed::{Changed, Claims};
+use super::changed::{Changed, Claims, Whose};
 use super::{Chat, LiveChildState, RuntimeOrchEnv};
 use crate::session::history::History;
 use crate::{Shared, json_response};
@@ -24,6 +24,7 @@ use axum::response::Response;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(doc)]
@@ -279,9 +280,17 @@ impl LiveSessionManager {
         false
     }
 
-    /// Tell the other chats what the agent of the chat `by` changed.
+    /// Whose the changes since the beginning of a turn of the conversation `take` are. `ran` is when it began and
+    /// ended, in milliseconds since the Unix epoch.
+    pub(crate) fn whose(&self, take: &str, ran: &RangeInclusive<u64>) -> Whose {
+        self.claims.whose(take, ran)
+    }
+
+    /// Keep what the agent of the chat `by` changed, and tell the other chats.
     pub(super) async fn tell_the_others(&self, by: &Arc<Chat>, changed: Changed) {
-        let files = self.claims.claim(&by.id, changed);
+        let take = by.open_conversation().await.0;
+        let take = take.as_deref().unwrap_or(&by.id);
+        let files = self.claims.claim(take, changed);
         for chat in self.all() {
             if !Arc::ptr_eq(&chat, by) && !files.is_empty() {
                 chat.tell_of_changes(&by.id, &files).await;

@@ -10,6 +10,9 @@
     const headers = {};
     const tok = token();
     if (tok) headers.Authorization = `Bearer ${tok}`;
+    // The chat on the screen, which is the one that a button of a receipt is in.
+    const chat = document.getElementById("state")?.dataset?.chat;
+    if (chat) headers["x-recode-chat"] = chat;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(path, {
       method,
@@ -50,13 +53,15 @@
     return setIco(b, iconName, label, 13);
   }
 
-  // What an undo could not bring back. A name that ends with "/" is a folder nobody could look at.
-  function notPutBack(names) {
+  // What an undo could not bring back, and what it left alone. A name that ends with "/" is a folder nobody could
+  // look at.
+  function notPutBack(names, others) {
     const isFolder = (name) => name.endsWith("/");
     const said = (names, before) => (names.length ? [`${before}: ${names.join(", ")}`] : []);
     return [
       ...said(names.filter((name) => !isFolder(name)), "Not put back, because there is no copy"),
       ...said(names.filter(isFolder), "Could not be looked at, so what changed there is not known"),
+      ...said(others, "Changed by another chat, so left as it is"),
     ].join(". ");
   }
 
@@ -115,7 +120,8 @@
     const hasHtml = files.some((f) => /\.(html|htm|css|js|tsx|jsx)$/i.test(String(f?.path || "")));
     const acts = make("div", "wr-actions");
     if (files.length > 0) {
-      let undone = false;
+      // The turn that this receipt took back, while it can be redone.
+      let undone = null;
       const stays = make("p", "wr-stays");
       acts.append(
         icoBtn("compass", "Tour Changes", "button secondary btn-xs", () => {
@@ -126,12 +132,12 @@
           try {
             if (!undone) {
               const done = await api("POST", "/api/undo/apply", {});
-              undone = true;
-              stays.textContent = notPutBack(done?.outcome?.missed || []);
+              undone = { id: done?.outcome?.id };
+              stays.textContent = notPutBack(done?.outcome?.missed || [], done?.left || []);
               setIco(b, "redo", "Redo Turn", 13);
             } else {
-              await api("POST", "/api/undo/redo", {});
-              undone = false;
+              await api("POST", "/api/undo/redo", undone);
+              undone = null;
               stays.textContent = "";
               setIco(b, "undo", "Undo Turn", 13);
             }

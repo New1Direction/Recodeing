@@ -596,7 +596,7 @@ async fn live_reader_loop(
 ) {
     let mut output = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
     let mut check = StreamCheck::new();
-    let mut calls = changed::Calls::default();
+    let mut calls = changed::Calls::in_project(shared.current_project());
 
     loop {
         let next = output.next().await;

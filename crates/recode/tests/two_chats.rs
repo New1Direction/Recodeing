@@ -80,6 +80,84 @@ async fn a_request_changes_only_the_chat_it_names() {
 }
 
 #[tokio::test]
+async fn undo_and_redo_are_for_a_turn_of_the_chat_that_asks() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let project = dash.top.path().join("project");
+    let there = || ["new.txt", "second.txt"].map(|file| project.join(file).exists());
+    dash.turn("write new.txt").await;
+    let (second, mut page) = open_beside(&dash, &first).await;
+    let (third, _page) = open_beside(&dash, &second).await;
+    page.turn("m1", "please touch second.txt").await;
+    assert_eq!(there(), [true, true]);
+
+    let undo = async |chat: &str| dash.call_in(chat, "undo/apply", json!({})).await;
+    let (status, undone) = undo(&first).await;
+    assert_eq!((status, there()), (200, [false, true]), "{undone}");
+    let (status, refused) = undo(&first).await;
+    assert_eq!((status, there()), (409, [false, true]), "{refused}");
+    let (status, refused) = undo(&third).await;
+    assert_eq!((status, there()), (409, [false, true]), "{refused}");
+    let (status, refused) = undo("chat-gone").await;
+    assert_eq!((status, &refused["error"]), (409, &json!("chat_closed")));
+    let (status, also) = undo(&second).await;
+    assert_eq!((status, there()), (200, [false, false]), "{also}");
+
+    // The page says which turn it wants back. The newest that was undone is the second chat's.
+    let again = json!({"id": undone["outcome"]["id"]});
+    let (status, redone) = dash.call_in(&first, "undo/redo", again.clone()).await;
+    assert_eq!((status, there()), (200, [true, false]), "{redone}");
+    let (status, refused) = dash.call_in(&first, "undo/redo", again).await;
+    assert_eq!((status, there()), (409, [true, false]), "{refused}");
+}
+
+#[tokio::test]
+async fn undo_leaves_alone_what_another_chat_changed_while_the_turn_ran() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let project = dash.top.path().join("project");
+    let there = || ["first.txt", "second.txt"].map(|file| project.join(file).exists());
+    let (second, mut page) = open_beside(&dash, &first).await;
+    let (third, mut asks) = open_beside(&dash, &second).await;
+
+    // The turns of the first and the third chat run around the one of the second.
+    dash.send("wait long, please touch first.txt").await;
+    asks.send(message("m1", "wait long, I only ask")).await;
+    while dash.event().await["type"] != "user" {}
+    asks.until(|event| event["type"] == "user").await;
+    page.turn("m1", "please touch second.txt").await;
+    while !is(&dash.event().await, "idle") {}
+    asks.until(|event| is(event, "idle")).await;
+    assert_eq!(there(), [true, true]);
+
+    let undo = async |chat: &str| dash.call_in(chat, "undo/apply", json!({})).await;
+    let (status, refused) = undo(&third).await;
+    assert_eq!((status, there()), (409, [true, true]), "{refused}");
+    let (status, undone) = undo(&first).await;
+    assert_eq!((status, there()), (200, [false, true]), "{undone}");
+    assert_eq!(undone["left"], json!(["second.txt"]));
+    let (status, undone) = undo(&second).await;
+    assert_eq!((status, there()), (200, [false, false]), "{undone}");
+}
+
+#[tokio::test]
+async fn undo_is_refused_when_another_chat_changed_the_same_file_meanwhile() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let (_, mut page) = open_beside(&dash, &first).await;
+    dash.send("wait long, please add to a.txt").await;
+    while dash.event().await["type"] != "user" {}
+    page.turn("m1", "please add to a.txt").await;
+    while !is(&dash.event().await, "idle") {}
+
+    let (status, refused) = dash.call_in(&first, "undo/apply", json!({})).await;
+    assert_eq!(status, 409, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("a.txt"));
+    let file = std::fs::read_to_string(dash.top.path().join("project/a.txt")).unwrap();
+    assert_eq!(file, "what the file says\nmore\nmore\n");
+}
+
+#[tokio::test]
 async fn a_saved_chat_has_one_agent_however_often_it_is_opened() {
     let mut dash = Dashboard::new().await;
     let first = dash.own_chat().await;

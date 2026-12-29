@@ -265,6 +265,37 @@ test("the receipt and the steps of a plan stand under the reply of their own cha
   assert.equal(page.rows(".rc-plan-card").length, 1, "the steps");
 });
 
+test("Undo and Redo on a receipt are for a turn of the chat on the screen", async () => {
+  const { page, a } = await atWork("Fix it", {
+    answers: {
+      "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }),
+      "POST /api/undo/apply": () => ({
+        ok: true, left: ["notes.md"], outcome: { id: "turn-1", files_changed: ["src/limit.mjs"], missed: ["big.bin"] },
+      }),
+      "POST /api/undo/redo": () => ({ ok: true, outcome: { id: "turn-1" } }),
+    },
+  });
+  page.load("work-receipt.js");
+  a.say(system("notice", { level: "info", text: "Model response for step 1 is arriving." }));
+  await openAnother(page);
+  a.keep(reply("The window slides now."), ...ended);
+  await page.pass(500);
+  show(page, "Fix it");
+  await page.pass(500);
+  buttons(page, "Undo Turn")[0].click();
+  await page.pass(50);
+  const [stays] = page.rows(".wr-stays");
+  assert.match(stays.textContent, /there is no copy: big\.bin\. Changed by another chat, .*: notes\.md$/);
+  buttons(page, "Redo Turn")[0].click();
+  await page.pass(50);
+  assert.equal(stays.textContent, "");
+  const asked = page.asked.filter((one) => one.what.startsWith("POST /api/undo"));
+  assert.deepEqual(asked.map((one) => [one.what, one.headers["x-recode-chat"], { ...one.body }]), [
+    ["POST /api/undo/apply", "chat-a", {}],
+    ["POST /api/undo/redo", "chat-a", { id: "turn-1" }],
+  ]);
+});
+
 test("the steps of a plan go to the agent of their own chat, however soon the reader leaves it", async () => {
   const { page, a } = await atWork("Plan it");
   page.load("plan-card.js");

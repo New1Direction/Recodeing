@@ -237,6 +237,8 @@ your answer. With more than one open, the line above the message box says which 
   are as you left them when you come back.
 - A message is in the chat as soon as you send it. Its tag says what it waits for until the agent takes it.
 - When a file is changed from another chat, this one says so and names the file.
+- **Undo Turn** takes back the newest turn of the chat it is in. What another chat changed while the turn ran
+  stays, and the receipt names it.
 - When you come back to a chat that was idle, its agent reads the list of the project's
   [latest conversations](MEMORY_AND_VAULT.md#memory) again before its next turn.
 
@@ -245,6 +247,10 @@ Limits:
 - Nothing keeps two agents from work that does not fit together. An edit of a file that changed since the
   agent read it keeps the other change, or is refused until the agent has read the file again
   ([the rule](TOOLS.md)). A command that writes to a file is not checked like that.
+- **Undo Turn** takes nothing back when another chat changed one of the turn's files while it ran, and names the
+  file. It knows whose the newest 10,000 changes since the start of the dashboard are, as far as the agents report
+  them; anything else that changed meanwhile goes with the turn. `recode undo` in a terminal takes back the
+  project's newest turn, with everything that changed while it ran.
 - At most 32 chats are open. Beyond eight, those that are idle and on no page are closed. They are saved, and
   open again from the list.
 - The permission level is the same for all chats. Changing it starts every agent again and ends their turns.
