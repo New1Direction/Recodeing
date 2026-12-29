@@ -2,6 +2,29 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Several chats at once in the dashboard.** **New chat**, or a chat from the list, opens beside the others, and each has an agent of its own that works on while you are elsewhere. Your text, the cursor, the words you marked and your place are as you left them when you come back. With more than one chat open, the line above the message box says which one gets your message. A chat says when another one changed a file. See [Several chats at once](docs/DASHBOARD.md#several-chats-at-once).
+- **The page finds back to its chats by itself** when the connection drops or you load it again, with the text you had not sent and what the agents did meanwhile. It never sends a message again by itself: one that did not arrive is back in the message box.
+- **`stop_turn` and `reread_memory` in `recode-line@v1`.** The first ends a turn and keeps the session. After the second, an idle agent reads the list of the project's latest conversations again. See the [reference](docs/REFERENCE.md#json-output-for-scripts).
+
+### Changed
+
+- **Stop ends the turn and no longer the session.** The page says **Stopping** until the agent has stopped, and you go on in the same chat. Messages the agent had not taken yet are back in the message box.
+- A message is in its chat as soon as you send it. Its tag says what it waits for until the agent takes it.
+
+### Fixed
+
+- Opening another chat no longer stops the agent of the one you leave.
+- What an agent has written of a reply is still there when you come back to its chat or load the page again before the reply ends.
+- Words you mark in a reply stay marked while the agent writes on.
+- A question from an agent stays in that agent's chat, and is there again after a reload.
+- With the dashboard open in two tabs, a message goes to the agent of the chat in its own tab.
+- The end of a command's output is in sight as soon as the output is there.
+- A line in a reply that is only a heading mark and a space no longer freezes the page.
+
 ## [1.35.0] - 2026-12-29
 
 ### Added
