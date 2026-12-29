@@ -38,7 +38,7 @@
 931 crates/recode-mcp/tests/http.rs
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
-1012 crates/recode-server/src/providers_api.rs
+1004 crates/recode-server/src/providers_api.rs
 919 crates/recode-server/src/store_api.rs
 1443 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs

@@ -73,7 +73,7 @@ test("a plan that was approved goes to the agent that made it", async () => {
       answer: where.endsWith("models") ? answers[where]() : {},
       answers: { ...answers, "POST /api/orchestrator": () => ({}) },
       begin: async (page, a) => {
-        page.of(`providersState = ${JSON.stringify(partner)}`);
+        page.of(`renderProvidersModal(${JSON.stringify(partner)})`);
         page.of('renderOrchestratorUi("plan")');
         await say(page, "Plan it");
         takes(a);
@@ -597,4 +597,132 @@ test("the card of a team stands in the chat that sent for it", async () => {
   assert.ok(page.screen() === before || !page.thread().includes("Build the page"), "it is not in the other chat");
   show(page, "Fix the limiter");
   assert.match(page.thread(), /Build the page/);
+});
+
+const OPUS = { provider: "anthropic", model: "claude-opus-5-5" };
+const NEON = { provider: "gemini", model: "gemini-4-neon" };
+
+test("a plan that ended out of sight offers the helper of its own chat", async () => {
+  const mix = (lead, helper) => ({
+    orchestrator_provider: lead.provider, orchestrator_model: lead.model, subagent_provider: helper?.provider, subagent_model: helper?.model,
+    models: [], providers: [], available_models: [OPUS, NEON],
+  });
+  const mixes = { "chat-a": mix(OPUS, NEON), "chat-1": mix(NEON, { provider: "deepseek", model: "deepseek-v4" }) };
+  const answer = ({ headers }) => mixes[headers["x-recode-chat"]];
+  const { page, a } = await atWork("Plan it", {
+    answers: { "GET /api/providers": answer, "POST /api/orchestrator/models": answer, "POST /api/orchestrator": () => ({}) },
+  });
+  page.of("void switchOrchestrator('plan')");
+  await page.pass(50);
+  await openAnother(page);
+  page.of("void applyOrchestratorModels()");
+  await page.pass(50);
+  a.keep(reply("1. Change the limiter\n2. Run the tests"), ...ended);
+  await page.pass(50);
+  show(page, "Plan it");
+  const offered = page.$("timeline").querySelectorAll("button").map((one) => one.textContent);
+  assert.deepEqual(offered.filter((one) => one.startsWith("Execute on ")), ["Execute on gemini-4-neon"]);
+});
+
+test("a model that was found after the start can be chosen in a new chat, and in one that is connected again", async () => {
+  const known = [{ ...OPUS, label: "Opus" }];
+  const found = { ...NEON, label: "Neon" };
+  const { page, a } = await atRest({ "GET /api/providers": () => ({ models: [], providers: [], available_models: [...known, found] }) });
+  const offered = () => page.$("model-select").options.map((one) => one.textContent);
+  page.of("void loadProviders(true)");
+  await page.pass(50);
+  const all = offered();
+  const at = String(all.indexOf("Neon"));
+  assert.notEqual(at, "-1");
+  page.$("rail-new-chat-btn").click();
+  await page.settle();
+  page.line().open({ chat: "chat-1", available_models: known }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  assert.deepEqual(offered(), all);
+  page.of("modelInUse = { provider: 'gemini', model: 'gemini-4-neon' }");
+  page.line().drop();
+  await page.pass(1_000);
+  page.line().open({ chat: "chat-1", resumed: true, available_models: known, ...NEON }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  assert.deepEqual(offered(), all);
+  assert.equal(page.$("model-select").value, at, "it is the one in use");
+  assert.equal(a.readyState, 1);
+});
+
+test("Pause Agent is about the agent of the chat on the screen", async () => {
+  const { page, a, b } = await withSecond();
+  await say(page, "Write the docs");
+  takes(b);
+  page.load("coop-browser.js");
+  await page.settle();
+  const button = () => page.$("rc-coop-bar").querySelector('[data-coop="pause"]');
+  const press = async () => {
+    button().click();
+    await page.settle();
+  };
+  const told = (line) => line.got.map((one) => one.type).filter((type) => type === "pause" || type === "resume");
+  await press();
+  assert.deepEqual([told(a), told(b)], [[], ["pause"]]);
+  assert.equal(button().textContent, "Resume Agent");
+  show(page, "Fix the limiter");
+  page.changed(page.$("state"));
+  assert.equal(button().textContent, "Pause Agent", "this one goes on");
+  await press();
+  assert.deepEqual([told(a), told(b)], [["pause"], ["pause"]]);
+  show(page, "Write the docs");
+  page.changed(page.$("state"));
+  assert.equal(button().textContent, "Resume Agent");
+  await press();
+  assert.deepEqual([told(a), told(b)], [["pause"], ["pause", "resume"]]);
+});
+
+test("the model of an account that was connected is used in the chat where that was done", async () => {
+  const { page } = await endsInItsChat({
+    where: "POST /api/model",
+    answer: NEON,
+    begin: (page) => {
+      page.of(`renderProvidersModal(${JSON.stringify({ providers: [], models: [{ ...NEON, connected: true }], available_models: [NEON] })})`);
+      page.of("ended = true; void activateConnectedProviderIfInterrupted('gemini')");
+    },
+  });
+  assert.deepEqual({ ...page.of("modelInUse") }, OPUS);
+  show(page, "Fix the limiter");
+  assert.deepEqual({ ...page.of("modelInUse") }, NEON);
+});
+
+test("what is slow in one chat does not hold up a message or a command in another", async () => {
+  const push = held();
+  const { page, a, b } = await withSecond({ answers: { "POST /api/changes/push": push.answer } });
+  show(page, "Fix the limiter");
+  page.$("changes-push-btn").click();
+  await page.settle();
+  show(page, "New chat");
+  await say(page, "/perm nobody");
+  assert.match(page.thread(), /Unknown permission tier/);
+  await say(page, "How do I run it?");
+  assert.deepEqual(messages(b), ["How do I run it?"]);
+  show(page, "Fix the limiter");
+  const before = messages(a);
+  await say(page, "and then the docs");
+  assert.deepEqual(messages(a), before, "in its own chat it comes after what was asked for before");
+  push.give({ output: "pushed" });
+  await page.pass(50);
+  assert.deepEqual(messages(a), [...before, "and then the docs"]);
+});
+
+test("a message that is sent while another project is being opened is in the box there", async () => {
+  const other = held();
+  const { page, b } = await withSecond({ answers: { "POST /api/workspaces/switch": other.answer } });
+  show(page, "Fix the limiter");
+  page.of("void globalThis.recodeSwitchWorkspace('/work/blog')");
+  await page.settle();
+  show(page, "New chat");
+  await say(page, "How do I run it?");
+  assert.deepEqual(messages(b), [], "this agent is about to be stopped");
+  other.give({ current_name: "blog", current: "/work/blog", current_path: "/work/blog", recent: [] });
+  await page.pass(200);
+  const line = page.line().open({ chat: "chat-2", project: "/work/blog" }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "How do I run it?");
+  assert.deepEqual([messages(b), messages(line)], [[], []]);
 });

@@ -137,6 +137,7 @@ async function loadWorkspaces() {
 }
 
 async function switchWorkspacePath(path) {
+  const go = globalThis.holdMessages?.();
   try {
     setBanner(ui["workspace-feedback"], "Switching workspace...");
     const res = await fetch("/api/workspaces/switch", {
@@ -158,7 +159,10 @@ async function switchWorkspacePath(path) {
     globalThis.recodeProjectSwitched();
   } catch {
     setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
-  } finally { pendingAction = null; }
+  } finally {
+    pendingAction = null;
+    go?.();
+  }
 }
 // Loads again what the page shows of a project, for the one that is open now. Its models replace the other's.
 globalThis.recodeProjectSwitched = () => {

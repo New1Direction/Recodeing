@@ -183,6 +183,22 @@ pub(crate) fn ready_event(
     })
 }
 
+/// [`ready_event`] with the project that is open now. The dashboard may have been started in another one.
+pub(crate) fn ready_now(
+    state: &Shared,
+    provider: Option<&str>,
+    model: Option<&str>,
+    orchestrator: Option<&str>,
+    take_id: Option<&str>,
+) -> Value {
+    let mut ready = ready_event(&state.config, provider, model, orchestrator, take_id);
+    let project = state.current_project();
+    let project = project.to_str().and_then(|name| display_field(name, 4096));
+    ready["project_redacted"] = project.as_ref().is_some_and(|name| name.1).into();
+    ready["project"] = project.map(|name| name.0).into();
+    ready
+}
+
 pub(crate) async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {
     let value = json!({
         "type": "dashboard",

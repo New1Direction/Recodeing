@@ -645,6 +645,7 @@ async function applyFrontierPairing(direction, opts = {}) {
 }
 
 async function activateConnectedProviderIfInterrupted(providerId) {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   const inUse = availableModels[Number(ui["model-select"]?.value)]?.provider;
   const first = inUse !== providerId && window.RecodeAgentReady?.connectedAccounts?.(providersState).join() === providerId;
   if (!providerId || sessionMode !== "live" || (!finishing && !ended && !first)) return;
@@ -663,6 +664,6 @@ async function activateConnectedProviderIfInterrupted(providerId) {
   await switchModel(providerId, chosen.model);
   const merged = mergeAvailableModels(availableModels, providersState?.available_models);
   if (merged.length > 0) {
-    syncModelSwitcher(providerId, chosen.model, merged);
+    here(() => syncModelSwitcher(providerId, chosen.model, merged));
   }
 }

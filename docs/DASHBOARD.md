@@ -238,6 +238,8 @@ your answer. With more than one open, the line above the message box says which 
 - Going to another chat stops nothing. Your text, the cursor, the words you marked and your place in the chat
   are as you left them when you come back.
 - A message is in the chat as soon as you send it. Its tag says what it waits for until the agent takes it.
+- The model, its helpers, the mode and the effort are those of the chat. A new chat begins with the ones of the
+  chat it is opened from.
 - When a file is changed from another chat, this one says so and names the file.
 - **Undo Turn** takes back the newest turn of the chat it is in. What another chat changed while the turn ran
   stays, and the receipt names it.
@@ -256,6 +258,7 @@ Limits:
 - At most 32 chats are open. Beyond eight, those that are idle and on no page are closed. They are saved, and
   open again from the list.
 - The permission level is the same for all chats. Changing it starts every agent again and ends their turns.
+- A swarm, a thread, a bot and the Oracle start with the model that was chosen last, in whichever chat that was.
 - An agent reads the settings, skills and MCP servers when it starts. A change of them reaches new chats, and not
   the agents that are there already.
 - A shared link shows the chat that was opened last when the guest came. It says nothing of the others.

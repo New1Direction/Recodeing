@@ -267,12 +267,12 @@ for (const zone of [ui.composer, document.querySelector(".timeline-frame")]) {
 }
 
 function resolvePlanExecutionPartner() {
-  const leadProvider = providersState?.orchestrator_provider || "";
+  const leadProvider = modelInUse?.provider || "";
   const leadModel =
-    providersState?.orchestrator_model ||
+    modelInUse?.model ||
     (ui["model"]?.textContent && ui["model"].textContent !== "—" ? ui["model"].textContent : "");
-  const subP = providersState?.subagent_provider;
-  const subM = providersState?.subagent_model;
+  const subP = helperInUse?.provider;
+  const subM = helperInUse?.model;
   if (subP && subM && (subP !== leadProvider || subM !== leadModel)) {
     return {
       leadProvider,

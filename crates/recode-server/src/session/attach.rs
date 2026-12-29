@@ -10,7 +10,7 @@
 //! - A line that is only shown while it is written, such as a tool's progress, is not repeated.
 
 use super::{Chat, bus, event};
-use crate::{SOCKET_TIMEOUT, Shared, notice, ready_event};
+use crate::{SOCKET_TIMEOUT, Shared, display_field, notice, ready_now};
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -80,13 +80,17 @@ impl Chat {
             return Err(("error", message));
         };
         let (lines, resumed) = guard.history.for_page(seen);
-        let mut ready = ready_event(
-            &shared.config,
+        let mut ready = ready_now(
+            shared,
             guard.provider.as_deref(),
             guard.model.as_deref(),
             Some(guard.orchestrator.as_str()),
             guard.active_take_id.as_deref(),
         );
+        let shown =
+            |name: &Option<String>| display_field(name.as_deref()?, 1024).map(|name| name.0);
+        ready["subagent_provider"] = shown(&guard.subagent_provider).into();
+        ready["subagent_model"] = shown(&guard.subagent_model).into();
         ready["chat"] = self.id.as_str().into();
         ready["resumed"] = resumed.into();
         ready["start_missing"] = guard.history.start_missing().into();
@@ -230,7 +234,8 @@ async fn pass_on(
                     };
                     if !allowed {
                         bus::audit_share_denied(state, share_id);
-                        notice(socket, "input_rejected", "Your share role cannot perform that session action.").await;
+                        let refused = ("input_rejected", "Your share role cannot perform that session action.");
+                        crate::changes_api::tell_refused(socket, refused, &line).await;
                     } else if let Err(refused) = chat.handle_ws_input(state, &line).await {
                         crate::changes_api::tell_refused(socket, refused, &line).await;
                         if refused.0 == "error" {

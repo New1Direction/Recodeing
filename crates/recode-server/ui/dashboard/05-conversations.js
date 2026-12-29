@@ -500,7 +500,8 @@ function showReady(event) {
     typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
   void loadRunChoices();
-  syncModelSwitcher(provider, model, event.available_models);
+  // The event has the models that were known when the dashboard started.
+  syncModelSwitcher(provider, model, mergeAvailableModels(availableModels, event.available_models));
   helperInUse = { provider: event.subagent_provider, model: event.subagent_model };
   drawModelMix();
   if (!isProjectShown) showProject(event);

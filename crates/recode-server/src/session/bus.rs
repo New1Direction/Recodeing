@@ -6,7 +6,7 @@
 
 use crate::{
     CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, SOCKET_TIMEOUT, Shared,
-    fits_input_budget, notice, ready_event, stop_reason, valid_input, write_input,
+    fits_input_budget, notice, ready_now, stop_reason, valid_input, write_input,
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
@@ -180,8 +180,8 @@ pub(super) async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>
         return;
     };
     let mut stderr = child.take_stderr().map(stop_reason::relay);
-    let ready = ready_event(
-        &state.config,
+    let ready = ready_now(
+        &state,
         state.config.intro.provider.as_deref(),
         state.config.intro.model.as_deref(),
         None,

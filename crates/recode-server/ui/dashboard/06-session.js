@@ -626,7 +626,7 @@ ui.composer.addEventListener("submit", async (event) => {
       ui.prompt.value = "";
       syncPromptRows();
       const run = inThisChat(() => executeSlashCommand(parsed));
-      void Promise.resolve(pendingAction).catch(() => {}).then(run);
+      void whatRuns().then(run);
       return;
     }
     // It reads at once how the message is to be delivered.

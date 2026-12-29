@@ -100,7 +100,7 @@ pub(crate) use request_auth::{api_authenticated, host_matches, origin_matches};
 pub(crate) use responses::{apply_security_headers, json_response, status_response};
 pub(crate) use session_socket::{
     CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, SOCKET_TIMEOUT, display_field,
-    fits_input_budget, notice, ready_event, valid_input, write_input,
+    fits_input_budget, notice, ready_now, valid_input, write_input,
 };
 pub(crate) use shared::Shared;
 

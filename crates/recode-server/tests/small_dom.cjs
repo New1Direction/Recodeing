@@ -234,6 +234,16 @@ class Element extends Node {
   get options() {
     return this.querySelectorAll("option");
   }
+  insertAdjacentElement(where, node) {
+    if (where === "beforebegin") this.before(node);
+    else if (where === "afterend") this.after(node);
+    else throw new Error(`the small page does not know the place ${where}`);
+    return node;
+  }
+  set innerHTML(html) {
+    this.replaceChildren();
+    fill(this, html, this.ownerDocument);
+  }
   matches(selector) {
     return isMatch(this, selector, null);
   }
@@ -329,14 +339,14 @@ function isMatch(node, selectors, scope) {
 
 const TOKEN = /<!--[\s\S]*?-->|<!doctype[^>]*>|<\/([\w-]+)\s*>|<([\w-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*\/?>|[^<]+/gi;
 
-function fill(top, html) {
+function fill(top, html, ownerDocument = top) {
   let at = top;
   for (const [token, end, start, said] of html.matchAll(TOKEN)) {
     if (end) {
       while (at.nodeName !== end.toUpperCase()) at = at.parentNode;
       at = at.parentNode;
     } else if (start) {
-      const node = Object.assign(new Element(start), { ownerDocument: top });
+      const node = Object.assign(new Element(start), { ownerDocument });
       for (const [, name, , a, b] of said.matchAll(/([^\s=>/]+)(\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) node.setAttribute(name, a ?? b ?? "");
       at.append(node);
       if (!VOID.has(node.nodeName) && !token.endsWith("/>")) at = node;

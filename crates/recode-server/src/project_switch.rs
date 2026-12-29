@@ -1,10 +1,11 @@
 //! Opening another project folder in a running dashboard, and what goes along with it.
 
-use crate::{DashboardConfig, Shared, project_settings};
+use crate::{DashboardConfig, Shared, project_settings, session};
+use axum::http::HeaderMap;
 use recode_core::paths::Dirs;
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, PoisonError},
 };
 
 /// The provider and model for helper agents. `None` for each means the main one.
@@ -36,6 +37,15 @@ impl RoutingSelectionState {
             subagent_provider,
             subagent_model,
         }
+    }
+
+    /// The models of the chat that a request is about. Without one they are those that were chosen last.
+    pub(crate) async fn of_request(state: &Shared, headers: &HeaderMap) -> Self {
+        if let Some(chat) = session::chats::asked_for(state, headers) {
+            return chat.models().await;
+        }
+        let chosen = state.routing_state.lock();
+        chosen.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// What the person picked in the dashboard, which can be none.

@@ -4,7 +4,10 @@
   let streamWs = null;
   let streamOn = false;
   let annotateMode = false;
-  let agentPaused = false;
+  /** The chats whose agent was paused here, and the one on the screen. */
+  const paused = new Set();
+  const stateEl = document.getElementById('state');
+  const chatNow = () => stateEl?.dataset.chat ?? '';
   let viewport = { width: 1280, height: 800 };
   let pins = []; // [{ num, x, y, element, comment }]
   let overlayEl = null;
@@ -42,12 +45,13 @@
 
   function toggleAgentPause() {
     const ctrl = window.RecodeSessionControl;
-    agentPaused = !agentPaused;
+    const pause = !paused.delete(chatNow());
+    if (pause) paused.add(chatNow());
     if (ctrl) {
-      if (agentPaused) ctrl.pause();
+      if (pause) ctrl.pause();
       else ctrl.resume();
     }
-    void api('/api/field/action', 'POST', { action: agentPaused ? 'pause' : 'resume' }).catch(() => {});
+    void api('/api/field/action', 'POST', { action: pause ? 'pause' : 'resume' }).catch(() => {});
     syncToolbar();
   }
 
@@ -262,8 +266,9 @@
       annotBtn.textContent = annotateMode ? `Annotating (${pins.length})` : 'Click-to-Annotate';
     }
     if (pauseBtn) {
-      pauseBtn.classList.toggle('is-paused', agentPaused);
-      pauseBtn.textContent = agentPaused ? 'Resume Agent' : 'Pause Agent';
+      const isPaused = paused.has(chatNow());
+      pauseBtn.classList.toggle('is-paused', isPaused);
+      pauseBtn.textContent = isPaused ? 'Resume Agent' : 'Pause Agent';
     }
   }
 
@@ -309,6 +314,7 @@
     wrap.insertAdjacentElement('beforebegin', barEl);
     wrap.insertAdjacentElement('afterend', trayEl);
     syncToolbar();
+    if (stateEl) new MutationObserver(syncToolbar).observe(stateEl, { attributes: true, attributeFilter: ['data-chat'] });
   }
 
   if (document.readyState === 'loading') {

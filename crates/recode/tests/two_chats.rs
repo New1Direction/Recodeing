@@ -19,6 +19,13 @@ async fn open_beside(dash: &Dashboard, beside: &str) -> (String, Page) {
     (name.to_string(), dash.page_on(name).await)
 }
 
+/// What a page that asks for `query` is told first.
+async fn ready(dash: &Dashboard, query: &str) -> Value {
+    let ready = dash.page(query).await.event().await.unwrap();
+    assert!(is(&ready, "ready"), "{ready}");
+    ready
+}
+
 fn replies(events: &[Value]) -> usize {
     let replies = events.iter().filter(|event| event["type"] == "assistant");
     replies.count()
@@ -77,6 +84,40 @@ async fn a_request_changes_only_the_chat_it_names() {
     let asked = dash.asked();
     let models: Vec<&str> = asked.iter().map(|(model, _)| model.as_str()).collect();
     assert_eq!(models, ["other-model", "test-model", "test-model"]);
+}
+
+#[tokio::test]
+async fn a_page_is_told_the_models_of_its_own_chat() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let (second, _) = open_beside(&dash, &first).await;
+    let mix = json!({"provider": "anthropic", "model": "other-model",
+        "subagent_provider": "gemini", "subagent_model": "helper-model"});
+    let (status, answer) = dash.call_in(&second, "orchestrator/models", mix).await;
+    assert_eq!(status, 200, "{answer}");
+    let helper = json!(["gemini", "helper-model"]);
+    let none = json!([null, null]);
+    for (chat, lead, helper) in [(first, "test-model", none), (second, "other-model", helper)] {
+        let listed = dash.get_in(Some(&chat), "providers").await;
+        assert_eq!(listed["orchestrator_model"], lead, "{chat}");
+        let ready = ready(&dash, &format!("?chat={chat}")).await;
+        assert_eq!(ready["model"], lead, "{chat}");
+        let told = json!([ready["subagent_provider"], ready["subagent_model"]]);
+        assert_eq!(told, helper, "{chat}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_is_told_which_project_is_open_now() {
+    let dash = Dashboard::new().await;
+    let named = async || {
+        ready(&dash, "").await["project"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    assert!(named().await.unwrap().ends_with("/project"));
+    dash.switch_to("other").await;
+    assert!(named().await.unwrap().ends_with("/other"));
 }
 
 #[tokio::test]
@@ -509,6 +550,39 @@ async fn a_guest_who_may_write_can_do_nothing_else() {
     let said = guest.until(|event| is(event, "idle")).await;
     assert_eq!(replies(&said), 1, "{said:#?}");
     assert!(!said.iter().any(|event| is(event, "stopping")), "{said:#?}");
+}
+
+#[tokio::test]
+async fn a_message_that_a_link_does_not_allow_goes_back_to_its_page() {
+    let mut dash = Dashboard::new().await;
+    dash.own_chat().await;
+    let viewer = json!({"label": "viewer", "role": "viewer"});
+    let (status, link) = dash.call("shares", viewer).await;
+    assert_eq!(status, 200, "{link}");
+    let mut viewer = dash.page_of(link["token"].as_str().unwrap(), "").await;
+    viewer.until(|event| is(event, "caught_up")).await;
+    viewer.send(message("m1", "please add a test")).await;
+    let told = viewer.until(|event| is(event, "input_rejected")).await;
+    assert_eq!(
+        told.last().unwrap()["refused"],
+        "please add a test",
+        "{told:#?}"
+    );
+}
+
+/// The page knows its own message again by this.
+#[tokio::test]
+async fn what_a_file_says_comes_after_the_words_that_name_it() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let mut page = dash.page_on(&first).await;
+    page.send(message("m1", "look at @a.txt")).await;
+    let said = page.until(|event| event["type"] == "user").await;
+    let sent = said.iter().find(|event| is(event, "sent")).expect("sent");
+    assert_eq!(sent["text"], "look at @a.txt");
+    let taken = said.last().unwrap()["message"]["content"][0]["text"].clone();
+    let taken = taken.as_str().unwrap();
+    assert!(taken.starts_with("look at @a.txt\n\n[Inline "), "{taken}");
 }
 
 #[tokio::test]

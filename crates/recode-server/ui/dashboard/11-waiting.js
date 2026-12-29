@@ -180,12 +180,23 @@ function drawAgain() {
   for (const message of notSent) showWaiting(message);
 }
 
+let projectOpened = null;
+/** Another project is being opened, which ends every chat. What is sent now waits until what this returns is called. */
+function holdMessages() {
+  let go;
+  projectOpened = new Promise((done) => { go = done; });
+  return go;
+}
+
+/** Ends when what was asked for before in this chat is done, and no other project is being opened. */
+const whatRuns = () => Promise.allSettled([pendingAction, projectOpened]);
+
 /** Does `run` in this chat once all that was sent before is out, what the page does now is done and the chat is connected. */
 function inTurn(run) {
-  const before = pendingAction;
+  const before = whatRuns();
   const here = stayHere();
   const connected = async () => { for (let work; (work = here(() => connecting)); ) await work; };
-  const mine = sending.then(() => before).catch(() => {}).then(connected).then(inThisChat(run));
+  const mine = sending.then(() => before).then(connected).then(inThisChat(run));
   sending = mine.catch(() => {});
   return mine;
 }

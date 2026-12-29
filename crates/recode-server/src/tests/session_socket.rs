@@ -1,10 +1,8 @@
 //! What may pass between the page's socket and the agent.
 
 use super::test_state;
-use crate::session_socket::MAX_INPUT_TOTAL;
-use crate::{
-    CUT_LINE, EditorSelection, fits_input_budget, ready_event, session, valid_input, write_input,
-};
+use crate::session_socket::{MAX_INPUT_TOTAL, ready_event};
+use crate::{CUT_LINE, EditorSelection, fits_input_budget, session, valid_input, write_input};
 use std::path::PathBuf;
 use std::sync::Arc;
 

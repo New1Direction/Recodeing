@@ -66,7 +66,7 @@ function chatState(chat) {
       entries, trimmed, startMissing, olderMessages, openActivity, toolRowMap, swarmChatCardMap, chatMediaTracker,
       activeThreadTitle, timelineFollowing, typingIndicator, streaming, liveFeedInitialized, connecting,
       promptHistoryCursor, promptHistoryDraft, pendingAttachments, ralphState,
-      modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling,
+      modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling, pendingAction,
     } = chat);
     globalThis.recodeChatMediaTracker = chatMediaTracker;
     Object.assign(ui, chat.places);
@@ -77,7 +77,7 @@ function chatState(chat) {
     entries, trimmed, startMissing, olderMessages, openActivity, toolRowMap, swarmChatCardMap, chatMediaTracker,
     activeThreadTitle, timelineFollowing, typingIndicator, streaming, liveFeedInitialized, connecting,
     promptHistoryCursor, promptHistoryDraft, pendingAttachments, ralphState,
-    modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling,
+    modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling, pendingAction,
   };
 }
 
@@ -93,7 +93,7 @@ function newState() {
     activeThreadTitle: "", timelineFollowing: true, typingIndicator: null, streaming: nothingStreaming(),
     liveFeedInitialized: false, connecting: null,
     promptHistoryCursor: -1, promptHistoryDraft: "", pendingAttachments: [], ralphState: noRalphLoop(),
-    modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling,
+    modelInUse, helperInUse, activeOrchestrator, activeEffort, activeFrontierPair, keepRolling, pendingAction: null,
   };
 }
 

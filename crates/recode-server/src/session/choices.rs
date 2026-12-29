@@ -12,6 +12,7 @@
 //! choices.
 
 use super::{Chat, chats};
+use crate::project_switch::RoutingSelectionState;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
@@ -220,6 +221,18 @@ impl Chat {
     pub(crate) async fn choices_view(&self) -> Value {
         let guard = self.inner.lock().await;
         view(&guard.orchestrator, &guard.choices)
+    }
+
+    /// The models that the chat's agent works with.
+    pub(crate) async fn models(&self) -> RoutingSelectionState {
+        let guard = self.inner.lock().await;
+        RoutingSelectionState {
+            provider: guard.provider.clone(),
+            model: guard.model.clone(),
+            subagent_provider: guard.subagent_provider.clone(),
+            subagent_model: guard.subagent_model.clone(),
+            ..RoutingSelectionState::default()
+        }
     }
 
     /// The provider and model for helper agents, from the next start of the agent on.
