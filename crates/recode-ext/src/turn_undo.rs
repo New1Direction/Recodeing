@@ -514,27 +514,17 @@ pub fn status_with_base(
     })
 }
 
+/// Takes back the newest turn, or the turn `specific_id`. The files in `others` stay as they are: somebody else changed
+/// them while the turn ran, or after it.
 pub fn undo_latest(
     project_root: &Path,
     data_dir: Option<&Path>,
     specific_id: Option<&str>,
-) -> Result<TurnUndoOutcome, String> {
-    let base = default_undo_base_dir(data_dir)
-        .ok_or_else(|| "cannot resolve Recodeing data dir".to_owned())?;
-    undo_with_base(project_root, &base, specific_id)
-}
-
-/// As [`undo_latest`] for the turn `id`. The files in `others` stay as they are: somebody else changed them
-/// while the turn ran, or after it.
-pub fn undo_own(
-    project_root: &Path,
-    data_dir: Option<&Path>,
-    id: &str,
     others: &HashSet<String>,
 ) -> Result<TurnUndoOutcome, String> {
     let base = default_undo_base_dir(data_dir)
         .ok_or_else(|| "cannot resolve Recodeing data dir".to_owned())?;
-    undo(project_root, &base, Some(id), others)
+    undo(project_root, &base, specific_id, others)
 }
 
 pub fn undo_with_base(

@@ -103,7 +103,7 @@ fn what_others_changed_while_a_turn_ran_can_stay() {
 
     let turns = status_with_base(&project, &undo).unwrap().undo_entries;
     let others = ["theirs.txt", "large.bin"].map(str::to_owned).into();
-    let undone = undo_own(&project, Some(tmp.path()), &turns[0].id, &others).unwrap();
+    let undone = undo_latest(&project, Some(tmp.path()), Some(&turns[0].id), &others).unwrap();
     assert_eq!(undone.files_changed, ["own.txt"]);
     assert!(undone.missed.is_empty(), "{:?}", undone.missed);
     assert_eq!([read("own.txt"), read("theirs.txt")], ["before", "theirs"]);

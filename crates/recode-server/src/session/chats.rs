@@ -211,13 +211,11 @@ impl LiveSessionManager {
         });
     }
 
-    /// Close every chat but the current one, which begins again: the project's folder is another one now.
-    pub(crate) async fn start_fresh_take(
-        self: &Arc<Self>,
-        shared: &Arc<Shared>,
-    ) -> Result<(), &'static str> {
+    /// Close every chat but the current one, which begins again: the project's folder is another one now. Where its agent
+    /// does not start, the page that connects next is told why.
+    pub(crate) async fn start_fresh_take(self: &Arc<Self>, shared: &Arc<Shared>) {
         let (chats, shared) = (self.clone(), shared.clone());
-        to_the_end(async move {
+        let _ = to_the_end(async move {
             let _one = chats.one_at_a_time.lock().await;
             let others = std::mem::take(&mut chats.open().others);
             join_all(others.iter().map(|chat| chat.close())).await;
@@ -226,7 +224,7 @@ impl LiveSessionManager {
                 .open_in_place(&shared, None, History::default())
                 .await
         })
-        .await
+        .await;
     }
 
     /// The provider and model for helper agents, from the next start of an agent on.

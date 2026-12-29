@@ -177,7 +177,12 @@ fn undo_own(
             );
             return Err(Refusal::new(StatusCode::CONFLICT, &why));
         }
-        let mut undone = outcome(turn_undo::undo_own(project, data, &turn.id, &whose.others))?;
+        let mut undone = outcome(turn_undo::undo_latest(
+            project,
+            data,
+            Some(&turn.id),
+            &whose.others,
+        ))?;
         undone["left"] = json!(left);
         return Ok(undone);
     }
@@ -204,7 +209,12 @@ async fn post_undo(State(state): State<Arc<Shared>>, headers: HeaderMap, body: B
             return undo_own(&shared, take.as_deref(), project, data);
         }
         turn_undo::status(project, data)?;
-        outcome(turn_undo::undo_latest(project, data, wanted.as_deref()))
+        outcome(turn_undo::undo_latest(
+            project,
+            data,
+            wanted.as_deref(),
+            &HashSet::new(),
+        ))
     })
     .await
 }

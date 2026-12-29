@@ -79,6 +79,6 @@ pub(crate) async fn open_project(state: &Arc<Shared>, folder: PathBuf) {
         if let Some(helper) = helper {
             manager.set_helper(helper).await;
         }
-        let _ = manager.start_fresh_take(state).await;
+        manager.start_fresh_take(state).await;
     }
 }

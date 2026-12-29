@@ -335,7 +335,7 @@ async fn create_new_app(
         *guard = app_dir;
     }
     if let Some(manager) = state.live_manager.clone() {
-        let _ = manager.start_fresh_take(&state).await;
+        manager.start_fresh_take(&state).await;
     }
 
     let kickoff_prompt = format!(

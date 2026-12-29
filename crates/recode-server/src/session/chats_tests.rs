@@ -393,7 +393,7 @@ async fn another_project_leaves_no_chat_of_the_one_before() {
     dash.say(&first, "work").await;
     let (_, mut page) = first.inner.lock().await.bus.subscribe().unwrap();
     let second = dash.open(&first, Some("saved")).await;
-    dash.chats.start_fresh_take(&dash.state).await.unwrap();
+    dash.chats.start_fresh_take(&dash.state).await;
     assert_eq!(dash.chats.all().len(), 1);
     assert!(dash.chats.open_one(&first.id).is_none());
     assert!(

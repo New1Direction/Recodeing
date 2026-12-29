@@ -204,7 +204,7 @@ pub(crate) struct Chat {
 impl Chat {
     fn new(state: LiveChildState) -> Arc<Self> {
         Arc::new(Self {
-            id: crate::walkaway::handle::new_id("chat"),
+            id: format!("chat-{}", recode_core::RunId::new()),
             inner: Mutex::new(state),
             input_lock: Mutex::new(()),
         })
