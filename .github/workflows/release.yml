@@ -22,9 +22,11 @@ on:
   push:
     tags: ["v[0-9]+.*"]
     branches: [main]
-    # Paths apply to pushes to main only; a tag always releases.
+    # Paths apply to pushes to main only; a tag always releases. Cargo.lock keeps main's
+    # release caches warm so subsequent tag builds reuse compiled dependencies.
     paths:
       - .github/workflows/release.yml
+      - Cargo.lock
       - packaging/macos/**
       - scripts/build-macos-app.sh
       - scripts/macos-ci-keychain.sh
@@ -101,6 +103,12 @@ jobs:
 
   build-macos:
     needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
     runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
@@ -112,11 +120,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          targets: ${{ matrix.target }}
       # Tags can read main's cache but not each other's, so only main saves one.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: macos-release
+          shared-key: macos-release-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Decide Mac signing
         id: signing
@@ -139,8 +147,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
         run: scripts/macos-ci-keychain.sh create
-      - name: Build, package, and sign the macOS targets
+      - name: Build, package, and sign the macOS target
         env:
+          TARGET: ${{ matrix.target }}
           RECODE_MAC_SIGN_IDENTITY: ${{ steps.keychain.outputs.identity }}
           RECODE_MAC_SIGN_KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
           RECODE_NOTARY_KEY_FILE: ${{ steps.keychain.outputs.notary-key-file }}
@@ -149,27 +158,25 @@ jobs:
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked --bin recode --target "$target"
-            if [ "$SIGNING_MODE" = "developer-id" ]; then
-              : "${RECODE_MAC_SIGN_IDENTITY:?the keychain step gave no signing identity}"
-              ./scripts/package-macos-cli.sh "$target" "target/$target/release/recode" dist
-            else
-              mkdir -p dist
-              tar -C "target/$target/release" -czf "dist/recode-$target.tar.gz" recode
-              (cd dist && shasum -a 256 "recode-$target.tar.gz" > "recode-$target.sha256")
-            fi
-            ./scripts/package-macos-app.sh "$target" "target/$target/release/recode" dist
-            tar -tzf "dist/recode-app-$target.tar.gz" | head -5
-            ./scripts/package-macos-dmg.sh "$target" "dist/recode-app-$target.tar.gz" dist
-          done
+          cargo build --release --locked --bin recode --target "$TARGET"
+          if [ "$SIGNING_MODE" = "developer-id" ]; then
+            : "${RECODE_MAC_SIGN_IDENTITY:?the keychain step gave no signing identity}"
+            ./scripts/package-macos-cli.sh "$TARGET" "target/$TARGET/release/recode" dist
+          else
+            mkdir -p dist
+            tar -C "target/$TARGET/release" -czf "dist/recode-$TARGET.tar.gz" recode
+            (cd dist && shasum -a 256 "recode-$TARGET.tar.gz" > "recode-$TARGET.sha256")
+          fi
+          ./scripts/package-macos-app.sh "$TARGET" "target/$TARGET/release/recode" dist
+          tar -tzf "dist/recode-app-$TARGET.tar.gz" | head -5
+          ./scripts/package-macos-dmg.sh "$TARGET" "dist/recode-app-$TARGET.tar.gz" dist
           ls -l dist
       - name: Delete the signing keychain
         if: always() && steps.signing.outputs.mode == 'developer-id'
         run: scripts/macos-ci-keychain.sh delete
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-macos
+          name: dist-macos-${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.dmg
