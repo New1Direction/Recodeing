@@ -275,6 +275,15 @@ impl Store {
         self.write_flushed(|_| Ok(Flush::Now), work)
     }
 
+    /// Like [`Store::write`], with the commit left for the next synced one ([`Flush::WithNext`]).
+    /// Only for writes nothing outside the database depends on yet, before a synced write follows.
+    pub(crate) fn write_deferred<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.write_flushed(|_| Ok(Flush::WithNext), work)
+    }
+
     /// Like [`Store::write`], with `flush` choosing when the commit has to be on disk. It is asked
     /// before the transaction opens, because the level cannot change inside one, so it may only
     /// read what never changes once written, such as a tool call's effect.

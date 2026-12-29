@@ -12,7 +12,7 @@ impl Agent {
         });
         let hooks = self.pending_hook_context.take();
         for message in guidance.into_iter().chain(hooks) {
-            self.append_message(&message).await?;
+            self.append_message_for_request(&message).await?;
             self.messages.push(message);
         }
         Ok(())
@@ -171,6 +171,7 @@ impl Agent {
     pub(crate) async fn activate_nested_guidance(
         &mut self,
         paths: &[PathBuf],
+        for_request: bool,
     ) -> Result<(), AgentError> {
         let Some(book_arc) = self.chart_book.clone() else {
             return Ok(());
@@ -222,7 +223,11 @@ impl Agent {
             "{NESTED_GUIDANCE_MARKER}\nFollow the additional guidance below where relevant to the accessed files and consistent with the user's request and your core instructions.\n\n{cleaned}"
         ));
         message.meta.kind = recode_core::MessageKind::Harness;
-        self.append_message(&message).await?;
+        if for_request {
+            self.append_message_for_request(&message).await?;
+        } else {
+            self.append_message(&message).await?;
+        }
         self.messages.push(message);
         Ok(())
     }

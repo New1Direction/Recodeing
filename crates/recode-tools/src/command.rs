@@ -1,6 +1,7 @@
 mod booth_hint;
 mod env_allow;
 mod environment;
+mod fold;
 mod go_cache;
 mod kept;
 mod options;
@@ -201,25 +202,11 @@ pub(crate) fn run_command(
     let stdout = Kept::new(&result.stdout, gap, dropped, stopped);
     let (gap, dropped) = (result.stderr_gap.as_ref(), result.stderr_dropped);
     let stderr = Kept::new(&result.stderr, gap, dropped, stopped);
-    let limited = options.output_head_bytes.is_some() || options.output_tail_bytes.is_some();
-    let (stdout_text, stderr_text, trimmed_bytes, overflow_log) = if limited {
-        let head = options.output_head_bytes.unwrap_or(16 * 1024);
-        let tail = options.output_tail_bytes.unwrap_or(48 * 1024);
-        let needs_trim = stdout.is_longer_than(head, tail) || stderr.is_longer_than(head, tail);
-        let log_path = match options.overflow_log_dir.as_deref() {
-            Some(dir) if needs_trim => {
-                write_and_prune_overflow_log(dir, command, &stdout.text(), &stderr.text())
-            }
-            _ => None,
-        };
-        let (out, d1) = stdout.shortened(head, tail, log_path.as_deref());
-        let (err, d2) = stderr.shortened(head, tail, log_path.as_deref());
-        (out, err, d1.saturating_add(d2), log_path)
-    } else {
-        (stdout.text(), stderr.text(), 0usize, None)
-    };
-    let mut text =
-        format!("{notice}{status}\n--- stdout ---\n{stdout_text}\n--- stderr ---\n{stderr_text}");
+    let streams = limit_streams(command, &stdout, &stderr, stopped, options);
+    let mut text = format!(
+        "{notice}{status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        streams.stdout, streams.stderr
+    );
     let mut hinted = false;
     if confinement == "requested"
         && let Some(hint) = booth_hint(&Refused {
@@ -275,8 +262,88 @@ pub(crate) fn run_command(
             "cancelled":result.cancelled,"group_closed":result.group_closed,
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
-            "output_trimmed_bytes":trimmed_bytes,"overflow_log":overflow_log.map(|p| p.display().to_string()),
+            "output_trimmed_bytes":streams.trimmed_bytes,"output_folded_lines":streams.folded_lines,"output_folded_bytes":streams.folded_bytes,"overflow_log":streams.overflow_log.map(|p| p.display().to_string()),
             "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
+}
+
+struct LimitedStreams {
+    stdout: String,
+    stderr: String,
+    trimmed_bytes: usize,
+    folded_lines: usize,
+    folded_bytes: usize,
+    overflow_log: Option<PathBuf>,
+}
+
+fn limit_streams(
+    command: &str,
+    stdout: &Kept,
+    stderr: &Kept,
+    stopped: bool,
+    options: &ExecutionOptions,
+) -> LimitedStreams {
+    let limited = options.output_head_bytes.is_some() || options.output_tail_bytes.is_some();
+    if !limited {
+        return LimitedStreams {
+            stdout: stdout.text(),
+            stderr: stderr.text(),
+            trimmed_bytes: 0,
+            folded_lines: 0,
+            folded_bytes: 0,
+            overflow_log: None,
+        };
+    }
+    let head = options.output_head_bytes.unwrap_or(16 * 1024);
+    let tail = options.output_tail_bytes.unwrap_or(48 * 1024);
+    let needs_trim = stdout.is_longer_than(head, tail) || stderr.is_longer_than(head, tail);
+    let enough_bytes = needs_trim
+        || stdout.approx_len().saturating_add(stderr.approx_len()) >= fold::FOLD_MIN_BYTES;
+    if !stopped
+        && enough_bytes
+        && let Some(kind) = fold::detect_kind(command)
+    {
+        let (raw_out, raw_err) = (stdout.text(), stderr.text());
+        let est_path_len = options
+            .overflow_log_dir
+            .as_deref()
+            .map(|dir| dir.as_os_str().len() + 36);
+        if let Some(plan) = fold::plan(kind, &raw_out, &raw_err, head, tail, est_path_len) {
+            let overflow_log = options
+                .overflow_log_dir
+                .as_deref()
+                .and_then(|dir| write_and_prune_overflow_log(dir, command, &raw_out, &raw_err));
+            let (rendered_out, rendered_err, folded_lines, folded_bytes) =
+                plan.render(&raw_out, &raw_err, overflow_log.as_deref());
+            let (out, d1) =
+                trim_redacted_stream(&rendered_out, head, tail, overflow_log.as_deref());
+            let (err, d2) =
+                trim_redacted_stream(&rendered_err, head, tail, overflow_log.as_deref());
+            return LimitedStreams {
+                stdout: out,
+                stderr: err,
+                trimmed_bytes: d1.saturating_add(d2),
+                folded_lines,
+                folded_bytes,
+                overflow_log,
+            };
+        }
+    }
+    let overflow_log = match options.overflow_log_dir.as_deref() {
+        Some(dir) if needs_trim => {
+            write_and_prune_overflow_log(dir, command, &stdout.text(), &stderr.text())
+        }
+        _ => None,
+    };
+    let (out, d1) = stdout.shortened(head, tail, overflow_log.as_deref());
+    let (err, d2) = stderr.shortened(head, tail, overflow_log.as_deref());
+    LimitedStreams {
+        stdout: out,
+        stderr: err,
+        trimmed_bytes: d1.saturating_add(d2),
+        folded_lines: 0,
+        folded_bytes: 0,
+        overflow_log,
+    }
 }
 
 /// The unreadable paths the booth was asked to hide for a command: all of them where it can,

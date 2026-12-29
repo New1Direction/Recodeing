@@ -243,7 +243,7 @@ impl Agent {
                 "[Recodeing keep rolling] This turn goes on until the check `{shown}` exits 0, or {minutes} minute(s) pass. After each of your replies Recodeing runs the check in the project folder and sends you the end of its output. Keep working until it passes. Do not weaken the check or its tests to make it pass.{lock_note} If you need something only the person can do (a password, a login, a permission, a physical step), ask for all of it in one reply whose first line is `{NEEDS_YOU}`, then stop."
             );
             let message = Message::user(text).with_kind(recode_core::MessageKind::Harness);
-            self.append_message(&message).await?;
+            self.append_message_for_request(&message).await?;
             self.messages.push(message);
             on_update(Update::Notice(&format!(
                 "Keep rolling: working until `{shown}` passes, for up to {minutes} min."

@@ -203,9 +203,15 @@ async fn save(
             Arc::new(tokio::task::spawn_blocking(move || Store::open(path)).await??)
         };
         let resumed = args.resume.is_some();
-        let take = agent
-            .attach_store(store.clone(), args.resume.clone())
-            .await?;
+        let take = if args.prompt.is_some() {
+            agent
+                .attach_store_for_turn(store.clone(), args.resume.clone())
+                .await?
+        } else {
+            agent
+                .attach_store(store.clone(), args.resume.clone())
+                .await?
+        };
         if let Some(mem_dir) = args.memory_dir.clone().or_else(|| {
             Dirs::from_env()
                 .ok()

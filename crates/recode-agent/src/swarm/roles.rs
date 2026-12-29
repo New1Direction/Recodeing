@@ -42,7 +42,7 @@ pub(super) async fn make_role(
     agent.set_gate_mode(options.gate_mode).map_err(failed)?;
     let take = if let Some(store) = &options.store {
         let take = agent
-            .attach_store(store.clone(), None)
+            .attach_store_for_turn(store.clone(), None)
             .await
             .map_err(failed)?;
         update(SwarmUpdate::Take { role, id: &take });

@@ -480,6 +480,8 @@ pub struct Agent {
     unplugged: Option<Box<unplugged::State>>,
     /// Mid-turn pause gate controlled by front ends (`pause` / `resume` without cancelling).
     pause_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Per-turn deterministic error-loop detector and non-fatal circuit breaker.
+    loop_breaker: std::sync::Mutex<agent::LoopBreaker>,
 }
 
 struct ToolAccess<'a> {

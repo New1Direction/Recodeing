@@ -7,7 +7,8 @@
 use crate::common::*;
 use recode_core::{Channel, Effect, RunId, StopReason, Usage};
 use recode_store::{
-    CommitCounts, ModelCallDone, ModelCallStart, SpendClaim, Store, ToolIntent, ToolResult,
+    CommitCounts, ModelCallDone, ModelCallStart, ModelCallState, RunOutcome, RunState, SpendClaim,
+    Store, TakeState, ToolIntent, ToolResult,
 };
 use std::path::Path;
 
@@ -161,4 +162,340 @@ fn a_request_on_disk_takes_everything_before_it_with_it() {
     assert_eq!(survivor.tool_calls(&run).unwrap().len(), 1);
     assert_eq!(survivor.model_calls(&take).unwrap().len(), 1);
     assert_eq!(survivor.messages(&take).unwrap().len(), 1);
+}
+
+#[test]
+fn pre_request_commit_count_matrix() {
+    let store = memory();
+    let mut synced_take = None;
+    assert_eq!(
+        commits(&store, || {
+            synced_take = Some(store.create_take(&plain_take()).unwrap().id);
+        }),
+        (1, 0),
+        "create_take syncs immediately"
+    );
+    let synced_take = synced_take.unwrap();
+
+    let mut deferred_take = None;
+    assert_eq!(
+        commits(&store, || {
+            deferred_take = Some(store.create_take_for_request(&plain_take()).unwrap().id);
+        }),
+        (0, 1),
+        "create_take_for_request defers sync"
+    );
+    let deferred_take = deferred_take.unwrap();
+    // A failing deferred create is not counted as a commit.
+    assert_eq!(
+        commits(&store, || {
+            store
+                .create_take_for_request(&plain_take().with_id(deferred_take.clone()))
+                .unwrap_err();
+        }),
+        (0, 0)
+    );
+
+    let run = RunId::new();
+    assert_eq!(
+        commits(&store, || {
+            store.start_run(&deferred_take, &run).unwrap();
+        }),
+        (0, 1),
+        "start_run defers sync"
+    );
+    assert_eq!(
+        commits(&store, || {
+            store
+                .append_message_for_request(&deferred_take, &user("prompt"))
+                .unwrap();
+        }),
+        (0, 1),
+        "append_message_for_request defers sync"
+    );
+    assert_eq!(
+        commits(&store, || {
+            store
+                .append_message(&synced_take, &user("standalone"))
+                .unwrap();
+        }),
+        (1, 0),
+        "append_message syncs immediately"
+    );
+
+    let start = ModelCallStart {
+        channel: Channel::Main,
+        model: model(),
+        request_hash: "sha256:matrix".into(),
+    };
+    let mut call = None;
+    assert_eq!(
+        commits(&store, || {
+            call = Some(store.model_call_sent(&run, &start).unwrap());
+        }),
+        (1, 0),
+        "model_call_sent syncs immediately"
+    );
+    let done = ModelCallDone {
+        usage: Usage::default(),
+        stop: StopReason::EndTurn,
+        cost_micro_usd: Some(5),
+        served_by: None,
+    };
+    assert_eq!(
+        commits(&store, || {
+            store
+                .model_call_completed(call.unwrap(), &done, Some(&assistant("reply")))
+                .unwrap();
+        }),
+        (1, 0),
+        "model_call_completed syncs immediately"
+    );
+    assert_eq!(
+        commits(&store, || {
+            store
+                .end_run(
+                    &run,
+                    &RunOutcome::Finished {
+                        stop: StopReason::EndTurn,
+                    },
+                )
+                .unwrap();
+        }),
+        (1, 0),
+        "end_run syncs immediately"
+    );
+
+    // One full short turn on a fresh store: 3 deferred pre-request writes, 3 synced writes.
+    let fresh = memory();
+    let take = fresh.create_take_for_request(&plain_take()).unwrap().id;
+    let run = RunId::new();
+    fresh.start_run(&take, &run).unwrap();
+    fresh
+        .append_message_for_request(&take, &user("hello"))
+        .unwrap();
+    let call = fresh.model_call_sent(&run, &start).unwrap();
+    fresh
+        .model_call_completed(call, &done, Some(&assistant("hi")))
+        .unwrap();
+    fresh
+        .end_run(
+            &run,
+            &RunOutcome::Finished {
+                stop: StopReason::EndTurn,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        fresh.commit_counts(),
+        CommitCounts {
+            synced: 3,
+            deferred: 3,
+        }
+    );
+}
+
+#[test]
+fn a_power_cut_before_the_first_request_leaves_only_a_clean_prefix() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("recode.db");
+    let store = open(&database);
+    let existing = new_take(&store).id;
+    let synced = wal(&database).len();
+
+    let take = store.create_take_for_request(&plain_take()).unwrap().id;
+    let run = RunId::new();
+    store.start_run(&take, &run).unwrap();
+    store
+        .append_message_for_request(&take, &user("first prompt"))
+        .unwrap();
+    let written = wal(&database).len();
+    assert!(
+        written > synced,
+        "deferred pre-request commits are in the log at once"
+    );
+
+    let mut seen = std::collections::BTreeSet::new();
+    for kept in (synced..written).step_by(1000).chain([written]) {
+        let survivor = after_power_cut(&database, kept, folder.path());
+        assert!(
+            survivor.find_take(&existing).unwrap().is_some(),
+            "earlier synced take is gone at {kept} bytes"
+        );
+        let stage = match survivor.find_take(&take).unwrap() {
+            None => {
+                assert!(
+                    survivor.run(&run).is_err(),
+                    "orphan run without its take at {kept} bytes"
+                );
+                0u8
+            }
+            Some(saved) => {
+                assert!(survivor.model_calls(&take).unwrap().is_empty());
+                assert!(survivor.open_tool_calls(Some(&take)).unwrap().is_empty());
+                let runs = survivor.runs(&take).unwrap();
+                let messages = survivor.messages(&take).unwrap();
+                match (runs.len(), messages.len()) {
+                    (0, 0) => {
+                        assert_eq!(saved.state, TakeState::Idle);
+                        1
+                    }
+                    (1, 0) => {
+                        assert_eq!(saved.state, TakeState::Error);
+                        assert_eq!(runs[0].id, run);
+                        assert_eq!(runs[0].state, RunState::Interrupted);
+                        2
+                    }
+                    (1, 1) => {
+                        assert_eq!(saved.state, TakeState::Error);
+                        assert_eq!(runs[0].id, run);
+                        assert_eq!(runs[0].state, RunState::Interrupted);
+                        assert_eq!(texts(&messages), ["first prompt"]);
+                        3
+                    }
+                    other => panic!("unexpected prefix state {other:?} at {kept} bytes"),
+                }
+            }
+        };
+        seen.insert(stage);
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
+}
+
+#[test]
+fn model_call_sent_syncs_the_deferred_take_run_and_user_message() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("recode.db");
+    let store = open(&database);
+
+    let take = store.create_take_for_request(&plain_take()).unwrap().id;
+    let run = RunId::new();
+    store.start_run(&take, &run).unwrap();
+    store
+        .append_message_for_request(&take, &user("hello"))
+        .unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 0,
+            deferred: 3,
+        }
+    );
+
+    let start = ModelCallStart {
+        channel: Channel::Main,
+        model: model(),
+        request_hash: "sha256:first".into(),
+    };
+    let call = store.model_call_sent(&run, &start).unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 1,
+            deferred: 3,
+        }
+    );
+    let synced = wal(&database).len();
+
+    let survivor = after_power_cut(&database, synced, folder.path());
+    assert_eq!(survivor.take(&take).unwrap().state, TakeState::Error);
+    let runs = survivor.runs(&take).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, run);
+    assert_eq!(runs[0].state, RunState::Interrupted);
+    assert_eq!(texts(&survivor.messages(&take).unwrap()), ["hello"]);
+    let calls = survivor.model_calls(&take).unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].id, call);
+    assert_eq!(calls[0].state, ModelCallState::Lost);
+}
+
+#[test]
+fn end_run_syncs_the_deferred_take_run_and_message_without_a_model_call() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("recode.db");
+    let store = open(&database);
+
+    let take = store.create_take_for_request(&plain_take()).unwrap().id;
+    let run = RunId::new();
+    store.start_run(&take, &run).unwrap();
+    store
+        .append_message_for_request(&take, &user("stopped before send"))
+        .unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 0,
+            deferred: 3,
+        }
+    );
+
+    store
+        .end_run(
+            &run,
+            &RunOutcome::Failed {
+                code: "cancelled".into(),
+                message: "stopped before first request".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 1,
+            deferred: 3,
+        }
+    );
+    let synced = wal(&database).len();
+
+    let survivor = after_power_cut(&database, synced, folder.path());
+    assert_eq!(survivor.take(&take).unwrap().state, TakeState::Error);
+    let runs = survivor.runs(&take).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, run);
+    assert_eq!(runs[0].state, RunState::Failed);
+    assert_eq!(runs[0].error_code.as_deref(), Some("cancelled"));
+    assert_eq!(
+        texts(&survivor.messages(&take).unwrap()),
+        ["stopped before send"]
+    );
+    assert!(survivor.model_calls(&take).unwrap().is_empty());
+}
+
+#[test]
+fn synced_create_take_and_append_message_survive_without_a_following_write() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("recode.db");
+    let store = open(&database);
+
+    let mut take = None;
+    assert_eq!(
+        commits(&store, || {
+            take = Some(store.create_take(&plain_take()).unwrap().id);
+        }),
+        (1, 0)
+    );
+    let take = take.unwrap();
+    let synced_take = wal(&database).len();
+
+    let survivor = after_power_cut(&database, synced_take, folder.path());
+    assert_eq!(survivor.take(&take).unwrap().state, TakeState::Idle);
+    assert!(survivor.messages(&take).unwrap().is_empty());
+
+    assert_eq!(
+        commits(&store, || {
+            store
+                .append_message(&take, &user("saved immediately"))
+                .unwrap();
+        }),
+        (1, 0)
+    );
+    let synced_message = wal(&database).len();
+    assert!(synced_message > synced_take);
+
+    let survivor = after_power_cut(&database, synced_message, folder.path());
+    assert_eq!(
+        texts(&survivor.messages(&take).unwrap()),
+        ["saved immediately"]
+    );
 }

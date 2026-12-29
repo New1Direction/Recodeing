@@ -750,15 +750,14 @@ fn end_tool_call(
 // -------------------------------------------------------------------------------------------
 
 impl Store {
-    /// Journal the start of a run and mark the take `running`.
+    /// Journal the start of a run and mark the take `running`. The commit waits for the next synced
+    /// write ([`Store::model_call_sent`], an effectful [`Store::tool_intent`] or [`Store::end_run`]).
     ///
-    /// A take has one running run at a time. If it already has one this fails with
-    /// [`StoreError::TakeBusy`], whichever process started the other; that is what stops two
-    /// processes from driving the same take. If the other run's process is dead, call
-    /// [`Store::recover`] first.
+    /// A take has one running run at a time: a second fails with [`StoreError::TakeBusy`] in any
+    /// process. If the other run's process is dead, call [`Store::recover`] first.
     pub fn start_run(&self, take: &TakeId, run: &RunId) -> Result<RunRecord> {
         let now = self.now_ms();
-        self.write(|tx| {
+        self.write_deferred(|tx| {
             require_take_exists(tx, take)?;
             let exists = tx
                 .query_row("SELECT 1 FROM runs WHERE id = ?1", [run.as_str()], |_| {

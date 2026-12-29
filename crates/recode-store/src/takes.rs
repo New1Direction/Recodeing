@@ -709,41 +709,7 @@ impl Store {
     /// deserialized from outside), or a model that is not `connection/model` with both parts
     /// present, fails with [`StoreError::BadTake`] and nothing is stored.
     pub fn create_take(&self, new: &NewTake) -> Result<Take> {
-        check_shape(&new.cwd, &new.project_root, new.kind, new.parent.is_some())?;
-        let tags = normalize_tags(&new.tags)?;
-        let now = self.now_ms();
-        let take = Take {
-            id: new.id.clone().unwrap_or_default(),
-            title: clean_title(new.title.as_deref()),
-            cwd: new.cwd.clone(),
-            project_root: new.project_root.clone(),
-            gain: new.gain,
-            model: new.model.clone(),
-            kind: new.kind,
-            parent: new.parent.clone(),
-            tags,
-            pinned: false,
-            shelved: false,
-            hold: None,
-            share: new.share,
-            state: TakeState::Idle,
-            created_ms: now,
-            updated_ms: now,
-            message_count: 0,
-            totals: Totals::default(),
-        };
-        check_ids(&take.id, take.parent.as_ref())?;
-        check_model(&take.model)?;
-        self.write(|tx| {
-            if let Some(parent) = &take.parent {
-                require_take_exists(tx, &parent.take)?;
-                if let Some(message) = &parent.message {
-                    crate::messages::require_seq(tx, &parent.take, message)?;
-                }
-            }
-            insert_take(tx, &take)
-        })?;
-        Ok(take)
+        self.create_take_with(new, crate::flush::Flush::Now)
     }
 
     /// Read one take. Fails with [`StoreError::NoSuchTake`] if there is none.

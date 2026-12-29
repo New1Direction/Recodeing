@@ -262,10 +262,14 @@ impl Agent {
                         last_context = None;
                     }
                     self.stop_if_stuck()?;
-                    self.activate_nested_guidance(&step_paths).await?;
+                    self.activate_nested_guidance(&step_paths, !question_closed)
+                        .await?;
                     let delivered = self
                         .append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
+                    if delivered > 0 {
+                        self.begin_loop_breaker();
+                    }
                     self.deliver_finished_helpers(on_update, on_observation)
                         .await?;
                     // The person closed a question without answering: the turn ends here, so the
