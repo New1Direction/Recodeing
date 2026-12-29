@@ -80,13 +80,12 @@ impl Live {
     }
 }
 
-/// Whether the person asks to stop the turn and to go on after it.
-fn is_stop(event: &LiveEvent) -> bool {
-    let LiveEvent::Line { number, bytes } = event else {
+/// Whether what arrived is `command`.
+fn asks_for(event: Option<&LiveEvent>, command: AgentCommand) -> bool {
+    let Some(LiveEvent::Line { number, bytes }) = event else {
         return false;
     };
-    let command = parse_command(bytes, *number);
-    matches!(command, Ok(Some(AgentCommand::StopTurn)))
+    parse_command(bytes, *number).is_ok_and(|asked| asked == Some(command))
 }
 
 impl Session<'_> {
@@ -119,7 +118,7 @@ impl Session<'_> {
                 if live.input.is_none() {
                     break;
                 }
-                self.wait_for_input(live).await;
+                self.wait_for_input(agent, live).await;
                 continue;
             };
             live.is_idle = false;
@@ -159,19 +158,24 @@ impl Session<'_> {
         (run, Ok(()))
     }
 
-    async fn wait_for_input(&self, live: &mut Live) {
+    async fn wait_for_input(&self, agent: &mut Agent, live: &mut Live) {
         if !live.is_idle {
             self.say(AgentEvent::Idle);
             live.is_idle = true;
         }
         tokio::select! {
-            event = live.next() => self.arrived(event, live, false),
+            event = live.next() => {
+                if asks_for(event.as_ref(), AgentCommand::RereadMemory) {
+                    return agent.reread_memory();
+                }
+                self.arrived(event, live, false)
+            }
             _ = self.cancel.cancelled() => {}
         }
     }
 
     fn arrived(&self, event: Option<LiveEvent>, live: &mut Live, is_running: bool) {
-        if event.as_ref().is_some_and(is_stop) {
+        if asks_for(event.as_ref(), AgentCommand::StopTurn) {
             return self.stop_turn(live);
         }
         let stays_open = handle_live(

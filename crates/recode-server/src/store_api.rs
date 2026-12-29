@@ -484,7 +484,7 @@ pub(crate) async fn resume_take(
             let answer = json!({ "take": loaded.summary, "messages": loaded.messages, "start_missing": loaded.start_missing, "chat": chat.id });
             json_response(&state, StatusCode::OK, answer)
         }
-        Err(refused) => refused.answer(&state, "resume_failed"),
+        Err(message) => chats::chat_failed(&state, "resume_failed", message),
     }
 }
 
@@ -505,7 +505,7 @@ pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMa
             StatusCode::OK,
             json!({ "status": "ready", "mode": "live", "chat": chat.id }),
         ),
-        Err(refused) => refused.answer(&state, "new_session_failed"),
+        Err(message) => chats::chat_failed(&state, "new_session_failed", message),
     }
 }
 

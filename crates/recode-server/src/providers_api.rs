@@ -971,6 +971,10 @@ pub(crate) async fn set_orchestrator_models(
         _ => (None, None),
     };
 
+    let chat = crate::session::chats::asked_for(&state, &headers);
+    if chat.is_none() && state.live_manager.is_some() {
+        return crate::session::chats::chat_closed(&state);
+    }
     let sp_save = sub_provider.clone();
     let sm_save = sub_model.clone();
     let dirs = state.resolve_dirs();
@@ -996,16 +1000,12 @@ pub(crate) async fn set_orchestrator_models(
         guard.choose_helper((sub_provider.clone(), sub_model.clone()));
     }
 
-    if let Some(chat) = crate::session::chats::asked_for(&state, &headers)
+    if let Some(chat) = chat
         && let Err(msg) = chat
             .switch_orchestrator_models(&state, lead_provider, lead_model, sub_provider, sub_model)
             .await
     {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "routing_failed", "message": msg }),
-        );
+        return crate::session::chats::chat_failed(&state, "routing_failed", msg);
     }
 
     providers_response(&state, not_saved).await

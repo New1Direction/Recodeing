@@ -119,6 +119,45 @@ async fn a_chat_opens_with_the_settings_of_the_one_it_is_opened_from() {
 }
 
 #[tokio::test]
+async fn an_agent_near_the_end_of_what_it_may_take_or_say_gives_way_between_two_turns() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), Some("saved")).await;
+    let is_idle = async || !is_at_work(&chat).await;
+    type Spend = fn(&mut LiveChildState);
+    let little: Spend = |_| {};
+    let much_sent: Spend = |guard| guard.sent_bytes = crate::session_socket::MAX_INPUT_TOTAL - 30;
+    let much_said: Spend = |guard| guard.heard = super::super::bus::MAX_EVENTS / 2 + 1;
+    for (spend, new_agents) in [(little, 0), (much_sent, 1), (much_said, 1), (little, 0)] {
+        let before = dash.starts().len();
+        spend(&mut *chat.inner.lock().await);
+        dash.say(&chat, "hello").await;
+        until("it has answered", is_idle).await;
+        let new = &dash.starts()[before..];
+        assert_eq!(new.len(), new_agents, "{new:?}");
+        // It goes on with the conversation.
+        assert!(
+            new.iter().all(|start| start.starts_with("saved:")),
+            "{new:?}"
+        );
+    }
+    let lines = chat.inner.lock().await.history.lines().to_vec();
+    assert!(
+        !lines.iter().any(|line| line.contains("restarted")),
+        "{lines:?}"
+    );
+
+    // One at work is not cut off for it. The page gets its message back.
+    dash.say(&chat, "work").await;
+    let before = dash.starts().len();
+    much_sent(&mut *chat.inner.lock().await);
+    let line = json!({"type": "user", "message": {"role": "user", "content": "and this"}});
+    let refused = chat.handle_ws_input(&dash.state, &line.to_string()).await;
+    assert_eq!(refused.unwrap_err().0, "input_rejected");
+    assert!(is_at_work(&chat).await);
+    assert_eq!(dash.starts().len(), before);
+}
+
+#[tokio::test]
 async fn a_change_of_the_permission_level_reaches_every_chat() {
     let dash = dashboard();
     let first = dash.open(&dash.chats.current(), None).await;

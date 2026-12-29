@@ -76,7 +76,8 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
         | InMessage::Unsend { .. }
         | InMessage::ShutdownAfterTurn
         | InMessage::Shutdown => first_sent,
-        InMessage::Bounce => false,
+        // The dashboard itself says when: see `session::came_back`.
+        InMessage::Bounce | InMessage::RereadMemory => false,
     }
 }
 

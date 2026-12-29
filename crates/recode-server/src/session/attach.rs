@@ -124,6 +124,12 @@ impl Chat {
     }
 }
 
+/// The page's link does not let it in any more: it need not come back.
+async fn end_link(socket: &mut WebSocket, message: &str) {
+    let told = event("closed", json!({"message": message, "link_ended": true}));
+    send(socket, told).await;
+}
+
 /// Whether the page got `line`.
 async fn send(socket: &mut WebSocket, line: String) -> bool {
     let sent = socket.send(Message::Text(line.into()));
@@ -150,17 +156,21 @@ pub(super) async fn run_live_session(
         });
     }
     let revocations = crate::rbac::subscribe_revocations();
-    let join = async {
-        let chat = match &wanted.chat {
-            Some(name) => chats.open_one(name).ok_or(NOT_OPEN)?,
-            None => chats.current(),
-        };
-        let joined = chat.join(&state, role, wanted.seen).await?;
-        Ok::<_, Refused>((chat, joined))
+    let chat = match &wanted.chat {
+        Some(name) => chats.open_one(name),
+        None => Some(chats.current()),
     };
-    let (chat, joined) = match join.await {
-        Ok(both) => both,
-        Err((subtype, message)) => return notice(&mut socket, subtype, message).await,
+    let Some(chat) = chat else {
+        return notice(&mut socket, NOT_OPEN.0, NOT_OPEN.1).await;
+    };
+    let joined = match chat.join(&state, role, wanted.seen).await {
+        Ok(joined) => joined,
+        Err((subtype, message)) => {
+            // A page that asked for no chat by its name has to know which one it can try again.
+            let told = event(subtype, json!({"message": message, "chat": chat.id}));
+            send(&mut socket, told).await;
+            return;
+        }
     };
     let sub_id = joined.sub_id;
     pass_on(&mut socket, &state, &ident, &chat, joined, revocations).await;
@@ -189,7 +199,7 @@ async fn pass_on(
     loop {
         tokio::select! {
             _ = &mut ttl_sleep, if ident.expires_ms.is_some() => {
-                notice(socket, "closed", "Share link has expired.").await;
+                end_link(socket, "Share link has expired.").await;
                 break;
             }
             revoked = revocations.recv(), if share_id.is_some() => {
@@ -201,14 +211,14 @@ async fn pass_on(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => false,
                 };
                 if close {
-                    notice(socket, "closed", "Share access was revoked by the owner.").await;
+                    end_link(socket, "Share access was revoked by the owner.").await;
                     break;
                 }
             }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
                     if !bus::share_is_active(state, share_id).await {
-                        notice(socket, "closed", "Share link has expired or been revoked.").await;
+                        end_link(socket, "Share link has expired or been revoked.").await;
                         break;
                     }
                     let allowed = match recode_line::parse_in_line(&line, 1) {

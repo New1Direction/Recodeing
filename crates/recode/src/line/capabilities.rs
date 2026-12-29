@@ -196,6 +196,7 @@ fn live_json_input() -> Value {
         "cut": true,
         "stop_turn": true,
         "stop_turn_keeps_session": true,
+        "reread_memory": true,
         "additional_prompts": true,
         "unsend": true,
         "shutdown_when_idle": true,

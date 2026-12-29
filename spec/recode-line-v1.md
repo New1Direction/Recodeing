@@ -575,6 +575,17 @@ so and nothing changes.
 {"type":"stop_turn"}
 ```
 
+### `reread_memory`
+
+**ext** Read the list of the project's latest conversations again. It is a part of the system prompt, and the agent reads
+it once, when it starts, so that the prompt stays the same. With another list the next request has another prompt, and
+what the provider had cached of the conversation is of no use to it. Only between two turns: while one is running, the
+answer is an `input_error`.
+
+```json
+{"type":"reread_memory"}
+```
+
 ### `answer`
 
 Answer an `ask` line. Send `value`, or `dismissed: true` to close the question without

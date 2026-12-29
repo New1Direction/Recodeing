@@ -1,5 +1,6 @@
 //! Child agent process lifecycle for single-use mock/demo and persistent live sessions.
 
+use crate::chat_visuals_assets::tool_stream_api;
 use crate::{
     CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, Shared, fits_input_budget,
     stop_reason, valid_input, write_input,
@@ -9,6 +10,7 @@ use futures_util::StreamExt;
 use recode_gate::programs::Program;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     io::AsyncWriteExt,
@@ -94,6 +96,10 @@ struct LiveChildState {
     told: HashSet<(String, String)>,
     first_sent: bool,
     sent_bytes: usize,
+    /// How many lines its agent has said.
+    heard: usize,
+    /// Where its agent keeps the output of the command it runs.
+    output: Option<PathBuf>,
     child_ended: bool,
     /// Nobody can come back to it: it is not among the open chats any more.
     closed: bool,
@@ -121,6 +127,13 @@ impl LiveChildState {
         self.stream_text.clear();
         self.active_turn = false;
         self.asked = None;
+    }
+
+    /// The output is that of the agent that was there, or of the conversation.
+    fn forget_output(&self) {
+        if let Some(folder) = &self.output {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 }
 
@@ -150,6 +163,14 @@ fn sent_event(line: &str) -> Option<String> {
     let text = recode_tape::redact::redact_string(text).0;
     let more = json!({"id": id, "text": text, "delivery": message.get("delivery")});
     Some(event("sent", more))
+}
+
+/// What makes an agent read again what it was told of the other conversations when it started.
+const REREAD_LINE: &str = "{\"type\":\"reread_memory\"}\n";
+
+/// Whether the person looked at another chat since the agent of this one was done, and sends it `line` now.
+fn came_back(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|message| message["came_back"] == true)
 }
 
 /// One open chat: its conversation, its settings and its agent.
@@ -211,6 +232,10 @@ impl Chat {
         let (mut cmd, _held) = agent.map_err(|_| {
             "Could not start Recode: the project is gone, or a link took its place. Open it again."
         })?;
+        guard.output = tool_stream_api::folder_of(shared, &self.id);
+        guard.forget_output();
+        let output = guard.output.as_deref().and_then(Path::to_str);
+        env_or_remove(&mut cmd, tool_stream_api::FOLDER_ENV, output);
         cmd.args(&args)
             .env("RECODE_SWARM_API_URL", &shared.origin)
             .env("RECODE_SWARM_API_TOKEN", &shared.token)
@@ -275,6 +300,7 @@ impl Chat {
         guard.child = Some(child);
         guard.first_sent = false;
         guard.sent_bytes = 0;
+        guard.heard = 0;
         guard.child_ended = false;
         guard.stream_thinking.clear();
         guard.stream_text.clear();
@@ -325,6 +351,7 @@ impl Chat {
         if let Some(handle) = reader {
             handle.abort();
         }
+        self.inner.lock().await.forget_output();
     }
 
     /// Its agent ends, its pages are let go of, and nobody can come back to it.
@@ -441,7 +468,19 @@ impl Chat {
         guard.end_turn();
         guard.told.clear();
         guard.active_take_id = take_id.clone();
+        guard
+            .tell_pages(&event("replaced", json!({"take_id": take_id})))
+            .await;
         self.spawn_child_locked(&mut guard, shared, take_id.as_deref())
+    }
+
+    /// Whether its agent has nothing to do, and could be cut off in its next turn for what it was sent or has said. Those
+    /// limits are for one run of the program: another one goes on with the saved conversation.
+    async fn is_spent(&self, next: usize) -> bool {
+        let guard = self.inner.lock().await;
+        let is_near =
+            guard.heard > bus::MAX_EVENTS / 2 || !fits_input_budget(guard.sent_bytes, next, false);
+        is_near && !guard.active_turn && guard.child.is_some() && guard.active_take_id.is_some()
     }
 
     async fn handle_ws_input(
@@ -455,7 +494,11 @@ impl Chat {
         let message = recode_line::parse_in_line(line, 1).ok().flatten();
         let is_stop = matches!(message, Some(recode_line::InMessage::StopTurn));
         let is_cut = is_stop || matches!(message, Some(recode_line::InMessage::Cut));
-        let (mut stdin, mut epoch, respawning_needed, first_sent, sent_bytes) = {
+        let is_message = matches!(message, Some(recode_line::InMessage::User { .. }));
+        if is_message && size <= MAX_INPUT_LINE && self.is_spent(size + REREAD_LINE.len()).await {
+            self.stop_current_child().await;
+        }
+        let (mut stdin, mut epoch, respawning_needed, first_sent, mut sent_bytes, is_at_work) = {
             let mut guard = self.inner.lock().await;
             (
                 guard.stdin.take(),
@@ -463,6 +506,7 @@ impl Chat {
                 guard.child.is_none() || guard.child_ended,
                 guard.first_sent,
                 guard.sent_bytes,
+                guard.active_turn,
             )
         };
         if respawning_needed {
@@ -479,13 +523,19 @@ impl Chat {
             }
             epoch = guard.generation;
             stdin = guard.stdin.take();
+            sent_bytes = 0;
         }
         let Some(mut stdin) = stdin else {
             return Err(("error", "The agent session is closed."));
         };
 
+        // One that was just started reads it anyway, and one at work has the same prompt until it is done.
+        let rereads =
+            is_message && first_sent && !respawning_needed && !is_at_work && came_back(line);
+        let before = if rereads { REREAD_LINE } else { "" };
+        let written = before.len() + size;
         if size > MAX_INPUT_LINE
-            || !fits_input_budget(sent_bytes, size, is_cut)
+            || !fits_input_budget(sent_bytes, written, is_cut)
             || !valid_input(line, first_sent)
         {
             let mut guard = self.inner.lock().await;
@@ -498,7 +548,7 @@ impl Chat {
             ));
         }
 
-        if matches!(message, Some(recode_line::InMessage::User { .. })) {
+        if is_message {
             // Before the agent can answer, so that the pages get it before what the agent makes of it.
             let mut guard = self.inner.lock().await;
             guard.active_turn = true;
@@ -514,7 +564,8 @@ impl Chat {
                 guard.record(event("stopping", json!({}))).await;
             }
         }
-        if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {
+        let input = format!("{before}{line}");
+        if !write_input(&mut stdin, input.as_bytes(), INPUT_TIMEOUT).await {
             let mut guard = self.inner.lock().await;
             if guard.generation == epoch {
                 guard.child_ended = true;
@@ -528,7 +579,7 @@ impl Chat {
 
         let mut guard = self.inner.lock().await;
         if guard.generation == epoch {
-            guard.sent_bytes += size;
+            guard.sent_bytes += written;
             guard.first_sent = true;
             guard.stdin = Some(stdin);
         }
@@ -610,6 +661,7 @@ async fn live_reader_loop(
 impl LiveChildState {
     /// Keep what a page needs that opens later, and pass `line` on. `parsed` is what it says.
     async fn take_line(&mut self, line: String, parsed: &Value) {
+        self.heard += 1;
         let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
         let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
         let parent_is_null = parsed.get("parent_tool_use_id").is_none_or(Value::is_null);

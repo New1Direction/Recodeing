@@ -314,7 +314,21 @@ impl Dashboard {
 
     /// Open one more page. `query` says which chat, and what of it the page has already.
     pub async fn page(&self, query: &str) -> Page {
-        Page(connect(&self.origin, &self.token, query).await)
+        self.page_of(&self.token, query).await
+    }
+
+    /// Like `page`, for whoever has the link with `token`.
+    pub async fn page_of(&self, token: &str, query: &str) -> Page {
+        Page(connect(&self.origin, token, query).await)
+    }
+
+    /// End the link with the id `share`.
+    pub async fn revoke(&self, share: &str) {
+        let request = reqwest::Client::new().delete(format!("{}/api/shares/{share}", self.origin));
+        let request = request
+            .bearer_auth(&self.token)
+            .header("Origin", &self.origin);
+        assert_eq!(request.send().await.unwrap().status().as_u16(), 200);
     }
 
     /// The name of the chat that this page itself shows. Ask before anything else.
@@ -383,8 +397,17 @@ impl Dashboard {
 
     /// What the page would be told by `path`.
     pub async fn get(&self, path: &str) -> Value {
+        self.get_in(None, path).await
+    }
+
+    /// Like `get`, from the page that shows `chat`.
+    pub async fn get_in(&self, chat: Option<&str>, path: &str) -> Value {
         let request = reqwest::Client::new().get(format!("{}/api/{path}", self.origin));
-        let answer = request.bearer_auth(&self.token).send().await.unwrap();
+        let mut request = request.bearer_auth(&self.token);
+        if let Some(chat) = chat {
+            request = request.header("x-recode-chat", chat);
+        }
+        let answer = request.send().await.unwrap();
         assert_eq!(answer.status().as_u16(), 200, "{path}");
         answer.json().await.unwrap()
     }
@@ -415,6 +438,11 @@ impl Dashboard {
             (model, request["messages"].to_string())
         };
         requests.iter().map(of).collect()
+    }
+
+    /// What the model was told before the conversation, in the last request.
+    pub fn prompt(&self) -> String {
+        self.requests.lock().unwrap().last().unwrap()["system"].to_string()
     }
 
     /// What the model was sent last, as text.

@@ -1,8 +1,14 @@
 //! Live foreground tool stdout/stderr tail API (`/api/tools/stream`).
 //!
 //! Reads the redacted owner-private ring-buffer written by `recode_tools::live_stream` so the
-//! Chat UI can display real-time command output while builds, tests, or scripts execute.
+//! Chat UI can display real-time command output while builds, tests, or scripts execute. The agent of each chat
+//! writes to a folder of its own, which goes when that agent ends.
+//!
+//! # Limits
+//!
+//! - A dashboard that is killed leaves the folders of its open chats behind. They hold at most 80 lines each.
 
+use crate::session::chats::{CHAT_HEADER, asked_for};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::extract::{Query, State};
@@ -59,13 +65,32 @@ fn project_stream_hash(project_root: &Path) -> String {
     format!("{hash:016x}")
 }
 
-fn stream_file_path(state: &Shared, project: &Path) -> Option<PathBuf> {
-    let base = if let Some(custom) = std::env::var_os("RECODE_LIVE_STREAM_DIR") {
-        PathBuf::from(custom)
-    } else {
-        state.resolve_dirs()?.data.join("live-tool-stream")
-    };
-    Some(base.join(format!("{}.json", project_stream_hash(project))))
+/// Says to an agent where the output of its commands goes.
+pub(crate) const FOLDER_ENV: &str = "RECODE_LIVE_STREAM_DIR";
+
+fn base_folder(state: &Shared) -> Option<PathBuf> {
+    match std::env::var_os(FOLDER_ENV) {
+        Some(custom) => Some(PathBuf::from(custom)),
+        None => Some(state.resolve_dirs()?.data.join("live-tool-stream")),
+    }
+}
+
+/// The folder for the output of the commands that the agent of the chat `id` runs.
+pub(crate) fn folder_of(state: &Shared, id: &str) -> Option<PathBuf> {
+    Some(base_folder(state)?.join(id))
+}
+
+/// The output of the chat that the request names. A request that names none gets that of the current chat, or what was
+/// run last in the project from a terminal.
+fn stream_file_path(state: &Shared, headers: &HeaderMap) -> Option<PathBuf> {
+    let name = format!("{}.json", project_stream_hash(&state.current_project()));
+    let of_chat = asked_for(state, headers).and_then(|chat| folder_of(state, &chat.id));
+    let of_chat = of_chat.map(|folder| folder.join(&name));
+    if headers.contains_key(CHAT_HEADER) {
+        return of_chat;
+    }
+    let of_chat = of_chat.filter(|file| file.exists());
+    of_chat.or_else(|| Some(base_folder(state)?.join(name)))
 }
 
 async fn get_stream(
@@ -76,8 +101,7 @@ async fn get_stream(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    let Some(path) = stream_file_path(&state, &project) else {
+    let Some(path) = stream_file_path(&state, &headers) else {
         return json_response(&state, StatusCode::OK, empty_payload());
     };
     let Ok(bytes) = fs::read(&path) else {
@@ -111,8 +135,7 @@ async fn clear_stream(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let project = state.current_project();
-    if let Some(path) = stream_file_path(&state, &project) {
+    if let Some(path) = stream_file_path(&state, &headers) {
         let _ = fs::remove_file(path);
     }
     json_response(&state, StatusCode::OK, json!({ "cleared": true }))

@@ -17,10 +17,11 @@ use std::collections::HashSet;
 use std::fmt;
 
 /// Every `type` this build accepts as input.
-pub const IN_TYPES: [&str; 10] = [
+pub const IN_TYPES: [&str; 11] = [
     "user",
     "cut",
     "stop_turn",
+    "reread_memory",
     "answer",
     "unsend",
     "bounce",
@@ -43,6 +44,8 @@ pub enum InMessage {
     Cut,
     /// Stop the current turn now, drop the messages that wait, and stay for the next one.
     StopTurn,
+    /// Read the list of conversations in the system prompt again, between two turns.
+    RereadMemory,
     /// Answer a question the agent asked with a `system`/`ask` line.
     Answer {
         /// The `id` of the `ask` line.
@@ -143,6 +146,7 @@ impl InMessage {
             InMessage::User { .. } => "user",
             InMessage::Cut => "cut",
             InMessage::StopTurn => "stop_turn",
+            InMessage::RereadMemory => "reread_memory",
             InMessage::Answer { .. } => "answer",
             InMessage::Unsend { .. } => "unsend",
             InMessage::Bounce => "bounce",
@@ -168,6 +172,7 @@ impl InMessage {
             }
             InMessage::Cut => json!({"type": "cut"}),
             InMessage::StopTurn => json!({"type": "stop_turn"}),
+            InMessage::RereadMemory => json!({"type": "reread_memory"}),
             InMessage::Answer {
                 id,
                 value: Some(value),
@@ -194,6 +199,7 @@ impl InMessage {
             },
             InMessage::Cut => AgentCommand::Cut,
             InMessage::StopTurn => AgentCommand::StopTurn,
+            InMessage::RereadMemory => AgentCommand::RereadMemory,
             InMessage::Answer { id, value } => AgentCommand::Answer {
                 id,
                 answer: match value {
@@ -253,6 +259,7 @@ impl InMessage {
             AgentCommand::Unsend { index } => Ok(InMessage::Unsend { index: *index }),
             AgentCommand::Cut => Ok(InMessage::Cut),
             AgentCommand::StopTurn => Ok(InMessage::StopTurn),
+            AgentCommand::RereadMemory => Ok(InMessage::RereadMemory),
             AgentCommand::Answer { id, answer } => match answer {
                 Answer::Chose { value } => Ok(InMessage::Answer {
                     id: id.clone(),
@@ -284,6 +291,7 @@ impl InMessage {
             "user" => cx.user(object),
             "cut" => Ok(InMessage::Cut),
             "stop_turn" => Ok(InMessage::StopTurn),
+            "reread_memory" => Ok(InMessage::RereadMemory),
             "bounce" => Ok(InMessage::Bounce),
             "pause" => Ok(InMessage::Pause),
             "resume" => Ok(InMessage::Resume),

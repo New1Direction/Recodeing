@@ -221,6 +221,8 @@ pub enum AgentCommand {
     Cut,
     /// Stop the current turn now, drop the messages that wait, and stay for the next one.
     StopTurn,
+    /// Read the list of conversations in the system prompt again, between two turns.
+    RereadMemory,
     /// Answer an [`AgentEvent::Asked`].
     Answer { id: String, answer: Answer },
     /// Bounce now instead of waiting for the threshold.

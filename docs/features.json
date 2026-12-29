@@ -939,7 +939,9 @@
       "tests": [
         "crates/recode-line/tests/decode.rs",
         "crates/recode/tests/live_cli.rs",
-        "crates/recode/tests/line_cli.rs"
+        "crates/recode/tests/line_cli.rs",
+        "crates/recode/tests/stop_turn.rs",
+        "crates/recode-agent/tests/stopped.rs"
       ],
       "depends_on": [
         "line-protocol-output",
@@ -962,6 +964,7 @@
           "user",
           "cut",
           "stop_turn",
+          "reread_memory",
           "answer",
           "unsend",
           "bounce",

@@ -19,7 +19,7 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 
 const SUBSCRIBER_QUEUE: usize = 256;
 const MAX_SUBSCRIBERS: usize = 32;
-const MAX_EVENTS: usize = 50_000;
+pub(super) const MAX_EVENTS: usize = 50_000;
 
 pub(super) struct StreamCheck {
     started: bool,

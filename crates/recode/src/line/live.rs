@@ -264,6 +264,14 @@ pub(super) fn handle_live(
                 });
                 true
             }
+            Ok(Some(AgentCommand::RereadMemory)) => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "cannot read the memory list again while a turn is running".into(),
+                });
+                true
+            }
             Ok(Some(_)) => {
                 emitter.input_error(recode_line::LineError::BadField {
                     line: number,

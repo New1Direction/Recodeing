@@ -783,6 +783,8 @@ While a turn is active, `{"type":"cut"}` requests cancellation and discards queu
 `{"type":"stop_turn"}` does the same and keeps the session: the turn ends with `turn_finished` and
 `stop_reason` `cancelled`, and the next message goes to the same conversation. The model then has what
 it had said until then, a result for every tool call of its last reply, and a note that it was stopped.
+`{"type":"reread_memory"}` while idle makes the agent read the list of the project's latest conversations
+again, which is in its instructions and which it reads once when it starts.
 
 To finish the current turn and then exit without waiting for stdin to close, send
 `{"type":"shutdown_after_turn"}`. The session discards undelivered queued messages and reports

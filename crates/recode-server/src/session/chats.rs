@@ -47,28 +47,17 @@ pub(crate) struct LiveSessionManager {
     claims: Claims,
 }
 
-/// Why no conversation was opened.
-pub(crate) enum NotOpened {
-    /// The chat that the request names is not open.
-    NoSuchChat,
-    Failed(&'static str),
-}
-
-impl NotOpened {
-    pub(crate) fn answer(self, state: &Shared, error: &str) -> Response {
-        let Self::Failed(message) = self else {
-            return chat_closed(state);
-        };
-        let body = json!({ "error": error, "message": message });
-        json_response(state, StatusCode::INTERNAL_SERVER_ERROR, body)
-    }
-}
-
 /// The answer to a request about a chat that is not open. It must not reach another one instead.
 pub(crate) fn chat_closed(state: &Shared) -> Response {
     let message = "This chat is not open in the dashboard any more. Open it again from the list.";
     let body = json!({ "error": "chat_closed", "message": message });
     json_response(state, StatusCode::CONFLICT, body)
+}
+
+/// The answer when a chat could not do what a request asked for.
+pub(crate) fn chat_failed(state: &Shared, error: &str, message: &str) -> Response {
+    let body = json!({ "error": error, "message": message });
+    json_response(state, StatusCode::INTERNAL_SERVER_ERROR, body)
 }
 
 /// The chat that a request is about. `None` when it names one that is not open, and in the demo.
@@ -167,16 +156,17 @@ impl LiveSessionManager {
         None
     }
 
-    /// Open the saved conversation `saved`, or an empty one, with the settings of the chat that the request names. A
-    /// conversation that is open already is not opened again: two agents would write to it.
+    /// Open the saved conversation `saved`, or an empty one, with the settings of the chat that the request names, or of
+    /// the current one when that is not open any more. A conversation that is open already is not opened again: two
+    /// agents would write to it.
     pub(crate) async fn open_for(
         self: &Arc<Self>,
         shared: &Arc<Shared>,
         headers: &HeaderMap,
         saved: Option<(String, History)>,
-    ) -> Result<Arc<Chat>, NotOpened> {
+    ) -> Result<Arc<Chat>, &'static str> {
         let _one = self.one_at_a_time.lock().await;
-        let asking = self.asked_for(headers).ok_or(NotOpened::NoSuchChat)?;
+        let asking = self.asked_for(headers).unwrap_or_else(|| self.current());
         let in_place = !headers.contains_key(CHAT_HEADER);
         let (take_id, history) = saved.unzip();
         if let Some(take_id) = &take_id
@@ -191,11 +181,10 @@ impl LiveSessionManager {
         } else if self.all().len() < MAX_OPEN {
             asking.like_this().await
         } else {
-            let message = "Too many chats are open and at work. Stop one of them first.";
-            return Err(NotOpened::Failed(message));
+            return Err("Too many chats are open and at work. Stop one of them first.");
         };
-        let opened = chat.open_in_place(shared, take_id, history.unwrap_or_default());
-        opened.await.map_err(NotOpened::Failed)?;
+        chat.open_in_place(shared, take_id, history.unwrap_or_default())
+            .await?;
         self.make_current(&chat);
         self.let_go_of_idle();
         Ok(chat)

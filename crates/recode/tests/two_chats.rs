@@ -61,12 +61,18 @@ async fn a_request_changes_only_the_chat_it_names() {
     dash.turn("in the first").await;
 
     // It must not reach another chat instead.
-    let (status, refused) = dash.call_in("chat-gone", "model", other).await;
-    assert_eq!(
-        (status, &refused["error"]),
-        (409, &json!("chat_closed")),
-        "{refused}"
-    );
+    let mix = json!({"provider": "anthropic", "model": "other-model",
+        "subagent_provider": "gemini", "subagent_model": "helper-model"});
+    for (path, body) in [("model", other), ("orchestrator/models", mix)] {
+        let (status, refused) = dash.call_in("chat-gone", path, body).await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (409, &json!("chat_closed")),
+            "{path}: {refused}"
+        );
+    }
+    let chosen = dash.get_in(Some(&first), "providers").await;
+    assert_eq!(chosen["subagent_model"], Value::Null, "nor be kept");
     dash.turn("again in the first").await;
     let asked = dash.asked();
     let models: Vec<&str> = asked.iter().map(|(model, _)| model.as_str()).collect();
@@ -167,6 +173,76 @@ async fn a_page_learns_that_its_message_arrived() {
 }
 
 #[tokio::test]
+async fn an_agent_hears_of_the_other_chats_when_the_person_comes_back_to_it() {
+    let back = |id: &str, text: &str| json!({"type": "user", "id": id, "came_back": true, "message": {"content": text}});
+    let idle = |event: &Value| is(event, "idle");
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let mut page = dash.page_on(&first).await;
+    page.turn("m1", "this is the first").await;
+    let (_, mut second) = open_beside(&dash, &first).await;
+    second.turn("m2", "this is the second").await;
+
+    // The list of conversations is a part of the prompt. It is read once, so that the prompt stays the same.
+    page.turn("m3", "on it goes").await;
+    assert!(!dash.prompt().contains("the second"), "{}", dash.prompt());
+    page.send(back("m4", "here again")).await;
+    page.until(idle).await;
+    assert!(dash.prompt().contains("the second"), "{}", dash.prompt());
+
+    // Not in the middle of a turn: the prompt stays the same from its first request to its last.
+    let (_, mut third) = open_beside(&dash, &first).await;
+    third.turn("m5", "this is the third").await;
+    page.send(message("m6", "wait, then please read a.txt"))
+        .await;
+    page.until(|event| event["type"] == "user").await;
+    page.send(back("m7", "one more thing")).await;
+    page.until(idle).await;
+    assert!(dash.sent().contains("one more thing"));
+    assert!(!dash.prompt().contains("the third"), "{}", dash.prompt());
+}
+
+#[test]
+fn an_agent_at_work_does_not_read_the_list_again() {
+    let home = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: String| {
+        let path = home.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let steps = json!([{"text": "Finished.", "delay_ms": 800}]);
+    let script = json!({"format": "recode-mock@v1", "steps": steps});
+    let script = file("script.json", script.to_string());
+    let lines = [message("m1", "Work"), json!({"type": "reread_memory"})];
+    let lines = file("lines", lines.map(|line| format!("{line}\n")).concat());
+    let recode = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+        command.args(args).current_dir(home.path());
+        command.env("HOME", home.path());
+        command.env("RECODE_HOME", home.path().join("state"));
+        command
+    };
+    let said = recode(&["--live-input", "--stream-json", "--mock"])
+        .arg(script)
+        .stdin(std::fs::File::open(lines).unwrap())
+        .output()
+        .unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    let said: Vec<Value> = said
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let refused = said.iter().find(|event| is(event, "input_error"));
+    let refused = refused.unwrap_or_else(|| panic!("{said:#?}")).to_string();
+    assert!(refused.contains("while a turn is running"), "{refused}");
+    assert_eq!(said.last().unwrap()["result"], "Finished.");
+
+    let report = recode(&["capabilities"]).output().unwrap().stdout;
+    let report: Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(report["live_json_input"]["reread_memory"], true);
+}
+
+#[tokio::test]
 async fn a_chat_is_told_which_files_another_one_changed() {
     let mut dash = Dashboard::new().await;
     let first = dash.own_chat().await;
@@ -211,6 +287,122 @@ async fn the_list_says_which_chats_are_open_and_at_work() {
         json!({"chat": first, "state": "working"})
     );
     assert_eq!(open("quick"), json!({"chat": second, "state": "idle"}));
+}
+
+#[tokio::test]
+async fn a_page_that_has_no_open_chat_opens_one_beside_the_others() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    dash.turn("the first").await;
+    let (_, mut page) = open_beside(&dash, &first).await;
+    page.turn("m1", "the second").await;
+    let saved = dash.history().await;
+    let (_, saved) = saved
+        .iter()
+        .find(|(title, _)| title == "the first")
+        .unwrap();
+    dash.send("wait long").await;
+    while dash.event().await["type"] != "user" {}
+
+    // It may name none, or one that the dashboard closed.
+    for named in ["none", "chat-000000000000"] {
+        let (third, mut page) = open_beside(&dash, named).await;
+        assert_ne!(third, first);
+        page.turn("m1", "in a chat of its own").await;
+    }
+    let (status, opened) = dash
+        .call_in("none", &format!("takes/{saved}/resume"), json!({}))
+        .await;
+    assert_eq!((status, &opened["chat"]), (200, &json!(first)), "{opened}");
+    while !is(&dash.event().await, "idle") {}
+}
+
+#[tokio::test]
+async fn every_page_on_a_chat_learns_that_another_conversation_is_in_it() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    dash.turn("the first").await;
+    let mut page = dash.page(&format!("?chat={first}")).await;
+    let all = page.until(|event| is(event, "caught_up")).await;
+    let seen = all.iter().filter_map(|event| event["n"].as_u64()).max();
+    let (status, forked) = dash.call_in(&first, "takes/fork", json!({})).await;
+    assert_eq!(status, 200, "{forked}");
+    let told = page.until(|event| is(event, "replaced")).await;
+    assert_eq!(told.last().unwrap()["take_id"], forked["take"]["id"]);
+
+    // What it has is not the beginning of that one, however alike they are.
+    let mut page = dash
+        .page(&format!("?chat={first}&seen={}", seen.unwrap()))
+        .await;
+    let ready = page.event().await.unwrap();
+    assert_eq!(
+        (&ready["resumed"], &ready["take_id"]),
+        (&json!(false), &forked["take"]["id"])
+    );
+}
+
+#[tokio::test]
+async fn the_output_of_a_command_is_that_of_the_chat_whose_agent_runs_it() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let output = async |dash: &Dashboard, chat: &str| {
+        let output = dash.get_in(Some(chat), "tools/stream").await;
+        let command = output["command"].as_str().unwrap().to_string();
+        (command, output["running"] == true)
+    };
+    let long = (dashboard::LONG_COMMAND.to_string(), true);
+    dash.send("run something long").await;
+    let mut asked = 0;
+    while output(&dash, &first).await != long {
+        asked += 1;
+        assert!(asked < 200, "{:?}", output(&dash, &first).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let (second, mut page) = open_beside(&dash, &first).await;
+    let nothing = (String::new(), false);
+    assert_eq!(output(&dash, &second).await, nothing);
+    page.turn("m1", "please touch made.txt").await;
+    let its_own = ("touch made.txt".to_string(), false);
+    assert_eq!(output(&dash, &second).await, its_own);
+    assert_eq!(output(&dash, &first).await, long);
+    assert_eq!(output(&dash, "chat-gone").await, nothing);
+
+    // Nothing of it is left when the chats are closed.
+    dash.switch_to("other").await;
+    let kept = std::fs::read_dir(dash.top.path().join("state/data/live-tool-stream"));
+    let kept: Vec<_> = kept
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(kept, Vec::<std::ffi::OsString>::new());
+}
+
+#[tokio::test]
+async fn a_page_learns_which_chat_could_not_start_and_whether_its_link_ended() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    dash.turn("hello").await;
+    let guest = json!({"label": "guest", "role": "viewer"});
+    let (status, link) = dash.call("shares", guest).await;
+    assert_eq!(status, 200, "{link}");
+    let mut guest = dash.page_of(link["token"].as_str().unwrap(), "").await;
+    guest.until(|event| is(event, "caught_up")).await;
+    dash.revoke(link["share"]["id"].as_str().unwrap()).await;
+    let told = guest.until(|event| is(event, "closed")).await;
+    assert_eq!(told.last().unwrap()["link_ended"], true, "{told:?}");
+
+    let mut page = dash.page_on(&first).await;
+    page.send(json!({"type": "shutdown_after_turn"})).await;
+    let told = page.until(|event| is(event, "closed")).await;
+    assert_eq!(told.last().unwrap()["link_ended"], Value::Null, "{told:?}");
+    let project = dash.top.path().join("project");
+    std::fs::rename(&project, dash.top.path().join("moved")).unwrap();
+    let mut page = dash.page("").await;
+    let told = page.event().await.unwrap();
+    assert!(is(&told, "error"), "{told}");
+    assert_eq!(told["chat"], json!(first), "{told}");
+    assert_eq!(page.event().await, None);
 }
 
 #[tokio::test]

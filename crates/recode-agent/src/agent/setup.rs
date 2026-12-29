@@ -346,6 +346,13 @@ impl Agent {
         self.memory_dir = Some(dir);
     }
 
+    /// Read `INDEX.md` again, as an agent that starts now would. Only between two turns: it stands in the system prompt.
+    pub fn reread_memory(&mut self) {
+        if let Some(dir) = self.memory_dir.take() {
+            self.set_memory_dir(dir);
+        }
+    }
+
     /// Offer the Pressings tools, publishing into `press`. Versions the agent makes name the model
     /// as their author.
     pub fn set_pressings(&mut self, press: Arc<recode_press::Press>) {
