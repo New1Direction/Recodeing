@@ -61,7 +61,8 @@ export class Person {
     await act();
     const reached = await this.tab.until(() => window.__goal.reached, limit + 3000);
     if (!reached) return { ok: false, why: `the ${by} did nothing` };
-    return reached.wrong ? { ok: false, why: reached.wrong } : { ok: true, ms: reached.ms };
+    const from = reached.from - this.ahead;
+    return reached.wrong ? { ok: false, why: reached.wrong, from } : { ok: true, ms: reached.ms, from };
   }
 
   clickAndSee(at, wanted, limit) {
@@ -111,8 +112,9 @@ export class Person {
       const field = window.__goal.box();
       const list = window.__goal.thread();
       const picked = String(window.getSelection() ?? '');
+      const named = [...document.querySelectorAll('#breadcrumb-view, #composer-chat')].filter((one) => one.checkVisibility());
       return {
-        title: document.getElementById('breadcrumb-view')?.textContent?.trim() ?? '',
+        named: named.map((one) => one.textContent.trim()).join(' | '),
         box: field ? { value: field.value, from: field.selectionStart, to: field.selectionEnd, focused: document.activeElement === field, locked: field.disabled } : null,
         top: list?.scrollTop ?? null,
         fromEnd: list ? list.scrollHeight - list.clientHeight - list.scrollTop : null,
@@ -139,7 +141,9 @@ export class Person {
   }
 
   /** Presses Enter, and gives the time until the message is in sight in this conversation. */
-  send(text, limit = 3000) {
+  async send(text, limit = 3000) {
+    // Nobody presses Enter in the same instant as the last letter.
+    await sleep(80);
     return this.doAndSee(() => this.tab.press('Enter'), { shows: text, noBox: true }, limit, 'keydown');
   }
 
@@ -214,20 +218,37 @@ export class Person {
     });
   }
 
+  /** Opens the command that the agent on the screen runs now, to read there what it prints. */
+  async openRunningCommand() {
+    for (let tries = 0; tries < 200; tries += 1) {
+      const next = await this.tab.run(() => window.__goal.runningCommand());
+      if (next?.opened) return { ok: true };
+      if (next) await this.tab.clickAt(next);
+      await sleep(20);
+    }
+    return { ok: false, why: 'no command was running' };
+  }
+
   /** Marks one line with the mouse and gives its text. `which` finds the candidates; the middle one on the screen is taken. */
   async markLine(which) {
     const at = await this.tab.run((what) => {
       const list = window.__goal.thread();
       const frame = list.getBoundingClientRect();
       const range = document.createRange();
-      const lines = [...list.querySelectorAll(what)].map((one) => {
+      const lines = [];
+      for (const one of list.querySelectorAll(what)) {
         range.selectNodeContents(one);
-        return { one, box: range.getClientRects()[0] };
-      }).filter(({ one, box }) => box && box.width > 60 && one.textContent.trim().length > 12 && box.top > frame.top + 30 && box.bottom < frame.bottom - 30);
-      const chosen = lines[Math.floor(lines.length / 2)];
-      if (!chosen) return null;
-      const y = (chosen.box.top + chosen.box.bottom) / 2;
-      return { from: { x: chosen.box.left + 1, y }, to: { x: chosen.box.right - 1, y } };
+        const box = range.getClientRects()[0];
+        if (!box || one.textContent.trim().length <= 12 || box.top <= frame.top + 30 || box.bottom >= frame.bottom - 30) continue;
+        // A change scrolls on its own, so a part of the line, or all of it, can be out of sight.
+        const y = (box.top + box.bottom) / 2;
+        const canBeHit = (x) => one.contains(document.elementFromPoint(x, y));
+        const left = box.left + 1;
+        let right = Math.min(box.right, frame.right) - 1;
+        while (right > left + 60 && !canBeHit(right)) right -= 8;
+        if (right > left + 60 && canBeHit(left)) lines.push({ from: { x: left, y }, to: { x: right, y } });
+      }
+      return lines[Math.floor(lines.length / 2)] ?? null;
     }, which);
     if (!at) return '';
     await this.tab.drag(at.from, at.to);

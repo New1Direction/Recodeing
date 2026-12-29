@@ -10,16 +10,20 @@ import { CORRECTED, correctionFor, questionFor, taskFor } from './script.mjs';
 /** Text needs a moment from the model to the page. What left later than this before a click may still be on its way. */
 const ON_ITS_WAY = 60;
 const REPLY = '.entry.assistant .entry-body';
+/** Nobody types a letter, presses a key and clicks somewhere else in the same instant. */
+const HAND = 80;
 /** A new pair of chats after this many rounds. */
 const ROUNDS_PER_PAIR = 5;
 
 export class Story {
-  /** With `alone` there is no second chat: what one agent on its own feels like. */
-  constructor({ person, model, notes, alone = false }) {
-    Object.assign(this, { person, model, notes, alone, tab: person.tab });
+  /** With `alone` there is no second chat: what one agent on its own feels like. `tell` hears what the person does. */
+  constructor({ person, model, notes, alone = false, tell = () => {} }) {
+    Object.assign(this, { person, model, notes, alone, tell, tab: person.tab });
     /** Which chat was on the screen from when to when, and whether its end was in sight. */
     this.screen = [];
     this.noted = [];
+    /** When the person opened a running command to see what it prints. */
+    this.opened = [];
   }
 
   // ---- notes --------------------------------------------------------------------------------------------------------
@@ -28,9 +32,8 @@ export class Story {
     return this.notes.step(what, run, this.tab);
   }
 
-  /** From now on this chat is on the screen. `end` says whether its newest text is in sight. */
-  now(chat, end) {
-    const at = clock();
+  /** From `at` on this chat is on the screen. `end` says whether its newest text is in sight. */
+  now(chat, end, at = clock()) {
     const last = this.screen[this.screen.length - 1];
     if (last) last.to = at;
     this.screen.push({ from: at, to: Infinity, first: chat.first, end });
@@ -49,7 +52,9 @@ export class Story {
 
   /** Sends what is in the box, and checks which agent got it, and that it got it once. */
   async sendTo(chat, text) {
-    chat.first ??= text;
+    // The first message of a chat is what gives it its name.
+    if (chat.isNamed) await this.namesIt(chat);
+    Object.assign(chat, { first: chat.first ?? text, isNamed: true });
     const seen = await this.person.send(text);
     await this.step('the message is in sight in its chat after Enter', () => seen);
     await this.step('the agent on the screen gets the message, once', async () => {
@@ -60,6 +65,23 @@ export class Story {
       if (all.length > 1) return { ok: false, why: `it was asked ${all.length} times` };
       return all[0].first === chat.first ? { ok: true } : { ok: false, why: 'another agent got it' };
     });
+  }
+
+  /** Before they press Enter, the person can read which chat gets what they typed. */
+  async namesIt(chat) {
+    await this.step('the page says which chat gets the message', async () => {
+      const { named } = await this.person.look();
+      return named.includes(chat.title.slice(0, 16)) ? { ok: true } : { ok: false, why: `it says "${named.slice(0, 60)}"` };
+    });
+  }
+
+  /** Opens the next `count` commands of the turn while they run. */
+  async watchCommands(count) {
+    for (let at = 0; at < count; at += 1) {
+      const { ok } = await this.step('a command can be opened while it runs', () => this.person.openRunningCommand());
+      if (!ok) return;
+      this.opened.push(clock());
+    }
   }
 
   /** Waits until the model has written `length` characters of the long answer to this. */
@@ -81,10 +103,9 @@ export class Story {
 
   async open(chat, what = 'an open chat is there again, as it was left, with all its text') {
     const result = await this.step(what, async () => {
-      const seen = await this.person.openChat(chat.title, this.left(chat), 3000);
-      return { ...seen, both: this.model.writing(this.pair.a.first) || this.model.writing(this.pair.b.first) };
+      return this.person.openChat(chat.title, this.left(chat), 3000);
     });
-    this.now(chat, !chat.shows);
+    this.now(chat, !chat.shows, result.from);
     return result;
   }
 
@@ -120,6 +141,15 @@ export class Story {
     await this.step('the thread stays where it was scrolled to', () =>
       (Math.abs(after.top - before.top) <= 1 ? { ok: true } : { ok: false, why: `${before.top} became ${after.top}` }));
     return marked.trim();
+  }
+
+  /** What was marked, and the place in the thread, are as they were when `chat` was left alone. */
+  async isAsItWas(what, chat) {
+    await this.step(what, async () => {
+      const { picked, top } = await this.person.look();
+      if (!chat.shows || picked.trim() !== chat.shows) return { ok: false, why: `"${(chat.shows ?? '').slice(0, 30)}" became "${picked.slice(0, 30)}"` };
+      return Math.abs(top - chat.top) <= 1 ? { ok: true } : { ok: false, why: `${chat.top} became ${top}` };
+    });
   }
 
   /** Every piece that the model wrote in answer to this is in the thread, once. */
@@ -166,8 +196,9 @@ export class Story {
 
   /** Asks something in the second chat, and goes back and forth while both agents write. Ends in the first chat. */
   async secondChat({ fresh, task, question }) {
-    const { person, model } = this;
+    const { person, model, tell } = this;
     const { a, b } = this.pair;
+    tell('Opens a second chat and asks something there. The first agent works on.');
     if (fresh) {
       await this.step('a new chat is empty and ready', () => person.newChat());
       b.first ??= question;
@@ -185,9 +216,10 @@ export class Story {
       return long.cut ? { ok: false, why: `it was cut off after ${long.said.length} of ${long.whole.length} characters` } : { ok: true };
     });
 
-    // Back and forth while both agents write.
+    // Back and forth while both agents write. The person reads a little of the second answer each time.
+    tell('Goes back and forth between the two chats while both agents write.');
     for (let turn = 0; turn < 3; turn += 1) {
-      await sleep(350);
+      await sleep(1200);
       await this.open(a);
       await sleep(350);
       if (turn < 2) await this.open(b);
@@ -198,7 +230,7 @@ export class Story {
 
   async play(round) {
     this.notes.part = `round ${round}`;
-    const { person, tab, model } = this;
+    const { person, tab, model, tell } = this;
     const task = taskFor(round);
     const question = questionFor(round);
     const [half, rest] = correctionFor(round);
@@ -224,8 +256,11 @@ export class Story {
     this.now(a, true);
     await this.rescue();
     await this.readyBox();
+    tell('Gives the first agent a task.');
     await person.type(task, 15);
     await this.sendTo(a, task);
+    tell('Opens the running command to see what it prints.');
+    await this.watchCommands(1);
     if (!(await this.answering(a, task, 1200))) {
       await this.step('the first agent answers', () => ({ ok: false, why: 'no long answer' }));
       return;
@@ -234,13 +269,16 @@ export class Story {
 
     // Scroll back, read the change, mark a line in it, and begin a correction.
     this.now(a, false);
+    tell('Scrolls back while the answer streams, reads the change and marks a line.');
     await this.step('the change can be opened while the answer streams', () => person.openDiff());
     await person.scrollTo('.diff-view');
     a.shows = await this.staysMarked('a line of the change', '.diff-line.diff-add', a);
+    tell('Types half of a correction.');
     await person.focusBox();
     await person.type(half, 70);
     await tab.press('ArrowLeft');
     await tab.press('ArrowLeft');
+    await sleep(HAND);
     const mine = await person.look();
     await this.step('the box holds what was typed', () =>
       (mine.box?.value === half ? { ok: true } : { ok: false, why: `it holds "${mine.box?.value}"` }));
@@ -254,6 +292,7 @@ export class Story {
     });
     await this.rescue();
     if (!(await person.look()).box?.value) await person.type(half, 20);
+    tell('Back in the first chat: the text and the cursor are where they were. Types the rest.');
     await person.focusBox();
     await tab.press('End');
     await person.type(rest, 70);
@@ -265,6 +304,7 @@ export class Story {
     Object.assign(a, { draft: correction, cursor: [correction.length, correction.length] });
 
     // A line of the answer that is still being written.
+    tell('Marks a line of the answer that is still being written.');
     await person.toTheEnd();
     Object.assign(a, { shows: undefined, top: undefined });
     this.now(a, true);
@@ -272,13 +312,17 @@ export class Story {
     this.now(a, false);
     await tab.wheel(await person.overThread(), -260);
     await sleep(350);
-    await this.staysMarked('a line of the running answer', `${REPLY} p, ${REPLY} li`, a);
+    a.shows = await this.staysMarked('a line of the running answer', `${REPLY} p, ${REPLY} li`, a);
+    a.top = (await person.look()).top;
 
     // Stop, as the person is: scrolled back, with the correction in the box.
+    tell(round % 2 === 1 || this.alone ? 'Stops the first agent.' : 'Stops the second agent. The first one finishes meanwhile.');
     if (this.alone) {
       await this.stopAgent(a, task);
+      await this.isAsItWas('after Stop, the marked line and the place in the thread are as they were', a);
     } else if (round % 2 === 1) {
       await this.stopAgent(a, task);
+      await this.isAsItWas('after Stop, the marked line and the place in the thread are as they were', a);
       await this.step('the second agent works on after the first is stopped', () => {
         const long = model.asked(b.first, question).find((one) => one.whole.length > 5000);
         return long && !long.cut ? { ok: true } : { ok: false, why: 'it does not' };
@@ -289,7 +333,9 @@ export class Story {
       await this.finishesOnce(a, task, 'the first agent');
       await sleep(300);
       await this.open(a);
+      await this.isAsItWas('the marked line is still marked when the person comes back after the answer ended', a);
     }
+    Object.assign(a, { shows: undefined, top: undefined });
 
     // The correction.
     await this.rescue();
@@ -301,14 +347,19 @@ export class Story {
       await person.emptyBox();
       await person.type(correction, 10);
     }
+    tell('Sends the first agent the correction.');
     await person.focusBox();
     await this.sendTo(a, correction);
     a.draft = '';
+    await this.watchCommands(3);
     const redirected = await this.step('the first agent does what the correction says', async () => {
-      const done = await tab.until((text) => window.__goal.thread()?.textContent.includes(text) ?? false, 12_000, CORRECTED);
-      const last = model.asked(a.first, correction).filter((one) => one.whole.startsWith(CORRECTED));
-      if (!done || last.length === 0) return { ok: false, why: 'its answer did not come' };
-      return last.length === 1 ? { ok: true } : { ok: false, why: `it answered ${last.length} times` };
+      const answers = () => model.asked(a.first, correction).filter((one) => one.whole.startsWith(CORRECTED));
+      for (let wait = 0; wait < 240 && !answers().some((one) => one.done); wait += 1) await sleep(50);
+      const all = answers();
+      if (all.length === 0) return { ok: false, why: 'it never answered' };
+      if (all.length > 1) return { ok: false, why: `it answered ${all.length} times` };
+      const there = await tab.until((number) => window.__goal.citations().includes(number), 1000, model.numbers(all[0].whole)[0]);
+      return there ? { ok: true } : { ok: false, why: 'its answer is not in the chat' };
     });
     this.broken = !redirected.ok;
     await sleep(300);
@@ -318,6 +369,7 @@ export class Story {
       await this.collect();
       return;
     }
+    tell('Looks at the second chat again.');
     if (round % 2 === 1) {
       await this.open(b);
       await this.finishesOnce(b, question, 'the second agent');
@@ -344,7 +396,9 @@ export class Story {
       const pair = model.requests.filter((one) => one.first !== first).map((one) => one.first);
       return pair.some((one) => model.writing(one, at));
     };
-    const found = { typing: [], typingAlone: [], text: [], textAlone: [], result: [], resultAlone: [], stop: [], switch: [] };
+    const found = {
+      typing: [], typingAlone: [], text: [], textAlone: [], result: [], resultAlone: [], stop: [], switch: [], sent: [],
+    };
 
     for (const key of all('keys')) {
       const at = key.at - ahead;
@@ -365,18 +419,21 @@ export class Story {
       found[second(entry.first, at) ? 'text' : 'textAlone'].push(first && first.at < where.to ? first.at - at : Infinity);
     }
 
-    // A page that draws its history again shows an old result again. The first time counts.
-    const first = new Map();
-    for (const { finished, ms } of all('results')) first.set(finished, Math.min(ms, first.get(finished) ?? Infinity));
-    for (const [finished, ms] of first) {
-      const where = shownAt(finished);
-      if (finished < from || !where || finished > where.to - 500) continue;
-      found[second(where.first, finished) ? 'result' : 'resultAlone'].push(ms);
+    // What is printed after a command was opened, and before the next one was, is that command's. A page that draws its
+    // history again shows an old one again: the first time counts.
+    const results = all('results').map(({ finished, at }) => ({ finished, at: at - ahead })).sort((x, y) => x.at - y.at);
+    for (const [index, at] of this.opened.entries()) {
+      const where = shownAt(at);
+      if (at < from || !where) continue;
+      const until = Math.min(this.opened[index + 1] ?? Infinity, at + 10_000);
+      const result = results.find((one) => one.finished > at && one.finished < until);
+      found[second(where.first, result?.finished ?? at) ? 'result' : 'resultAlone'].push(result ? result.at - result.finished : Infinity);
     }
     for (const { what, ok, ms, at } of this.notes.checks) {
       if (at < from) continue;
       if (what.startsWith('Stop: the page says')) found.stop.push(ok ? ms : Infinity);
       if (what.startsWith('an open chat is there again')) found.switch.push(ok ? ms : Infinity);
+      if (what.startsWith('the message is in sight in its chat')) found.sent.push(ok ? ms : Infinity);
     }
     return found;
   }

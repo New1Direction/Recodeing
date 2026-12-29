@@ -18,16 +18,15 @@ function bodyOf(request) {
   });
 }
 
-/** What a person typed in a message, or null when it holds the results of tools. */
+/** What the agent adds to what a person says: which guidance it read, and that a turn was stopped. */
+const NOTES = /^(\[Recodeing|The person stopped this turn here)/;
+
+/** What a person typed in a message, or null when they typed nothing in it. It can hold the results of tools too. */
 export function typedText(message) {
   if (message?.role !== 'user') return null;
   if (typeof message.content === 'string') return message.content;
-  if (message.content.some((block) => block.type === 'tool_result')) {
-    // A message sent while the agent worked comes in the same message as the tools' results.
-    const added = message.content.filter((block) => block.type === 'text');
-    return added.length > 0 ? added[added.length - 1].text : null;
-  }
-  return message.content.find((block) => block.type === 'text')?.text ?? null;
+  const texts = message.content.filter((block) => block.type === 'text' && !NOTES.test(block.text));
+  return texts.length > 0 ? texts[texts.length - 1].text : null;
 }
 
 /** What the real service refuses: a tool call without its result right after it, or a result without its call. */
@@ -58,8 +57,8 @@ function pieces(text, size) {
 
 /**
  * Starts the model. `script(asked)` gets `{ first, last, steps, body }`: what the person said first and last in the
- * conversation, and how many replies the model gave since. It gives `{ say, call, pace }`. A conversation is known by
- * what was said first in it.
+ * conversation, and how many replies the model gave since. It gives `{ think, say, call, pace }`. A conversation is
+ * known by what was said first in it.
  */
 export async function startModel(script) {
   const requests = [];
@@ -96,7 +95,7 @@ export async function startModel(script) {
     };
     const planned = script(asked);
     const entry = {
-      at, raw, first: asked.first, last: asked.last, steps: asked.steps,
+      at, raw, headers: request.headers, first: asked.first, last: asked.last, steps: asked.steps, calls: planned.call?.length ?? 0,
       said: '', whole: planned.say ?? '', done: false, cut: false, endedAt: null,
     };
     requests.push(entry);
@@ -121,7 +120,15 @@ export async function startModel(script) {
         usage: { input_tokens: 25, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 },
       },
     });
-    send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+    const thought = planned.think ? 1 : 0;
+    if (thought) {
+      send('content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
+      send('content_block_delta', { index: 0, delta: { type: 'thinking_delta', thinking: planned.think } });
+      const signature = Buffer.from(planned.think).toString('base64');
+      send('content_block_delta', { index: 0, delta: { type: 'signature_delta', signature } });
+      send('content_block_stop', { index: 0 });
+    }
+    send('content_block_start', { index: thought, content_block: { type: 'text', text: '' } });
     let next = clock();
     for (const piece of pieces(entry.whole, size)) {
       next += gap;
@@ -130,7 +137,7 @@ export async function startModel(script) {
       // Behind schedule: go on from here, instead of sending what was missed in one go.
       else if (wait < -gap) next = clock();
       if (!open) return;
-      send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: piece } });
+      send('content_block_delta', { index: thought, delta: { type: 'text_delta', text: piece } });
       const left = clock();
       const before = entry.said.length;
       entry.said += piece;
@@ -139,9 +146,9 @@ export async function startModel(script) {
         if (!written.has(number)) written.set(number, { at: left, entry });
       }
     }
-    send('content_block_stop', { index: 0 });
+    send('content_block_stop', { index: thought });
     (planned.call ?? []).forEach(({ name, input }, at) => {
-      const index = at + 1;
+      const index = thought + at + 1;
       const id = `toolu_${requests.length}_${index}`;
       send('content_block_start', { index, content_block: { type: 'tool_use', id, name, input: {} } });
       send('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });

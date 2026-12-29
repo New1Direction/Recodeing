@@ -50,6 +50,8 @@ class Wire {
 class Tab {
   constructor(wire, sessionId, targetId) {
     Object.assign(this, { wire, sessionId, targetId, problems: [], frames: [], onDialog: null });
+    /** Where the pointer is, when it has to be seen on its way (film.mjs). Otherwise it is there at once. */
+    this.pointer = null;
     this.listener = ({ sessionId: from, method, params }) => {
       if (from !== sessionId) return;
       if (method === 'Runtime.exceptionThrown') {
@@ -99,7 +101,20 @@ class Tab {
     return this.send('Input.dispatchMouseEvent', { type, x, y, ...more });
   }
 
+  /** In a film the pointer takes a quarter of a second to get somewhere. */
+  async glideTo(x, y) {
+    if (!this.pointer) return;
+    const from = this.pointer;
+    for (let step = 1; step <= 15; step += 1) {
+      const part = 1 - (1 - step / 15) ** 3;
+      void this.mouse('mouseMoved', from.x + (x - from.x) * part, from.y + (y - from.y) * part);
+      await sleep(16);
+    }
+    this.pointer = { x, y };
+  }
+
   async clickAt({ x, y }) {
+    await this.glideTo(x, y);
     const left = { button: 'left', clickCount: 1 };
     await Promise.all([
       this.mouse('mouseMoved', x, y),
@@ -109,6 +124,7 @@ class Tab {
   }
 
   async drag(from, to) {
+    await this.glideTo(from.x, from.y);
     await this.mouse('mouseMoved', from.x, from.y);
     await this.mouse('mousePressed', from.x, from.y, { button: 'left', clickCount: 1 });
     for (let step = 1; step <= 6; step += 1) {
@@ -117,9 +133,11 @@ class Tab {
       await sleep(16);
     }
     await this.mouse('mouseReleased', to.x, to.y, { button: 'left', clickCount: 1 });
+    if (this.pointer) this.pointer = to;
   }
 
   async wheel({ x, y }, deltaY) {
+    await this.glideTo(x, y);
     await this.mouse('mouseWheel', x, y, { deltaX: 0, deltaY });
   }
 

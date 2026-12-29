@@ -56,6 +56,8 @@ export async function startDashboard({ recode, folder, model, flags = [] }) {
     // Neither of these belongs to the chats, and one would go on after the test.
     RECODE_PRESS_AUTOSTART: '0', RECODE_BOTS: '0',
     ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: 'not-a-real-key',
+    // To work on the page without building the program again. The report says so.
+    ...(process.env.RECODE_UI_DIR && { RECODE_UI_DIR: process.env.RECODE_UI_DIR }),
   };
   if (!fs.existsSync(path.join(project, 'package.json'))) {
     writeProject(project);

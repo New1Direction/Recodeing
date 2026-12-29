@@ -5,7 +5,7 @@ import path from 'node:path';
 import { sleep } from './chrome.mjs';
 import { clock, startModel } from './model.mjs';
 import { Person } from './person.mjs';
-import { createScript, LIMITER, longAnswer, questionFor, taskFor } from './script.mjs';
+import { createScript, FIXED_WINDOW, LIMITER, longAnswer, questionFor, taskFor } from './script.mjs';
 import { freshFolder, isAlive, processesBelow, startCuttableLine, startDashboard } from './setup.mjs';
 
 const LONG = 5000;
@@ -13,6 +13,8 @@ const finished = `perl -MTime::HiRes=time -e 'printf "finished at %.3f\\n", time
 const shell = (command, more = {}) => ({ name: 'execute_command', input: { command: `${command} && ${finished}`, ...more } });
 const edit = (from, to) => ({ name: 'patch', input: { dry_run: false, edits: [{ path: LIMITER, old_text: from, new_text: to }] } });
 const readLimiter = { name: 'read_file', input: { path: LIMITER } };
+/** The whole file again, as the model read it at first. It would take away what was changed since. */
+const rewrite = (from, to) => ({ name: 'write_file', input: { path: LIMITER, content: FIXED_WINDOW.replace(from, to) } });
 /** What the last tool call gave back, as the model reads it. */
 const lastResult = (body) => {
   const block = body.messages.at(-1).content.findLast?.((one) => one.type === 'tool_result');
@@ -34,7 +36,7 @@ const plans = {
   'Rename the first line': ({ steps, body }) => [
     { say: 'I read the file.', call: [readLimiter] },
     { say: 'I check something first.', call: [shell('sleep 6')] },
-    { say: 'Now I change the first line.', call: [edit('// Lets each visitor through', '// Lets every visitor through')] },
+    { say: 'Now I write it with another first line.', call: [rewrite('// Lets each visitor through', '// Lets every visitor through')] },
     lastResult(body).isError
       ? { say: 'The file has changed. I read it again.', call: [readLimiter] }
       : { say: 'The first line is changed, over the other change.' },
@@ -351,7 +353,7 @@ const CASES = {
     await stage.say(second);
     await stage.step('the second agent changes the file', () => stage.until(() => model.asked(second).length === 3 && model.asked(second)[2].done));
     await stage.step('the first chat is there again', () => person.openChat(first.slice(0, 15), { shows: 'I check something first.' }, 3000));
-    await stage.step("the first agent's edit is refused, because the file changed since it was read", async () => {
+    await stage.step("the first agent may not write over the file, because it changed since it was read", async () => {
       await stage.until(() => model.asked(first).length >= 4, 12_000);
       const result = model.asked(first)[3] && lastResult(JSON.parse(model.asked(first)[3].raw));
       return result?.isError && /chang/i.test(result.text) ? { ok: true } : { ok: false, why: result ? result.text.slice(0, 80) : 'it did not get that far' };

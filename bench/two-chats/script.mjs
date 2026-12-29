@@ -5,7 +5,8 @@ import path from 'node:path';
 export const LIMITER = 'src/rate-limit.mjs';
 const SERVER = 'src/server.mjs';
 
-const FIXED_WINDOW = `// Lets each visitor through a number of times per window.
+/** The limiter as it is at the start. */
+export const FIXED_WINDOW = `// Lets each visitor through a number of times per window.
 export function createLimiter({ limit, windowMs }) {
   const seen = new Map();
   return {
@@ -67,6 +68,8 @@ export function createLimiter({ limit, windowMs, maxVisitors = ${10_000 + turn} 
 const FILES = {
   'package.json': '{\n  "name": "ticket-desk",\n  "type": "module",\n  "scripts": { "test": "node --test" }\n}\n',
   'README.md': '# Ticket desk\n\nA small web server that takes support tickets.\n',
+  'AGENTS.md': '# Rules\n\nUse plain names. Run `npm test` after a change.\n',
+  'src/AGENTS.md': '# The server\n\nNo packages: only what Node has.\n',
   [LIMITER]: FIXED_WINDOW,
   [SERVER]: `import http from 'node:http';
 import { createLimiter } from './rate-limit.mjs';
@@ -180,10 +183,11 @@ export function longAnswer(length, file = LIMITER) {
 
 const read = (name) => ({ name: 'read_file', input: { path: name } });
 
-/** A command that ends by printing the time, so that the page can be timed from there. */
+/** A command that runs long enough for a person to open its step, prints a few lines, and ends with the time, so that
+ *  the page can be timed from there. */
 const run = (command) => ({
   name: 'execute_command',
-  input: { command: `${command} && perl -MTime::HiRes=time -e 'printf "finished at %.3f\\n", time * 1000'` },
+  input: { command: `sleep 1 && ${command} | tail -n 4 && perl -MTime::HiRes=time -e 'printf "finished at %.3f\\n", time * 1000'` },
 });
 
 /**

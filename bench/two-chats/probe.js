@@ -69,16 +69,37 @@
     return null;
   }
 
-  function canBeSeen(node, list) {
-    const range = document.createRange();
-    range.selectNodeContents(node);
+  /** How strong the text is drawn, from 0 to 1. What still fades in cannot be read yet. */
+  function strength(node, list) {
+    let share = 1;
+    for (let place = node.parentElement; place && place !== list; place = place.parentElement) {
+      share *= Number(getComputedStyle(place).opacity);
+    }
+    return share;
+  }
+
+  /** Whether the last line of this text, or of this range, can be read: it is in sight, nothing covers it, and it is
+   *  drawn in full. */
+  function canBeSeen(node, list, part = null) {
+    const range = part ?? document.createRange();
+    if (!part) range.selectNodeContents(node);
     const lines = range.getClientRects();
     const line = lines[lines.length - 1];
     if (!line) return false;
     const frame = list.getBoundingClientRect();
     if (line.bottom > frame.bottom + 1 || line.bottom < frame.top) return false;
     const hit = document.elementFromPoint(line.left + Math.min(4, line.width / 2), (line.top + line.bottom) / 2);
-    return Boolean(hit && list.contains(hit));
+    return Boolean(hit?.contains(node)) && strength(node, list) >= 0.9;
+  }
+
+  /** The text in here that `which` matches, and where it is. */
+  function textIn(place, which) {
+    const walker = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const found = walker.currentNode.data.match(which);
+      if (found) return { found, node: walker.currentNode };
+    }
+    return null;
   }
 
   let lastSeen = 0;
@@ -91,15 +112,17 @@
         lastSeen = newest.number;
         goal.texts.push({ number: newest.number, at });
       }
-      let group = list.lastElementChild;
-      for (let back = 0; group && back < 6 && !group.classList.contains('activity-group'); back += 1) {
-        group = group.previousElementSibling;
+      // A result is there when what the command printed can be read in its step, which the person has opened. The next
+      // steps can be there already.
+      const groups = [];
+      for (let row = list.lastElementChild, back = 0; row && back < 12; row = row.previousElementSibling, back += 1) {
+        if (row.classList.contains('activity-group')) groups.push(row);
       }
-      // A result is there when its step says that it is done and holds what the command printed.
-      for (const step of group?.querySelectorAll('.activity-group-steps > .entry[data-step-phase="done"]:not([data-goal-seen])') ?? []) {
+      for (const step of groups.flatMap((one) => [...one.querySelectorAll('[data-step-phase="done"]:not([data-goal-seen]):has(> details[open])')])) {
+        const printed = textIn(step, /finished at (\d{13}\.\d+)/);
+        if (printed && !canBeSeen(printed.node, list)) continue;
         step.dataset.goalSeen = '1';
-        const finished = Number(step.textContent.match(/finished at (\d{13}\.\d+)/)?.[1]);
-        if (finished) goal.results.push({ finished, ms: at - finished });
+        if (printed) goal.results.push({ finished: Number(printed.found[1]), at });
       }
     }
     if (goal.watching) afterFrame(look);
@@ -110,19 +133,43 @@
   };
 
   // ---- a click or a key, and the frame that shows what it is for ------------------------------------------------------
-  /** Whether this text can be seen in the conversation on the screen. */
+  /** Whether this text can be seen in the conversation on the screen, also when a part of it is bold. */
   function seesText(list, text) {
     const frame = list.getBoundingClientRect();
     for (const row of [...list.children].reverse()) {
       const place = row.getBoundingClientRect();
       if (place.height === 0 || place.bottom <= frame.top || place.top >= frame.bottom) continue;
+      const nodes = [];
+      let all = '';
       const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
-        if (walker.currentNode.data.includes(text) && canBeSeen(walker.currentNode, list)) return true;
+        nodes.push({ node: walker.currentNode, from: all.length });
+        all += walker.currentNode.data;
+      }
+      for (let start = all.indexOf(text); start >= 0; start = all.indexOf(text, start + 1)) {
+        const [first, last] = [start, start + text.length - 1].map((at) => nodes.findLast((one) => one.from <= at));
+        const part = document.createRange();
+        part.setStart(first.node, start - first.from);
+        part.setEnd(last.node, start + text.length - last.from);
+        if (canBeSeen(last.node, list, part)) return true;
       }
     }
     return false;
   }
+  /** Where to click to open the command that runs in this turn: first its turn's steps, then its own. */
+  goal.runningCommand = () => {
+    const turn = [...(thread()?.querySelectorAll('.activity-group.is-live') ?? [])].pop();
+    const running = [...(turn?.querySelectorAll('[data-step-phase="running"]') ?? [])];
+    const step = running.find((one) => !one.dataset.goalOpened && one.textContent.includes('finished at'));
+    if (!step) return null;
+    const closed = [turn, step].map((one) => one.querySelector('details')).find((one) => !one.open);
+    if (!closed) {
+      step.dataset.goalOpened = '1';
+      return { opened: true };
+    }
+    const line = closed.querySelector('summary').getBoundingClientRect();
+    return { x: line.left + 40, y: line.top + line.height / 2 };
+  };
   /** Where a button that can be seen, and whose text starts with this, is. */
   goal.button = (text) => {
     const one = [...document.querySelectorAll('button')].find((item) => item.textContent.trim().startsWith(text) && item.checkVisibility());
@@ -205,7 +252,7 @@
       goal.confirmed = null;
       stop.from = from;
       const check = (at) => {
-        const stopped = pageSays(/^(stopped|(turn|session) (stopped|ended))/i);
+        const stopped = pageSays(/^(stopped|(turn|session) (stopped|cancelled|ended))/i);
         const said = stopped ?? pageSays(/^stopping/i);
         if (said && stop.stopping === null) Object.assign(stop, { stopping: at - from, said });
         if (stopped) stop.stopped = at - from;
@@ -219,7 +266,7 @@
   goal.long = [];
   try {
     new PerformanceObserver((list) => {
-      for (const task of list.getEntries()) goal.long.push(Math.round(task.duration));
+      for (const task of list.getEntries()) goal.long.push({ at: Math.round(clock(task.startTime)), ms: Math.round(task.duration) });
     }).observe({ type: 'longtask', buffered: true });
     goal.slowKeys = [];
     new PerformanceObserver((list) => {

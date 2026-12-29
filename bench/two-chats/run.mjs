@@ -12,7 +12,7 @@ import { Story } from './goal.mjs';
 import { startModel } from './model.mjs';
 import { Notes } from './notes.mjs';
 import { Person } from './person.mjs';
-import { checksTable, judge, memoryTable, memoryVerdict, tally, timesTable } from './report.mjs';
+import { browsersOwnClock, busyShare, checksTable, judge, memoryTable, memoryVerdict, tally, timesTable } from './report.mjs';
 import { createScript } from './script.mjs';
 import { freshFolder, processesBelow, startDashboard } from './setup.mjs';
 
@@ -109,8 +109,10 @@ say(`${about.version} on ${about.machine}, load ${about.load}`);
 
 const withStory = !asked.only || asked.only === 'story';
 const withCases = asked.only !== 'story' && !asked['one-chat'];
+const page = process.env.RECODE_UI_DIR ? `The page came from ${process.env.RECODE_UI_DIR}, not from the program.` : '';
 const parts = [
   `# Two chats at once: ${about.version}`,
+  ...(page ? [page] : []),
   `Browser timing in headless Chrome, on ${about.machine}. Started ${about.started}, load ${about.load}.`,
 ];
 const kept = { about };
@@ -121,7 +123,8 @@ try {
     const { story, readings } = await playStory(chrome);
     const lines = judge(story.samples());
     const verdict = memoryVerdict(readings);
-    parts.push(`## The story, ${readings.length} rounds`, timesTable(lines), checksTable(tally(notes.checks)), memoryTable(verdict));
+    const also = [browsersOwnClock(story.noted), busyShare(readings)].filter(Boolean).join(' ');
+    parts.push(`## The story, ${readings.length} rounds`, timesTable(lines), also, checksTable(tally(notes.checks)), memoryTable(verdict));
     // Whether it is still as fast at the end of a long run.
     const last = readings[Math.floor(readings.length * 0.75) - 1]?.at;
     if (asked.minutes && last) {
