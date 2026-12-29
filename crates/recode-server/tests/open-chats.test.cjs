@@ -289,6 +289,22 @@ test("a chat that cannot be opened says why and keeps the message", async () => 
   assert.deepEqual(messages(b), ["How do I run it?"], "the next try opens it");
 });
 
+test("what is done in a chat that is not open on the server is never about another one", async () => {
+  const { page } = await atWork(undefined, {
+    answers: { "POST /api/takes/new": () => ({ code: 409, message: "Too many chats are open and at work." }) },
+  });
+  page.$("rail-new-chat-btn").click();
+  await page.settle();
+  const before = page.asked.length;
+  await page.of("switchModel('anthropic', 'claude-sonnet-5-6')");
+  await page.of("switchOrchestrator('deep')");
+  const named = page.asked.slice(before).map(({ what, headers }) => [what, headers["x-recode-chat"]]);
+  assert.deepEqual(named.filter(([what]) => /model|orchestrator/.test(what)), [["POST /api/model", "none"], ["POST /api/orchestrator", "none"]]);
+  assert.equal(page.$("state").dataset.chat, "none", "for the scripts that ask by themselves");
+  // Where the page does not know of chats yet, the server takes the one it has.
+  assert.equal("x-recode-chat" in openPage().of("apiHeaders()"), false);
+});
+
 test("a message is in sight at once, and once, whenever the agent takes it", async () => {
   const { page, a } = await atWork();
   await say(page, "keep the old name");
@@ -379,6 +395,88 @@ test("messages that waited when the turn was stopped are back in the box, before
   assert.equal(messages(a).length, 3, "nothing is sent again");
 });
 
+test("in the demo, where nobody says that a message arrived, those that waited are back in the box too", async () => {
+  const page = openPage();
+  await page.settle();
+  const a = page.line().open({ mode: "demo" });
+  await say(page, "Fix the limiter");
+  a.say(user("Fix the limiter"), piece("I look at it"));
+  await say(page, "keep the old name");
+  a.say(system("pending", { count: 1 }));
+  page.$("cut").click();
+  a.say(system("pending", { count: 0 }), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "keep the old name");
+  assert.equal(page.rows(".entry.user").length, 1);
+});
+
+test("a message that was not out yet when Stop was pressed does not start a turn", async () => {
+  let route;
+  const { page, a } = await atWork(undefined, {
+    answers: { "POST /api/orchestrator/route": () => new Promise((done) => { route = () => done({ chosen_mode: "smart" }); }) },
+  });
+  page.of("activeOrchestrator = 'auto'");
+  await say(page, "keep the old name");
+  await say(page, "and run the tests");
+  page.type("then stop");
+  page.$("cut").click();
+  assert.equal(page.$("prompt").value, "keep the old name\n\nand run the tests\n\nthen stop");
+  a.keep(dashboard("stopping"), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
+  route();
+  await page.pass(50);
+  assert.deepEqual(messages(a), ["Fix the limiter"]);
+  assert.equal(page.$("prompt").value, "keep the old name\n\nand run the tests\n\nthen stop");
+  assert.equal(page.rows(".entry.user").length, 1);
+  assert.match(page.$("state").textContent, /^(Stopped|Ready)/);
+});
+
+test("a guest who may not stop the agent, or answer it, is not told that it stops or that it has the answer", async () => {
+  const { page, a } = await atWork();
+  const refused = dashboard("input_rejected", { message: "Your share role cannot perform that session action.", refused: null });
+  page.$("cut").click();
+  a.say(refused);
+  assert.equal(page.$("state").textContent, "Working");
+  assert.equal(page.$("cut").disabled, false);
+
+  a.keep(system("ask", { id: "q1", question: { kind: "choice", title: "Which name?", options: ["old", "new"], allow_other: false } }));
+  page.$("question-options").children[0].click();
+  assert.equal(page.$("question-options").children[0].disabled, true);
+  a.say(refused);
+  assert.equal(page.$("question-options").children[0].disabled, false);
+});
+
+test("a refused message says nothing about a stop that is under way", async () => {
+  const { page, a } = await atWork();
+  await say(page, "keep the old name");
+  page.$("cut").click();
+  a.say(dashboard("input_rejected", { message: "Not sent.", refused: "keep the old name" }));
+  assert.equal(page.$("state").textContent, "Stopping");
+  assert.equal(page.$("prompt").value, "keep the old name");
+});
+
+test("an answer that the agent refuses can be given again, whoever else sent it something", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "choice", title: "Which name?", options: ["old", "new"], allow_other: false } }));
+  const first = () => page.$("question-options").children[0];
+  first().click();
+  const says = (line, error) => a.keep(system("input_error", { error_code: "bad_field", line, error: `input line ${line}: ${error}` }));
+  says(7, "field `type` cannot pause while no turn is running");
+  assert.equal(first().disabled, true, "that was about something else");
+  says(9, "field `value` is not a valid answer to the open question");
+  assert.equal(first().disabled, false);
+});
+
+test("a message that the agent has no room for is back in the box", async () => {
+  const { page, a } = await atWork();
+  for (const text of ["one more", "and one more"]) {
+    await say(page, text);
+    takes(a, { waits: true });
+  }
+  a.keep(system("input_error", { error_code: "bad_field", line: 18, error: "input line 18, `message`: live queue is full" }));
+  assert.equal(page.$("prompt").value, "and one more");
+  assert.equal(page.rows(".entry.user").length, 2);
+});
+
 test("a stop that came too late changes nothing about the messages that wait", async () => {
   const { page, a } = await atWork();
   await say(page, "and run the tests", { metaKey: true });
@@ -458,6 +556,17 @@ test("the list on the left names the open chats, and an entry stays where it is"
   assert.match(words()[1], /Fix the limiter/);
   assert.doesNotMatch(words()[1], /Working/);
   assert.deepEqual(page.list().map((one) => one.getAttribute("aria-current")), [null, "true", null]);
+});
+
+test("a turn that failed out of sight is still said to have failed when its agent is gone", async () => {
+  const { page, a } = await withSecond();
+  a.keep(system("turn_failed", { error: "The model is busy." }));
+  a.say({ type: "result", subtype: "error", is_error: true, error: "The model is busy." }, dashboard("closed", { message: "Session ended." }));
+  await page.pass(50);
+  assert.match(entryOf(page, "Fix the limiter").textContent, /Turn failed/);
+  show(page, "Fix the limiter");
+  assert.equal(page.$("state").textContent, "Turn failed");
+  assert.equal(page.$("prompt").disabled, false);
 });
 
 test("with two chats the box says which one gets the message", async () => {

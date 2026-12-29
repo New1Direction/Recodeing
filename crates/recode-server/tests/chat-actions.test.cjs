@@ -409,6 +409,36 @@ test("another project begins with one new chat, and what was not sent is in its 
   assert.deepEqual(messages(page.line()), ["and then the docs\n\na draft"]);
 });
 
+test("a picture of a message that waits is in the box of the new chat when another project is opened", async () => {
+  const { page, a } = await atWork("Fix the limiter", { answers: { "POST /api/attachments": () => ({ relative_path: ".recode/a.png" }) } });
+  page.of("pendingAttachments.push({ name: 'a.png', mime: 'image/png', dataUrl: 'data:image/png;base64,AAAA', width: 1, height: 1 })");
+  await say(page, "keep this look");
+  await page.settle();
+  takes(a, { waits: true });
+  page.page.recodeForgetOtherChats();
+  assert.equal(page.$("prompt").value, "keep this look");
+  assert.deepEqual([...page.of("pendingAttachments.map(({ name }) => name)")], ["a.png"]);
+});
+
+test("an empty chat with other settings is not taken for a new one", async () => {
+  const { page } = await withSecond();
+  const open = () => page.list().length;
+  const before = open();
+  page.$("rail-new-chat-btn").click();
+  assert.equal(open(), before, "the empty one will do");
+  for (const other of [
+    "modelInUse = { provider: 'claude-agent', model: modelInUse.model }", "helperInUse = { provider: 'gemini', model: 'gemini-4-neon' }",
+    "keepRolling = { command: 'npm test', minutes: 30 }",
+  ]) {
+    show(page, "Fix the limiter");
+    page.of(other);
+    const had = open();
+    page.$("rail-new-chat-btn").click();
+    await page.settle();
+    assert.equal(open(), had + 1, other);
+  }
+});
+
 test("a tab that shows a chat learns that another conversation is in it", async () => {
   const { page, a } = await atRest({});
   page.type("a draft");

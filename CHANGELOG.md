@@ -15,7 +15,7 @@ All notable changes to **Recodeing** are documented in this file.
 - **Stop ends the turn and no longer the session.** The page says **Stopping** until the agent has stopped, and you go on in the same chat. Messages the agent had not taken yet are back in the message box.
 - A message is in its chat as soon as you send it. Its tag says what it waits for until the agent takes it.
 - **Undo Turn takes back the newest turn of its own chat**, not of the project. What another chat changed while the turn ran stays, and the receipt names it.
-- An agent that has read or written nearly as much as one run allows starts again with the saved conversation before your next message. It is no longer cut off in the middle of its answer.
+- An agent that has read or written nearly as much as one run allows starts again with the saved conversation before your next message. Before, it was cut off in the middle of an answer. One answer that is longer than the limit by itself is still cut off.
 
 ### Fixed
 

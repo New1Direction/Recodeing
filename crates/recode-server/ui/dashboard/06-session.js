@@ -267,7 +267,9 @@ function onEvent(event) {
       entry("warning", "Input not accepted", "not sent", event.message);
       globalThis.forgetRefused?.(event.refused);
       putBackRefused(event.refused);
-      if (sessionMode !== "live") {
+      if (sessionMode === "live") {
+        if (typeof event.refused !== "string") globalThis.askAgain?.();
+      } else {
         finishing = true;
         for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
         setStatus("Needs attention", "Stop the turn or close this session");
@@ -404,7 +406,9 @@ function onEvent(event) {
           event.error_code || "error",
           event.error || "The agent rejected an input.",
         );
-        if (question && answerLine !== null && event.line === answerLine) {
+        if (/live queue is full/.test(event.error)) globalThis.refuseNewest?.();
+        // Lines that others sent are counted too, so the number may be another one.
+        if (question && answerLine !== null && (event.line === answerLine || /open question|accepts an answer/.test(event.error))) {
           answerLine = null;
           question.isAnswered = false;
           drawQuestion();
@@ -572,11 +576,12 @@ async function submitPromptText(text) {
   renderComposerAttachments();
   syncBangShellState();
   const notSent = (why) => {
-    giveBack([message], "Message not sent", why);
+    if (!message.isBack) giveBack([message], "Message not sent", why);
     controls();
     return false;
   };
   const goOut = async () => {
+    if (message.isBack) return false;
     let outgoingText = cleanText.trim();
     if (snapAttachments.length > 0) {
       const uploaded = await uploadAttachments(snapAttachments);
@@ -589,7 +594,7 @@ async function submitPromptText(text) {
     if (here(() => activeOrchestrator === "auto")) await here(() => routePromptIfAuto(outgoingText));
     return here(() => {
       const came_back = message.cameBack || undefined;
-      if (!send({ type: "user", id: message.id, delivery, came_back, message: { content: outgoingText } }))
+      if (message.isBack || !send({ type: "user", id: message.id, delivery, came_back, message: { content: outgoingText } }))
         return notSent("It is back in the box.");
       if (ui["session-config"]) ui["session-config"].open = false;
       Object.assign(message, { out: outgoingText, startedTurn: !active, firstSent });

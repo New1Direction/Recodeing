@@ -1,6 +1,8 @@
 //! What is done to several chats at once. A small shell script stands in for the agent.
 
 use super::*;
+use crate::rbac::ShareRole;
+use crate::session::attach::{Joined, REPLACED};
 use crate::tests::test_state;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -69,9 +71,21 @@ impl Dashboard {
         opened
     }
 
+    /// A page on `chat`, and what it is told first. It had the connection `before`.
+    async fn join(&self, chat: &Arc<Chat>, before: Option<&str>) -> (Joined, Value) {
+        let wanted = json!({"chat": chat.id, "line": before});
+        let wanted = serde_json::from_value(wanted).unwrap();
+        let joined = chat.join(&self.state, ShareRole::Owner, &wanted).await;
+        let joined = joined.unwrap_or_else(|refused| panic!("{refused:?}"));
+        let ready = serde_json::from_str(&joined.first[0]).unwrap();
+        (joined, ready)
+    }
+
     async fn say(&self, chat: &Arc<Chat>, text: &str) {
         let line = json!({"type": "user", "message": {"role": "user", "content": text}});
-        let sent = chat.handle_ws_input(&self.state, &line.to_string()).await;
+        let sent = chat
+            .handle_ws_input(&self.state, None, &line.to_string())
+            .await;
         assert_eq!(sent, Ok(()), "{text}");
     }
 
@@ -155,7 +169,9 @@ async fn an_agent_near_the_end_of_what_it_may_take_or_say_gives_way_between_two_
     let before = dash.starts().len();
     much_sent(&mut *chat.inner.lock().await);
     let line = json!({"type": "user", "message": {"role": "user", "content": "and this"}});
-    let refused = chat.handle_ws_input(&dash.state, &line.to_string()).await;
+    let refused = chat
+        .handle_ws_input(&dash.state, None, &line.to_string())
+        .await;
     assert_eq!(refused.unwrap_err().0, "input_rejected");
     assert!(is_at_work(&chat).await);
     assert_eq!(dash.starts().len(), before);
@@ -216,7 +232,7 @@ async fn a_lower_permission_level_holds_when_the_page_that_chose_it_is_gone() {
         .update_session_flags(&dash.state, ask, false, true, false);
     dropped(changed).await;
     for chat in [&first, &second] {
-        chat.wake(&dash.state).await.unwrap();
+        dash.join(chat, None).await;
         let guard = chat.inner.lock().await;
         assert!(guard.child.is_some());
         assert_eq!(guard.gate_mode.as_deref(), Some("ask"));
@@ -244,8 +260,8 @@ async fn a_change_that_was_asked_for_is_made_also_when_the_page_is_gone() {
         dash.say(chat, "slowly").await;
     }
     dropped(first.switch_model(&dash.state, "openai".into(), "other-model".into())).await;
-    first.wake(&dash.state).await.unwrap();
-    assert!(said(&first, "restarted").await);
+    let (page, _) = dash.join(&first, None).await;
+    assert!(page.first.iter().any(|line| line.contains("restarted")));
     assert!(!is_at_work(&first).await);
     until("the other model is there", async || {
         dash.starts().last().unwrap().contains("other-model")
@@ -305,7 +321,7 @@ async fn a_chat_is_at_work_until_its_agent_waits_for_the_person() {
     assert!(is_at_work(&chat).await);
     assert!(!chat.close_if_unused().await);
     let stop = json!({"type": "stop_turn"}).to_string();
-    let sent = chat.handle_ws_input(&dash.state, &stop).await;
+    let sent = chat.handle_ws_input(&dash.state, None, &stop).await;
     assert_eq!(sent, Ok(()));
     assert!(said(&chat, "stopping").await);
 }
@@ -318,7 +334,7 @@ async fn a_stop_that_comes_after_the_end_of_an_agent_starts_no_other() {
     let has_agent = async || chat.inner.lock().await.child.is_some();
     until("it has ended", async || !has_agent().await).await;
     let stop = json!({"type": "stop_turn"}).to_string();
-    let refused = chat.handle_ws_input(&dash.state, &stop).await;
+    let refused = chat.handle_ws_input(&dash.state, None, &stop).await;
     assert_eq!(refused.unwrap_err().0, "input_rejected");
     assert!(!has_agent().await);
     dash.say(&chat, "work").await;
@@ -349,7 +365,12 @@ async fn idle_chats_that_no_page_shows_are_closed_when_there_are_many() {
     // Whoever still has a closed one learns it, and wakes nothing.
     let line = json!({"type": "user", "message": {"role": "user", "content": "hi"}}).to_string();
     let before = dash.starts().len();
-    assert!(open[2].handle_ws_input(&dash.state, &line).await.is_err());
+    assert!(
+        open[2]
+            .handle_ws_input(&dash.state, None, &line)
+            .await
+            .is_err()
+    );
     assert_eq!(dash.starts().len(), before);
     drop(page);
 }
@@ -384,6 +405,45 @@ async fn a_conversation_that_is_asked_for_twice_at_once_gets_one_agent() {
         .filter(|start| start.starts_with("saved:"))
         .count();
     assert_eq!(of_it, 1);
+}
+
+/// A page is loaded again, or its connection drops, while an undo holds back what it sent. What it is not told of it puts
+/// back into the message box, so that must not run.
+#[tokio::test]
+async fn a_message_reaches_the_agent_or_goes_back_to_a_page_that_came_back() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    let (mut before, ready) = dash.join(&chat, None).await;
+    let line = ready["line"].as_str().expect("the name of its connection");
+    let message = |text: &str| {
+        let message = json!({"role": "user", "content": text});
+        json!({"type": "user", "id": text, "message": message}).to_string()
+    };
+    let (one, two, three) = (message("one"), message("two"), message("three"));
+    let undo = dash.state.files_gate.alone().await;
+    let from = Some(before.sub_id);
+    let sends = async {
+        let one = chat.handle_ws_input(&dash.state, from, &one).await;
+        (one, chat.handle_ws_input(&dash.state, from, &two).await)
+    };
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(undo);
+    };
+    let ((one, two), (after, _), ()) = tokio::join!(sends, dash.join(&chat, Some(line)), ends);
+    assert_eq!(one, Ok(()));
+    let is_told = |what: &str| after.first.iter().any(|line| line.contains(what));
+    assert!(is_told(r#""subtype":"sent""#), "{:?}", after.first);
+    assert_eq!(two, Err(REPLACED), "it is not told of this one");
+    assert!(!said(&chat, "two").await);
+
+    while before.rx.recv().await.is_some() {}
+    // The page can go on, and others are not touched by it.
+    let (other, _) = dash.join(&chat, Some("not the name of one")).await;
+    for page in [&after, &other] {
+        let sent = chat.handle_ws_input(&dash.state, Some(page.sub_id), &three);
+        assert_eq!(sent.await, Ok(()));
+    }
 }
 
 #[tokio::test]

@@ -515,12 +515,19 @@ impl Chat {
         is_near && !guard.active_turn && guard.child.is_some() && guard.active_take_id.is_some()
     }
 
+    /// Hand `line` to the agent. It came on the page's connection `from`.
     async fn handle_ws_input(
         self: &Arc<Self>,
         shared: &Arc<Shared>,
+        from: Option<u64>,
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
         let _io = self.input_lock.lock().await;
+        if let Some(from) = from
+            && self.inner.lock().await.bus.is_replaced(from)
+        {
+            return Err(attach::REPLACED);
+        }
         let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
         let message = recode_line::parse_in_line(line, 1).ok().flatten();

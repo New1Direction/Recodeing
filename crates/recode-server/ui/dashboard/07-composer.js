@@ -365,6 +365,7 @@ ui.cut.addEventListener("click", () => {
     return;
   }
   stopping = "asked";
+  holdBack();
   setStatus("Stopping", "Waiting for the agent to stop");
   controls();
 });

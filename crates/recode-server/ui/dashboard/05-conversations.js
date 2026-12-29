@@ -423,6 +423,7 @@ function showReady(event) {
   catchingUp = event.mode === "live";
   if (typeof event.chat === "string") chatId = event.chat;
   if (typeof event.take_id === "string") takeId = event.take_id;
+  if (typeof event.line === "string") lineId = event.line;
   if (typeof event.role === "string") role = event.role;
   if (event.resumed === false) drawAgain();
   // What is being written now comes whole, into the row that has the beginning of it.

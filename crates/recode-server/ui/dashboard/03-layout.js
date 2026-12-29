@@ -18,7 +18,7 @@ function drawStatus() {
   const [label, description] = isDown ? ["Disconnected", "Connecting again. Nothing is resent"] : statusWords;
   wallpaper?.setStatus(label);
   // The script that shows the output of a running command asks for that of this chat.
-  ui.state.dataset.chat = chatId ?? "";
+  ui.state.dataset.chat = chatName();
   ui.state.textContent = label;
   ui.state.classList.toggle("is-idle", /^(ready|starting|preparing)$/i.test(String(label || "").trim()));
   ui["summary-state"].textContent = label;

@@ -16,8 +16,10 @@
 let chatId = null;
 /** The saved conversation it is, if it is saved. */
 let takeId = null;
-/** The number of the last line of the conversation that the page has. */
-let seen = 0;
+/** The number of the last line of the conversation that the page has. Null while it has none of the conversation. */
+let seen = null;
+/** What the server calls the page's line to the chat. The next one takes its place. */
+let lineId = null;
 /** Whether the page connects the chat again when its line drops. */
 let rejoins = true;
 /** Whether what comes now was said before the page joined. */
@@ -61,7 +63,7 @@ const thePlaces = Object.fromEntries(Object.keys(standIns()).map((id) => [id, ui
 function chatState(chat) {
   if (chat) {
     ({
-      socket, connected, hadSessionConnection, ready, chatId, takeId, seen, rejoins, catchingUp, stopping, statusWords,
+      socket, connected, hadSessionConnection, ready, chatId, takeId, seen, lineId, rejoins, catchingUp, stopping, statusWords,
       receiptTracker, firstSent, active, finishing, ended, question, answerLine, linesSent, lastMeter, waiting, sending,
       entries, trimmed, startMissing, olderMessages, openActivity, toolRowMap, swarmChatCardMap, chatMediaTracker,
       activeThreadTitle, timelineFollowing, typingIndicator, streaming, liveFeedInitialized, connecting,
@@ -72,7 +74,7 @@ function chatState(chat) {
     Object.assign(ui, chat.places);
   }
   return {
-    socket, connected, hadSessionConnection, ready, chatId, takeId, seen, rejoins, catchingUp, stopping, statusWords,
+    socket, connected, hadSessionConnection, ready, chatId, takeId, seen, lineId, rejoins, catchingUp, stopping, statusWords,
     receiptTracker, firstSent, active, finishing, ended, question, answerLine, linesSent, lastMeter, waiting, sending,
     entries, trimmed, startMissing, olderMessages, openActivity, toolRowMap, swarmChatCardMap, chatMediaTracker,
     activeThreadTitle, timelineFollowing, typingIndicator, streaming, liveFeedInitialized, connecting,
@@ -84,8 +86,8 @@ function chatState(chat) {
 /** The state of a chat that nothing was said in yet. It has the model and the settings of the chat at hand. */
 function newState() {
   return {
-    socket: undefined, connected: false, hadSessionConnection: false, ready: false, chatId: null, takeId: null, seen: 0,
-    rejoins: true, catchingUp: false, stopping: false, statusWords: ["Starting", "Local session"],
+    socket: undefined, connected: false, hadSessionConnection: false, ready: false, chatId: null, takeId: null, seen: null,
+    lineId: null, rejoins: true, catchingUp: false, stopping: false, statusWords: ["Starting", "Local session"],
     receiptTracker: new globalThis.WorkReceipt(), firstSent: false, active: false, finishing: false, ended: false,
     question: null, answerLine: null, linesSent: 0, lastMeter: null, waiting: [], sending: Promise.resolve(),
     entries: 0, trimmed: false, startMissing: false, olderMessages: [], openActivity: null, toolRowMap: new Map(),
@@ -330,11 +332,11 @@ function isUnused(chat) {
 /** What was not sent in `chats`, or not taken by an agent, is in the box of `chat` now, which takes their place. */
 function takeUnsent(chat, chats) {
   const { selectionStart, selectionEnd } = chats[0].places.prompt;
-  const words = chats.flatMap((one) => [
-    one.places.prompt.value, ...stateOf(one).waiting.filter(({ isMine }) => isMine).map(({ typed }) => typed),
-  ]);
+  const onTheirWay = (one) => stateOf(one).waiting.filter(({ isMine }) => isMine);
+  const words = chats.flatMap((one) => [one.places.prompt.value, ...onTheirWay(one).map(({ typed }) => typed)]);
+  const pictures = chats.flatMap((one) => [...stateOf(one).pendingAttachments, ...onTheirWay(one).flatMap(({ images }) => images)]);
   const tracesOf = (one) => (one === shown ? globalThis.RecodeComposerContext?.getPastedTraces() : one.traces) ?? [];
-  Object.assign(chat, { traces: chats.flatMap(tracesOf), pendingAttachments: chats.flatMap((one) => stateOf(one).pendingAttachments) });
+  Object.assign(chat, { traces: chats.flatMap(tracesOf), pendingAttachments: pictures });
   Object.assign(chat.places.prompt, { value: words.filter(Boolean).join("\n\n"), selectionStart, selectionEnd });
 }
 
@@ -342,9 +344,8 @@ function takeUnsent(chat, chats) {
 function startNewChat() {
   switchView("session");
   const now = chatState();
-  const isAlike = (its) =>
-    ["activeOrchestrator", "activeEffort", "activeFrontierPair"].every((name) => its[name] === now[name]) &&
-    its.modelInUse?.model === now.modelInUse?.model;
+  const settings = ["activeOrchestrator", "activeEffort", "activeFrontierPair", "modelInUse", "helperInUse", "keepRolling"];
+  const isAlike = (its) => settings.every((name) => JSON.stringify(its[name]) === JSON.stringify(now[name]));
   const headers = openingHeaders();
   show([shown, ...openChats].find((chat) => isUnused(chat) && isAlike(stateOf(chat))) ?? newChat());
   if (!chatId && !socket && !connecting) joinHere(headers);
@@ -385,8 +386,16 @@ async function openHere(headers) {
   }
   const why = data.message || (res ? `The dashboard answered HTTP ${res.status}.` : "The dashboard could not be reached.");
   here(() => {
-    entry("warning", "Could not start this chat", "not started", `${why} Your next message tries again.`);
-    setStatus("Not started", "Your next message tries again");
+    const isGone = data.error === "take_not_found";
+    // Nothing was said in it, so nothing of it was saved.
+    if (isGone && !firstSent && !activeThreadTitle) {
+      takeId = null;
+      setStatus("Not started", "Your next message starts the agent");
+      return;
+    }
+    const then = isGone ? "It is not in the project that is open. Open that one, or begin a new chat." : "Your next message tries again.";
+    entry("warning", "Could not start this chat", "not started", `${why} ${then}`);
+    setStatus("Not started", then);
   });
 }
 

@@ -70,9 +70,11 @@ function keepWaiting({ typed, images, delivery }) {
   return message;
 }
 
-/** Shows `message` as the server has it. */
-function blackOut(message) {
-  message.shown = { text: chatImages.splitImageRefs(message.sent).text, images: message.images };
+/** Shows `message` as the server has it: without what looks like a secret, and with the pictures that the page does not
+    have any more after it was loaded again. */
+function showAsSent(message) {
+  const { text, images } = chatImages.splitImageRefs(message.sent);
+  message.shown = { text, images: message.images.length ? message.images : images };
   if (message.firstSent === false) activeThreadTitle = "";
   const { row } = message;
   if (!row) return;
@@ -85,8 +87,8 @@ function noteSent({ id, text, delivery }) {
   const known = waiting.find((message) => message.id === id);
   if (known) {
     Object.assign(known, { isSent: true, sent: text });
-    // The server blacks out what looks like a secret. It does not stay on the page either.
-    if (known.isMine && text !== known.out) blackOut(known);
+    const lacksPictures = chatImages.splitImageRefs(text).images.length > known.images.length;
+    if (known.isMine && (text !== known.out || lacksPictures)) showAsSent(known);
     if (known.row) tagWaiting(known);
     else showWaiting(known);
     return;
@@ -135,6 +137,7 @@ function giveBack(messages, title, why) {
   if (!messages.length) return;
   for (const message of [...messages].reverse()) {
     forgetWaiting(message);
+    message.isBack = true;
     if (message.out !== undefined && message.firstSent === false) firstSent = false;
     putBack(message);
   }
@@ -151,11 +154,18 @@ function forgetTitle() {
 
 /** The agent was told to stop. What waits now is not run, if the stop comes in time. */
 function noteStop() {
-  for (const message of waiting) message.isStopped = message.isSent === true;
+  // Only the server of a chat says that it has a message.
+  for (const message of waiting) message.isStopped = message.isSent === true || sessionMode !== "live";
+}
+
+/** The person stops the agent. A message that is not out yet would start its next turn. */
+function holdBack() {
+  giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "The agent was stopped before it went out. It is back in the box.");
+  if (sessionMode !== "live") noteStop();
 }
 
 /** The agent will not take the messages that `isLost` picks. */
-function giveUp(isLost) {
+function giveUp(isLost, why = "The agent stopped before it took your message.") {
   const lost = waiting.filter(isLost);
   // Only the page that sent a message has a box to put it back into. After a reload nobody can tell which one it was.
   const mine = lost.filter((message) => message.isMine);
@@ -165,7 +175,13 @@ function giveUp(isLost) {
     message.row.classList.remove("is-waiting");
     message.row.querySelector(".entry-tag").textContent = "not used";
   }
-  giveBack(mine, "Not run", "The agent stopped before it took your message. It is back in the box.");
+  giveBack(mine, "Not run", `${why} It is back in the box.`);
+}
+
+/** The agent has no room for the message that came to it last. */
+function refuseNewest() {
+  const newest = waiting.findLast((message) => message.isSent);
+  giveUp((message) => message === newest, "Too many messages wait already.");
 }
 
 /** The server refused the message that went out as `text`. */

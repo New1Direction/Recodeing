@@ -537,11 +537,17 @@ function displayText(value, limit = 32000) {
     : text;
 }
 
+/** What the server knows the chat at hand by. One that is not open there has a name that no chat has: a request that
+    names none is about the chat that was opened last. */
+function chatName() {
+  return chatId ?? (sessionMode === "live" ? "none" : "");
+}
+
 function apiHeaders(isJson = false) {
   const headers = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   // Which of the open chats a request is about.
-  if (chatId) headers["x-recode-chat"] = chatId;
+  if (chatName()) headers["x-recode-chat"] = chatName();
   if (isJson) headers["Content-Type"] = "application/json";
   return headers;
 }

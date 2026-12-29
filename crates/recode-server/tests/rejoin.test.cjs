@@ -324,6 +324,75 @@ test("a chat that has nothing saved starts with the next message", async () => {
   assert.deepEqual(messages(page.line()), ["a draft"]);
 });
 
+test("a line tells which one it replaces, so that what that one still brings is not taken", async () => {
+  const { page, a } = await atWork();
+  a.drop();
+  const none = (await nextLine(page)).asks;
+  assert.equal(none.line, undefined, "the dashboard gave it no name");
+  page.line().open({ chat: "chat-a", resumed: true, line: "line-2" }, caughtUp(true));
+  page.line().drop();
+  assert.equal((await nextLine(page)).asks.line, "line-2");
+  page.line().open({ chat: "chat-a", resumed: true, line: "line-3" }, caughtUp(true));
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.settle();
+  assert.deepEqual(next.line().asks, { chat: "chat-a", line: "line-3" });
+});
+
+test("what stands in a chat without a message is still there when its line is back", async () => {
+  const shell = { "POST /api/shell/exec": () => ({ ok: true, stdout: "README.md", stderr: "", exit_code: 0 }) };
+  const page = openPage({ answers: shell });
+  await page.settle();
+  page.line().open({ chat: "chat-a" }, caughtUp(false));
+  await page.pass(50);
+  await say(page, "!ls");
+  await page.pass(50);
+  assert.match(page.thread(), /README\.md/);
+  page.line().drop();
+  const again = await nextLine(page);
+  assert.deepEqual(again.asks, { chat: "chat-a", seen: "0" }, "it has all there is");
+  again.open({ chat: "chat-a", resumed: true }, caughtUp(false));
+  await page.pass(50);
+  assert.match(page.thread(), /README\.md/);
+});
+
+test("a chat that the dashboard closed is not said to be lost, and an empty one begins anew", async () => {
+  const saved = { "POST /api/takes/take_b/resume": () => ({ code: 404, error: "take_not_found", message: "Saved session not found." }) };
+  const { page, b } = await withSecond({ answers: saved });
+  b.say(system("init", { session_id: "take_b" }));
+  b.drop();
+  const again = await nextLine(page);
+  again.readyState = 1;
+  again.tell("open");
+  again.say(dashboard("not_open", { message: "This chat is not open any more." }));
+  again.drop();
+  await page.pass(500);
+  assert.equal(page.rows().length, 0, "there is nothing to say about it");
+  await say(page, "How do I run it?");
+  page.line().open({ chat: "chat-2" }, caughtUp(false));
+  await page.settle();
+  assert.deepEqual(messages(page.line()), ["How do I run it?"]);
+});
+
+test("a conversation that is not in the open project says so, and not that the next message helps", async () => {
+  const gone = { "POST /api/takes/take_a/resume": () => ({ code: 404, error: "take_not_found", message: "Saved session not found." }) };
+  const { page, a } = await atWork(undefined, { answers: gone });
+  a.say(system("init", { session_id: "take_a" }));
+  a.drop();
+  const again = await nextLine(page);
+  again.readyState = 1;
+  again.tell("open");
+  again.say(dashboard("not_open", { message: "This chat is not open any more." }));
+  again.drop();
+  await page.pass(500);
+  assert.match(page.thread(), /not in the project that is open/);
+  assert.doesNotMatch(page.thread(), /tries again|Session disconnected/);
+  assert.doesNotMatch(page.$("summary-detail").textContent, /tries again/);
+  await say(page, "Go on");
+  await page.pass(500);
+  assert.equal(page.$("prompt").value, "Go on");
+});
+
 test("a shared link that ran out ends the page's session", async () => {
   const { page, a } = await atWork();
   a.say(dashboard("closed", { message: "Share link has expired.", link_ended: true }));
@@ -415,6 +484,17 @@ test("a message that arrived is not in the box after a reload", async () => {
   // It is still the message of this tab: a stop puts it back into the box.
   line.keep(dashboard("stopping"), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
   assert.equal(next.$("prompt").value, "keep the old name");
+});
+
+test("a message that was on its way has its picture after a reload", async () => {
+  const { page, a } = await atWork(undefined, { answers: { "POST /api/attachments": () => ({ relative_path: ".recode/attachments/1796412237948-image.png" }) } });
+  page.of("pendingAttachments.push({ name: 'a.png', mime: 'image/png', dataUrl: 'data:image/png;base64,AAAA', width: 1, height: 1 })");
+  await say(page, "keep this look");
+  await page.settle();
+  const { next } = await loadAgain(page, [user("Fix the limiter"), sent(a.got.at(-1))], true);
+  const row = next.rows(".entry.user").at(-1);
+  assert.match(row.textContent, /keep this look/);
+  assert.equal(row.querySelectorAll(".entry-att").length, 1);
 });
 
 test("a page with the link of another start does not take up the chats of the last one", async () => {

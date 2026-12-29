@@ -84,22 +84,52 @@ impl StreamCheck {
     }
 }
 
+/// A page's line to the chat, until the page is gone.
+struct Subscriber {
+    /// What the page calls it when it comes back. Nobody else knows it.
+    name: String,
+    /// `None` when the page did not keep up, or has another line now.
+    to_page: Option<mpsc::Sender<String>>,
+    is_replaced: bool,
+}
+
 #[derive(Default)]
 pub(super) struct SessionBus {
     next_id: u64,
-    subscribers: HashMap<u64, mpsc::Sender<String>>,
+    subscribers: HashMap<u64, Subscriber>,
 }
 
 impl SessionBus {
     pub(super) fn subscribe(&mut self) -> Option<(u64, mpsc::Receiver<String>)> {
-        if self.subscribers.len() >= MAX_SUBSCRIBERS {
+        if self.subscriber_count() >= MAX_SUBSCRIBERS {
             return None;
         }
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
         let (tx, rx) = mpsc::channel(SUBSCRIBER_QUEUE);
-        self.subscribers.insert(id, tx);
+        let line = Subscriber {
+            name: recode_core::RunId::new().to_string(),
+            to_page: Some(tx),
+            is_replaced: false,
+        };
+        self.subscribers.insert(id, line);
         Some((id, rx))
+    }
+
+    pub(super) fn name_of(&self, id: u64) -> Option<&str> {
+        self.subscribers.get(&id).map(|one| one.name.as_str())
+    }
+
+    /// The page that knows its line by `name` gets another one.
+    pub(super) fn replace(&mut self, name: &str) {
+        for one in self.subscribers.values_mut().filter(|one| one.name == name) {
+            (one.to_page, one.is_replaced) = (None, true);
+        }
+    }
+
+    /// Whether the page has another line in the place of this one.
+    pub(super) fn is_replaced(&self, id: u64) -> bool {
+        self.subscribers.get(&id).is_some_and(|one| one.is_replaced)
     }
 
     pub(super) fn unsubscribe(&mut self, id: u64) {
@@ -107,19 +137,21 @@ impl SessionBus {
     }
 
     pub(super) fn subscriber_count(&self) -> usize {
-        self.subscribers.len()
+        self.senders().len()
     }
 
     pub(super) fn senders(&self) -> Vec<(u64, mpsc::Sender<String>)> {
         self.subscribers
             .iter()
-            .map(|(id, tx)| (*id, tx.clone()))
+            .filter_map(|(id, one)| Some((*id, one.to_page.clone()?)))
             .collect()
     }
 
     pub(super) fn prune(&mut self, dead: &[u64]) {
         for id in dead {
-            self.subscribers.remove(id);
+            if let Some(one) = self.subscribers.get_mut(id) {
+                one.to_page = None;
+            }
         }
     }
 }

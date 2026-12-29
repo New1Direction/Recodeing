@@ -259,6 +259,15 @@ async fn a_page_that_comes_back_gets_only_what_it_missed() {
     assert_eq!(whole[0]["resumed"], false);
     assert_eq!(numbers(&whole), (1..=last).collect::<Vec<_>>());
 
+    // One that names the connection it had gets another one in its place.
+    let line = whole[0]["line"].as_str().expect("its name");
+    let mut again = dash
+        .page(&format!("?chat={first}&seen={last}&line={line}"))
+        .await;
+    assert_eq!(again.until(caught_up).await.len(), 2, "it missed nothing");
+    while page.event().await.is_some() {}
+    assert_eq!(replies(&again.turn("m3", "three").await), 1);
+
     // A page that names a chat that is not open is told so, and gets no other one.
     let mut page = dash.page("?chat=chat-gone").await;
     let told = page.event().await.unwrap();

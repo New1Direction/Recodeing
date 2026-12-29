@@ -267,9 +267,9 @@ Limits:
 - When the dashboard was started again its link is a new one. The page says so and keeps your text, but
   you have to open the new link.
 
-The page's part is tested with `crates/recode-server/tests/open-chats.test.cjs`, `rejoin.test.cjs` and
-`chat-actions.test.cjs`, the dashboard's with `crates/recode/tests/two_chats.rs`, and both together in Chrome
-with [`bench/two-chats`](../bench/two-chats/README.md).
+The page's part is tested with `crates/recode-server/tests/open-chats.test.cjs`, `many-chats.test.cjs`,
+`rejoin.test.cjs` and `chat-actions.test.cjs`, the dashboard's with `crates/recode/tests/two_chats.rs`, and both
+together in Chrome with [`bench/two-chats`](../bench/two-chats/README.md).
 
 Limits of the approval preview: it is drawn from the call's own input. An edit's removed lines
 are the text the agent asked to replace, not a fresh read of the file, and a whole-file write

@@ -27,7 +27,8 @@ function joinsAgain() {
 /** Connects the chat at hand. A page that knows its name joins that chat, else the one the server has open. It ends when
     all that was said is there, or the line is closed. */
 function connectSocket(protocols) {
-  const asks = chatId ? `?${new URLSearchParams({ chat: chatId, ...(seen > 0 && { seen }) })}` : "";
+  const has = { ...(seen !== null && { seen }), ...(lineId && { line: lineId }) };
+  const asks = chatId ? `?${new URLSearchParams({ chat: chatId, ...has })}` : "";
   const line = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session${asks}`, protocols);
   socket = line;
   let settle;
@@ -75,7 +76,7 @@ function connectSocket(protocols) {
     if (joinsAgain()) {
       drawStatus();
       rejoinLater();
-    } else if (!ended && chatId === null) {
+    } else if (!ended && chatId === null && sessionMode !== "live") {
       renderReceipt(
         receiptTracker.observe({ type: "dashboard", subtype: "error" }),
       );
@@ -106,6 +107,13 @@ function forgetAsked() {
   if (!question?.isAnswered) return;
   question.isAnswered = false;
   drawQuestion();
+}
+
+/** The server did not pass on what the person asked for: a stop, an answer or the end of the session. */
+function askAgain() {
+  const wasAsked = stopping === "asked" || finishing;
+  forgetAsked();
+  if (wasAsked) setStatus(active ? "Working" : "Ready", active ? "The agent goes on" : "Waiting for your next instruction");
 }
 
 /** What the page says about the line of the chat on the screen. */
@@ -166,7 +174,8 @@ function keepChats() {
     const pasted = traces.map(({ raw }) => `\`\`\`text\n${raw}\n\`\`\``);
     const onTheirWay = its.waiting.filter((message) => message.isMine).map(({ images, shown: _, row, ...message }) => message);
     return {
-      chatId: its.chatId, takeId: its.takeId, title: its.activeThreadTitle, isShown: chat === shown, wasLeft: chat.wasLeft,
+      chatId: its.chatId, takeId: its.takeId, lineId: its.lineId, title: its.activeThreadTitle,
+      isShown: chat === shown, wasLeft: chat.wasLeft,
       draft: [value, ...pasted].filter(Boolean).join("\n\n"), cursor: [selectionStart, selectionEnd], waiting: onTheirWay,
     };
   });
@@ -205,7 +214,7 @@ function takeUpChats() {
   for (const [chat, one] of known) {
     chat.wasLeft = one.wasLeft;
     inChat(chat, () => {
-      ({ chatId, takeId } = one);
+      ({ chatId, takeId, lineId } = one);
       activeThreadTitle = one.title;
       waiting = one.waiting.map((message) => ({ ...message, ...UNKNOWN, images: [], row: null, isMine: true }));
       ui.prompt.value = one.draft;
@@ -229,9 +238,9 @@ function onChatEvent(event) {
       noteSent(event);
       break;
     case "stopping":
-      stopping = active;
+      stopping = true;
       noteStop();
-      if (stopping) setStatus("Stopping", "Waiting for the agent to stop");
+      setStatus("Stopping", "Waiting for the agent to stop");
       controls();
       break;
     case "changed_elsewhere":
@@ -261,13 +270,12 @@ function onChatEvent(event) {
       // The person ended it, or the link of this page did not last longer.
       ended = finishing || event.link_ended === true;
       if (ended) setStatus("Session ended", safe(event.message));
-      else setStatus("Ready", "Your next message starts the agent again");
+      else setStatus(restingLabel(), "Your next message starts the agent again");
       controls();
       break;
     case "not_open":
       // Closed on the server, as chats are that rest. What was said in it is saved.
-      chatId = null;
-      seen = 0;
+      chatId = seen = null;
       if (takeId) joinHere();
       else setStatus("Not started", "Your next message starts the agent");
       controls();
@@ -292,6 +300,7 @@ function endOfAgent() {
 /** The page has everything that was said until now. */
 function catchUp(isWorking) {
   catchingUp = false;
+  seen ??= 0;
   retryDelay = RETRY_FIRST_MS;
   const wasStopping = stopping;
   active = isWorking;
@@ -306,10 +315,13 @@ function catchUp(isWorking) {
   if (!isWorking) giveUp((message) => message.isSent);
   if (question) setStatus(...waitingWords());
   else if (wasStopping && isWorking) setStatus("Stopping", "Waiting for the agent to stop");
-  else setStatus(isWorking ? "Working" : "Ready", isWorking ? "The agent is processing your task" : "Waiting for your next instruction");
+  else setStatus(isWorking ? "Working" : restingLabel(), isWorking ? "The agent is processing your task" : "Waiting for your next instruction");
   controls();
   loadAfterTurn();
 }
+
+/** What the page says of an agent that does nothing: that its last turn failed, if it did. */
+const restingLabel = () => (statusWords[0] === "Turn failed" ? "Turn failed" : "Ready");
 
 /** What the page shows of the project changed with a turn. While the page catches up it is loaded once, at the end. */
 function loadAfterTurn() {
