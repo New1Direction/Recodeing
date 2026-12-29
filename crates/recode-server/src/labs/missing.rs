@@ -30,3 +30,7 @@ pub(crate) fn feature_routes() -> Router<Arc<Shared>> {
 pub(crate) fn stores(_state: &Shared) -> Vec<Store> {
     Vec::new()
 }
+
+pub(crate) fn walkaway_board_cards(_state: &Shared) -> Vec<serde_json::Value> {
+    Vec::new()
+}

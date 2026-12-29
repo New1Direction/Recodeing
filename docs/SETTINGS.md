@@ -234,6 +234,7 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_PRESS_AUTOSTART` | `0` keeps the Pressings server from being started when it is needed |
 | `RECODE_BOTS` | `0` turns bots off in the dashboard. They are on in a real session and off in a demo, where `1` turns them on |
 | `RECODE_LABS` | `1` or `0` turns the features on the Labs page on or off for this run. The page cannot change it then |
+| `RECODE_COMPUTER_USE` | `1` turns on capability-gated background macOS window capture without changing `<data>/computer-use.json` |
 | `RECODE_MAX_CONCURRENT_AGENTS` | How many agents the dashboard runs at once, from 1 to 32. Not set: 4 |
 | `RECODE_BIND_ADDR` | The IP address that the dashboard listens on, as `recode cloud serve --bind`. Not set, or not an address: `127.0.0.1`. Any other lets other computers reach it, where the token is all that keeps them out |
 | `RECODE_ALLOWED_ORIGINS` | The `https://` addresses under which a browser may open the dashboard, with commas between them |

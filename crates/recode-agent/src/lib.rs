@@ -478,6 +478,8 @@ pub struct Agent {
     spend_take: Option<budget::SpendTarget>,
     /// Unplugged mode, when the person turned it on ([`Agent::set_unplugged`]).
     unplugged: Option<Box<unplugged::State>>,
+    /// Mid-turn pause gate controlled by front ends (`pause` / `resume` without cancelling).
+    pause_rx: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 struct ToolAccess<'a> {

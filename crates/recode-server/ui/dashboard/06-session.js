@@ -17,6 +17,13 @@ function send(value) {
   return true;
 }
 
+window.RecodeSessionControl = {
+  send,
+  isActive: () => Boolean(active),
+  pause: () => send({ type: "pause" }),
+  resume: () => send({ type: "resume" }),
+};
+
 function postNativeAttention(kind, title = "", body = "") {
   try { window.webkit?.messageHandlers?.recodeWindow?.postMessage({ action: "localAttention", kind, title, body }); } catch {}
 }

@@ -124,6 +124,7 @@ impl Agent {
             memory_take: TakeId::new(),
             spend_take: None,
             unplugged: None,
+            pause_rx: None,
         })
     }
 
@@ -132,6 +133,44 @@ impl Agent {
     pub fn pin_worktree_in(&mut self, project: &Path) {
         if let Ok(checkout) = recode_tape::checkout::Checkout::open_worktree(project, &self.root) {
             self.pinned_checkout = Some(Arc::new(checkout));
+        }
+    }
+
+    /// Attach a watch channel that pauses the agent cleanly between steps and tool calls while
+    /// `*rx.borrow()` is `true`, without cancelling the active turn.
+    pub fn set_pause_receiver(&mut self, rx: tokio::sync::watch::Receiver<bool>) {
+        self.pause_rx = Some(rx);
+    }
+
+    /// Suspends cleanly while the pause gate is active, waking on resume or cancellation.
+    pub(super) async fn wait_if_paused(
+        &self,
+        cancel: &CancellationToken,
+        on_update: &mut impl FnMut(Update<'_>),
+    ) -> Result<(), AgentError> {
+        let Some(rx) = self.pause_rx.as_ref() else {
+            return Ok(());
+        };
+        let mut rx = rx.clone();
+        if !*rx.borrow_and_update() {
+            return Ok(());
+        }
+        on_update(Update::Notice("Agent paused; waiting for resume."));
+        loop {
+            if !*rx.borrow() {
+                on_update(Update::Notice("Agent resumed."));
+                return Ok(());
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    return Err(crate::check_run::interrupted());
+                }
+                changed = rx.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
         }
     }
 
@@ -679,5 +718,52 @@ impl Agent {
     /// Control per-step mechanical follow-up `effort` shifts (default off to keep prompt caches warm).
     pub fn set_allow_followup_effort_shift(&mut self, on: bool) {
         self.allow_followup_effort_shift = on;
+    }
+}
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+    use recode_llm::MockProvider;
+    use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn wait_if_paused_suspends_until_resumed_and_respects_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let provider: Arc<dyn Provider> = Arc::new(MockProvider::with_steps("mock", vec![]));
+        let mut agent = Agent::new(provider, "mock-model", dir.path(), home.path()).unwrap();
+        let (tx, rx) = watch::channel(true);
+        agent.set_pause_receiver(rx);
+
+        // Resume wakes the waiter cleanly.
+        let cancel = CancellationToken::new();
+        let resumer = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            tx.send_replace(false);
+            tx
+        });
+        let mut notices = Vec::new();
+        agent
+            .wait_if_paused(&cancel, &mut |u| {
+                if let Update::Notice(t) = u {
+                    notices.push(t.to_owned());
+                }
+            })
+            .await
+            .unwrap();
+        let tx = resumer.await.unwrap();
+        assert!(notices.iter().any(|n| n.contains("paused")));
+        assert!(notices.iter().any(|n| n.contains("resumed")));
+
+        // Cancel interrupts a paused waiter immediately.
+        tx.send_replace(true);
+        let cancel2 = CancellationToken::new();
+        cancel2.cancel();
+        let err = agent
+            .wait_if_paused(&cancel2, &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "turn_incomplete");
     }
 }

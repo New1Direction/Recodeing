@@ -3,7 +3,7 @@
     "recode": {
       "first_request_bytes": 26518,
       "requests": 1,
-      "size_bytes": 54316440,
+      "size_bytes": 56390432,
       "start_ms": 2.1,
       "turn_peak_kib": 28780
     },
@@ -24,7 +24,7 @@
     "recode-standard": {
       "first_request_bytes": 26518,
       "requests": 1,
-      "size_bytes": 51703064,
+      "size_bytes": 53735968,
       "start_ms": 2.0,
       "turn_peak_kib": 27372
     }

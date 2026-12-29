@@ -1,6 +1,6 @@
 //! The page's socket: its limits, what may pass to the agent, and what the page is told.
 
-use crate::request_auth::{RESUME_PROTOCOL_PREFIX, WsAuth, authenticate_ws};
+use crate::request_auth::authenticate_ws_with_identity;
 use crate::{DashboardConfig, Shared, session};
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
@@ -24,24 +24,37 @@ pub(crate) async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let Some(auth_mode) = authenticate_ws(&headers, &state) else {
+    let st_auth = Arc::clone(&state);
+    let headers_auth = headers.clone();
+    let authed =
+        tokio::task::spawn_blocking(move || authenticate_ws_with_identity(&headers_auth, &st_auth))
+            .await
+            .ok()
+            .flatten();
+    let Some((_auth_mode, ident, selected_protocol)) = authed else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    if state
-        .active_client
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return StatusCode::CONFLICT.into_response();
+    if !ident.allows_live_session_ws() {
+        return StatusCode::FORBIDDEN.into_response();
     }
-    let selected_protocol = match auth_mode {
-        WsAuth::TokenProtocol => state.protocol.clone(),
-        WsAuth::ResumeProtocol => format!("{RESUME_PROTOCOL_PREFIX}{}", state.token),
-    };
+    // Single-use mock/demo sessions remain single-client (409); live sessions allow concurrent
+    // desktop, phone, and RBAC collaborator subscribers on the multi-subscriber SessionBus.
+    if state.live_manager.is_none() {
+        if ident.role != crate::rbac::ShareRole::Owner {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if state
+            .active_client
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return StatusCode::CONFLICT.into_response();
+        }
+    }
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
         .protocols([selected_protocol])
-        .on_upgrade(move |socket| session::handle_socket(socket, state))
+        .on_upgrade(move |socket| session::handle_socket_with_identity(socket, state, ident))
 }
 
 pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
@@ -54,6 +67,8 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
         }
         InMessage::Answer { .. }
         | InMessage::Cut
+        | InMessage::Pause
+        | InMessage::Resume
         | InMessage::Unsend { .. }
         | InMessage::ShutdownAfterTurn
         | InMessage::Shutdown => first_sent,

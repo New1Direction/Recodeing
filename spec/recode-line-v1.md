@@ -578,18 +578,22 @@ answering. Not both.
 {"type":"answer","id":"ask_1","dismissed":true}
 ```
 
-### `unsend`, `bounce`, `shutdown`, `shutdown_after_turn`
+### `unsend`, `bounce`, `pause`, `resume`, `shutdown`, `shutdown_after_turn`
 
 | Message | Fields | Meaning |
 | --- | --- | --- |
 | `unsend` | `index`: integer | Take back a message that has not been delivered yet. `index` counts the waiting messages from 0, oldest first. |
 | `bounce` | | Mix the conversation down to a summary now. |
+| `pause` | | **ext** Suspend the active turn before its next model step or tool call without cancelling it. |
+| `resume` | | **ext** Continue a paused turn from where it suspended. |
 | `shutdown` | | Stop after the step in progress and close the take. |
 | `shutdown_after_turn` | | **ext** Discard queued user messages, finish the active turn, then close the session; answers and cut remain available. |
 
 ```json
 {"type":"unsend","index":0}
 {"type":"bounce"}
+{"type":"pause"}
+{"type":"resume"}
 {"type":"shutdown"}
 {"type":"shutdown_after_turn"}
 ```

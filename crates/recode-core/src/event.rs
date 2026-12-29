@@ -223,6 +223,10 @@ pub enum AgentCommand {
     Answer { id: String, answer: Answer },
     /// Bounce now instead of waiting for the threshold.
     Bounce,
+    /// Suspend the active turn before its next model step or tool call without cancelling it.
+    Pause,
+    /// Continue a paused turn.
+    Resume,
     /// Stop after the current step and close the take.
     Shutdown,
     /// Finish the current turn, discard queued user messages, then close the session.
@@ -282,6 +286,10 @@ mod tests {
         );
         let cut: AgentCommand = serde_json::from_str(r#"{"type":"cut"}"#).unwrap();
         assert_eq!(cut, AgentCommand::Cut);
+        let pause: AgentCommand = serde_json::from_str(r#"{"type":"pause"}"#).unwrap();
+        assert_eq!(pause, AgentCommand::Pause);
+        let resume: AgentCommand = serde_json::from_str(r#"{"type":"resume"}"#).unwrap();
+        assert_eq!(resume, AgentCommand::Resume);
         let shutdown = AgentCommand::ShutdownAfterTurn;
         assert_eq!(
             serde_json::to_string(&shutdown).unwrap(),

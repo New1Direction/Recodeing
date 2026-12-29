@@ -89,16 +89,42 @@ pub(super) fn offer_question(
 pub(super) fn handle_live(
     event: Option<LiveEvent>,
     emitter: &mut Emitter,
-    cancel: &CancellationToken,
+    signals: (&CancellationToken, &tokio::sync::watch::Sender<bool>),
     pending: &mut VecDeque<(Vec<Block>, Delivery)>,
     question: &mut Option<PendingQuestion>,
     running: bool,
     shutdown_after_turn: &mut bool,
 ) -> bool {
+    let (cancel, pause) = signals;
     match event {
         Some(LiveEvent::Line { number, bytes }) => match parse_command(&bytes, number) {
             Ok(None) => true,
+            Ok(Some(AgentCommand::Pause)) if running => {
+                pause.send_replace(true);
+                emitter.event(AgentEvent::Notice {
+                    level: NoticeLevel::Info,
+                    text: "Agent paused — inspect or take over, then resume.".to_owned(),
+                });
+                true
+            }
+            Ok(Some(AgentCommand::Pause)) => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "cannot pause while no turn is running".into(),
+                });
+                true
+            }
+            Ok(Some(AgentCommand::Resume)) => {
+                pause.send_replace(false);
+                emitter.event(AgentEvent::Notice {
+                    level: NoticeLevel::Info,
+                    text: "Agent resumed.".to_owned(),
+                });
+                true
+            }
             Ok(Some(AgentCommand::Cut)) if running => {
+                pause.send_replace(false);
                 let discarded = pending.len();
                 pending.clear();
                 emitter.event(AgentEvent::Pending { count: 0 });
@@ -204,8 +230,12 @@ pub(super) fn handle_live(
                 }
                 true
             }
-            Ok(Some(AgentCommand::ShutdownAfterTurn)) if !running => false,
+            Ok(Some(AgentCommand::ShutdownAfterTurn)) if !running => {
+                pause.send_replace(false);
+                false
+            }
             Ok(Some(AgentCommand::ShutdownAfterTurn)) => {
+                pause.send_replace(false);
                 if !*shutdown_after_turn {
                     *shutdown_after_turn = true;
                     let discarded = pending.len();
@@ -255,6 +285,7 @@ pub(super) fn handle_live(
             });
             pending.clear();
             emitter.event(AgentEvent::Pending { count: 0 });
+            pause.send_replace(false);
             cancel.cancel();
             close_question(emitter, question, Answer::Unavailable);
             false
@@ -266,11 +297,13 @@ pub(super) fn handle_live(
             });
             pending.clear();
             emitter.event(AgentEvent::Pending { count: 0 });
+            pause.send_replace(false);
             cancel.cancel();
             close_question(emitter, question, Answer::Unavailable);
             false
         }
         Some(LiveEvent::End) | None => {
+            pause.send_replace(false);
             close_question(emitter, question, Answer::Unavailable);
             false
         }
@@ -313,10 +346,11 @@ mod tests {
         let mut pending = VecDeque::new();
         let mut question = None;
         let mut shutdown_after_turn = false;
+        let (pause, _) = tokio::sync::watch::channel(false);
         assert!(!handle_live(
             Some(LiveEvent::ReadError { number: 2 }),
             &mut emitter,
-            &cancel,
+            (&cancel, &pause),
             &mut pending,
             &mut question,
             true,

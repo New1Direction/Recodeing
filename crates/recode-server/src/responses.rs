@@ -9,7 +9,7 @@ pub(crate) fn apply_security_headers(response: &mut Response, state: &Shared) {
     let gallery = pressings_api::frame_origin(&state.config);
     let frames = preview_origin::dashboard_frame_sources(state, gallery);
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' {}; img-src 'self' data:; media-src 'self'; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' {}; img-src 'self' data:; media-src 'self' blob:; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.cloud_access.connect_src_tokens(&state.host)
     );
     let headers = response.headers_mut();

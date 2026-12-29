@@ -69,6 +69,30 @@ pub fn panel_policy(own_files: &str, dashboard: &str) -> String {
     )
 }
 
+/// The policy of a capability-gated plugin page (`/plugin/{id}/{sha}/`).
+///
+/// By default it matches [`panel_policy`] (opaque origin, zero network). Only hosts explicitly
+/// granted via `network:<host>` for the exact bundle digest are added to `connect-src`.
+pub fn plugin_policy(own_files: &str, dashboard: &str, allowed_hosts: &[String]) -> String {
+    let extra_connect = if allowed_hosts.is_empty() {
+        String::new()
+    } else {
+        let origins: Vec<String> = allowed_hosts
+            .iter()
+            .map(|h| format!("https://{h}"))
+            .collect();
+        format!(" {}", origins.join(" "))
+    };
+    format!(
+        "sandbox allow-scripts; default-src 'none'; \
+         script-src {own_files} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; \
+         style-src {own_files} 'unsafe-inline'; font-src {own_files} data:; \
+         img-src {own_files} data: blob:; media-src {own_files} data: blob:; \
+         connect-src {own_files}{extra_connect}; worker-src {own_files} blob:; frame-src 'none'; \
+         object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {dashboard}"
+    )
+}
+
 /// The rules a page follows, for `pressing_guide`.
 pub fn guide_text() -> String {
     let list = |hosts: &[&str]| hosts.iter().map(|h| format!("- {h}\n")).collect::<String>();
@@ -136,6 +160,27 @@ them: tell them it is waiting on Home. Once added, every new version you publish
 - To set its height, send `parent.postMessage({{ type: 'recode:panel:height', px }}, '*')` after drawing.
 - Before the first message, and in the gallery, there is no data: say that it shows once the page is
   on Home. Never draw invented numbers.
+
+## Full-Stack Plugins (`recode-plugin@v1`)
+
+When the person asks for an interactive app, board, inbox, or extension with persistent storage,
+live updates, or workspace actions, include a `plugin.json` file alongside `index.html`:
+
+```json
+{{
+  \"schema\": \"recode-plugin@v1\",
+  \"id\": \"my.plugin\",
+  \"version\": \"1.0.0\",
+  \"title\": \"My Plugin\",
+  \"ui\": {{ \"entry\": \"index.html\", \"mount\": \"rail_item\" }},
+  \"capabilities\": [\"storage\", \"reads:worktrees\"]
+}}
+```
+
+Include `<script src=\"_sdk.js\"></script>` in `index.html` to call `window.recodePlugin.kv`,
+`window.recodePlugin.collection(name)`, `window.recodePlugin.reads(scope)`, and
+`window.recodePlugin.onEvent(fn)`. Every capability is hash-bound and requires the person's
+explicit approval in the Plugins drawer before it activates.
 
 ## Changing a page
 

@@ -198,6 +198,8 @@ pub(super) async fn spawn_chrome_once(
         network_errors: Vec::new(),
         dialogs: Vec::new(),
         last_extract: None,
+        viewport_w: super::VIEWPORT_WIDTH,
+        viewport_h: super::VIEWPORT_HEIGHT,
     };
 
     session.enable_domains_and_preload().await?;

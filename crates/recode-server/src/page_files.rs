@@ -82,6 +82,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
                 "application/manifest+json; charset=utf-8"
             )),
         )
+        .route("/sw.js", get(page_file!("sw.js", JS)))
         .route("/orb.png", get(page_file!("orb.png", "image/png")))
         // The page loads these four in every build. They do nothing until the labs features are on.
         .route("/walkaway.js", get(page_file!("walkaway.js", JS)))

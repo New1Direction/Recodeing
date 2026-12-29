@@ -5,7 +5,7 @@ use crate::worktree_api::push;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::Response,
 };
@@ -71,19 +71,71 @@ fn safe_rel_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
-pub(crate) async fn get_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ChangesQuery {
+    #[serde(default)]
+    worktree_id: Option<String>,
+}
+
+pub(crate) async fn get_changes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Query(query): Query<ChangesQuery>,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let (status, view) = changes_view(&state).await;
+    let (status, view) = changes_view_for(&state, query.worktree_id.as_deref()).await;
     json_response(&state, status, view)
 }
 
-/// What the Changes panel shows: the changed files and the checkpoints.
-async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
-    let project = state.current_project();
-    let checkpoints = checkpoints::listed(state, &project).await;
-    let changes = match collect_changes_fast(&project).await {
+/// What the Changes panel shows: the changed files and the checkpoints (for the main workspace
+/// or a named worktree thread when `worktree_id` is supplied).
+async fn changes_view_for(
+    state: &Shared,
+    worktree_id: Option<&str>,
+) -> (StatusCode, serde_json::Value) {
+    let project_root = state.current_project();
+    let (target_dir, resolved_wt_id, wt_base_commit) = if let Some(wt_id) =
+        worktree_id.filter(|s| !s.trim().is_empty())
+    {
+        state.worktree_manager.ensure_hydrated(state);
+        let Some(thr) = state
+            .worktree_manager
+            .snapshot()
+            .into_iter()
+            .find(|t| t.id == wt_id)
+        else {
+            return (
+                StatusCode::NOT_FOUND,
+                json!({ "error": "worktree_not_found", "message": "Worktree thread not found." }),
+            );
+        };
+        let wt_dir = PathBuf::from(&thr.worktree_path);
+        let allowed_root = project_root.join(crate::worktree_list::IN_PROJECT);
+        let contained = thr.isolated_worktree
+            && wt_dir.starts_with(&allowed_root)
+            && crate::worktree_list::check_place(&wt_dir).is_ok()
+            && recode_tape::checkout::Checkout::open_worktree(&project_root, &wt_dir).is_ok();
+        if !contained {
+            return (
+                StatusCode::FORBIDDEN,
+                json!({
+                    "error": "worktree_outside_project",
+                    "message": "Worktree path is not a verified isolated worktree inside the active project.",
+                }),
+            );
+        }
+        (wt_dir, Some(thr.id), thr.base_commit)
+    } else {
+        (project_root.clone(), None, None)
+    };
+    let checkpoints = if resolved_wt_id.is_none() {
+        checkpoints::listed(state, &target_dir).await
+    } else {
+        serde_json::Value::Array(Vec::new())
+    };
+    let changes = match collect_changes_fast(&target_dir).await {
         Ok(changes) => changes,
         Err(msg) => {
             let message = redact_string(&msg).0;
@@ -94,7 +146,7 @@ async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
         }
     };
     let is_git_repo = changes.is_some();
-    let (branch, files, more_omitted, outside) = match changes {
+    let (branch, mut files, more_omitted, outside) = match changes {
         Some(found) => (
             Some(found.branch),
             found.files,
@@ -103,18 +155,93 @@ async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
         ),
         None => Default::default(),
     };
+    // For isolated worktrees whose agent already committed its edits, include the committed diff
+    // against `base_commit` split per file when working-tree `collect_changes_fast` has no dirty files.
+    if resolved_wt_id.is_some()
+        && files.is_empty()
+        && let Ok((changed_paths, raw_diff, _, _, _)) =
+            crate::worktree_api::read_worktree_diff_detail(
+                &project_root,
+                &target_dir,
+                wt_base_commit.as_deref(),
+            )
+            .await
+        && !changed_paths.is_empty()
+    {
+        let mut by_file: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for chunk in raw_diff.split("\ndiff --git ") {
+            let section = if chunk.starts_with("diff --git ") {
+                chunk.to_owned()
+            } else if !chunk.trim().is_empty() {
+                format!("diff --git {chunk}")
+            } else {
+                continue;
+            };
+            if let Some(first_line) = section.lines().next()
+                && let Some((_, rhs)) = first_line.rsplit_once(" b/")
+            {
+                by_file.insert(rhs.trim().to_owned(), redact_string(&section).0);
+            }
+        }
+        let committed_views: Vec<serde_json::Value> = changed_paths
+            .iter()
+            .map(|path| {
+                let diff_text = by_file.get(path).cloned().unwrap_or_default();
+                let mut added = 0u64;
+                let mut removed = 0u64;
+                for line in diff_text.lines() {
+                    if line.starts_with('+') && !line.starts_with("+++ ") {
+                        added += 1;
+                    } else if line.starts_with('-') && !line.starts_with("--- ") {
+                        removed += 1;
+                    }
+                }
+                json!({
+                    "path": path,
+                    "status": "committed",
+                    "untracked": false,
+                    "added": added,
+                    "removed": removed,
+                    "diff": diff_text,
+                    "truncated": false,
+                    "hunks": [],
+                    "shown": null,
+                })
+            })
+            .collect();
+        return (
+            StatusCode::OK,
+            json!({
+                "is_git_repo": is_git_repo,
+                "branch": branch,
+                "project": target_dir.to_string_lossy(),
+                "worktree_id": resolved_wt_id,
+                "files": committed_views,
+                "more_omitted": more_omitted,
+                "outside": outside,
+                "checkpoints": checkpoints,
+            }),
+        );
+    }
+    let _ = &mut files;
     (
         StatusCode::OK,
         json!({
             "is_git_repo": is_git_repo,
             "branch": branch,
-            "project": project.to_string_lossy(),
+            "project": target_dir.to_string_lossy(),
+            "worktree_id": resolved_wt_id,
             "files": files,
             "more_omitted": more_omitted,
             "outside": outside,
             "checkpoints": checkpoints,
         }),
     )
+}
+
+async fn changes_view(state: &Shared) -> (StatusCode, serde_json::Value) {
+    changes_view_for(state, None).await
 }
 
 pub(crate) async fn push_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

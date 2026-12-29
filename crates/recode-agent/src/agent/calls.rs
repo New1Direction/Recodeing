@@ -38,6 +38,7 @@ impl Agent {
         let mut question_closed = false;
         let mut idx = 0usize;
         while idx < calls.len() {
+            self.wait_if_paused(with.cancel, on_update).await?;
             if self.max_parallel_tools > 1 && is_parallel_readonly_call(&calls[idx], tools) {
                 let end = calls[idx..]
                     .iter()

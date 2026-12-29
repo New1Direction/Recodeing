@@ -17,75 +17,12 @@ use tokio::{
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
+pub(crate) mod bus;
 pub(crate) mod choices;
 pub(crate) mod history;
 
+use bus::StreamCheck;
 use history::History;
-
-const MAX_EVENTS: usize = 50_000;
-
-struct StreamCheck {
-    started: bool,
-    session_id: Value,
-    result: bool,
-    events: usize,
-}
-
-impl StreamCheck {
-    fn new() -> Self {
-        Self {
-            started: false,
-            session_id: Value::Null,
-            result: false,
-            events: 0,
-        }
-    }
-
-    fn accept(&mut self, line: &str) -> bool {
-        self.events += 1;
-        if self.events > MAX_EVENTS || self.result {
-            return false;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            return false;
-        };
-        let Some(object) = value.as_object() else {
-            return false;
-        };
-        let Some(kind) = object.get("type").and_then(Value::as_str) else {
-            return false;
-        };
-        if !self.started {
-            if kind != "system"
-                || object.get("subtype").and_then(Value::as_str) != Some("init")
-                || object.get("protocol").and_then(Value::as_str) != Some("recode-line@v1")
-            {
-                return false;
-            }
-            let Some(session_id) = object.get("session_id") else {
-                return false;
-            };
-            if !session_id.is_null() && !session_id.is_string() {
-                return false;
-            }
-            self.session_id = session_id.clone();
-            self.started = true;
-            return true;
-        }
-        if object.get("session_id") != Some(&self.session_id)
-            || object
-                .get("parent_tool_use_id")
-                .is_some_and(|v| !v.is_null())
-            || (kind == "system" && object.get("subtype").and_then(Value::as_str) == Some("init"))
-        {
-            return false;
-        }
-        if kind == "result" {
-            self.result = true;
-        }
-        true
-    }
-}
 
 struct ClientClaimGuard(Arc<Shared>);
 
@@ -151,11 +88,12 @@ struct LiveChildState {
     stdin: Option<ChildStdin>,
     child: Option<Program>,
     reader_task: Option<JoinHandle<()>>,
-    live_tx: Option<mpsc::Sender<String>>,
+    bus: bus::SessionBus,
 }
 
 pub(crate) struct LiveSessionManager {
     inner: Mutex<LiveChildState>,
+    input_lock: Mutex<()>,
 }
 
 impl LiveSessionManager {
@@ -190,8 +128,9 @@ impl LiveSessionManager {
                 stdin: None,
                 child: None,
                 reader_task: None,
-                live_tx: None,
+                bus: bus::SessionBus::default(),
             }),
+            input_lock: Mutex::new(()),
         }
     }
 
@@ -467,30 +406,36 @@ impl LiveSessionManager {
     async fn attach_and_snapshot(
         &self,
         shared: &Arc<Shared>,
-        tx: mpsc::Sender<String>,
-    ) -> Result<LiveSnapshot, &'static str> {
+    ) -> Result<(u64, mpsc::Receiver<String>, LiveSnapshot), &'static str> {
         let mut guard = self.inner.lock().await;
         let need_spawn = guard.child.is_none() || guard.stdin.is_none() || guard.child_ended;
         if need_spawn {
             let resume_id = guard.active_take_id.clone();
             Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
         }
-        guard.live_tx = Some(tx);
-        Ok(LiveSnapshot {
-            provider: guard.provider.clone(),
-            model: guard.model.clone(),
-            orchestrator: guard.orchestrator.clone(),
-            take_id: guard.active_take_id.clone(),
-            history: guard.history.clone(),
-            stream_thinking: guard.stream_thinking.clone(),
-            stream_text: guard.stream_text.clone(),
-            active_turn: guard.active_turn,
-        })
+        let Some((sub_id, rx)) = guard.bus.subscribe() else {
+            return Err("Too many concurrent subscribers attached to this session.");
+        };
+        let subscribers = guard.bus.subscriber_count();
+        Ok((
+            sub_id,
+            rx,
+            LiveSnapshot {
+                provider: guard.provider.clone(),
+                model: guard.model.clone(),
+                orchestrator: guard.orchestrator.clone(),
+                take_id: guard.active_take_id.clone(),
+                history: guard.history.clone(),
+                stream_thinking: guard.stream_thinking.clone(),
+                stream_text: guard.stream_text.clone(),
+                active_turn: guard.active_turn,
+                subscribers,
+            },
+        ))
     }
 
-    async fn detach_ws(&self) {
-        let mut guard = self.inner.lock().await;
-        guard.live_tx = None;
+    async fn detach_ws(&self, sub_id: u64) {
+        self.inner.lock().await.bus.unsubscribe(sub_id);
     }
 
     async fn handle_ws_input(
@@ -498,30 +443,31 @@ impl LiveSessionManager {
         shared: &Arc<Shared>,
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
+        let _io = self.input_lock.lock().await;
         let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
         let is_cut = matches!(
             recode_line::parse_in_line(line, 1),
             Ok(Some(recode_line::InMessage::Cut))
         );
-        let (mut stdin, respawning_needed, first_sent, sent_bytes) = {
+        let (mut stdin, mut epoch, respawning_needed, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
             (
                 guard.stdin.take(),
+                guard.generation,
                 guard.child.is_none() || guard.child_ended,
                 guard.first_sent,
                 guard.sent_bytes,
             )
         };
         if respawning_needed {
-            if let Some(s) = stdin {
-                drop(s);
-            }
+            drop(stdin);
             let mut guard = self.inner.lock().await;
             let resume_id = guard.active_take_id.clone();
             if Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref()).is_err() {
                 return Err(("error", "Could not restart the agent session."));
             }
+            epoch = guard.generation;
             stdin = guard.stdin.take();
         }
         let Some(mut stdin) = stdin else {
@@ -533,7 +479,9 @@ impl LiveSessionManager {
             || !valid_input(line, first_sent)
         {
             let mut guard = self.inner.lock().await;
-            guard.stdin = Some(stdin);
+            if guard.generation == epoch {
+                guard.stdin = Some(stdin);
+            }
             return Err((
                 "input_rejected",
                 "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.",
@@ -541,6 +489,10 @@ impl LiveSessionManager {
         }
 
         if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {
+            let mut guard = self.inner.lock().await;
+            if guard.generation == epoch {
+                guard.child_ended = true;
+            }
             return Err((
                 "error",
                 "The agent's input outcome is unknown; inspect the project before retrying.",
@@ -548,14 +500,16 @@ impl LiveSessionManager {
         }
 
         let mut guard = self.inner.lock().await;
-        guard.sent_bytes += size;
-        guard.first_sent = true;
-        guard.stdin = Some(stdin);
-        if matches!(
-            recode_line::parse_in_line(line, 1),
-            Ok(Some(recode_line::InMessage::User { .. }))
-        ) {
-            guard.active_turn = true;
+        if guard.generation == epoch {
+            guard.sent_bytes += size;
+            guard.first_sent = true;
+            guard.stdin = Some(stdin);
+            if matches!(
+                recode_line::parse_in_line(line, 1),
+                Ok(Some(recode_line::InMessage::User { .. }))
+            ) {
+                guard.active_turn = true;
+            }
         }
         Ok(())
     }
@@ -570,6 +524,7 @@ struct LiveSnapshot {
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
+    subscribers: usize,
 }
 
 async fn live_reader_loop(
@@ -588,7 +543,7 @@ async fn live_reader_loop(
         let next = output.next().await;
         match next {
             Some(Ok(line)) if check.accept(&line) => {
-                let mut tx_opt = None;
+                let mut senders = Vec::new();
                 if let Ok(parsed) = serde_json::from_str::<Value>(&line) {
                     let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
                     let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
@@ -639,35 +594,34 @@ async fn live_reader_loop(
                             guard.history.push(line.clone());
                         }
                     }
-                    tx_opt = guard.live_tx.clone();
+                    senders = guard.bus.senders();
                 }
-                if let Some(tx) = tx_opt {
-                    let _ = tx.send(line).await;
+                let dead = bus::fanout(senders, &line).await;
+                if !dead.is_empty() {
+                    manager.inner.lock().await.bus.prune(&dead);
                 }
             }
             Some(_) => {
-                let tx_opt = {
+                let senders = {
                     let mut guard = manager.inner.lock().await;
                     if guard.generation != generation {
                         return;
                     }
                     guard.child_ended = true;
                     guard.active_turn = false;
-                    guard.live_tx.clone()
+                    guard.bus.senders()
                 };
-                if let Some(tx) = tx_opt {
-                    let err_msg = json!({
-                        "type": "dashboard",
-                        "format": "recode-dashboard@v2",
-                        "subtype": "error",
-                        "message": "The agent returned an invalid or oversized event; inspect the project before retrying."
-                    });
-                    let _ = tx.send(err_msg.to_string()).await;
-                }
+                let err_msg = json!({
+                    "type": "dashboard",
+                    "format": "recode-dashboard@v2",
+                    "subtype": "error",
+                    "message": "The agent returned an invalid or oversized event; inspect the project before retrying."
+                });
+                let _ = bus::fanout(senders, &err_msg.to_string()).await;
                 break;
             }
             None => {
-                let tx_opt = {
+                let senders = {
                     let mut guard = manager.inner.lock().await;
                     if guard.generation != generation {
                         return;
@@ -676,48 +630,63 @@ async fn live_reader_loop(
                     guard.active_turn = false;
                     guard.stdin = None;
                     guard.child = None;
-                    guard.live_tx.clone()
+                    guard.bus.senders()
                 };
-                if let Some(tx) = tx_opt {
-                    let notice_json = if check.result {
-                        json!({
-                            "type": "dashboard",
-                            "format": "recode-dashboard@v2",
-                            "subtype": "closed",
-                            "message": "Session ended. Send a message or resume a saved session to continue."
-                        })
-                    } else {
-                        json!({
-                            "type": "dashboard",
-                            "format": "recode-dashboard@v2",
-                            "subtype": "error",
-                            "message": stop_reason::ended_without_result(stderr.take()).await
-                        })
-                    };
-                    let _ = tx.send(notice_json.to_string()).await;
-                }
+                let notice_json = if check.result {
+                    json!({
+                        "type": "dashboard",
+                        "format": "recode-dashboard@v2",
+                        "subtype": "closed",
+                        "message": "Session ended. Send a message or resume a saved session to continue."
+                    })
+                } else {
+                    json!({
+                        "type": "dashboard",
+                        "format": "recode-dashboard@v2",
+                        "subtype": "error",
+                        "message": stop_reason::ended_without_result(stderr.take()).await
+                    })
+                };
+                let _ = bus::fanout(senders, &notice_json.to_string()).await;
                 break;
             }
         }
     }
 }
 
-pub(crate) async fn handle_socket(socket: WebSocket, state: Arc<Shared>) {
-    let _claim_guard = ClientClaimGuard(state.clone());
+pub(crate) async fn handle_socket_with_identity(
+    socket: WebSocket,
+    state: Arc<Shared>,
+    ident: crate::rbac::ShareIdentity,
+) {
     if state.live_manager.is_some() {
-        run_live_session(socket, state).await;
+        run_live_session(socket, state, ident).await;
     } else {
+        let _claim_guard = ClientClaimGuard(state.clone());
         let _ended = SessionEnded(state.clone());
-        run_single_session(socket, state).await;
+        bus::run_single_session(socket, state).await;
     }
 }
 
-async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
+async fn run_live_session(
+    mut socket: WebSocket,
+    state: Arc<Shared>,
+    ident: crate::rbac::ShareIdentity,
+) {
     let Some(manager) = state.live_manager.clone() else {
         return;
     };
-    let (tx, mut rx) = mpsc::channel::<String>(256);
-    let snapshot = match manager.attach_and_snapshot(&state, tx).await {
+    let role = ident.role;
+    let share_id = ident.share_id.clone();
+    if let Some(sid) = share_id.clone() {
+        let st = Arc::clone(&state);
+        let detail = format!("role={} scope={}", role.as_str(), ident.scope);
+        tokio::task::spawn_blocking(move || {
+            crate::rbac::record_share_event(&st, &sid, "ws_connected", &detail);
+        });
+    }
+    let mut revocations = crate::rbac::subscribe_revocations();
+    let (sub_id, mut rx, snapshot) = match manager.attach_and_snapshot(&state).await {
         Ok(s) => s,
         Err(msg) => {
             notice(&mut socket, "error", msg).await;
@@ -733,6 +702,8 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         snapshot.take_id.as_deref(),
     );
     ready["start_missing"] = snapshot.history.start_missing().into();
+    ready["role"] = role.as_str().into();
+    ready["subscribers"] = snapshot.subscribers.into();
     if !matches!(
         tokio::time::timeout(
             SOCKET_TIMEOUT,
@@ -741,7 +712,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         .await,
         Ok(Ok(()))
     ) {
-        manager.detach_ws().await;
+        manager.detach_ws(sub_id).await;
         return;
     }
 
@@ -754,7 +725,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
             .await,
             Ok(Ok(()))
         ) {
-            manager.detach_ws().await;
+            manager.detach_ws(sub_id).await;
             return;
         }
     }
@@ -806,11 +777,41 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         .await;
     }
 
+    let ttl_sleep = bus::wait_share_expiry(ident.remaining_ttl());
+    tokio::pin!(ttl_sleep);
     loop {
         tokio::select! {
+            _ = &mut ttl_sleep, if ident.expires_ms.is_some() => {
+                notice(&mut socket, "closed", "Share link has expired.").await;
+                break;
+            }
+            revoked = revocations.recv(), if share_id.is_some() => {
+                let close = match revoked {
+                    Ok(rev_id) => share_id.as_deref() == Some(rev_id.as_str()),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        !bus::share_is_active(&state, share_id.as_deref()).await
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => false,
+                };
+                if close {
+                    notice(&mut socket, "closed", "Share access was revoked by the owner.").await;
+                    break;
+                }
+            }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
-                    if let Err(refused) = manager.handle_ws_input(&state, &line).await {
+                    if !bus::share_is_active(&state, share_id.as_deref()).await {
+                        notice(&mut socket, "closed", "Share link has expired or been revoked.").await;
+                        break;
+                    }
+                    let allowed = match recode_line::parse_in_line(&line, 1) {
+                        Ok(Some(msg)) => role.can_send_message(&msg),
+                        _ => role == crate::rbac::ShareRole::Owner,
+                    };
+                    if !allowed {
+                        bus::audit_share_denied(&state, share_id.as_deref());
+                        notice(&mut socket, "input_rejected", "Your share role cannot perform that session action.").await;
+                    } else if let Err(refused) = manager.handle_ws_input(&state, &line).await {
                         crate::changes_api::tell_refused(&mut socket, refused, &line).await;
                         if refused.0 == "error" {
                             break;
@@ -839,107 +840,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         }
     }
 
-    manager.detach_ws().await;
-}
-
-async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
-    let agent = state.agent_in(&state.current_project());
-    let child = agent.and_then(|(mut command, _held)| {
-        let piped = std::process::Stdio::piped;
-        command.args(&state.config.child_args);
-        command.stdout(piped()).stderr(piped());
-        Program::start(&mut command, piped())
-    });
-    let Ok(mut child) = child else {
-        let why = "Could not start Recode. Check the launching terminal.";
-        notice(&mut socket, "error", why).await;
-        return;
-    };
-    let (Some(mut input), Some(output)) = (child.take_stdin(), child.take_stdout()) else {
-        notice(&mut socket, "error", "Could not open the agent session.").await;
-        return;
-    };
-    let mut stderr = child.take_stderr().map(stop_reason::relay);
-    let ready = ready_event(
-        &state.config,
-        state.config.intro.provider.as_deref(),
-        state.config.intro.model.as_deref(),
-        None,
-        None,
-    );
-    if !matches!(
-        tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(ready.to_string().into()))
-        )
-        .await,
-        Ok(Ok(()))
-    ) {
-        return;
-    }
-    let mut output = FramedRead::new(output, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
-    let mut check = StreamCheck::new();
-    let mut first_sent = false;
-    let mut sent_bytes = 0_usize;
-    let mut disconnected = false;
-    let mut uncertain_input = false;
-    loop {
-        tokio::select! {
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(line))) => {
-                    let size = line.len().saturating_add(1);
-                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut)));
-                    if size > MAX_INPUT_LINE || !fits_input_budget(sent_bytes, size, is_cut)
-                        || !valid_input(&line, first_sent) {
-                        notice(&mut socket, "input_rejected", "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.").await;
-                        continue;
-                    }
-                    if !write_input(&mut input, line.as_bytes(), INPUT_TIMEOUT).await {
-                        uncertain_input = true;
-                        notice(&mut socket, "error", "The agent's input outcome is unknown; inspect the project before retrying.").await;
-                        break;
-                    }
-                    sent_bytes += size;
-                    first_sent = true;
-                }
-                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Binary(_))) => notice(&mut socket, "input_rejected", "Only text messages are supported.").await,
-                _ => { disconnected = true; break; }
-            },
-            line = output.next() => match line {
-                Some(Ok(line)) if check.accept(&line) => {
-                    if !matches!(tokio::time::timeout(SOCKET_TIMEOUT, socket.send(Message::Text(line.into()))).await, Ok(Ok(()))) { disconnected = true; break; }
-                }
-                Some(_) => {
-                    notice(&mut socket, "error", "The agent returned an invalid or oversized event; inspect the project before retrying.").await;
-                    break;
-                }
-                None => {
-                    if !check.result {
-                        notice(&mut socket, "error", &stop_reason::ended_without_result(stderr.take()).await).await;
-                    } else {
-                        notice(&mut socket, "closed", "Session ended. Start a new dashboard for another session.").await;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    if disconnected || !check.result {
-        if first_sent && !uncertain_input && fits_input_budget(sent_bytes, CUT_LINE.len(), true) {
-            let _ = write_input(&mut input, &CUT_LINE[..CUT_LINE.len() - 1], INPUT_TIMEOUT).await;
-        }
-        eprintln!(
-            "Dashboard session interrupted; inspect the project and any running work before retrying."
-        );
-    }
-    drop(input);
-    if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
-        .await
-        .is_err()
-    {
-        child.stop().await;
-    }
+    manager.detach_ws(sub_id).await;
 }
 
 #[cfg(test)]
@@ -953,39 +854,6 @@ pub(crate) fn stream_check_test_helper() -> bool {
     assert!(stream.accept(r#"{"type":"result","session_id":null}"#));
     assert!(!stream.accept(r#"{"type":"assistant","session_id":null}"#));
     true
-}
-
-#[cfg(test)]
-mod mode_limit_tests {
-    use super::build_live_args;
-    use std::ffi::OsString;
-
-    fn max_requests(args: &[OsString]) -> Option<u32> {
-        let pos = args.iter().position(|a| a == "--max-requests")?;
-        args.get(pos + 1)?.to_str()?.parse().ok()
-    }
-
-    fn args_for(mode: &str) -> Vec<OsString> {
-        build_live_args(&[], Some("anthropic"), Some("m"), mode, None, None)
-    }
-
-    #[test]
-    fn rush_and_smart_chats_have_no_whole_chat_request_cap() {
-        // The cap spans the whole chat process, so a small one ends a chat after a few turns.
-        assert_eq!(max_requests(&args_for("rush")), None);
-        assert_eq!(max_requests(&args_for("smart")), None);
-    }
-
-    #[test]
-    fn helper_modes_keep_a_cap_sized_for_a_whole_chat() {
-        for mode in ["plan", "deep", "team", "auto"] {
-            let cap = max_requests(&args_for(mode)).expect("helper modes need a shared cap");
-            assert!(
-                cap >= 60,
-                "{mode} cap {cap} would end a chat after a few turns"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

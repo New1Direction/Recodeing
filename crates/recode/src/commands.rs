@@ -4,8 +4,8 @@
 use super::pair::PairPresetArg;
 use super::{
     ProviderArg, access, acp, bench_cli, ci_cli, cloud, compaction, config_sync, evaluation,
-    github_cli, imorb, mcp, monitor, patch_review, press, proof_cli, riff_cli, skill_review,
-    team_cli, undo_cli, worktrees,
+    github_cli, imorb, mcp, monitor, patch_review, plugin_cli, press, proof_cli, riff_cli,
+    skill_review, team_cli, undo_cli, worktrees,
 };
 use clap::Subcommand;
 use std::path::PathBuf;
@@ -95,6 +95,11 @@ pub(super) enum Command {
     Mcp {
         #[command(subcommand)]
         action: mcp::Action,
+    },
+    /// Install, inspect, grant capabilities to, reload, or remove full-stack plugins.
+    Plugin {
+        #[command(subcommand)]
+        action: plugin_cli::Action,
     },
     /// Publish and serve Pressings: pages agents make, kept on this Mac with every version.
     Press {

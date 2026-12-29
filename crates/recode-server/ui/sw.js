@@ -105,6 +105,14 @@ const CORE_ASSETS = [
   "./business-starters.js",
   "./experience-mode.js",
   "./studio-hub.js",
+  "./plugins.js",
+  "./plugins.css",
+  "./coop-browser.js",
+  "./coop-browser.css",
+  "./coordinator.js",
+  "./coordinator.css",
+  "./voice-orb.js",
+  "./voice-orb.css",
   "./state-files.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",
@@ -144,17 +152,70 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/session" ||
+    url.pathname.startsWith("/plugin/") ||
+    url.pathname.startsWith("/plugin-frame/") ||
+    url.pathname.startsWith("/wallpaper/") ||
+    url.pathname.startsWith("/preview/") ||
+    url.pathname.startsWith("/pin/") ||
+    url.pathname.startsWith("/portal/") ||
+    url.pathname.startsWith("/box/") ||
+    url.pathname.startsWith("/shared/") ||
+    url.pathname.startsWith("/jam/")
+  ) {
+    return;
+  }
 
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res && res.status === 200 && res.type === "basic") {
+        const cc = (res.headers.get("cache-control") || "").toLowerCase();
+        if (res && res.status === 200 && res.type === "basic" && !cc.includes("no-store")) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
         }
         return res;
       })
       .catch(() => caches.match(req)),
+  );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = { title: "Recodeing", body: "An agent needs your attention." };
+  try {
+    if (event.data) payload = Object.assign(payload, event.data.json());
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || "Recodeing", {
+      body: payload.body || "",
+      icon: "./orb.png",
+      badge: "./orb.png",
+      data: { url: payload.url || "./" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  let targetUrl = "./";
+  try {
+    const raw = (event.notification.data && event.notification.data.url) || "./";
+    const resolved = new URL(raw, self.location.href);
+    if (resolved.origin === self.location.origin) {
+      targetUrl = resolved.href;
+    }
+  } catch {}
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ("focus" in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      return undefined;
+    }),
   );
 });

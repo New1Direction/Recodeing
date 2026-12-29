@@ -34,6 +34,8 @@ pub mod instance;
 pub mod mcp;
 pub mod ops;
 pub mod panel;
+pub mod plugin;
+pub mod plugin_store;
 #[cfg(feature = "labs")]
 pub mod proof_card;
 #[cfg(feature = "labs")]

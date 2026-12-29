@@ -30,11 +30,13 @@ mod remove;
 mod review;
 mod run;
 mod start;
+pub(crate) mod store;
 pub(crate) mod verify;
 mod worker;
 
 pub(crate) use git::read_worktree_diff_detail;
 use git::{is_git_repo, read_diff_shortstat, text_of_changes};
+pub(crate) use start::{spawn_followup_thread, spawn_plugin_thread};
 pub(crate) use worker::thread_permission_args;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
@@ -60,7 +62,7 @@ pub(crate) struct AttemptSummary {
     pub(crate) critical_findings: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct WorktreeThread {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -82,7 +84,7 @@ pub(crate) struct WorktreeThread {
     pub(crate) review_status: String,
     pub(crate) review_findings: Vec<ReviewFinding>,
     /// Those of them that a model found.
-    #[serde(skip)]
+    #[serde(skip, default)]
     model_findings: Vec<ReviewFinding>,
     pub(crate) attempts: Vec<AttemptSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,9 +111,72 @@ pub(crate) struct WorktreeManager {
     controls: Mutex<HashMap<String, Arc<StopSignal>>>,
     /// Retained full candidate traces per thread for human Merge/Reject preference capture.
     candidate_traces: Mutex<HashMap<String, Vec<CandidateTrace>>>,
+    hydrated_project: Mutex<Option<PathBuf>>,
+    data_dir: Mutex<Option<PathBuf>>,
 }
 
 impl WorktreeManager {
+    pub(crate) fn ensure_hydrated(&self, state: &Shared) {
+        let project = state.current_project();
+        {
+            let mut slot = self
+                .hydrated_project
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if slot.as_ref() == Some(&project) {
+                return;
+            }
+            *slot = Some(project.clone());
+        }
+        let Some(dirs) = state.resolve_dirs() else {
+            return;
+        };
+        if let Ok(mut slot) = self.data_dir.lock() {
+            *slot = Some(dirs.data.clone());
+        }
+        let project_key = project.to_string_lossy().into_owned();
+        if let Ok(db) = store::WorktreeStore::open(&dirs.data)
+            && let Ok(loaded) = db.load_threads_for_project(Some(&project_key), MAX_THREADS)
+        {
+            let mut threads = self.threads.lock().unwrap_or_else(PoisonError::into_inner);
+            threads.retain(|t| {
+                // Keep threads belonging to the current project or still running.
+                t.status == "running" || Path::new(&t.worktree_path).starts_with(&project)
+            });
+            for item in loaded {
+                if !threads.iter().any(|existing| existing.id == item.id) {
+                    threads.push(item);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn persist_thread(&self, thread: &WorktreeThread) {
+        let dir = self.data_dir.lock().ok().and_then(|g| g.clone());
+        let project_key = self
+            .hydrated_project
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        if let Some(data_dir) = dir
+            && let Ok(db) = store::WorktreeStore::open(&data_dir)
+        {
+            let _ = db.save_thread_for_project(&project_key, thread);
+        }
+        crate::coordinator_api::notify_board_change("worktree_updated", &thread.id);
+    }
+
+    pub(crate) fn delete_persisted(&self, id: &str) {
+        let dir = self.data_dir.lock().ok().and_then(|g| g.clone());
+        if let Some(data_dir) = dir
+            && let Ok(db) = store::WorktreeStore::open(&data_dir)
+        {
+            let _ = db.delete_thread(id);
+        }
+        crate::coordinator_api::notify_board_change("worktree_deleted", id);
+    }
+
     pub(crate) fn cancel_all(&self) {
         if let Ok(mut ctrls) = self.controls.lock() {
             for (_, stop) in ctrls.drain() {
@@ -140,7 +205,10 @@ impl WorktreeManager {
         if let Ok(mut stops) = self.controls.lock() {
             stops.insert(thread.id.clone(), stop);
         }
+        let saved = thread.clone();
         threads.insert(0, thread);
+        drop(threads);
+        self.persist_thread(&saved);
         Ok(())
     }
 
@@ -154,7 +222,7 @@ impl WorktreeManager {
         Ok(())
     }
 
-    fn snapshot(&self) -> Vec<WorktreeThread> {
+    pub(crate) fn snapshot(&self) -> Vec<WorktreeThread> {
         self.threads.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
@@ -217,11 +285,17 @@ fn update_thread_record(
     id: &str,
     mutate: impl FnOnce(&mut WorktreeThread),
 ) {
-    if let Ok(mut list) = manager.threads.lock()
+    let updated = if let Ok(mut list) = manager.threads.lock()
         && let Some(item) = list.iter_mut().find(|t| t.id == id)
     {
         mutate(item);
         item.updated_at_ms = now_ms();
+        Some(item.clone())
+    } else {
+        None
+    };
+    if let Some(thread) = updated {
+        manager.persist_thread(&thread);
     }
 }
 
@@ -294,6 +368,7 @@ pub(crate) async fn list_threads(State(state): State<Arc<Shared>>, headers: Head
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    state.worktree_manager.ensure_hydrated(&state);
     let project = state.current_project();
     let git_available = is_git_repo(&project, &project).await;
     let mut threads = state.worktree_manager.snapshot();
