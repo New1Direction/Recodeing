@@ -58,7 +58,9 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         let _ = stream.write_all(refused).await;
         return;
     }
-    if last.contains("wait") {
+    if last.contains("wait long") {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    } else if last.contains("wait") {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     let (text, call) = if last.contains("tool_result") {
@@ -139,13 +141,67 @@ pub fn trust(top: &Path, folder: &str) {
     assert_eq!(granted["settings_status"], "trusted", "{granted}");
 }
 
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect as a page does. `query` says which chat, and what of it the page has already.
+async fn connect(origin: &str, token: &str, query: &str) -> Socket {
+    let mut request = format!("{}/session{query}", origin.replace("http:", "ws:"))
+        .into_client_request()
+        .unwrap();
+    let headers = request.headers_mut();
+    headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+    let protocol = HeaderValue::from_str(&format!("recode-v1.{token}")).unwrap();
+    headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
+/// The next event, or `None` when the dashboard closed the connection.
+async fn next_event(socket: &mut Socket) -> Option<Value> {
+    loop {
+        match timeout(WAIT, socket.next()).await.unwrap() {
+            Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(&text).unwrap()),
+            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return None,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+/// One more page on the dashboard, beside the one that `Dashboard` holds itself.
+pub struct Page(Socket);
+
+impl Page {
+    /// The next event, or `None` when the dashboard closed the connection.
+    pub async fn event(&mut self) -> Option<Value> {
+        next_event(&mut self.0).await
+    }
+
+    /// The events up to the first one that `last` is true for, which comes last.
+    pub async fn until(&mut self, last: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let mut events = Vec::new();
+        loop {
+            let event = self.event().await;
+            let event = event.unwrap_or_else(|| panic!("closed after {events:#?}"));
+            let is_last = last(&event);
+            events.push(event);
+            if is_last {
+                return events;
+            }
+        }
+    }
+
+    pub async fn send(&mut self, line: Value) {
+        let line = Message::Text(line.to_string().into());
+        self.0.send(line).await.unwrap();
+    }
+}
+
 /// The real dashboard on a project in a folder of its own.
 pub struct Dashboard {
     pub top: tempfile::TempDir,
     pub child: Child,
     origin: String,
     token: String,
-    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: Socket,
     requests: Requests,
 }
 
@@ -205,14 +261,7 @@ impl Dashboard {
             }
         };
         let (origin, token) = link.split_once("/#").unwrap();
-        let mut request = format!("{}/session", origin.replace("http:", "ws:"))
-            .into_client_request()
-            .unwrap();
-        let headers = request.headers_mut();
-        headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
-        let protocol = HeaderValue::from_str(&format!("recode-v1.{token}")).unwrap();
-        headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let socket = connect(origin, token, "").await;
         Self {
             origin: origin.to_string(),
             token: token.to_string(),
@@ -229,16 +278,12 @@ impl Dashboard {
     }
 
     pub async fn event(&mut self) -> Value {
-        loop {
-            let message = timeout(WAIT, self.socket.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            if let Message::Text(text) = message {
-                return serde_json::from_str(&text).unwrap();
-            }
-        }
+        next_event(&mut self.socket).await.unwrap()
+    }
+
+    /// Open one more page. `query` says which chat, and what of it the page has already.
+    pub async fn page(&self, query: &str) -> Page {
+        Page(connect(&self.origin, &self.token, query).await)
     }
 
     pub async fn send(&mut self, text: &str) {
@@ -267,6 +312,17 @@ impl Dashboard {
 
     pub async fn call(&self, path: &str, body: Value) -> (u16, Value) {
         self.try_call(path, body).await.unwrap()
+    }
+
+    /// Like `call`, from the page that shows `chat`.
+    pub async fn call_in(&self, chat: &str, path: &str, body: Value) -> (u16, Value) {
+        let request = reqwest::Client::new().post(format!("{}/api/{path}", self.origin));
+        let request = request
+            .bearer_auth(&self.token)
+            .header("Origin", &self.origin)
+            .header("x-recode-chat", chat);
+        let answer = request.json(&body).send().await.unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
     /// Like `call`, for a dashboard that may end before it answers.

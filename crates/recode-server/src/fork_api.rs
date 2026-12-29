@@ -8,7 +8,7 @@
 //! start the next message with.
 
 use super::{LoadedTake, load_take_sync, map_lookup_error, take_to_summary};
-use crate::session::LiveSessionManager;
+use crate::session::{Chat, chats};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{body::Bytes, extract::State, http::HeaderMap, http::StatusCode, response::Response};
 use recode_core::{Block, MessageId};
@@ -52,14 +52,18 @@ pub(crate) async fn fork_take(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let (status, answer) = match fork(&state, &body).await {
+    let chat = chats::asked_for(&state, &headers);
+    if chat.is_none() && state.live_manager.is_some() {
+        return chats::chat_closed(&state);
+    }
+    let (status, answer) = match fork(&state, chat, &body).await {
         Ok(answer) => (StatusCode::OK, answer),
         Err(refused) => refused,
     };
     json_response(&state, status, answer)
 }
 
-async fn fork(state: &Arc<Shared>, body: &[u8]) -> Result<Value, Refusal> {
+async fn fork(state: &Arc<Shared>, chat: Option<Arc<Chat>>, body: &[u8]) -> Result<Value, Refusal> {
     let bad = |message| refusal(StatusCode::BAD_REQUEST, "bad_request", message);
     if body.len() > MAX_BODY_BYTES {
         return Err(bad("Fork request payload too large."));
@@ -68,20 +72,20 @@ async fn fork(state: &Arc<Shared>, body: &[u8]) -> Result<Value, Refusal> {
         [] => ForkRequest::default(),
         body => serde_json::from_slice(body).map_err(|_| bad("Invalid fork JSON payload."))?,
     };
-    match state.live_manager.clone() {
-        Some(manager) => fork_saved(state, &manager, request).await,
+    match chat {
+        Some(chat) => fork_saved(state, &chat, request).await,
         None => Ok(excerpt(&request)),
     }
 }
 
 async fn fork_saved(
     state: &Arc<Shared>,
-    manager: &LiveSessionManager,
+    chat: &Arc<Chat>,
     request: ForkRequest,
 ) -> Result<Value, Refusal> {
     let conflict = |error, message| refusal(StatusCode::CONFLICT, error, message);
-    let (open, running) = manager.open_conversation().await;
-    // The dashboard has one agent. Going on in the copy would stop it in the middle of its turn.
+    let (open, running) = chat.open_conversation().await;
+    // The chat has one agent. Going on in the copy would stop it in the middle of its turn.
     if running {
         return Err(conflict(
             "turn_running",
@@ -106,11 +110,11 @@ async fn fork_saved(
         refusal(StatusCode::INTERNAL_SERVER_ERROR, "fork_failed", message)
     };
     let (original, made) = made.map_err(lost)??.ok_or_else(nothing)?;
-    let opened = manager.resume_take(state, made.take_id.clone(), made.history);
+    let opened = chat.open_in_place(state, Some(made.take_id.clone()), made.history);
     if let Err(message) = opened.await {
         // The page still shows the original, so that is what the next message must go to. Nobody asked
         // for a copy that they are not in.
-        let back = manager.resume_take(state, original.take_id, original.history);
+        let back = chat.open_in_place(state, Some(original.take_id), original.history);
         let _ = back.await;
         let shelve = move || {
             let store = Store::open(file).ok()?;
@@ -327,7 +331,8 @@ mod tests {
             .open_take_for_test("anthropic", "test-model", source.as_str())
             .await;
 
-        let (status, error) = fork(&state, b"{}").await.unwrap_err();
+        let chat = Some(manager.current());
+        let (status, error) = fork(&state, chat, b"{}").await.unwrap_err();
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{error}");
         assert_eq!(error["error"], "fork_failed");
         let open = manager.open_conversation().await;

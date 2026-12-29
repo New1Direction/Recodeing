@@ -26,6 +26,7 @@
 //!   meter shows no dollar figure, as before.
 
 use crate::{Shared, project_settings};
+use axum::http::HeaderMap;
 use recode_core::config::Settings;
 use recode_core::dollars::{Digits, dollars};
 use recode_core::spend_ceiling::{self, CeilingInvalid};
@@ -125,19 +126,27 @@ struct Target {
     db: PathBuf,
 }
 
-/// Ask the session's model, journaled under the open conversation.
+/// Ask the model of the chat that `headers` name, journaled under its conversation.
 ///
 /// Everything from the first journal write to the last runs in a task of its own, so a page that
 /// stops waiting cannot leave a request journaled as sent and never finished.
-pub(crate) async fn ask(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError> {
-    let state = Arc::clone(state);
-    tokio::spawn(async move { ask_and_count(&state, ask).await })
+pub(crate) async fn ask(
+    state: &Arc<Shared>,
+    headers: &HeaderMap,
+    ask: Ask,
+) -> Result<Answer, AskError> {
+    let (state, headers) = (Arc::clone(state), headers.clone());
+    tokio::spawn(async move { ask_and_count(&state, &headers, ask).await })
         .await
         .map_err(|_| AskError::Stopped)?
 }
 
-async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError> {
-    let target = target(state, ask.model.as_deref()).await?;
+async fn ask_and_count(
+    state: &Arc<Shared>,
+    headers: &HeaderMap,
+    ask: Ask,
+) -> Result<Answer, AskError> {
+    let target = target(state, headers, ask.model.as_deref()).await?;
     let settings = load_settings(state)?;
     let provider = build_provider(state, target.choice, &settings)?;
     let request = ModelRequest {
@@ -228,12 +237,18 @@ async fn ask_and_count(state: &Arc<Shared>, ask: Ask) -> Result<Answer, AskError
     Ok(Answer { model, text })
 }
 
-async fn target(state: &Arc<Shared>, named: Option<&str>) -> Result<Target, AskError> {
+async fn target(
+    state: &Arc<Shared>,
+    headers: &HeaderMap,
+    named: Option<&str>,
+) -> Result<Target, AskError> {
     if state.config.intro.mode != "live" {
         return Err(AskError::NoModel);
     }
     let manager = state.live_manager.as_ref().ok_or(AskError::NoModel)?;
-    let (provider, model, take) = manager.side_target().await;
+    let chat = manager.asked_for(headers);
+    let chat = chat.ok_or(AskError::NoConversation)?;
+    let (provider, model, take) = chat.side_target().await;
     let choice = provider
         .as_deref()
         .and_then(Choice::parse)

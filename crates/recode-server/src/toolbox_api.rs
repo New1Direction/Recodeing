@@ -697,7 +697,7 @@ pub(crate) async fn run_oracle(
             user: llm_user,
             model: requested_model,
         };
-        match oracle_model::ask(&state, ask).await {
+        match oracle_model::ask(&state, &headers, ask).await {
             Ok(answer) => {
                 engine = "llm".to_string();
                 active_model = redact_string(&answer.model).0;
@@ -873,7 +873,7 @@ pub(crate) async fn run_librarian(
             user: llm_user,
             model: None,
         };
-        match oracle_model::ask(&state, ask).await {
+        match oracle_model::ask(&state, &headers, ask).await {
             Ok(answer) => {
                 engine = "llm".to_string();
                 synthesis = Some(bounded_utf8(&redact_string(&answer.text).0, 3072));

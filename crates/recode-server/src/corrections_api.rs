@@ -3,6 +3,7 @@
 //! They are kept by [`recode_ext::corrections`]. What looks like a credential is taken out before anything
 //! is saved. A model reads them only when the person types `/investigate-mistakes`.
 
+use crate::session::chats;
 use crate::state_reply::{Refusal, respond};
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, status_response};
 use axum::Router;
@@ -73,9 +74,10 @@ async fn add(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) 
     let Ok(report) = serde_json::from_slice::<Report>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
-    // The page does not say which conversation this is about, so it cannot name another one.
-    let take_id = match state.live_manager.clone() {
-        Some(manager) => manager.open_conversation().await.0,
+    // The page says which open chat this is about, and not which conversation, so it cannot name another one.
+    let take_id = match chats::asked_for(&state, &headers) {
+        Some(chat) => chat.open_conversation().await.0,
+        None if state.live_manager.is_some() => return chats::chat_closed(&state),
         None => None,
     };
     // A note that is cut would no longer say what the person meant.

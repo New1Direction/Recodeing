@@ -996,8 +996,8 @@ pub(crate) async fn set_orchestrator_models(
         guard.choose_helper((sub_provider.clone(), sub_model.clone()));
     }
 
-    if let Some(manager) = state.live_manager.clone()
-        && let Err(msg) = manager
+    if let Some(chat) = crate::session::chats::asked_for(&state, &headers)
+        && let Err(msg) = chat
             .switch_orchestrator_models(&state, lead_provider, lead_model, sub_provider, sub_model)
             .await
     {

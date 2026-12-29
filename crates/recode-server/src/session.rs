@@ -1,27 +1,32 @@
 //! Child agent process lifecycle for single-use mock/demo and persistent live sessions.
 
 use crate::{
-    CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, SOCKET_TIMEOUT, Shared,
-    fits_input_budget, notice, ready_event, stop_reason, valid_input, write_input,
+    CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, Shared, fits_input_budget,
+    stop_reason, valid_input, write_input,
 };
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::WebSocket;
 use futures_util::StreamExt;
 use recode_gate::programs::Program;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     io::AsyncWriteExt,
     process::{ChildStdin, Command},
-    sync::{Mutex, mpsc},
+    sync::Mutex,
     task::JoinHandle,
 };
 use tokio_util::codec::{FramedRead, LinesCodec};
 
+pub(crate) mod attach;
 pub(crate) mod bus;
+pub(crate) mod changed;
+pub(crate) mod chats;
 pub(crate) mod choices;
 pub(crate) mod history;
 
 use bus::StreamCheck;
+pub(crate) use chats::LiveSessionManager;
 use history::History;
 
 struct ClientClaimGuard(Arc<Shared>);
@@ -64,6 +69,7 @@ pub(crate) struct RuntimeOrchEnv {
     pub(crate) external_cli_worker: Option<String>,
 }
 
+#[derive(Default)]
 struct LiveChildState {
     generation: u64,
     provider: Option<String>,
@@ -82,59 +88,109 @@ struct LiveChildState {
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
+    /// The question that waits for the person.
+    asked: Option<String>,
+    /// What other chats changed that the pages were told of since the last message: the chat and the file.
+    told: HashSet<(String, String)>,
     first_sent: bool,
     sent_bytes: usize,
     child_ended: bool,
+    /// Nobody can come back to it: it is not among the open chats any more.
+    closed: bool,
     stdin: Option<ChildStdin>,
     child: Option<Program>,
     reader_task: Option<JoinHandle<()>>,
     bus: bus::SessionBus,
 }
 
-pub(crate) struct LiveSessionManager {
+impl LiveChildState {
+    /// Send `line` to every page. One that does not keep up is let go of: it comes back for what it missed.
+    async fn tell_pages(&mut self, line: &str) {
+        let dead = bus::fanout(self.bus.senders(), line).await;
+        self.bus.prune(&dead);
+    }
+
+    /// The same for what belongs to the conversation, so that a page which opens later gets it too.
+    async fn record(&mut self, line: String) {
+        let line = self.history.push(line);
+        self.tell_pages(&line).await;
+    }
+
+    fn end_turn(&mut self) {
+        self.stream_thinking.clear();
+        self.stream_text.clear();
+        self.active_turn = false;
+        self.asked = None;
+    }
+}
+
+/// Something that the dashboard itself says in a conversation.
+fn event(subtype: &str, more: Value) -> String {
+    let mut event =
+        json!({"type": "dashboard", "format": "recode-dashboard@v2", "subtype": subtype});
+    if let (Some(event), Value::Object(more)) = (event.as_object_mut(), more) {
+        event.extend(more);
+    }
+    event.to_string()
+}
+
+/// What the pages are told once `line` is on its way to the agent, if the page that sent it gave it a name. By that
+/// a page which lost its connection knows whether the message arrived.
+fn sent_event(line: &str) -> Option<String> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    let id = message.get("id")?.as_str().filter(|id| id.len() <= 64)?;
+    let Ok(Some(recode_line::InMessage::User { content, .. })) =
+        recode_line::parse_in_line(line, 1)
+    else {
+        return None;
+    };
+    let [recode_line::InBlock::Text { text }] = content.as_slice() else {
+        return None;
+    };
+    let text = recode_tape::redact::redact_string(text).0;
+    let more = json!({"id": id, "text": text, "delivery": message.get("delivery")});
+    Some(event("sent", more))
+}
+
+/// One open chat: its conversation, its settings and its agent.
+pub(crate) struct Chat {
+    /// What a page calls it. No other chat gets the same one.
+    pub(crate) id: String,
     inner: Mutex<LiveChildState>,
+    /// Held by whoever writes to the agent, or starts it or stops it.
     input_lock: Mutex<()>,
 }
 
-impl LiveSessionManager {
-    pub(crate) fn new(
-        provider: Option<String>,
-        model: Option<String>,
-        subagent_provider: Option<String>,
-        subagent_model: Option<String>,
-    ) -> Self {
-        Self {
-            inner: Mutex::new(LiveChildState {
-                generation: 0,
-                provider,
-                model,
-                subagent_provider,
-                subagent_model,
-                orch_env: None,
-                orchestrator: "smart".into(),
-                choices: choices::RunChoices::default(),
-                gate_mode: None,
-                ultraspeed: false,
-                no_push: false,
-                unplugged: false,
-                active_take_id: None,
-                history: History::default(),
-                stream_thinking: String::new(),
-                stream_text: String::new(),
-                active_turn: false,
-                first_sent: false,
-                sent_bytes: 0,
-                child_ended: false,
-                stdin: None,
-                child: None,
-                reader_task: None,
-                bus: bus::SessionBus::default(),
-            }),
+impl Chat {
+    fn new(state: LiveChildState) -> Arc<Self> {
+        Arc::new(Self {
+            id: crate::walkaway::handle::new_id("chat"),
+            inner: Mutex::new(state),
             input_lock: Mutex::new(()),
-        }
+        })
+    }
+
+    /// An empty chat with the settings of this one.
+    async fn like_this(&self) -> Arc<Self> {
+        let this = self.inner.lock().await;
+        Self::new(LiveChildState {
+            provider: this.provider.clone(),
+            model: this.model.clone(),
+            subagent_provider: this.subagent_provider.clone(),
+            subagent_model: this.subagent_model.clone(),
+            orch_env: this.orch_env.clone(),
+            orchestrator: this.orchestrator.clone(),
+            choices: this.choices.clone(),
+            gate_mode: this.gate_mode.clone(),
+            ultraspeed: this.ultraspeed,
+            no_push: this.no_push,
+            unplugged: this.unplugged,
+            ..LiveChildState::default()
+        })
     }
 
     fn spawn_child_locked(
+        self: &Arc<Self>,
         guard: &mut LiveChildState,
         shared: &Arc<Shared>,
         resume_take_id: Option<&str>,
@@ -223,10 +279,8 @@ impl LiveSessionManager {
         guard.stream_thinking.clear();
         guard.stream_text.clear();
 
-        let mgr = shared.clone();
-        guard.reader_task = Some(tokio::spawn(async move {
-            live_reader_loop(mgr, stdout, stderr, epoch).await;
-        }));
+        let reader = live_reader_loop(self.clone(), shared.clone(), stdout, stderr, epoch);
+        guard.reader_task = Some(tokio::spawn(reader));
         Ok(())
     }
 
@@ -273,6 +327,32 @@ impl LiveSessionManager {
         }
     }
 
+    /// Its agent ends, its pages are let go of, and nobody can come back to it.
+    async fn close(&self) {
+        {
+            let mut guard = self.inner.lock().await;
+            guard.closed = true;
+            guard.bus = bus::SessionBus::default();
+        }
+        self.stop_current_child().await;
+    }
+
+    /// Close it if its agent has nothing to do and no page has it open.
+    async fn close_if_unused(&self) -> bool {
+        let Ok(_io) = self.input_lock.try_lock() else {
+            return false;
+        };
+        {
+            let mut guard = self.inner.lock().await;
+            if guard.active_turn || guard.bus.subscriber_count() > 0 {
+                return false;
+            }
+            guard.closed = true;
+        }
+        self.stop_current_child().await;
+        true
+    }
+
     /// The provider, model and open conversation a dashboard model request is made for.
     pub(crate) async fn side_target(&self) -> (Option<String>, Option<String>, Option<String>) {
         let guard = self.inner.lock().await;
@@ -283,90 +363,57 @@ impl LiveSessionManager {
         )
     }
 
-    /// Open `take` as the session's conversation without starting a child process.
-    #[cfg(test)]
-    pub(crate) async fn open_take_for_test(&self, provider: &str, model: &str, take: &str) {
+    /// Start the agent again after `change`. A turn that is under way ends, and the pages are told that.
+    async fn restart_with(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        change: impl FnOnce(&mut LiveChildState),
+    ) -> Result<Option<String>, &'static str> {
+        let _io = self.input_lock.lock().await;
+        self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
-        guard.provider = Some(provider.into());
-        guard.model = Some(model.into());
-        guard.active_take_id = Some(take.into());
+        change(&mut guard);
+        if guard.active_turn {
+            guard.end_turn();
+            guard.record(event("restarted", json!({}))).await;
+        }
+        let resume_id = guard.active_take_id.clone();
+        self.spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
+        Ok(resume_id)
     }
 
     pub(crate) async fn switch_model(
-        &self,
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         provider: String,
         model: String,
     ) -> Result<Option<String>, &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        guard.provider = Some(provider);
-        guard.model = Some(model);
-        guard.active_turn = false;
-        let resume_id = guard.active_take_id.clone();
-        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok(resume_id)
-    }
-
-    pub(crate) async fn update_session_flags(
-        &self,
-        shared: &Arc<Shared>,
-        gate_mode: Option<String>,
-        ultraspeed: bool,
-        no_push: bool,
-        unplugged: bool,
-    ) -> Result<Option<String>, &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        guard.gate_mode = gate_mode;
-        guard.ultraspeed = ultraspeed;
-        guard.no_push = no_push;
-        guard.unplugged = unplugged;
-        guard.active_turn = false;
-        let resume_id = guard.active_take_id.clone();
-        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok(resume_id)
-    }
-
-    pub(crate) async fn start_fresh_take(&self, shared: &Arc<Shared>) -> Result<(), &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        guard.active_take_id = None;
-        guard.history = History::default();
-        guard.stream_thinking.clear();
-        guard.stream_text.clear();
-        guard.active_turn = false;
-        guard.first_sent = false;
-        guard.sent_bytes = 0;
-        Self::spawn_child_locked(&mut guard, shared, None)
+        let change = |guard: &mut LiveChildState| {
+            guard.provider = Some(provider);
+            guard.model = Some(model);
+        };
+        self.restart_with(shared, change).await
     }
 
     pub(crate) async fn switch_orchestrator_models(
-        &self,
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         provider: Option<String>,
         model: Option<String>,
         sub_provider: Option<String>,
         sub_model: Option<String>,
     ) -> Result<Option<String>, &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        if let Some(p) = provider {
-            guard.provider = Some(p);
-        }
-        if let Some(m) = model {
-            guard.model = Some(m);
-        }
-        guard.subagent_provider = sub_provider;
-        guard.subagent_model = sub_model;
-        guard.active_turn = false;
-        let resume_id = guard.active_take_id.clone();
-        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok(resume_id)
+        let change = |guard: &mut LiveChildState| {
+            guard.provider = provider.or(guard.provider.take());
+            guard.model = model.or(guard.model.take());
+            guard.subagent_provider = sub_provider;
+            guard.subagent_model = sub_model;
+        };
+        self.restart_with(shared, change).await
     }
 
-    pub(crate) async fn update_orchestrator_config(
-        &self,
+    async fn update_orchestrator_config(
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         env: RuntimeOrchEnv,
     ) {
@@ -376,80 +423,37 @@ impl LiveSessionManager {
             !guard.active_turn && guard.child.is_some()
         };
         if should_respawn {
-            self.stop_current_child().await;
-            let mut guard = self.inner.lock().await;
-            let resume_id = guard.active_take_id.clone();
-            let _ = Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref());
+            let _ = self.restart_with(shared, |_| {}).await;
         }
     }
 
-    pub(crate) async fn resume_take(
-        &self,
+    /// Another conversation in the place of this one: the saved one `take_id`, or an empty one.
+    pub(crate) async fn open_in_place(
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
-        take_id: String,
+        take_id: Option<String>,
         history: History,
     ) -> Result<(), &'static str> {
+        let _io = self.input_lock.lock().await;
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
-        guard.active_take_id = Some(take_id.clone());
-        guard.history = history;
-        guard.active_turn = false;
-        guard.stream_thinking.clear();
-        guard.stream_text.clear();
-        Self::spawn_child_locked(&mut guard, shared, Some(take_id.as_str()))
-    }
-
-    pub(crate) async fn shutdown_graceful(&self) {
-        self.stop_current_child().await;
-    }
-
-    async fn attach_and_snapshot(
-        &self,
-        shared: &Arc<Shared>,
-    ) -> Result<(u64, mpsc::Receiver<String>, LiveSnapshot), &'static str> {
-        let mut guard = self.inner.lock().await;
-        let need_spawn = guard.child.is_none() || guard.stdin.is_none() || guard.child_ended;
-        if need_spawn {
-            let resume_id = guard.active_take_id.clone();
-            Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        }
-        let Some((sub_id, rx)) = guard.bus.subscribe() else {
-            return Err("Too many concurrent subscribers attached to this session.");
-        };
-        let subscribers = guard.bus.subscriber_count();
-        Ok((
-            sub_id,
-            rx,
-            LiveSnapshot {
-                provider: guard.provider.clone(),
-                model: guard.model.clone(),
-                orchestrator: guard.orchestrator.clone(),
-                take_id: guard.active_take_id.clone(),
-                history: guard.history.clone(),
-                stream_thinking: guard.stream_thinking.clone(),
-                stream_text: guard.stream_text.clone(),
-                active_turn: guard.active_turn,
-                subscribers,
-            },
-        ))
-    }
-
-    async fn detach_ws(&self, sub_id: u64) {
-        self.inner.lock().await.bus.unsubscribe(sub_id);
+        guard.history = history.in_place_of(&guard.history);
+        guard.end_turn();
+        guard.told.clear();
+        guard.active_take_id = take_id.clone();
+        self.spawn_child_locked(&mut guard, shared, take_id.as_deref())
     }
 
     async fn handle_ws_input(
-        &self,
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
         let _io = self.input_lock.lock().await;
         let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
-        let is_cut = matches!(
-            recode_line::parse_in_line(line, 1),
-            Ok(Some(recode_line::InMessage::Cut))
-        );
+        let message = recode_line::parse_in_line(line, 1).ok().flatten();
+        let is_cut = matches!(message, Some(recode_line::InMessage::Cut));
         let (mut stdin, mut epoch, respawning_needed, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
             (
@@ -464,7 +468,12 @@ impl LiveSessionManager {
             drop(stdin);
             let mut guard = self.inner.lock().await;
             let resume_id = guard.active_take_id.clone();
-            if Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref()).is_err() {
+            let resume_id = resume_id.as_deref();
+            if guard.closed
+                || self
+                    .spawn_child_locked(&mut guard, shared, resume_id)
+                    .is_err()
+            {
                 return Err(("error", "Could not restart the agent session."));
             }
             epoch = guard.generation;
@@ -488,10 +497,20 @@ impl LiveSessionManager {
             ));
         }
 
+        if matches!(message, Some(recode_line::InMessage::User { .. })) {
+            // Before the agent can answer, so that the pages get it before what the agent makes of it.
+            let mut guard = self.inner.lock().await;
+            guard.active_turn = true;
+            guard.told.clear();
+            if let Some(sent) = sent_event(line) {
+                guard.record(sent).await;
+            }
+        }
         if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {
             let mut guard = self.inner.lock().await;
             if guard.generation == epoch {
                 guard.child_ended = true;
+                guard.active_turn = false;
             }
             return Err((
                 "error",
@@ -504,30 +523,13 @@ impl LiveSessionManager {
             guard.sent_bytes += size;
             guard.first_sent = true;
             guard.stdin = Some(stdin);
-            if matches!(
-                recode_line::parse_in_line(line, 1),
-                Ok(Some(recode_line::InMessage::User { .. }))
-            ) {
-                guard.active_turn = true;
-            }
         }
         Ok(())
     }
 }
 
-struct LiveSnapshot {
-    provider: Option<String>,
-    model: Option<String>,
-    orchestrator: String,
-    take_id: Option<String>,
-    history: History,
-    stream_thinking: String,
-    stream_text: String,
-    active_turn: bool,
-    subscribers: usize,
-}
-
 async fn live_reader_loop(
+    chat: Arc<Chat>,
     shared: Arc<Shared>,
     stdout: tokio::process::ChildStdout,
     mut stderr: Option<JoinHandle<Option<String>>>,
@@ -535,121 +537,116 @@ async fn live_reader_loop(
 ) {
     let mut output = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
     let mut check = StreamCheck::new();
-    let Some(manager) = shared.live_manager.as_ref() else {
-        return;
-    };
+    let mut calls = changed::Calls::default();
 
     loop {
         let next = output.next().await;
         match next {
             Some(Ok(line)) if check.accept(&line) => {
-                let mut senders = Vec::new();
-                if let Ok(parsed) = serde_json::from_str::<Value>(&line) {
-                    let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
-                    let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
-                    let parent_is_null =
-                        parsed.get("parent_tool_use_id").is_none_or(Value::is_null);
-
-                    let mut guard = manager.inner.lock().await;
+                let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                {
+                    let mut guard = chat.inner.lock().await;
                     if guard.generation != generation {
                         return;
                     }
-                    if kind == "system" && subtype == "init" {
-                        if let Some(sid) = parsed.get("session_id").and_then(Value::as_str) {
-                            guard.active_take_id = Some(sid.to_string());
-                        }
-                    } else if kind == "stream_event" {
-                        if parent_is_null
-                            && let Some(event) = parsed.get("event")
-                            && event.get("type").and_then(Value::as_str)
-                                == Some("content_block_delta")
-                            && let Some(delta) = event.get("delta")
-                        {
-                            let dtype = delta.get("type").and_then(Value::as_str).unwrap_or("");
-                            if dtype == "thinking_delta"
-                                && let Some(chunk) = delta.get("thinking").and_then(Value::as_str)
-                            {
-                                guard.stream_thinking.push_str(chunk);
-                            } else if dtype == "text_delta"
-                                && let Some(chunk) = delta.get("text").and_then(Value::as_str)
-                            {
-                                guard.stream_text.push_str(chunk);
-                            }
-                        }
-                    } else {
-                        if kind == "assistant" {
-                            guard.stream_thinking.clear();
-                            guard.stream_text.clear();
-                        } else if kind == "user" {
-                            guard.active_turn = true;
-                        } else if (kind == "system"
-                            && matches!(subtype, "idle" | "turn_finished" | "turn_failed"))
-                            || kind == "result"
-                        {
-                            guard.stream_thinking.clear();
-                            guard.stream_text.clear();
-                            guard.active_turn = false;
-                        }
-                        if kind != "result" {
-                            guard.history.push(line.clone());
-                        }
-                    }
-                    senders = guard.bus.senders();
+                    guard.take_line(line, &parsed).await;
                 }
-                let dead = bus::fanout(senders, &line).await;
-                if !dead.is_empty() {
-                    manager.inner.lock().await.bus.prune(&dead);
+                if let Some(chats) = shared.live_manager.as_ref()
+                    && let Some(changed) = calls.changed_by(&parsed)
+                {
+                    chats.tell_the_others(&chat, changed).await;
                 }
             }
             Some(_) => {
-                let senders = {
-                    let mut guard = manager.inner.lock().await;
-                    if guard.generation != generation {
-                        return;
-                    }
-                    guard.child_ended = true;
-                    guard.active_turn = false;
-                    guard.bus.senders()
-                };
-                let err_msg = json!({
-                    "type": "dashboard",
-                    "format": "recode-dashboard@v2",
-                    "subtype": "error",
-                    "message": "The agent returned an invalid or oversized event; inspect the project before retrying."
-                });
-                let _ = bus::fanout(senders, &err_msg.to_string()).await;
+                let mut guard = chat.inner.lock().await;
+                if guard.generation != generation {
+                    return;
+                }
+                guard.child_ended = true;
+                guard.end_turn();
+                let message = "The agent returned an invalid or oversized event; inspect the project before retrying.";
+                guard
+                    .record(event("error", json!({"message": message})))
+                    .await;
                 break;
             }
             None => {
-                let senders = {
-                    let mut guard = manager.inner.lock().await;
+                {
+                    let mut guard = chat.inner.lock().await;
                     if guard.generation != generation {
                         return;
                     }
                     guard.child_ended = true;
-                    guard.active_turn = false;
+                    guard.end_turn();
                     guard.stdin = None;
                     guard.child = None;
-                    guard.bus.senders()
-                };
-                let notice_json = if check.result {
-                    json!({
-                        "type": "dashboard",
-                        "format": "recode-dashboard@v2",
-                        "subtype": "closed",
-                        "message": "Session ended. Send a message or resume a saved session to continue."
-                    })
+                }
+                if check.result {
+                    let message =
+                        "Session ended. Send a message or resume a saved session to continue.";
+                    let closed = event("closed", json!({"message": message}));
+                    chat.inner.lock().await.tell_pages(&closed).await;
                 } else {
-                    json!({
-                        "type": "dashboard",
-                        "format": "recode-dashboard@v2",
-                        "subtype": "error",
-                        "message": stop_reason::ended_without_result(stderr.take()).await
-                    })
-                };
-                let _ = bus::fanout(senders, &notice_json.to_string()).await;
+                    let message = stop_reason::ended_without_result(stderr.take()).await;
+                    let error = event("error", json!({"message": message}));
+                    chat.inner.lock().await.record(error).await;
+                }
                 break;
             }
+        }
+    }
+}
+
+impl LiveChildState {
+    /// Keep what a page needs that opens later, and pass `line` on. `parsed` is what it says.
+    async fn take_line(&mut self, line: String, parsed: &Value) {
+        let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
+        let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
+        let parent_is_null = parsed.get("parent_tool_use_id").is_none_or(Value::is_null);
+        if kind == "system" && subtype == "init" {
+            if let Some(sid) = parsed.get("session_id").and_then(Value::as_str) {
+                self.active_take_id = Some(sid.to_string());
+            }
+            return self.tell_pages(&line).await;
+        }
+        if kind == "stream_event" {
+            if parent_is_null
+                && let Some(event) = parsed.get("event")
+                && event.get("type").and_then(Value::as_str) == Some("content_block_delta")
+                && let Some(delta) = event.get("delta")
+            {
+                let dtype = delta.get("type").and_then(Value::as_str).unwrap_or("");
+                if dtype == "thinking_delta"
+                    && let Some(chunk) = delta.get("thinking").and_then(Value::as_str)
+                {
+                    self.stream_thinking.push_str(chunk);
+                } else if dtype == "text_delta"
+                    && let Some(chunk) = delta.get("text").and_then(Value::as_str)
+                {
+                    self.stream_text.push_str(chunk);
+                }
+            }
+            return self.tell_pages(&line).await;
+        }
+        match (kind, subtype) {
+            ("assistant", _) => {
+                self.stream_thinking.clear();
+                self.stream_text.clear();
+            }
+            ("user", _) => self.active_turn = true,
+            ("system", "ask") => {
+                self.asked = parsed.get("id").and_then(Value::as_str).map(str::to_owned);
+            }
+            ("system", "ask_closed") => self.asked = None,
+            ("system", "idle" | "turn_finished" | "turn_failed") | ("result", _) => self.end_turn(),
+            _ => {}
+        }
+        if kind == "result" {
+            self.tell_pages(&line).await;
+        } else {
+            self.record(line).await;
         }
     }
 }
@@ -658,189 +655,15 @@ pub(crate) async fn handle_socket_with_identity(
     socket: WebSocket,
     state: Arc<Shared>,
     ident: crate::rbac::ShareIdentity,
+    wanted: attach::Wanted,
 ) {
     if state.live_manager.is_some() {
-        run_live_session(socket, state, ident).await;
+        attach::run_live_session(socket, state, ident, wanted).await;
     } else {
         let _claim_guard = ClientClaimGuard(state.clone());
         let _ended = SessionEnded(state.clone());
         bus::run_single_session(socket, state).await;
     }
-}
-
-async fn run_live_session(
-    mut socket: WebSocket,
-    state: Arc<Shared>,
-    ident: crate::rbac::ShareIdentity,
-) {
-    let Some(manager) = state.live_manager.clone() else {
-        return;
-    };
-    let role = ident.role;
-    let share_id = ident.share_id.clone();
-    if let Some(sid) = share_id.clone() {
-        let st = Arc::clone(&state);
-        let detail = format!("role={} scope={}", role.as_str(), ident.scope);
-        tokio::task::spawn_blocking(move || {
-            crate::rbac::record_share_event(&st, &sid, "ws_connected", &detail);
-        });
-    }
-    let mut revocations = crate::rbac::subscribe_revocations();
-    let (sub_id, mut rx, snapshot) = match manager.attach_and_snapshot(&state).await {
-        Ok(s) => s,
-        Err(msg) => {
-            notice(&mut socket, "error", msg).await;
-            return;
-        }
-    };
-
-    let mut ready = ready_event(
-        &state.config,
-        snapshot.provider.as_deref(),
-        snapshot.model.as_deref(),
-        Some(snapshot.orchestrator.as_str()),
-        snapshot.take_id.as_deref(),
-    );
-    ready["start_missing"] = snapshot.history.start_missing().into();
-    ready["role"] = role.as_str().into();
-    ready["subscribers"] = snapshot.subscribers.into();
-    if !matches!(
-        tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(ready.to_string().into()))
-        )
-        .await,
-        Ok(Ok(()))
-    ) {
-        manager.detach_ws(sub_id).await;
-        return;
-    }
-
-    for line in snapshot.history.lines() {
-        if !matches!(
-            tokio::time::timeout(
-                SOCKET_TIMEOUT,
-                socket.send(Message::Text(line.clone().into()))
-            )
-            .await,
-            Ok(Ok(()))
-        ) {
-            manager.detach_ws(sub_id).await;
-            return;
-        }
-    }
-    if !snapshot.stream_thinking.is_empty() {
-        let delta = json!({
-            "type": "stream_event",
-            "session_id": snapshot.take_id,
-            "parent_tool_use_id": null,
-            "event": {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": { "type": "thinking_delta", "thinking": snapshot.stream_thinking }
-            }
-        });
-        let _ = tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(delta.to_string().into())),
-        )
-        .await;
-    }
-    if !snapshot.stream_text.is_empty() {
-        let delta = json!({
-            "type": "stream_event",
-            "session_id": snapshot.take_id,
-            "parent_tool_use_id": null,
-            "event": {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": { "type": "text_delta", "text": snapshot.stream_text }
-            }
-        });
-        let _ = tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(delta.to_string().into())),
-        )
-        .await;
-    }
-    if !snapshot.active_turn && !snapshot.history.lines().is_empty() {
-        let idle = json!({
-            "type": "system",
-            "subtype": "idle",
-            "parent_tool_use_id": null,
-            "session_id": snapshot.take_id,
-        });
-        let _ = tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(idle.to_string().into())),
-        )
-        .await;
-    }
-
-    let ttl_sleep = bus::wait_share_expiry(ident.remaining_ttl());
-    tokio::pin!(ttl_sleep);
-    loop {
-        tokio::select! {
-            _ = &mut ttl_sleep, if ident.expires_ms.is_some() => {
-                notice(&mut socket, "closed", "Share link has expired.").await;
-                break;
-            }
-            revoked = revocations.recv(), if share_id.is_some() => {
-                let close = match revoked {
-                    Ok(rev_id) => share_id.as_deref() == Some(rev_id.as_str()),
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        !bus::share_is_active(&state, share_id.as_deref()).await
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => false,
-                };
-                if close {
-                    notice(&mut socket, "closed", "Share access was revoked by the owner.").await;
-                    break;
-                }
-            }
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(line))) => {
-                    if !bus::share_is_active(&state, share_id.as_deref()).await {
-                        notice(&mut socket, "closed", "Share link has expired or been revoked.").await;
-                        break;
-                    }
-                    let allowed = match recode_line::parse_in_line(&line, 1) {
-                        Ok(Some(msg)) => role.can_send_message(&msg),
-                        _ => role == crate::rbac::ShareRole::Owner,
-                    };
-                    if !allowed {
-                        bus::audit_share_denied(&state, share_id.as_deref());
-                        notice(&mut socket, "input_rejected", "Your share role cannot perform that session action.").await;
-                    } else if let Err(refused) = manager.handle_ws_input(&state, &line).await {
-                        crate::changes_api::tell_refused(&mut socket, refused, &line).await;
-                        if refused.0 == "error" {
-                            break;
-                        }
-                    }
-                }
-                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Binary(_))) => {
-                    notice(&mut socket, "input_rejected", "Only text messages are supported.").await;
-                }
-                _ => {
-                    break;
-                }
-            },
-            outgoing = rx.recv() => match outgoing {
-                Some(line) => {
-                    if !matches!(
-                        tokio::time::timeout(SOCKET_TIMEOUT, socket.send(Message::Text(line.into()))).await,
-                        Ok(Ok(()))
-                    ) {
-                        break;
-                    }
-                }
-                None => break,
-            }
-        }
-    }
-
-    manager.detach_ws(sub_id).await;
 }
 
 #[cfg(test)]

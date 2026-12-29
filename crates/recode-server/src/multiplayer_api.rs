@@ -295,7 +295,7 @@ async fn create_room(
     };
     let range =
         file_tour_api::validate_range(req.range.as_deref()).unwrap_or_else(|_| "working".into());
-    let tour = file_tour_api::generate_tour_for_project(&state, &range, false)
+    let tour = file_tour_api::generate_tour_for_project(&state, &range, None)
         .await
         .ok();
     let proj_path = state.current_project();
@@ -409,7 +409,7 @@ async fn sync_host_thread(
         return status_response(&state, StatusCode::NOT_FOUND);
     };
     let new_tour = if req.refresh_tour {
-        file_tour_api::generate_tour_for_project(&state, &range, false)
+        file_tour_api::generate_tour_for_project(&state, &range, None)
             .await
             .ok()
     } else {

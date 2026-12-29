@@ -203,7 +203,8 @@ async fn build_file_tour(
         }
     };
 
-    match generate_tour_for_project(&state, &range, req.synthesize).await {
+    let asks = req.synthesize.then_some(&headers);
+    match generate_tour_for_project(&state, &range, asks).await {
         Ok(payload) => json_response(&state, StatusCode::OK, json!(payload)),
         Err(msg) => json_response(
             &state,
@@ -216,7 +217,7 @@ async fn build_file_tour(
 pub(crate) async fn generate_tour_for_project(
     state: &Arc<Shared>,
     range: &str,
-    synthesize: bool,
+    asks: Option<&HeaderMap>,
 ) -> Result<FileTourPayload, String> {
     let project = state.current_project();
     let branch = git_out(&project, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -283,7 +284,9 @@ pub(crate) async fn generate_tour_for_project(
         )
     };
 
-    if synthesize && !steps.is_empty() {
+    if let Some(headers) = asks
+        && !steps.is_empty()
+    {
         let digest = steps
             .iter()
             .take(14)
@@ -304,7 +307,7 @@ pub(crate) async fn generate_tour_for_project(
             ),
             model: None,
         };
-        if let Ok(ans) = oracle_model::ask(state, ask).await {
+        if let Ok(ans) = oracle_model::ask(state, headers, ask).await {
             overview = redact_string(ans.text.trim()).0;
             synthesized = true;
         }

@@ -209,7 +209,7 @@ async fn run_visual_audit(
             ),
             model: None,
         };
-        if let Ok(ans) = oracle_model::ask(&state, ask).await {
+        if let Ok(ans) = oracle_model::ask(&state, &headers, ask).await {
             critique = redact_string(ans.text.trim()).0;
         }
     }

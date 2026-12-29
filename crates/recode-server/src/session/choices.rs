@@ -11,7 +11,7 @@
 //! (see `recode_agent::KeepRolling`). In demo mode no agent runs and the reply only echoes the
 //! choices.
 
-use super::LiveSessionManager;
+use super::{Chat, chats};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
@@ -215,7 +215,7 @@ fn view(orchestrator: &str, choices: &RunChoices) -> Value {
     })
 }
 
-impl LiveSessionManager {
+impl Chat {
     /// The chat's mode, effort and keep-rolling choices, as the page reads them.
     pub(crate) async fn choices_view(&self) -> Value {
         let guard = self.inner.lock().await;
@@ -235,33 +235,25 @@ impl LiveSessionManager {
         (guard.active_take_id.clone(), guard.active_turn)
     }
 
-    #[cfg(test)]
-    pub(crate) async fn set_turn_running_for_test(&self, running: bool) {
-        self.inner.lock().await.active_turn = running;
-    }
-
     /// Applies `change` and restarts the agent process with it. Returns the resumed take and
     /// the choices now in force.
     pub(crate) async fn change_choices(
-        &self,
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         change: Change,
     ) -> Result<(Option<String>, Value), &'static str> {
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        if let Some(mode) = change.orchestrator {
-            guard.orchestrator = mode;
-        }
-        if let Some(effort) = change.effort {
-            guard.choices.effort = effort;
-        }
-        if let Some(until) = change.until {
-            guard.choices.until = until;
-        }
-        guard.active_turn = false;
-        let resume_id = guard.active_take_id.clone();
-        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok((resume_id, view(&guard.orchestrator, &guard.choices)))
+        let resume_id = self.restart_with(shared, |guard| {
+            if let Some(mode) = change.orchestrator {
+                guard.orchestrator = mode;
+            }
+            if let Some(effort) = change.effort {
+                guard.choices.effort = effort;
+            }
+            if let Some(until) = change.until {
+                guard.choices.until = until;
+            }
+        });
+        Ok((resume_id.await?, self.choices_view().await))
     }
 }
 
@@ -293,8 +285,9 @@ pub(crate) async fn current(State(state): State<Arc<Shared>>, headers: HeaderMap
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let body = match state.live_manager.clone() {
-        Some(manager) => manager.choices_view().await,
+    let body = match chats::asked_for(&state, &headers) {
+        Some(chat) => chat.choices_view().await,
+        None if state.live_manager.is_some() => return chats::chat_closed(&state),
         None => {
             let effort = state
                 .effort
@@ -346,7 +339,10 @@ pub(crate) async fn switch(
         body["mode"] = json!(state.config.intro.mode);
         return json_response(&state, StatusCode::OK, body);
     };
-    match manager.change_choices(&state, change).await {
+    let Some(chat) = manager.asked_for(&headers) else {
+        return chats::chat_closed(&state);
+    };
+    match chat.change_choices(&state, change).await {
         Ok((take_id, mut body)) => {
             body["take_id"] = json!(take_id);
             json_response(&state, StatusCode::OK, body)

@@ -3,7 +3,7 @@
 use crate::request_auth::authenticate_ws_with_identity;
 use crate::{DashboardConfig, Shared, session};
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use recode_line::{InBlock, InMessage};
@@ -21,6 +21,7 @@ pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from
 
 pub(crate) async fn upgrade(
     State(state): State<Arc<Shared>>,
+    Query(wanted): Query<session::attach::Wanted>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -54,7 +55,9 @@ pub(crate) async fn upgrade(
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
         .protocols([selected_protocol])
-        .on_upgrade(move |socket| session::handle_socket_with_identity(socket, state, ident))
+        .on_upgrade(move |socket| {
+            session::handle_socket_with_identity(socket, state, ident, wanted)
+        })
 }
 
 pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
