@@ -416,14 +416,22 @@ pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) ->
 
     let temp = folder_for_installer()?;
     let script = temp.path().join("install.sh");
-    let dl_status = recode_tape::checkout::curl_command()
-        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
-        .arg(&script)
-        .arg(INSTALLER_URL)
-        .status()
-        .context("cannot run `curl` to download the Recodeing installer")?;
-    if !dl_status.success() {
-        bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
+    if let Ok(local_script) = std::env::var("RECODE_UPDATE_TEST_INSTALLER")
+        && !local_script.trim().is_empty()
+    {
+        let trimmed = local_script.trim();
+        std::fs::copy(trimmed, &script)
+            .with_context(|| format!("cannot copy test installer `{trimmed}`"))?;
+    } else {
+        let dl_status = recode_tape::checkout::curl_command()
+            .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
+            .arg(&script)
+            .arg(INSTALLER_URL)
+            .status()
+            .context("cannot run `curl` to download the Recodeing installer")?;
+        if !dl_status.success() {
+            bail!("could not download {INSTALLER_URL} (exit status {dl_status})");
+        }
     }
 
     let mut run_cmd = std::process::Command::new("sh");

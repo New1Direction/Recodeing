@@ -155,6 +155,10 @@ fn the_installer_of_the_terminal_is_not_among_the_temporary_files() {
         .env("HOME", top.path())
         .env("RECODE_HOME", top.path().join("state"))
         .env("TMPDIR", temp)
+        .env(
+            "RECODE_UPDATE_TEST_INSTALLER",
+            top.path().join("installer.sh"),
+        )
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&updated.stderr);
