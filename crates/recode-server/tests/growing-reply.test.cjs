@@ -71,6 +71,15 @@ test("however it arrives, a reply looks as if it had been drawn once", () => {
   }
 });
 
+test("the long name of a code block's language grows to its end", () => {
+  const { body, write } = openReply();
+  const text = "```the-language-of-the-configuration\nkey = 1\n```";
+  for (let end = 1; end <= text.length; end += 1) {
+    write(text.slice(0, end));
+    assert.equal(markup(body), drawnOnce(text.slice(0, end)), `after ${end} characters`);
+  }
+});
+
 test("a heading whose words are still to come does not stop the page", () => {
   for (const text of ["# ", "Text\n### ", "Text\n## \nmore"]) {
     const { body, page } = openReply();

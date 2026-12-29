@@ -31,6 +31,7 @@ const GROWING = new Set(["P", "UL", "OL", "LI", "H1", "H2", "H3", "STRONG", "EM"
 
 /** The `code` of a code block, or null for anything else. */
 const codeOf = (node) => (node.className === "md-code-block" ? node.querySelector("code") : null);
+const languageOf = (code) => code.parentNode.dataset.lang;
 
 /** Makes the children of `parent` from number `first` on the same as those of `fresh`. */
 function drawOver(parent, first, fresh) {
@@ -44,7 +45,7 @@ function drawOver(parent, first, fresh) {
     if (old.nodeName !== now.nodeName) old.replaceWith(now);
     else if (now.nodeName === "#text") writeOver(old, now.data);
     else if (GROWING.has(now.nodeName)) drawOver(old, 0, now);
-    else if (codeOf(old) && codeOf(now) && old.dataset.lang === now.dataset.lang) drawOver(codeOf(old), 0, codeOf(now));
+    else if (codeOf(old) && codeOf(now) && languageOf(codeOf(old)) === languageOf(codeOf(now))) drawOver(codeOf(old), 0, codeOf(now));
     // A Copy button looks the same whatever it copies.
     else if (now.nodeName === "INPUT" || !old.isEqualNode(now)) old.replaceWith(now);
     old = next;
