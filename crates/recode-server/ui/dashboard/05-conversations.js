@@ -157,6 +157,9 @@ function updateMainChatCard(takes) {
   const latest = Array.isArray(takes) && takes.length > 0 ? takes[0] : null;
   latestMainTakeId = latest?.id || null;
   if (!card) return;
+  // Only as the page is opened. An empty chat later on is one that the person began.
+  const isFirstLook = sessionMode === "live" && !autoMainChatCheckedOnce;
+  if (isFirstLook) autoMainChatCheckedOnce = true;
   if (!latest || sessionMode !== "live" || firstSent || entries > 0) {
     card.hidden = true;
     return;
@@ -170,8 +173,7 @@ function updateMainChatCard(takes) {
   const msgCount = Number(latest.message_count || 0);
   if (meta) meta.textContent = `${label} · ${msgCount} ${msgCount === 1 ? "message" : "messages"}${statusTag}`;
   card.hidden = false;
-  if (!autoMainChatCheckedOnce) {
-    autoMainChatCheckedOnce = true;
+  if (isFirstLook) {
     let shouldAuto = false;
     try {
       shouldAuto = window.localStorage?.getItem("recode.autoMainChat") === "1";

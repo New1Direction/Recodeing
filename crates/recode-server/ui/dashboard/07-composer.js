@@ -364,7 +364,7 @@ ui.cut.addEventListener("click", () => {
     entry("warning", "The agent was not stopped", "not sent", "The page is not connected to it.");
     return;
   }
-  stopping = true;
+  stopping = "asked";
   setStatus("Stopping", "Waiting for the agent to stop");
   controls();
 });

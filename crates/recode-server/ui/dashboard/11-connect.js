@@ -69,6 +69,7 @@ function connectSocket(protocols) {
   socket.addEventListener("close", on(() => {
     connected = false;
     authChecked = true;
+    forgetAsked();
     settle();
     drawConnection();
     if (joinsAgain()) {
@@ -94,6 +95,17 @@ function connectSocket(protocols) {
     controls();
   }));
   return settled;
+}
+
+/** A stop, an answer and the end of the session may be lost with the line. The person can ask for them again. */
+function forgetAsked() {
+  if (sessionMode !== "live") return;
+  if (stopping === "asked") stopping = false;
+  finishing = false;
+  answerLine = null;
+  if (!question?.isAnswered) return;
+  question.isAnswered = false;
+  drawQuestion();
 }
 
 /** What the page says about the line of the chat on the screen. */
@@ -126,7 +138,7 @@ async function rejoinNow() {
   for (const chat of openChats.filter(isDown)) {
     inChat(chat, () => {
       if (isRefused) loseLink();
-      else if (answer) void connectSocket(lineProtocols());
+      else if (answer) void joinBy(connectSocket(lineProtocols()));
     });
   }
   if (!isRefused && !answer) rejoinLater();
@@ -195,9 +207,10 @@ function takeUpChats() {
     inChat(chat, () => {
       ({ chatId, takeId } = one);
       activeThreadTitle = one.title;
-      waiting = one.waiting.map((message) => ({ ...message, images: [], row: null, isMine: true }));
+      waiting = one.waiting.map((message) => ({ ...message, ...UNKNOWN, images: [], row: null, isMine: true }));
       ui.prompt.value = one.draft;
       ui.prompt.setSelectionRange(...one.cursor);
+      giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "The page was loaded again before it went out. It is back in the box.");
       joinHere();
     });
   }
@@ -383,7 +396,7 @@ async function init() {
     if (takeUpChats()) return;
     // A fresh link opens the session; a reload offers the resume protocol, which the server
     // accepts only for a live session.
-    connectSocket([linkToken ? `recode-v1.${authToken}` : `recode-v1r.${authToken}`]);
+    void joinBy(connectSocket([linkToken ? `recode-v1.${authToken}` : `recode-v1r.${authToken}`]));
     return;
   }
 
@@ -393,7 +406,7 @@ async function init() {
     if (res.ok && ct.includes("application/json")) {
       const data = await res.json();
       if (data && data.authenticated === true) {
-        connectSocket(["recode-v1"]);
+        void joinBy(connectSocket(["recode-v1"]));
         return;
       }
     } else {

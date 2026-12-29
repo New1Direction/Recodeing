@@ -239,7 +239,8 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "new": {
-      await startNewSession();
+      // It may have waited for something. By now the person may look at another chat, and stays there.
+      if (!isAway()) await startNewSession();
       return;
     }
     case "handoff": {

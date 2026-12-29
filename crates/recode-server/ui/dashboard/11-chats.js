@@ -22,7 +22,7 @@ let seen = 0;
 let rejoins = true;
 /** Whether what comes now was said before the page joined. */
 let catchingUp = false;
-/** Whether the agent was told to stop and has not stopped yet. */
+/** Whether the agent was told to stop and has not stopped yet. "asked" until the server says that it told the agent. */
 let stopping = false;
 /** What the page says the agent does, and a few words about it. */
 let statusWords = ["Starting", "Local session"];
@@ -173,6 +173,7 @@ function letGo(chat) {
   line?.close();
   chat.unfollow();
   chat.places.timeline.remove();
+  drawOpenChats();
 }
 
 /** Lets go of the chats that were on the screen longest ago, as long as nothing would be lost by it. */
@@ -321,8 +322,20 @@ function openingHeaders() {
 /** Whether nothing was said in `chat`, and nothing is in its box. */
 function isUnused(chat) {
   const its = stateOf(chat);
-  const isUsed = its.firstSent || its.startMissing || its.entries || its.waiting.length;
+  const isInThread = [...chat.places.timeline.children].some((one) => one !== thePlaces["empty-state"]);
+  const isUsed = its.firstSent || its.startMissing || isInThread || its.waiting.length;
   return !isUsed && !chat.places.prompt.value && !its.pendingAttachments.length && !chat.traces?.length;
+}
+
+/** What was not sent in `chats`, or not taken by an agent, is in the box of `chat` now, which takes their place. */
+function takeUnsent(chat, chats) {
+  const { selectionStart, selectionEnd } = chats[0].places.prompt;
+  const words = chats.flatMap((one) => [
+    one.places.prompt.value, ...stateOf(one).waiting.filter(({ isMine }) => isMine).map(({ typed }) => typed),
+  ]);
+  const tracesOf = (one) => (one === shown ? globalThis.RecodeComposerContext?.getPastedTraces() : one.traces) ?? [];
+  Object.assign(chat, { traces: chats.flatMap(tracesOf), pendingAttachments: chats.flatMap((one) => stateOf(one).pendingAttachments) });
+  Object.assign(chat.places.prompt, { value: words.filter(Boolean).join("\n\n"), selectionStart, selectionEnd });
 }
 
 /** Shows a new chat with the model and the settings of this one. An empty one that is open already will do. */
@@ -364,6 +377,8 @@ async function openHere(headers) {
   const data = (await res?.json().catch(() => null)) ?? {};
   if (res?.ok && data.chat) {
     return here(() => {
+      // It was let go of meanwhile.
+      if (!openChats.includes(at)) return;
       chatId = data.chat;
       return connectSocket(lineProtocols());
     });
@@ -403,6 +418,7 @@ async function resumeTake(id) {
   let chat = openChats.find((one) => one !== open && stateOf(one).chatId === data.chat);
   if (!chat) {
     chat = newChat({ chatId: data.chat, takeId: id, wasLeft: true });
+    if (open) takeUnsent(chat, [open]);
     void inChat(chat, joinHere);
   }
   if (mine === wanted) {
@@ -417,18 +433,12 @@ async function resumeTake(id) {
 globalThis.recodeResumeTake = (id) => void resumeTake(id);
 
 /** Another project is open. The server closed all chats but the one that was opened last, where a new conversation began.
-    The page shows that one. What was not sent, or not taken by an agent, is in its box. */
+    The page shows that one, with what was not sent in the others. */
 globalThis.recodeForgetOtherChats = () => {
   if (sessionMode !== "live") return;
   const old = [shown, ...openChats.filter((chat) => chat !== shown)];
-  const { selectionStart, selectionEnd } = ui.prompt;
-  const unsent = old.flatMap((chat) => [
-    chat.places.prompt.value, ...stateOf(chat).waiting.filter(({ isMine }) => isMine).map(({ typed }) => typed),
-  ]);
-  const traces = [globalThis.RecodeComposerContext?.getPastedTraces(), ...old.map((chat) => chat.traces)].flat().filter(Boolean);
-  const chat = newChat({ pendingAttachments: old.flatMap((one) => stateOf(one).pendingAttachments) });
-  Object.assign(chat, { traces });
-  Object.assign(chat.places.prompt, { value: unsent.filter(Boolean).join("\n\n"), selectionStart, selectionEnd });
+  const chat = newChat();
+  takeUnsent(chat, old);
   show(chat);
   for (const one of old) letGo(one);
   void joinBy(connectSocket(lineProtocols()));

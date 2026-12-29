@@ -11,6 +11,9 @@
    - Its pictures do not come back into the box after the page was loaded again.
    - Only the page that sent a message has a box to put it back into. Elsewhere it stays in the thread as not used. */
 
+/** What is known of a message on its way before the server tells what was said. It tells all of it again. */
+const UNKNOWN = { isSent: false, sent: undefined, isStopped: false };
+
 const WAITS_FOR = { punch_in: "waits for the next step", line_up: "waits for the end of this turn" };
 
 /** A name for a message. `randomUUID` is missing on a page that came over plain HTTP from another computer. */
@@ -51,9 +54,10 @@ function showWaiting(message) {
 
 /** The person sends a message: `typed` and `images` are what the box had. */
 function keepWaiting({ typed, images, delivery }) {
-  const startedTurn = !active && !waiting.length;
+  const isNext = !active && !waiting.length;
+  const startedTurn = isNext && !catchingUp;
   // Its agent is told that the person was in another chat meanwhile, with the first message of the next turn.
-  const cameBack = startedTurn && at.wasLeft;
+  const cameBack = isNext && at.wasLeft;
   if (cameBack) at.wasLeft = false;
   const message = { id: newName(), typed, images, delivery, startedTurn, firstSent, cameBack, isMine: true };
   waiting = [...waiting, message];
@@ -85,9 +89,13 @@ function forgetWaiting(message) {
   entries -= 1;
 }
 
+/** Whether the agent, when it says `text`, took what went out as `sent`. What the files that it names say comes after it. */
+const isMadeOf = (text, sent) => text === sent || (sent !== undefined && text.startsWith(`${sent}\n\n[Inline `));
+
 /** The agent took the message that says `text`. False when none like that waits: it is drawn as a new one then. */
 function takeWaiting(text, delivery) {
-  const message = waiting.find((one) => one.sent === text || one.out === text);
+  // One that the server has goes before one that says the same and may never have arrived.
+  const message = waiting.find((one) => isMadeOf(text, one.sent)) ?? waiting.find((one) => isMadeOf(text, one.out));
   if (!message) return false;
   waiting = waiting.filter((other) => other !== message);
   const { row } = message;
@@ -114,7 +122,7 @@ function giveBack(messages, title, why) {
     if (message.out !== undefined && message.firstSent === false) firstSent = false;
     putBack(message);
   }
-  if (!firstSent && !waiting.length) forgetTitle();
+  if (!firstSent && !messages[0].firstSent && !waiting.length) forgetTitle();
   if (!isAway()) showMagicToast(title, why, "");
 }
 
@@ -167,8 +175,9 @@ function drawAgain() {
   question = answerLine = null;
   active = false;
   drawQuestion();
-  for (const message of waiting) Object.assign(message, { row: null, startedTurn: false });
-  for (const message of waiting) if (!message.isSent) showWaiting(message);
+  const notSent = waiting.filter((message) => !message.isSent);
+  for (const message of waiting) Object.assign(message, UNKNOWN, { row: null, startedTurn: false });
+  for (const message of notSent) showWaiting(message);
 }
 
 /** Does `run` in this chat once all that was sent before is out, what the page does now is done and the chat is connected. */

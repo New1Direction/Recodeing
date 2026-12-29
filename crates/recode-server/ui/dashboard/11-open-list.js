@@ -88,11 +88,12 @@ chatLabel.id = "composer-chat";
 chatLabel.className = "composer-chat";
 chatLabel.hidden = true;
 thePlaces.prompt?.before(chatLabel);
+thePlaces.prompt?.setAttribute("aria-describedby", chatLabel.id);
 
 /** Which chat gets what is typed. With one chat there is nothing to tell apart. */
 function drawChatLabel() {
   chatLabel.hidden = openChats.length < 2;
-  say(chatLabel, `To: ${titleOf(shown)}`);
+  say(chatLabel, chatLabel.hidden ? "" : `To: ${titleOf(shown)}`);
 }
 
 // The marked words and the cursor stay where they are until the click.

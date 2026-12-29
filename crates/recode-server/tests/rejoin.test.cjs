@@ -21,6 +21,22 @@ async function nextLine(page, within = 10_000) {
   return page.line();
 }
 
+const ENDED = [system("turn_finished", { stop_reason: "end_turn" }), system("idle")];
+/** What the dashboard says to all pages when it has a message, and before the agent has it. */
+const sent = ({ id, delivery, message }) => dashboard("sent", { id, delivery, text: message.content });
+
+/** The page is loaded again, and the dashboard tells it all that was said in its chat. */
+async function loadAgain(page, history, isWorking) {
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.settle();
+  const line = next.line().open({ chat: "chat-a" });
+  line.keep(...history);
+  line.say(caughtUp(isWorking));
+  await next.pass(50);
+  return { next, line };
+}
+
 test("a line that drops is connected again, and the chat goes on where it was", async () => {
   const { page, a } = await atWork();
   page.type("half a corr");
@@ -440,4 +456,234 @@ test("a message that cannot be sent yet leaves the reader where they are", async
   assert.equal(page.of("timelineFollowing"), false);
   assert.deepEqual([...page.of("promptHistory")], ["Fix the limiter"], "only what was sent is remembered as sent");
   assert.equal(page.$("prompt").value, "keep the old name");
+});
+
+test("a message that waits for the agent is not taken for one that an earlier stop put back", async () => {
+  const { page, a } = await atWork();
+  const history = [sent(a.got[0]), user("Fix the limiter")];
+  const goesOn = (...events) => { a.keep(...events); history.push(...events); };
+  page.$("cut").click();
+  goesOn(dashboard("stopping"), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
+  await say(page, "Go on");
+  goesOn(sent(a.got.at(-1)), user("Go on"));
+  await say(page, "and run the tests");
+  goesOn(sent(a.got.at(-1)));
+  assert.equal(page.$("prompt").value, "");
+
+  const { next, line } = await loadAgain(page, history, true);
+  assert.equal(next.$("prompt").value, "", "the agent has it, and will do it");
+  assert.equal(next.rows(".entry.user").length, 3);
+  line.keep(user("and run the tests"));
+  assert.equal(next.rows(".entry.user.is-waiting").length, 0);
+});
+
+test("a correction that the agent works on after a stop is not back in the box after a reload", async () => {
+  const { page, a } = await atWork();
+  const history = [sent(a.got[0]), user("Fix the limiter"), dashboard("stopping")];
+  page.$("cut").click();
+  await say(page, "Only change the header");
+  history.push(sent(a.got.at(-1)));
+  a.keep(...history.slice(2));
+  history.push(system("turn_finished", { stop_reason: "cancelled" }), user("Only change the header"));
+  const { next } = await loadAgain(page, history, true);
+  assert.equal(next.$("prompt").value, "");
+  assert.equal(next.rows(".entry.user").length, 2);
+});
+
+test("of two messages with the same words the one that did not arrive is back in the box", async () => {
+  const { page, a } = await atWork("continue");
+  const history = [sent(a.got[0]), user("continue"), reply("Done."), ...ENDED];
+  a.keep(...history.slice(2));
+  await say(page, "continue");
+  const { next } = await loadAgain(page, history, false);
+  assert.equal(next.$("prompt").value, "continue");
+  assert.equal(next.rows(".entry.user").length, 1);
+});
+
+test("a message with the words of an earlier one waits below what was said since", async () => {
+  const { page, a } = await atWork("continue");
+  const history = [sent(a.got[0]), user("continue"), reply("Done."), ...ENDED];
+  a.keep(...history.slice(2));
+  await say(page, "write the tests");
+  const second = [sent(a.got.at(-1)), user("write the tests")];
+  a.keep(...second);
+  await say(page, "continue", { metaKey: true });
+  const third = sent(a.got.at(-1));
+  a.keep(third);
+  const { next } = await loadAgain(page, [...history, ...second, third], true);
+  const texts = () => next.rows(".entry").map((row) => row.querySelector(".entry-body")?.textContent);
+  assert.deepEqual(texts(), ["continue", "Done.", "write the tests", "continue"]);
+  assert.equal(next.rows(".entry.user.is-waiting").length, 1);
+});
+
+test("what is entered while the page catches up goes out once it has, and stands below what was said", async () => {
+  const { page, a } = await atWork();
+  const history = [sent(a.got[0]), user("Fix the limiter"), reply("Fixed."), ...ENDED];
+  page.window("pagehide");
+  for (const kept of [page.kept, undefined]) {
+    const next = openPage({ kept });
+    await next.settle();
+    const line = next.line().open({ chat: "chat-a" });
+    await next.settle();
+    await say(next, "Now the docs");
+    line.keep(...history);
+    line.say(caughtUp(false));
+    await next.pass(50);
+    assert.deepEqual(messages(line), ["Now the docs"]);
+    assert.equal(next.$("prompt").value, "");
+    assert.deepEqual(next.rows().map((row) => row.querySelector(".entry-body").textContent), ["Fix the limiter", "Fixed.", "Now the docs"]);
+  }
+});
+
+test("what is entered as the line comes back goes out once, and is not in the box too", async () => {
+  const { page, a } = await atWork();
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true });
+  await say(page, "keep the old name");
+  again.say(caughtUp(true));
+  await page.pass(50);
+  assert.deepEqual(messages(again), ["keep the old name"]);
+  assert.equal(page.$("prompt").value, "");
+});
+
+test("a loop whose round ended while the line was down begins the next one once", async () => {
+  const page = openPage();
+  await page.settle();
+  page.load("commands.js");
+  const a = page.line().open({ chat: "chat-a" }, caughtUp(false));
+  await page.pass(50);
+  await say(page, "/ralph make the tests pass --max 4");
+  takes(a);
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true });
+  for (const event of [reply("Two tests still fail."), ...ENDED]) {
+    again.keep(event);
+    await page.settle();
+  }
+  again.say(caughtUp(false));
+  await page.pass(50);
+  assert.equal(messages(again).length, 1);
+  assert.equal(page.$("prompt").value, "");
+});
+
+test("a message that was not out yet when the page was loaded again is in the box", async () => {
+  const { page } = await atWork(undefined, { answers: { "POST /api/takes/new": () => new Promise(() => {}) } });
+  page.$("rail-new-chat-btn").click();
+  await say(page, "How do I run it?");
+  page.type("With npm?");
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.pass(50);
+  assert.equal(next.$("prompt").value, "How do I run it?\n\nWith npm?");
+  assert.equal(next.rows(".entry.user").length, 0, "nothing in the thread says that it is on its way");
+  for (const line of next.lines) line.open({ chat: line.asks.chat ?? "chat-1" }, caughtUp(false));
+  await next.pass(1_000);
+  assert.deepEqual(next.lines.flatMap(messages), [], "it is not sent by itself");
+});
+
+test("a stop that was lost with the line can be pressed again", async () => {
+  const { page, a } = await atWork();
+  page.$("cut").click();
+  assert.equal(page.$("cut").disabled, true);
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true }, caughtUp(true));
+  await page.pass(50);
+  assert.equal(page.$("state").textContent, "Working", "nothing stops it");
+  assert.equal(page.$("cut").disabled, false);
+  page.$("cut").click();
+  assert.deepEqual(again.got, [{ type: "stop_turn" }]);
+});
+
+test("a stop that the agent was told of is still under way when the line is back", async () => {
+  const { page, a } = await atWork();
+  page.$("cut").click();
+  a.keep(dashboard("stopping"));
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true }, caughtUp(true));
+  await page.pass(50);
+  assert.equal(page.$("state").textContent, "Stopping");
+  assert.equal(page.$("cut").disabled, true);
+});
+
+test("an answer that was lost with the line can be given again", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "choice", title: "Which name?", options: ["Old", "New"], allow_other: false } }));
+  const first = () => page.$("question-options").querySelectorAll("button")[0];
+  first().click();
+  assert.equal(first().disabled, true);
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true }, caughtUp(true));
+  await page.pass(50);
+  assert.equal(first().disabled, false);
+  first().click();
+  assert.deepEqual(again.got, [{ type: "answer", id: "q1", value: "Old" }]);
+});
+
+test("a typed answer that was refused, or lost with the line, is still in its field", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "choice", title: "Which name?", options: ["Old", "New"], allow_other: true } }));
+  const field = page.$("other-value");
+  const give = () => page.$("other-answer").dispatchEvent(new page.page.Event("submit", { bubbles: true, cancelable: true }));
+  field.value = "Something else";
+  give();
+  assert.deepEqual(a.got.at(-1), { type: "answer", id: "q1", value: "Something else" });
+  assert.deepEqual([field.value, field.disabled], ["Something else", true]);
+  a.keep(system("input_error", { line: a.got.length, error: "Not now." }));
+  assert.deepEqual([field.value, field.disabled], ["Something else", false]);
+  give();
+  a.drop();
+  assert.deepEqual([field.value, field.disabled], ["Something else", false]);
+});
+
+test("words typed for an answer stay when the line drops", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "choice", title: "Which name?", options: ["Old", "New"], allow_other: true } }));
+  page.$("other-value").value = "Something el";
+  a.drop();
+  assert.equal(page.$("other-value").value, "Something el");
+});
+
+test("a chat keeps its name when a message of it goes back into the box after a reload", async () => {
+  const { page, a } = await atWork();
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true });
+  await say(page, "keep the old name");
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.settle();
+  assert.equal(next.$("prompt").value, "keep the old name");
+  assert.deepEqual(next.list().map((one) => one.textContent), ["Fix the limiter"]);
+});
+
+test("End session that was lost with the line does not lock the chat", async () => {
+  const { page, a } = await atWork();
+  page.$("finish").click();
+  assert.equal(page.$("prompt").disabled, true);
+  a.drop();
+  const again = await nextLine(page);
+  again.open({ chat: "chat-a", resumed: true });
+  again.keep(reply("Done."), ...ENDED);
+  again.say(caughtUp(false));
+  await page.pass(50);
+  assert.equal(page.$("prompt").disabled, false);
+  assert.equal(page.$("finish").disabled, false);
+});
+
+test("what a command or a button would send stays in the box while the line is down", async () => {
+  const { page, a } = await atWork();
+  page.load("commands.js");
+  page.type("a draft");
+  a.drop();
+  page.of("pendingDiffComments = [{ id: 'x', path: 'src/limiter.rs', line: 12, code: 'let n = 1;', note: 'keep the old name' }]");
+  page.$("changes-comments-send-btn").click();
+  await page.settle();
+  assert.match(page.$("prompt").value, /keep the old name[^]*a draft$/);
+  await say(page, "/critique the header");
+  assert.match(page.$("prompt").value, /the header/);
 });

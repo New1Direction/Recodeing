@@ -52,7 +52,7 @@
 1348 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1398 crates/recode-server/ui/swarms.css
-2420 crates/recode-server/ui/swarms.js
+2419 crates/recode-server/ui/swarms.js
 863 crates/recode-server/ui/walkaway.css
 1140 crates/recode-store/src/journal.rs
 896 crates/recode-store/src/messages.rs

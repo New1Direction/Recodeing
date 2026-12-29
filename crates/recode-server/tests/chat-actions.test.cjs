@@ -5,8 +5,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  atWork, dashboard, entryOf, messages, openPage, piece, reply, say, show, system, takes,
+  atWork, dashboard, entryOf, messages, openPage, piece, reply, say, show, system, takes, withSecond,
 } = require("./whole_page.cjs");
+const { Event } = require("./small_dom.cjs");
 
 /** An answer of the dashboard that comes when the test gives it. */
 function held() {
@@ -479,4 +480,121 @@ test("what another repository says about a question stands in the chat where it 
   a.keep(reply("Done."), ...ended);
   await page.pass(50);
   assert.match(page.$("state").textContent, /^Ready/);
+});
+
+/** A new app is made in a folder of its own, and the dashboard opens that. */
+const MADE = { ok: true, project_path: "/apps/cafe", project_name: "cafe", preview_url: "/app-preview/", kickoff_prompt: "Build this app" };
+
+test("a new app gets its first message, and what was not sent stays in the box", async () => {
+  const { page } = await withSecond({ answers: { "POST /api/apps/create": () => MADE } });
+  page.type("a question for the second");
+  show(page, "Fix the limiter");
+  page.type("a correction for the first");
+  page.load("preview-origin.js");
+  page.load("app-creator.js");
+  page.page.RecodeAppCreator.openNewApp("a cafe");
+  const form = page.document.querySelectorAll("form").at(-1);
+  for (const field of [...form.querySelectorAll("input"), ...form.querySelectorAll("select")]) field.value ??= "";
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await page.pass(200);
+  const line = page.line().open({ chat: "chat-1", project: "/apps/cafe" }, dashboard("caught_up", { working: false }));
+  await page.pass(200);
+  assert.deepEqual(messages(line), ["Build this app"]);
+  assert.equal(page.$("prompt").value, "a correction for the first\n\na question for the second");
+});
+
+test("a starter app from Home begins with one new chat, and what was not sent is in its box", async () => {
+  const { page, a, b } = await withSecond({ answers: { "POST /api/apps/create": () => MADE } });
+  show(page, "Fix the limiter");
+  page.type("and then the docs");
+  page.load("experience-mode.js");
+  const { BUSINESS_TEMPLATES, launchBusinessTemplate } = page.page.RecodeExperienceMode;
+  const before = page.lines.length;
+  const done = launchBusinessTemplate(Object.keys(BUSINESS_TEMPLATES)[0]);
+  // The dashboard closes one of them. In the other, which was opened last, it begins again.
+  a.say(dashboard("closed", { message: "Session ended." }));
+  a.drop();
+  b.say(dashboard("replaced", { take_id: null }));
+  await done;
+  await page.pass(1_000);
+  assert.deepEqual(page.lines.slice(before).filter((line) => line.readyState === 0).map((line) => line.asks), [{}]);
+  page.line().open({ chat: "chat-1", project: "/apps/cafe" }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  assert.equal(page.list().length, 1);
+  assert.match(page.$("prompt").value, /.+\n\nand then the docs$/);
+  await page.enter();
+  assert.equal(messages(page.line()).length, 1, "the agent of the new app gets it");
+});
+
+test("words in the box of a chat that was ended are there when it is opened again", async () => {
+  const { page, a } = await atRest({
+    "POST /api/takes/take-a/resume": () => ({ take: {}, messages: [], start_missing: false, chat: "chat-7" }),
+  });
+  a.keep(system("init", { session_id: "take-a" }));
+  page.type("and then the docs");
+  page.$("finish").click();
+  a.say(dashboard("closed", { message: "Session ended." }));
+  a.drop();
+  page.page.recodeResumeTake("take-a");
+  await page.pass(50);
+  const again = page.line().open({ chat: "chat-7", take_id: "take-a" }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "and then the docs");
+  await page.enter();
+  assert.deepEqual(messages(again), ["and then the docs"]);
+});
+
+test("a new chat that was asked for before another one was put on the screen does not take its place", async () => {
+  const later = held();
+  const { page, a, b } = await withSecond({ answers: { "POST /api/model": later.answer } });
+  await say(page, "How do I run it?");
+  takes(b);
+  show(page, "Fix the limiter");
+  a.keep(reply("Done."), ...ended);
+  await page.pass(50);
+  page.of("pendingAction = switchModel('anthropic', 'claude-sonnet-5-6')");
+  await say(page, "/new");
+  show(page, "How do I run it?");
+  later.give({ provider: "anthropic", model: "claude-sonnet-5-6" });
+  await page.pass(100);
+  assert.equal(page.of("at === shown"), true);
+  assert.match(page.thread(), /How do I run it\?/);
+  await say(page, "with npm?");
+  assert.deepEqual(messages(b), ["How do I run it?", "with npm?"]);
+});
+
+test("a chat that holds only what another repository says is not taken for an empty one", async () => {
+  const page = openPage({
+    answers: {
+      "POST /api/librarian/external": () => ({ repo: "a/b", commit: "1a2b3c", files_indexed: 3, engine: "local", summary: "It is a parser.", matches: [] }),
+      "POST /api/takes/take-9/resume": () => ({ take: {}, messages: [], start_missing: false, chat: "chat-9" }),
+    },
+  });
+  await page.settle();
+  page.line().open({ chat: "chat-a" }, dashboard("caught_up", { working: false }));
+  await page.pass(50);
+  page.load("file-tour.js");
+  await say(page, "/librarian a/b how does it parse?");
+  await page.pass(50);
+  page.page.recodeResumeTake("take-9");
+  await page.pass(50);
+  assert.equal(page.list().length, 2);
+  page.list()[1].click();
+  assert.match(page.thread(), /It is a parser\./);
+});
+
+test("the card of a team stands in the chat that sent for it", async () => {
+  const later = held();
+  const swarm = { id: "sw-1", title: "Build the page", goal: "build the page", status: "running", members: [], tasks: [], posts: [] };
+  const { page } = await atRest({ "POST /api/swarms": later.answer, "GET /api/swarms": () => ({ swarms: [], active_id: null }) });
+  page.load("swarms.js");
+  page.load("project-tools.js");
+  await say(page, "/swarm build the page");
+  await openAnother(page);
+  const before = page.screen();
+  later.give({ swarm, metrics: {} });
+  await page.pass(200);
+  assert.ok(page.screen() === before || !page.thread().includes("Build the page"), "it is not in the other chat");
+  show(page, "Fix the limiter");
+  assert.match(page.thread(), /Build the page/);
 });

@@ -310,6 +310,26 @@ test("a message is in sight at once, and once, whenever the agent takes it", asy
   assert.ok(at("limiter more") < at("keep the old name") && at("keep the old name") < at("I keep it."), order.join(" | "));
 });
 
+test("a message that names a file is there once, as it was typed, and does not wait any more", async () => {
+  const { page, a } = await atWork();
+  // The agent says what it made of the message: what the named files say comes after it.
+  for (const [text, added] of [
+    ["look at @src/limiter.rs too", "\n\n[Inline file reference: src/limiter.rs]\nlet n = 1;"],
+    ["and at @diff", "\n\n[Inline @diff: working-tree changes]\n M src/limiter.rs"],
+  ]) {
+    await say(page, text);
+    takes(a, { waits: true });
+    a.keep(user(`${text}${added}`, "punch_in"));
+    await page.pass(50);
+    const rows = page.rows(".entry.user").filter((row) => row.textContent.includes(text));
+    assert.deepEqual(rows.map((row) => row.querySelector(".entry-body").textContent), [text]);
+  }
+  page.$("cut").click();
+  a.keep(dashboard("stopping"), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "", "the agent had them");
+});
+
 test("Stop says at once that the agent is stopping, and the same agent takes the correction", async () => {
   const { page, a } = await atWork();
   page.type("keep the old name");
@@ -448,6 +468,72 @@ test("with two chats the box says which one gets the message", async () => {
   assert.match(label(), /New chat/);
   show(page, "Fix the limiter");
   assert.match(label(), /Fix the limiter/);
+});
+
+test("the line that says which chat gets the message belongs to the box, for a screen reader too", async () => {
+  const { page } = await withSecond();
+  const label = page.$(page.$("prompt").getAttribute("aria-describedby"));
+  assert.equal(label.hidden, false);
+  assert.match(label.textContent, /^To: New chat$/);
+  show(page, "Fix the limiter");
+  assert.match(label.textContent, /^To: Fix the limiter$/);
+  const alone = openPage();
+  await alone.settle();
+  assert.equal(alone.$("composer-chat").textContent, "", "with one chat there is nothing to say");
+});
+
+test("a chat that is let go of leaves the list of the open ones", async () => {
+  const { page, a } = await atWork();
+  const all = [a];
+  for (let i = 1; i <= 9; i += 1) {
+    page.$("rail-new-chat-btn").click();
+    await page.settle();
+    all.push(page.line().open({ chat: `chat-${i}` }, dashboard("caught_up", { working: false })));
+    await say(page, `Task ${i}`);
+    takes(all.at(-1));
+  }
+  assert.equal(page.list().length, 10, "each of them works");
+  all.forEach((line, i) => line.keep(system("init", { session_id: `take-${i}` }), reply("Done."), ...ended));
+  await page.pass(50);
+  show(page, "Task 8");
+  await page.settle();
+  assert.equal(page.list().length, page.of("openChats.length"));
+  page.list().at(-1).click();
+  await page.settle();
+  assert.match(page.$("timeline").textContent, /Task 2/, "what the list names can be opened");
+});
+
+test("the last conversation opens by itself when the page is opened, and not in a chat that the person began", async () => {
+  const page = openPage({ answers: { "GET /api/takes": () => ({ takes: [{ id: "take-0", title: "Fix the limiter", message_count: 2 }] }) } });
+  page.page.localStorage.setItem("recode.autoMainChat", "1");
+  await page.settle();
+  const a = page.line().open({ chat: "chat-a", take_id: "take-0" });
+  a.keep(user("Fix the limiter"), reply("Done."), ...ended);
+  a.say(dashboard("caught_up", { working: false }));
+  await page.pass(100);
+  page.$("rail-new-chat-btn").click();
+  await page.settle();
+  const b = page.line().open({ chat: "chat-1" });
+  page.type("a question that is being ty");
+  b.say(dashboard("caught_up", { working: false }));
+  await page.pass(100);
+  assert.equal(page.of("chatId"), "chat-1");
+  assert.equal(page.$("prompt").value, "a question that is being ty");
+});
+
+test("a chat that is let go of while it is being opened gets no line", async () => {
+  let give;
+  const { page } = await atWork(undefined, { answers: {
+    "POST /api/takes/new": () => new Promise((resolve) => { give = () => resolve({ status: "ready", mode: "live", chat: "chat-9" }); }),
+    "POST /api/takes/take-1/resume": () => ({ chat: "chat-5", take: { id: "take-1" }, messages: [] }),
+  } });
+  page.$("rail-new-chat-btn").click();
+  await page.settle();
+  page.page.recodeResumeTake("take-1");
+  await page.settle();
+  give();
+  await page.pass(100);
+  assert.deepEqual(page.lines.map((line) => line.asks.chat), [undefined, "chat-5"]);
 });
 
 test("where there is one agent only, a new session starts in place, as before", async () => {

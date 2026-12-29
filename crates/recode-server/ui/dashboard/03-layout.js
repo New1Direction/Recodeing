@@ -79,7 +79,7 @@ function controls() {
     ui["send-later"].hidden = !active;
     ui["send-later"].disabled = locked;
   }
-  ui.cut.disabled = !connected || !firstSent || !active || ended || stopping;
+  ui.cut.disabled = !connected || !firstSent || !active || ended || Boolean(stopping);
   ui.cut.textContent = stopping ? "Stopping…" : "Stop";
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = locked;

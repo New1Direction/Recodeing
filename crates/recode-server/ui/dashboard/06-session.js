@@ -37,7 +37,7 @@ function answer(value, dismiss = false) {
   else payload.value = value;
   if (send(payload)) {
     answerLine = linesSent;
-    question.isAnswered = true;
+    Object.assign(question, { isAnswered: true, other: ui["other-value"].value });
     postNativeAttention("clear");
     drawQuestion();
   }
@@ -482,8 +482,11 @@ async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
   const isShell = cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
+  // A command or a button brings its own words, which are not in the box.
+  const keepInBox = () => { if (ui.prompt.value !== cleanText) globalThis.putBack?.({ typed: cleanText, images: [] }); };
   if (!isShell && globalThis.joinsAgain?.() && !connected) {
-    showMagicToast("Not sent yet", "The connection is down. Your message stays in the box; send it when the page is connected again.");
+    keepInBox();
+    showMagicToast("Not sent yet", "The connection is down. Your message is in the box; send it when the page is connected again.");
     return false;
   }
   if (cleanText.trim()) recordPromptHistory(cleanText);
@@ -499,6 +502,7 @@ async function submitPromptText(text) {
     return true;
   }
   if (sessionMode === "live" && providersState && window.RecodeAgentReady?.connectedAccounts?.(providersState).length === 0) {
+    keepInBox();
     openModelsModal();
     setModelsFeedback("Connect a model to send your message. It is kept in the message box.");
     return false;
