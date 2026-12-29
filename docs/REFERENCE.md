@@ -445,8 +445,9 @@ above it is 2,000 names each and 10,000 in all. In a project without a repositor
 folder inside a repository, those folders are always passed over, and so is a file that Git tracks in a folder it
 ignores. A turn that changed nothing but
 files in such a folder is not listed. The last 100 turns of a
-project are kept. What commands did outside the project stays done, and files over 512 KB, or
-beyond the first 1,500 files or 16 MB of a project, are not kept. A turn that fails ends a plain
+project are kept. What commands did outside the project stays done. Files over 512 KB, or files
+beyond the first 1,500 files or 16 MB that were edited by a shell command rather than a file tool,
+are not kept (and are named with that reason). A turn that fails ends a plain
 session, so only the terminal UI can go back past it.
 
 ## Hooks

@@ -9,7 +9,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Longest response read. Larger bodies make curl stop with an error.
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
@@ -44,7 +44,7 @@ pub struct Response {
 /// Send `request` and wait for the answer. The error text is safe to show and store.
 pub fn send(request: &Request<'_>) -> Result<Response, String> {
     let config = config_text(request)?;
-    let mut child = Command::new("curl")
+    let mut child = recode_tape::checkout::curl_command()
         // `-q` first: ignore any ~/.curlrc, so only this config applies.
         .args(["-q", "--config", "-"])
         .stdin(Stdio::piped())

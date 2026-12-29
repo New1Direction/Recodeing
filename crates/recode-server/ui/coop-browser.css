@@ -32,6 +32,9 @@
   color: #ffedd5;
   border-color: #f97316;
 }
+.rc-coop-stage-host {
+  position: relative;
+}
 .rc-coop-overlay {
   position: absolute;
   inset: 0;

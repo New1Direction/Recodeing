@@ -187,7 +187,7 @@ fn folder_for_installer() -> Result<tempfile::TempDir> {
 
 pub(crate) fn fetch_latest_release_tag(timeout_secs: u64) -> Result<String> {
     let timeout_str = timeout_secs.clamp(1, 30).to_string();
-    let output = std::process::Command::new("curl")
+    let output = recode_tape::checkout::curl_command()
         .args([
             "-sSI",
             "--max-time",
@@ -396,7 +396,7 @@ pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) ->
             let script = temp.path().join("install.sh");
             let scratch_bin = temp.path().join("scratch-bin");
             let _ = std::fs::create_dir_all(&scratch_bin);
-            if std::process::Command::new("curl")
+            if recode_tape::checkout::curl_command()
                 .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
                 .arg(&script)
                 .arg(INSTALLER_URL)
@@ -416,7 +416,7 @@ pub(crate) fn run_update(version: Option<String>, check: bool, dismiss: bool) ->
 
     let temp = folder_for_installer()?;
     let script = temp.path().join("install.sh");
-    let dl_status = std::process::Command::new("curl")
+    let dl_status = recode_tape::checkout::curl_command()
         .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
         .arg(&script)
         .arg(INSTALLER_URL)

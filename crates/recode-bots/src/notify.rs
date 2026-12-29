@@ -8,7 +8,7 @@ use crate::error::{BotsError, Result};
 use crate::store::{bots, notifications};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const MAX_NOTIFY_ATTEMPTS: u32 = 3;
 const BATCH_LIMIT: u32 = 8;
@@ -284,7 +284,7 @@ impl NotifyTransport for CurlNotifyTransport {
             return Ok(());
         };
         let (payload, content_type) = format_payload(cfg, n);
-        let mut cmd = Command::new("curl");
+        let mut cmd = recode_tape::checkout::curl_command();
         cmd.args([
             "-fsS",
             "--max-time",

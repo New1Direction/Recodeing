@@ -105,7 +105,9 @@ pub fn worst_case_cost_micro_usd(
         web_searches,
         ..Usage::default()
     };
-    let price = |usage: &Usage| request_cost_micro_usd(model, caps.price, usage, request.tempo);
+    let price_model = caps.price_lookup_model(model);
+    let price =
+        |usage: &Usage| request_cost_micro_usd(price_model, caps.price, usage, request.tempo);
     Some(price(&fresh)?.max(price(&written)?))
 }
 

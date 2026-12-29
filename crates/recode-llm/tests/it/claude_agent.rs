@@ -104,6 +104,39 @@ async fn text_and_thinking_stream_and_alias_does_not_trigger_served_by() {
     assert_eq!(provider.family(), "claude-agent");
     assert_eq!(provider.connection(), "claude-agent");
     assert_eq!(provider.caps("sonnet").price, None);
+    assert_eq!(
+        provider.caps("sonnet").price_model.as_deref(),
+        Some("claude-sonnet-5-5")
+    );
+    assert_eq!(provider.caps("opus").price, None);
+    assert_eq!(
+        provider.caps("opus").price_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+    assert_eq!(
+        provider.caps("opus[1m]").price_model.as_deref(),
+        Some("claude-opus-5-5")
+    );
+    // Under `--max-cost`, default alias `opus` gets the same worst-case bound as `claude-opus-5-5`.
+    let ask_alias = ModelRequest::simple("opus", Channel::Main, "sys", vec![Message::user("hi")]);
+    let ask_canon = ModelRequest::simple(
+        "claude-opus-5-5",
+        Channel::Main,
+        "sys",
+        vec![Message::user("hi")],
+    );
+    let alias_bound = recode_llm::worst_case::worst_case_cost_micro_usd(
+        "opus",
+        &provider.caps("opus"),
+        &ask_alias,
+    );
+    let canon_bound = recode_llm::worst_case::worst_case_cost_micro_usd(
+        "claude-opus-5-5",
+        &provider.caps("claude-opus-5-5"),
+        &ask_canon,
+    );
+    assert!(alias_bound.is_some());
+    assert_eq!(alias_bound, canon_bound);
     assert!(
         provider.caps("sonnet").ignores_output_cap,
         "the connection does not send max_output_tokens"

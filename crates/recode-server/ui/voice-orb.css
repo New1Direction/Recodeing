@@ -110,6 +110,15 @@
   font-size: 12px;
   cursor: pointer;
 }
+.rc-roam-error {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #fecaca;
+  background: rgba(185, 28, 28, 0.22);
+  border-bottom: 1px solid rgba(248, 113, 113, 0.35);
+}
+.rc-roam-error[hidden] { display: none; }
 .rc-share-new {
   font-size: 11px;
   word-break: break-all;

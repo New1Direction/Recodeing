@@ -217,9 +217,10 @@ pub(crate) async fn summarize(
         // request failed after the provider may have done work.
         let cost = match &reply {
             Ok(completion) if completion.served_by.is_none() => {
+                let caps = provider.caps(model);
                 recode_llm::caps::request_cost_micro_usd(
-                    model,
-                    provider.caps(model).price,
+                    caps.price_lookup_model(model),
+                    caps.price,
                     &completion.usage,
                     tempo,
                 )

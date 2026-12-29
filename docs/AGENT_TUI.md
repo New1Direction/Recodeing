@@ -68,8 +68,9 @@ agent's turns that would be taken back, going back would lose that work, so noth
 You can still go back in the conversation only.
 
 **Limits:** what commands did outside the project stays done: a database, a push, a commit, an installed package.
-What you changed in a file while a turn was running counts as that turn's. Files over 512 KB, or beyond the first 1,500
-files or 16 MB of a project, are not kept; one that changed is named and left as it is. Files go back at most 100 turns.
+What you changed in a file while a turn was running counts as that turn's. Files over 512 KB, or files
+beyond the first 1,500 files or 16 MB that were changed by a shell command rather than a file tool, are not
+kept; one that changed is named with that reason and left as it is. Files go back at most 100 turns.
 Of a turn in which Recodeing was killed, what the call that was running changed is not known: it stays, and you are told.
 Folders such as `node_modules`, `target` and `dist` are not covered [when Git ignores them](REFERENCE.md#taking-back-a-turn) or the
 project has no repository, nor are changes from version 1.31.0 or earlier. A message sent

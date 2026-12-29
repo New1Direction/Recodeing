@@ -6977,7 +6977,7 @@ body.is-resizing * {
   font-weight: 600;
   color: var(--dim);
 }
-
+.keep-rolling-field-check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .keep-rolling-field input {
   font: inherit;
   font-weight: 400;
@@ -6988,16 +6988,8 @@ body.is-resizing * {
   border-radius: 8px;
   padding: 6px 8px;
 }
-
-.keep-rolling-field input#keep-rolling-cmd {
-  font-family: var(--mono, ui-monospace, monospace);
-}
-
-.keep-rolling-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
+.keep-rolling-field input#keep-rolling-cmd { font-family: var(--mono, ui-monospace, monospace); }
+.keep-rolling-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 .entry-fork-btn {
   margin-left: auto;

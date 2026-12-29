@@ -159,8 +159,8 @@ pub fn missed_text(files: &[String]) -> Option<String> {
         files.iter().partition(|name| name.ends_with('/'));
     let files = first_ones(&files).map(|files| {
         format!(
-            "These files were changed too and stay as they are, because there is no copy of them (too \
-             large, a link, or the disk was full): {files}."
+            "These files were changed too and stay as they are, because there is no copy of them (over \
+             the 1,500-file or 16 MB snapshot limit, over 512 KB, a link, or the disk was full): {files}."
         )
     });
     let folders = first_ones(&folders).map(|folders| {

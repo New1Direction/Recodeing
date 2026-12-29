@@ -48,11 +48,15 @@ mod rewind;
 mod spelling;
 mod unfinished;
 mod write;
-use look::{Earlier, Scan, scan_workspace_files};
+use look::{
+    Earlier, MAX_TARGETED_BYTES, MAX_TARGETED_FILES, PreEdit, Scan, capture_pre_edit,
+    normalize_targeted_rel, scan_workspace_files,
+};
 pub use opened::{FilesHeld, HoldError, hold_files, stores};
 use opened::{Opened, Plan, read_journal};
 use order::Moment;
 pub use rewind::{RewoundFiles, Since, files_since, missed_text, rewind_files};
+use std::collections::BTreeMap;
 pub use unfinished::{CutOff, cut_off_text};
 use write::{Change, State};
 
@@ -332,6 +336,9 @@ pub struct TurnUndoGuard {
     /// The number of its start, for [`order`].
     started: u64,
     before: Arc<Scan>,
+    /// Files outside the initial 1,500-file / 16 MiB snapshot captured right before a tool edits them.
+    targeted: BTreeMap<String, PreEdit>,
+    targeted_bytes: usize,
     /// What is on disk about the turn while it runs. `None` when that cannot be written.
     record: Option<unfinished::Record>,
 }
@@ -364,7 +371,29 @@ impl TurnUndoGuard {
             started_ms,
             started: order::next(&bucket_dir),
             before: Arc::new(scan_workspace_files(project_root, Earlier::None)),
+            targeted: BTreeMap::new(),
+            targeted_bytes: 0,
             record,
+        }
+    }
+
+    /// Captures `path`'s pre-edit state on demand when it was not already covered by the initial
+    /// workspace snapshot (for example in projects with more than 1,500 files). Only the first
+    /// call for a given path during the turn records it, preserving the true pre-turn state.
+    pub fn capture_before_edit(&mut self, path: &str) {
+        let Some(rel) = normalize_targeted_rel(&self.project_root, path) else {
+            return;
+        };
+        if self.before.content(&rel).is_some()
+            || self.targeted.contains_key(&rel)
+            || self.targeted.len() >= MAX_TARGETED_FILES
+        {
+            return;
+        }
+        let room = MAX_TARGETED_BYTES.saturating_sub(self.targeted_bytes);
+        if let Some((pre, len)) = capture_pre_edit(&self.project_root, &rel, room) {
+            self.targeted_bytes = self.targeted_bytes.saturating_add(len);
+            self.targeted.insert(rel, pre);
         }
     }
 
@@ -392,18 +421,15 @@ impl TurnUndoGuard {
 
     /// Enter in the journal what the turn changed.
     fn enter(&self) -> Result<(), String> {
-        let after = scan_workspace_files(&self.project_root, Earlier::Compared(&self.before));
+        let mut after = scan_workspace_files(&self.project_root, Earlier::Compared(&self.before));
         let blobs_dir = self.bucket_dir.join("blobs");
-        let kept = |delta: &TurnFileDelta| {
-            let (path, before, now) = (&delta.path, &delta.before_blob, &delta.after_blob);
-            // Without this one an undo makes it, from the file that it replaces.
-            after.keep(path, now.as_deref(), &blobs_dir);
-            self.before.keep(path, before.as_deref(), &blobs_dir)
-        };
-        let (deltas, lost): (Vec<_>, Vec<_>) =
-            self.before.changes(&after).into_iter().partition(kept);
-        let mut missed = self.before.missed(&after);
-        missed.extend(lost.into_iter().map(|delta| delta.path));
+        let (deltas, mut missed) = self.before.diff_with_targeted(
+            &self.targeted,
+            &mut after,
+            &self.project_root,
+            &blobs_dir,
+            &blobs_dir,
+        );
         if deltas.is_empty() && missed.is_empty() {
             return Ok(());
         }

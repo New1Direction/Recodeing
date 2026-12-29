@@ -279,7 +279,7 @@ pub(super) async fn fetch_latest_tag_async() -> Result<String, String> {
     }
     let out = tokio::time::timeout(
         Duration::from_secs(5),
-        Command::new("curl")
+        Command::from(recode_tape::checkout::curl_command())
             .args([
                 "-sSI",
                 "--max-time",

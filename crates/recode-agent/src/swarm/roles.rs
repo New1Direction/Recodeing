@@ -166,8 +166,9 @@ async fn run_turn_measured(
     let mut worker_statuses = Vec::new();
     let mut worker_statuses_omitted = 0usize;
     let mut requests = RoleRequests::default();
-    let role_model = agent.model.clone();
-    let role_price = agent.provider.caps(&role_model).price;
+    let role_caps = agent.provider.caps(&agent.model);
+    let role_model = role_caps.price_lookup_model(&agent.model).to_owned();
+    let role_price = role_caps.price;
     let cancel = agent.execution.cancel.clone().unwrap_or_default();
     agent
         .turn_asking_observed_with_cancel(

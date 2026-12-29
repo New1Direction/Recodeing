@@ -313,6 +313,18 @@ pub struct ModelCaps {
     /// search any number of times.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_search_cap: bool,
+    /// Canonical list-price table model ID when a connection accepts a plan alias (e.g. Claude
+    /// Code `"opus"` -> `"claude-opus-5-5"`). Lets `--max-cost` price aliased runs at list price
+    /// while keeping `price: None` on subscription connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_model: Option<String>,
+}
+
+impl ModelCaps {
+    /// Model ID to look up in the list-price table when computing spend ceilings or request costs.
+    pub fn price_lookup_model<'a>(&'a self, requested: &'a str) -> &'a str {
+        self.price_model.as_deref().unwrap_or(requested)
+    }
 }
 
 /// Prices in micro-dollars (millionths of a dollar) per million tokens. Integers only.

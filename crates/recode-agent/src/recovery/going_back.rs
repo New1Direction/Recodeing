@@ -203,7 +203,7 @@ mod tests {
             "before “fix it please”",
             "7 files went back: a, b, c, d, e and 2 more",
             "/redo",
-            "stay as they are, because there is no copy of them (too large, a link, or the disk was full): `data.csv`",
+            "stay as they are, because there is no copy of them (over the 1,500-file or 16 MB snapshot limit, over 512 KB, a link, or the disk was full): `data.csv`",
             "A change right before that may not have been recorded",
             &format!("/resume {left}"),
         ] {

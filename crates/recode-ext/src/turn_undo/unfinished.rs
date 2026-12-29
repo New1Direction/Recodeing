@@ -304,26 +304,19 @@ impl TurnUndoGuard {
             return;
         };
         let (root, before) = (self.project_root.clone(), Arc::clone(&self.before));
+        let targeted = self.targeted.clone();
         let (bucket, path) = (self.bucket_dir.clone(), record.path.clone());
         let calls = record.calls;
         let look = move || {
             let blobs = bucket.join("blobs");
-            let now = scan_workspace_files(&root, Earlier::Unwritten(&before));
-            let mut missed = before.missed(&now);
-            let (files, lost): (Vec<_>, Vec<_>) = before
-                .changes(&now)
-                .into_iter()
-                .partition(|delta| before.keep(&delta.path, delta.before_blob.as_deref(), &blobs));
-            missed.extend(lost.into_iter().map(|delta| delta.path));
+            let after = path.with_extension(AFTER);
+            let mut now = scan_workspace_files(&root, Earlier::Unwritten(&before));
+            let (files, mut missed) =
+                before.diff_with_targeted(&targeted, &mut now, &root, &blobs, &after);
             // Doubt alone is no change.
             if !(files.is_empty() && missed.is_empty()) {
                 missed.extend(before.in_doubt(&now));
             }
-            let after = path.with_extension(AFTER);
-            // One that is not kept can be taken back all the same, but not put forward again.
-            files.iter().for_each(|delta| {
-                now.keep(&delta.path, delta.after_blob.as_deref(), &after);
-            });
             let seen = Seen {
                 calls,
                 at_ms: now_ms(),
