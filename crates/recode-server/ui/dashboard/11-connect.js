@@ -303,7 +303,7 @@ function loadAfterTurn() {
   void loadChanges(false);
 }
 
-/** Another chat changed files. The agent here may have read them, and has to read them again before it can change them. */
+/** Another chat changed files, which the agent here may have read. */
 function noteChangedElsewhere({ chat, files, more }) {
   const last = (endOfThread() ?? null)?.previousElementSibling ?? ui.timeline.lastElementChild;
   const before = last?.dataset.changedBy === chat ? JSON.parse(last.dataset.changedFiles) : [];
@@ -319,7 +319,7 @@ function noteChangedElsewhere({ chat, files, more }) {
     "warning",
     `Another chat changed ${safe(all[0])}${rest}`,
     "changed elsewhere",
-    `${where}: ${all.map(safe).join(", ")}${more ? ", and more" : ""}. The agent here has to read a changed file again before it can change it.`,
+    `${where}: ${all.map(safe).join(", ")}${more ? ", and more" : ""}. An edit by the agent here keeps that change, or is refused until it has read the file again.`,
   );
   Object.assign(row.dataset, { changedBy: chat, changedFiles: JSON.stringify(all) });
 }

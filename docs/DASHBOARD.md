@@ -242,8 +242,9 @@ your answer. With more than one open, the line above the message box says which 
 
 Limits:
 
-- Nothing keeps two agents from work that does not fit together. An edit is refused when the file is not as
-  the agent has read it. A command that writes to a file is not checked like that.
+- Nothing keeps two agents from work that does not fit together. An edit of a file that changed since the
+  agent read it keeps the other change, or is refused until the agent has read the file again
+  ([the rule](TOOLS.md)). A command that writes to a file is not checked like that.
 - At most 32 chats are open. Beyond eight, those that are idle and on no page are closed. They are saved, and
   open again from the list.
 - The permission level is the same for all chats. Changing it starts every agent again and ends their turns.
