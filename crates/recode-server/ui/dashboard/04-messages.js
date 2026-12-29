@@ -115,9 +115,9 @@ function appendInlineMarkdown(parent, rawText, allowPills = true) {
   if (last < rawText.length) appendAddressText(parent, rawText.slice(last), allowPills);
 }
 
-function renderMarkdown(rawText) {
+function renderMarkdown(rawText, limit) {
   const frag = document.createDocumentFragment();
-  const text = displayText(rawText);
+  const text = displayText(rawText, limit);
   const lines = text.split("\n");
   let i = 0;
 
@@ -212,8 +212,12 @@ function renderMarkdown(rawText) {
       continue;
     }
 
+    // The first line is text whatever it looks like: "## ", a heading whose words are still to come, is no heading yet.
     const paraLines = [];
-    while (
+    do {
+      paraLines.push(lines[i]);
+      i++;
+    } while (
       i < lines.length &&
       lines[i].trim() &&
       !globalThis.RecodeChatMedia?.parseStandaloneMediaLine(lines[i]) &&
@@ -221,10 +225,7 @@ function renderMarkdown(rawText) {
       !/^#{1,3}\s+/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i])
-    ) {
-      paraLines.push(lines[i]);
-      i++;
-    }
+    );
     const p = document.createElement("p");
     paraLines.forEach((pLine, idx) => {
       if (idx > 0) p.append(document.createElement("br"));
@@ -250,10 +251,11 @@ function keepWritten(row, text) {
   writtenText.set(row, asWritten(text));
 }
 
-/** Draws what a reply says now in place of what it said. */
+/** Draws what a reply says now over what it said: see 29-growing-replies.js. */
 function writeReply(row, text) {
   keepWritten(row, text);
-  row.querySelector(".entry-body")?.replaceChildren(renderMarkdown(text));
+  const body = row.querySelector(".entry-body");
+  if (!globalThis.recodeGrowReply?.(body, text)) body?.replaceChildren(renderMarkdown(text));
 }
 
 /** Shows in `row` what the model in the browser answers. Until its first piece the row holds no message. */

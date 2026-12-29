@@ -54,6 +54,7 @@ parts![
     "26-threads.js",
     "27-gate-and-automations.js",
     "28-loop-and-dictation.js",
+    "29-growing-replies.js",
 ];
 
 /// The script put together from the parts in the live UI folder.

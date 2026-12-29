@@ -628,7 +628,7 @@ function flushStreamingNow() {
       streaming.thinkingBody = streaming.thinkingEl.querySelector(".entry-body");
       writeThinkingStep(streaming.thinkingEl, streaming.thinkingText, true);
     } else if (streaming.thinkingBody) {
-      streaming.thinkingBody.textContent = displayText(streaming.thinkingText);
+      writeOver(streaming.thinkingBody.firstChild, displayText(streaming.thinkingText));
       const headline = chatActivity.thoughtHeadline(streaming.thinkingText);
       if (streaming.thinkingEl.dataset.stepTarget !== headline) {
         writeThinkingStep(streaming.thinkingEl, streaming.thinkingText, true);

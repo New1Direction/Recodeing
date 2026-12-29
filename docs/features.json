@@ -8446,11 +8446,13 @@
         "crates/recode-server/ui/dashboard/04-messages.js",
         "crates/recode-server/src/chat_visuals_assets.rs",
         "crates/recode-server/ui/chat-activity.js",
+        "crates/recode-server/ui/dashboard/29-growing-replies.js",
         "crates/recode-server/ui/receipt.js"
       ],
       "tests": [
         "crates/recode-server/tests/chat-activity.test.cjs",
         "crates/recode-server/tests/chat-look.test.cjs",
+        "crates/recode-server/tests/growing-reply.test.cjs",
         "crates/recode-server/tests/receipt.test.cjs"
       ],
       "depends_on": [
