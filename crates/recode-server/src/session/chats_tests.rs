@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Writes down how it was started, and says what the agent says. It never ends the turn of a message that has the
-/// word `work` in it.
+/// word `work` in it, is busy for a while after `slowly`, has another message to go on with after `another`, and ends
+/// with `last`.
 const AGENT: &str = r#"#!/bin/sh
 take="new-$$"
 for arg in "$@"; do
@@ -20,6 +21,9 @@ say system ',"subtype":"idle"'
 while read -r line; do
   case $line in
     *work*) say user ;;
+    *slowly*) say user; sleep 1; say assistant ',"text":"at last"'; say result; exit 0 ;;
+    *another*) say user; say system ',"subtype":"pending","count":1'; say system ',"subtype":"turn_finished"' ;;
+    *last*) say user; say result; exit 0 ;;
     *'"user"'*) say user; say system ',"subtype":"idle"' ;;
   esac
 done
@@ -193,6 +197,134 @@ async fn a_change_of_the_permission_level_reaches_every_chat() {
     assert!(!told(&second).await);
 }
 
+/// Whether the dashboard itself said `what` in `chat`.
+async fn said(chat: &Chat, what: &str) -> bool {
+    let guard = chat.inner.lock().await;
+    let mut lines = guard.history.lines().iter();
+    lines.any(|line| line.contains(&format!("\"{what}\"")))
+}
+
+#[tokio::test]
+async fn a_lower_permission_level_holds_when_the_page_that_chose_it_is_gone() {
+    let dash = dashboard();
+    let first = dash.open(&dash.chats.current(), None).await;
+    let second = dash.open(&first, None).await;
+    dash.say(&first, "slowly").await;
+    let ask = Some("ask".to_owned());
+    let changed = dash
+        .chats
+        .update_session_flags(&dash.state, ask, false, true, false);
+    dropped(changed).await;
+    for chat in [&first, &second] {
+        chat.wake(&dash.state).await.unwrap();
+        let guard = chat.inner.lock().await;
+        assert!(guard.child.is_some());
+        assert_eq!(guard.gate_mode.as_deref(), Some("ask"));
+        assert!(guard.no_push);
+    }
+    until("each has an agent at that level", async || {
+        let at_level = |start: &&String| start.contains("--gate ask --no-push");
+        dash.starts().iter().filter(at_level).count() == 3
+    })
+    .await;
+}
+
+/// Drop `request` before it is done, as when the page that sent it is loaded again.
+async fn dropped<T>(request: impl Future<Output = T>) {
+    let in_time = tokio::time::timeout(Duration::from_millis(100), request).await;
+    assert!(in_time.is_err(), "it was done too soon to test this");
+}
+
+#[tokio::test]
+async fn a_change_that_was_asked_for_is_made_also_when_the_page_is_gone() {
+    let dash = dashboard();
+    let first = dash.open(&dash.chats.current(), None).await;
+    let second = dash.open(&first, None).await;
+    for chat in [&first, &second] {
+        dash.say(chat, "slowly").await;
+    }
+    dropped(first.switch_model(&dash.state, "openai".into(), "other-model".into())).await;
+    first.wake(&dash.state).await.unwrap();
+    assert!(said(&first, "restarted").await);
+    assert!(!is_at_work(&first).await);
+    until("the other model is there", async || {
+        dash.starts().last().unwrap().contains("other-model")
+    })
+    .await;
+
+    let before = dash.starts().len();
+    dash.say(&first, "slowly").await;
+    dropped(dash.chats.start_fresh_take(&dash.state)).await;
+    until("the current chat begins again", async || {
+        dash.starts().len() > before
+    })
+    .await;
+    assert!(!dash.starts().last().unwrap().contains("--resume"));
+}
+
+#[tokio::test]
+async fn what_an_agent_says_until_it_is_started_again_is_kept() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    dash.say(&chat, "slowly").await;
+    let mut page = chat.inner.lock().await.bus.subscribe().unwrap().1;
+    let switched = chat.switch_model(&dash.state, "openai".into(), "other-model".into());
+    switched.await.unwrap();
+    let mut told = Vec::new();
+    while !told
+        .last()
+        .is_some_and(|line: &String| line.contains("\"restarted\""))
+    {
+        told.push(page.recv().await.unwrap());
+    }
+    let says = |what: &str| told.iter().any(|line| line.contains(what));
+    assert!(says("at last"), "{told:?}");
+    assert!(!says("\"result\""), "the session goes on: {told:?}");
+}
+
+#[tokio::test]
+async fn a_chat_that_was_closed_gets_no_agent_again() {
+    let dash = dashboard();
+    let first = dash.chats.current();
+    let second = dash.open(&first, None).await;
+    assert!(second.close_if_unused().await);
+    let switched = second.switch_model(&dash.state, "openai".into(), "other-model".into());
+    assert!(switched.await.is_err());
+    assert!(second.inner.lock().await.child.is_none());
+}
+
+#[tokio::test]
+async fn a_chat_is_at_work_until_its_agent_waits_for_the_person() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    dash.say(&chat, "one, and another").await;
+    until("the first turn is over", async || {
+        said(&chat, "turn_finished").await
+    })
+    .await;
+    assert!(is_at_work(&chat).await);
+    assert!(!chat.close_if_unused().await);
+    let stop = json!({"type": "stop_turn"}).to_string();
+    let sent = chat.handle_ws_input(&dash.state, &stop).await;
+    assert_eq!(sent, Ok(()));
+    assert!(said(&chat, "stopping").await);
+}
+
+#[tokio::test]
+async fn a_stop_that_comes_after_the_end_of_an_agent_starts_no_other() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    dash.say(&chat, "the last one").await;
+    let has_agent = async || chat.inner.lock().await.child.is_some();
+    until("it has ended", async || !has_agent().await).await;
+    let stop = json!({"type": "stop_turn"}).to_string();
+    let refused = chat.handle_ws_input(&dash.state, &stop).await;
+    assert_eq!(refused.unwrap_err().0, "input_rejected");
+    assert!(!has_agent().await);
+    dash.say(&chat, "work").await;
+    assert!(has_agent().await, "a message starts one");
+}
+
 #[tokio::test]
 async fn idle_chats_that_no_page_shows_are_closed_when_there_are_many() {
     let dash = dashboard();
@@ -227,7 +359,13 @@ async fn a_conversation_that_is_asked_for_twice_at_once_gets_one_agent() {
     let dash = dashboard();
     let first = dash.chats.current();
     let open = || dash.open(&first, Some("saved"));
-    let (one, two) = tokio::join!(open(), open());
+    // Neither gets on before both have begun.
+    let held = first.inner.lock().await;
+    let begin = async {
+        tokio::task::yield_now().await;
+        drop(held);
+    };
+    let (one, two, ()) = tokio::join!(open(), open(), begin);
     assert_eq!(one.id, two.id);
     assert_ne!(one.id, first.id);
     // From a client that names no chat, too, which has that one from then on.

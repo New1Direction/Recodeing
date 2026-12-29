@@ -16,7 +16,7 @@
 //! - A chat that is not saved, or that has no message yet, is gone once it is closed.
 
 use super::changed::{Changed, Claims, Whose};
-use super::{Chat, LiveChildState, RuntimeOrchEnv};
+use super::{Chat, LiveChildState, RuntimeOrchEnv, to_the_end};
 use crate::session::history::History;
 use crate::{Shared, json_response};
 use axum::http::{HeaderMap, StatusCode};
@@ -212,14 +212,21 @@ impl LiveSessionManager {
     }
 
     /// Close every chat but the current one, which begins again: the project's folder is another one now.
-    pub(crate) async fn start_fresh_take(&self, shared: &Arc<Shared>) -> Result<(), &'static str> {
-        let _one = self.one_at_a_time.lock().await;
-        let others = std::mem::take(&mut self.open().others);
-        join_all(others.iter().map(|chat| chat.close())).await;
-        let current = self.current();
-        current
-            .open_in_place(shared, None, History::default())
-            .await
+    pub(crate) async fn start_fresh_take(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+    ) -> Result<(), &'static str> {
+        let (chats, shared) = (self.clone(), shared.clone());
+        to_the_end(async move {
+            let _one = chats.one_at_a_time.lock().await;
+            let others = std::mem::take(&mut chats.open().others);
+            join_all(others.iter().map(|chat| chat.close())).await;
+            let current = chats.current();
+            current
+                .open_in_place(&shared, None, History::default())
+                .await
+        })
+        .await
     }
 
     /// The provider and model for helper agents, from the next start of an agent on.
@@ -229,26 +236,30 @@ impl LiveSessionManager {
 
     /// For every chat: the permission level is one for all of them, and must not be missed by an agent at work.
     pub(crate) async fn update_session_flags(
-        &self,
+        self: &Arc<Self>,
         shared: &Arc<Shared>,
         gate_mode: Option<String>,
         ultraspeed: bool,
         no_push: bool,
         unplugged: bool,
     ) -> Result<(), &'static str> {
-        let _one = self.one_at_a_time.lock().await;
-        let all = self.all();
-        let restarts = all.iter().map(|chat| {
-            let gate_mode = gate_mode.clone();
-            chat.restart_with(shared, move |guard| {
-                guard.gate_mode = gate_mode;
-                guard.ultraspeed = ultraspeed;
-                guard.no_push = no_push;
-                guard.unplugged = unplugged;
-            })
-        });
-        let restarted: Result<Vec<_>, _> = join_all(restarts).await.into_iter().collect();
-        restarted.map(|_| ())
+        let (chats, shared) = (self.clone(), shared.clone());
+        to_the_end(async move {
+            let _one = chats.one_at_a_time.lock().await;
+            let all = chats.all();
+            let restarts = all.iter().map(|chat| {
+                let gate_mode = gate_mode.clone();
+                chat.restart_with(&shared, move |guard| {
+                    guard.gate_mode = gate_mode;
+                    guard.ultraspeed = ultraspeed;
+                    guard.no_push = no_push;
+                    guard.unplugged = unplugged;
+                })
+            });
+            let restarted: Result<Vec<_>, _> = join_all(restarts).await.into_iter().collect();
+            restarted.map(|_| ())
+        })
+        .await
     }
 
     pub(crate) async fn update_orchestrator_config(

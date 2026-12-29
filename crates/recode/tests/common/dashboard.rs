@@ -81,7 +81,7 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         let input = json!({"command": format!("echo more >> {path}")});
         ("Adding a line.", vec![("execute_command", input)])
     } else if last.contains("run something long") {
-        let input = json!({"command": LONG_COMMAND});
+        let input = json!({"command": long_command()});
         (
             "Running it.",
             vec![("execute_command", input), ("write_file", write)],
@@ -140,8 +140,16 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     }
 }
 
+/// A `sleep` that no other test program has.
+pub fn long_sleep() -> String {
+    format!("sleep 31.{}", std::process::id())
+}
+
 /// What the model runs when it is asked to run something long. It says when it has begun.
-pub const LONG_COMMAND: &str = "echo begun | tee begun.txt; sleep 31.4159; touch late.txt";
+pub fn long_command() -> String {
+    let sleep = long_sleep();
+    format!("echo begun | tee begun.txt; {sleep}; touch late.txt")
+}
 
 /// Whether `event` is the one that the agent or the dashboard calls `subtype`.
 pub fn is(event: &Value, subtype: &str) -> bool {
@@ -219,8 +227,11 @@ impl Page {
     }
 
     pub async fn send(&mut self, line: Value) {
-        let line = Message::Text(line.to_string().into());
-        self.0.send(line).await.unwrap();
+        self.send_text(&line.to_string()).await;
+    }
+
+    pub async fn send_text(&mut self, text: &str) {
+        self.0.send(Message::Text(text.into())).await.unwrap();
     }
 
     /// Send a message, and give what the page is told until the agent waits for the next one.

@@ -229,7 +229,7 @@ function onChatEvent(event) {
       break;
     case "restarted":
       endOfAgent();
-      entry("warning", "The agent started again with the new settings", "turn stopped", "What it was doing was stopped. It knows the conversation so far.");
+      entry("warning", "The agent started again with the new settings", "turn stopped", "What it was still doing was stopped. It knows the conversation so far.");
       setStatus("Ready", "Waiting for your next instruction");
       controls();
       break;
@@ -289,6 +289,8 @@ function catchUp(isWorking) {
     stopping = false;
   }
   findLost();
+  // An agent that has nothing to do has no message either: it ended before it took them.
+  if (!isWorking) giveUp((message) => message.isSent);
   if (question) setStatus(...waitingWords());
   else if (wasStopping && isWorking) setStatus("Stopping", "Waiting for the agent to stop");
   else setStatus(isWorking ? "Working" : "Ready", isWorking ? "The agent is processing your task" : "Waiting for your next instruction");

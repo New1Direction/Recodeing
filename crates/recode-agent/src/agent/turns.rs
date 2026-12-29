@@ -439,6 +439,8 @@ impl Agent {
         if self.memory_dir.is_some() && self.session.is_some() && !self.was_stopped {
             let _ = self.project_session_to_memory().await;
         }
+        // Also when the last reply was there already: a hook may have looked at it still.
+        self.was_stopped |= self.is_stopped(&cancel);
         Ok(())
     }
 

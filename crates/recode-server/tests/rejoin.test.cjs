@@ -92,6 +92,24 @@ test("a message that arrived before the line dropped is there once, and not in t
   assert.equal(page.thread().split("keep the old name").length, 2);
 });
 
+test("a message that waited when its agent ended is back in the box of a page that was away", async () => {
+  const { page, a } = await atWork();
+  await say(page, "keep the old name");
+  const { id, delivery } = a.got.at(-1);
+  a.keep(dashboard("sent", { id, delivery, text: "keep the old name" }));
+  a.drop();
+  const again = await nextLine(page);
+  again.number = 3;
+  again.open({ chat: "chat-a", resumed: true });
+  again.keep(reply("I look at the limiter. Done."), system("turn_finished", { stop_reason: "end_turn" }));
+  // Its agent ended there. The one that was started for this page knows nothing of the message.
+  again.say(caughtUp(false));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "keep the old name");
+  assert.doesNotMatch(page.thread(), /keep the old name/);
+  assert.deepEqual(messages(again), []);
+});
+
 test("what is entered while the line is down stays in the box", async () => {
   const { page, a } = await atWork();
   a.drop();

@@ -79,7 +79,7 @@ impl Agent {
         self.session_cancel = Some(session);
     }
 
-    /// Whether the last turn ended because the person stopped it.
+    /// Whether the person stopped the last turn, be it after its last reply.
     pub fn was_stopped(&self) -> bool {
         self.was_stopped
     }

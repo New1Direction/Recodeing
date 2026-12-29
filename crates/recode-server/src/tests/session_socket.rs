@@ -67,6 +67,15 @@ fn input_budget_keeps_room_for_one_cut() {
     assert!(!fits_input_budget(usize::MAX, 1, false));
 }
 
+#[test]
+fn input_budget_keeps_room_for_a_stop_before_the_cut() {
+    let stop = "{\"type\":\"stop_turn\"}\n".len();
+    let most = (0..MAX_INPUT_TOTAL).rfind(|sent| fits_input_budget(*sent, 1, false));
+    let sent = most.unwrap() + 1;
+    assert!(fits_input_budget(sent, stop, true));
+    assert!(fits_input_budget(sent + stop, CUT_LINE.len(), true));
+}
+
 #[tokio::test]
 async fn stalled_child_input_has_a_bounded_wait() {
     let (mut writer, _unread) = tokio::io::duplex(1);

@@ -74,6 +74,8 @@ pub(crate) struct RuntimeOrchEnv {
 #[derive(Default)]
 struct LiveChildState {
     generation: u64,
+    /// The agent that is being stopped. What it says until it is gone still belongs to the conversation.
+    leaving: Option<u64>,
     provider: Option<String>,
     model: Option<String>,
     subagent_provider: Option<String>,
@@ -90,6 +92,8 @@ struct LiveChildState {
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
+    /// How many messages its agent has not taken yet, as it said last.
+    waits: u64,
     /// The question that waits for the person.
     asked: Option<String>,
     /// What other chats changed that the pages were told of since the last message: the chat and the file.
@@ -126,6 +130,7 @@ impl LiveChildState {
         self.stream_thinking.clear();
         self.stream_text.clear();
         self.active_turn = false;
+        self.waits = 0;
         self.asked = None;
     }
 
@@ -147,6 +152,14 @@ fn event(subtype: &str, more: Value) -> String {
     event.to_string()
 }
 
+/// Do `work` to its end, also when nobody waits for it any more: a page that is loaded again drops its request.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T, &'static str>> + Send + 'static,
+) -> Result<T, &'static str> {
+    let done = tokio::spawn(work).await;
+    done.unwrap_or(Err("Could not restart the agent session."))
+}
+
 /// What the pages are told once `line` is on its way to the agent, if the page that sent it gave it a name. By that
 /// a page which lost its connection knows whether the message arrived.
 fn sent_event(line: &str) -> Option<String> {
@@ -164,6 +177,12 @@ fn sent_event(line: &str) -> Option<String> {
     let more = json!({"id": id, "text": text, "delivery": message.get("delivery")});
     Some(event("sent", more))
 }
+
+/// The answer to an input that does not go to the agent.
+const REJECTED: attach::Refused = (
+    "input_rejected",
+    "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.",
+);
 
 /// What makes an agent read again what it was told of the other conversations when it started.
 const REREAD_LINE: &str = "{\"type\":\"reread_memory\"}\n";
@@ -216,6 +235,9 @@ impl Chat {
         shared: &Arc<Shared>,
         resume_take_id: Option<&str>,
     ) -> Result<(), &'static str> {
+        if guard.closed {
+            return Err(attach::NOT_OPEN.1);
+        }
         let mut args = build_live_args_with_flags(
             &shared.config.child_args,
             guard.provider.as_deref(),
@@ -313,6 +335,7 @@ impl Chat {
     async fn stop_current_child(&self) {
         let (stdin, child, reader, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
+            guard.leaving = Some(guard.generation);
             guard.generation = guard.generation.saturating_add(1);
             (
                 guard.stdin.take(),
@@ -348,10 +371,14 @@ impl Chat {
                 child.stop().await;
             }
         }
-        if let Some(handle) = reader {
-            handle.abort();
+        if let Some(mut reader) = reader {
+            // It ends by itself with the agent's output, unless a program that is left over still holds that.
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut reader).await;
+            reader.abort();
         }
-        self.inner.lock().await.forget_output();
+        let mut guard = self.inner.lock().await;
+        guard.leaving = None;
+        guard.forget_output();
     }
 
     /// Its agent ends, its pages are let go of, and nobody can come back to it.
@@ -394,19 +421,24 @@ impl Chat {
     async fn restart_with(
         self: &Arc<Self>,
         shared: &Arc<Shared>,
-        change: impl FnOnce(&mut LiveChildState),
+        change: impl FnOnce(&mut LiveChildState) + Send + 'static,
     ) -> Result<Option<String>, &'static str> {
-        let _io = self.input_lock.lock().await;
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        change(&mut guard);
-        if guard.active_turn {
-            guard.end_turn();
-            guard.record(event("restarted", json!({}))).await;
-        }
-        let resume_id = guard.active_take_id.clone();
-        self.spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
-        Ok(resume_id)
+        let (chat, shared) = (self.clone(), shared.clone());
+        to_the_end(async move {
+            let _io = chat.input_lock.lock().await;
+            let was_at_work = chat.open_conversation().await.1;
+            chat.stop_current_child().await;
+            let mut guard = chat.inner.lock().await;
+            change(&mut guard);
+            if was_at_work {
+                guard.end_turn();
+                guard.record(event("restarted", json!({}))).await;
+            }
+            let resume_id = guard.active_take_id.clone();
+            chat.spawn_child_locked(&mut guard, &shared, resume_id.as_deref())?;
+            Ok(resume_id)
+        })
+        .await
     }
 
     pub(crate) async fn switch_model(
@@ -495,7 +527,14 @@ impl Chat {
         let is_stop = matches!(message, Some(recode_line::InMessage::StopTurn));
         let is_cut = is_stop || matches!(message, Some(recode_line::InMessage::Cut));
         let is_message = matches!(message, Some(recode_line::InMessage::User { .. }));
-        if is_message && size <= MAX_INPUT_LINE && self.is_spent(size + REREAD_LINE.len()).await {
+        let has_begun = {
+            let guard = self.inner.lock().await;
+            guard.first_sent && guard.child.is_some() && !guard.child_ended
+        };
+        if size > MAX_INPUT_LINE || !valid_input(line, has_begun) {
+            return Err(REJECTED);
+        }
+        if is_message && self.is_spent(size + REREAD_LINE.len()).await {
             self.stop_current_child().await;
         }
         let (mut stdin, mut epoch, respawning_needed, first_sent, mut sent_bytes, is_at_work) = {
@@ -514,10 +553,9 @@ impl Chat {
             let mut guard = self.inner.lock().await;
             let resume_id = guard.active_take_id.clone();
             let resume_id = resume_id.as_deref();
-            if guard.closed
-                || self
-                    .spawn_child_locked(&mut guard, shared, resume_id)
-                    .is_err()
+            if self
+                .spawn_child_locked(&mut guard, shared, resume_id)
+                .is_err()
             {
                 return Err(("error", "Could not restart the agent session."));
             }
@@ -534,18 +572,12 @@ impl Chat {
             is_message && first_sent && !respawning_needed && !is_at_work && came_back(line);
         let before = if rereads { REREAD_LINE } else { "" };
         let written = before.len() + size;
-        if size > MAX_INPUT_LINE
-            || !fits_input_budget(sent_bytes, written, is_cut)
-            || !valid_input(line, first_sent)
-        {
+        if !fits_input_budget(sent_bytes, written, is_cut) {
             let mut guard = self.inner.lock().await;
             if guard.generation == epoch {
                 guard.stdin = Some(stdin);
             }
-            return Err((
-                "input_rejected",
-                "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.",
-            ));
+            return Err(REJECTED);
         }
 
         if is_message {
@@ -607,7 +639,10 @@ async fn live_reader_loop(
                 };
                 {
                     let mut guard = chat.inner.lock().await;
-                    if guard.generation != generation {
+                    // The conversation goes on with another agent, so the end of this one is not the end of the session.
+                    let is_leaving =
+                        guard.leaving == Some(generation) && parsed["type"] != "result";
+                    if guard.generation != generation && !is_leaving {
                         return;
                     }
                     guard.take_line(line, &parsed).await;
@@ -700,6 +735,12 @@ impl LiveChildState {
                 self.asked = parsed.get("id").and_then(Value::as_str).map(str::to_owned);
             }
             ("system", "ask_closed") => self.asked = None,
+            ("system", "pending") => {
+                self.waits = parsed["count"].as_u64().unwrap_or(0);
+                self.active_turn |= self.waits > 0;
+            }
+            // The agent goes on with the next message.
+            ("system", "turn_finished") if self.waits > 0 => {}
             ("system", "idle" | "turn_finished" | "turn_failed") | ("result", _) => self.end_turn(),
             _ => {}
         }

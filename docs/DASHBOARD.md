@@ -220,6 +220,8 @@ stay unchanged while you review it.
 
 **Stop** ends the turn, and you can go on in the same chat. The page says **Stopping** until the agent
 has stopped. Messages it had not taken yet are back in the message box. Effects already started may remain.
+With a [spend ceiling](REFERENCE.md#spend-ceiling) a chat whose reply you stopped cannot go on: what the reply
+cost is not known, so the next request is refused with `spend_unknown`. Start a new chat then.
 **End session** discards undelivered queued messages and allows the active turn to finish; it may
 still issue further model calls or run tools. A question may still need an answer.
 
@@ -254,6 +256,9 @@ Limits:
 - At most 32 chats are open. Beyond eight, those that are idle and on no page are closed. They are saved, and
   open again from the list.
 - The permission level is the same for all chats. Changing it starts every agent again and ends their turns.
+- An agent reads the settings, skills and MCP servers when it starts. A change of them reaches new chats, and not
+  the agents that are there already.
+- A shared link shows the chat that was opened last when the guest came. It says nothing of the others.
 - Another project closes all chats of this one. Text that you had not sent is then in the message box.
 - Pictures in the message box are gone after a reload. The text is kept.
 - When the dashboard was started again its link is a new one. The page says so and keeps your text, but

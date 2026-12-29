@@ -15,6 +15,7 @@ All notable changes to **Recodeing** are documented in this file.
 - **Stop ends the turn and no longer the session.** The page says **Stopping** until the agent has stopped, and you go on in the same chat. Messages the agent had not taken yet are back in the message box.
 - A message is in its chat as soon as you send it. Its tag says what it waits for until the agent takes it.
 - **Undo Turn takes back the newest turn of its own chat**, not of the project. What another chat changed while the turn ran stays, and the receipt names it.
+- An agent that has read or written nearly as much as one run allows starts again with the saved conversation before your next message. It is no longer cut off in the middle of its answer.
 
 ### Fixed
 
@@ -25,6 +26,7 @@ All notable changes to **Recodeing** are documented in this file.
 - With the dashboard open in two tabs, a message goes to the agent of the chat in its own tab.
 - The end of a command's output is in sight as soon as the output is there.
 - A line in a reply that is only a heading mark and a space no longer freezes the page.
+- A change of the permission level or the model is made to its end when you load the page again meanwhile.
 
 ## [1.35.0] - 2026-12-29
 

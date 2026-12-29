@@ -242,7 +242,7 @@ impl Chat {
         shared: &Arc<Shared>,
         change: Change,
     ) -> Result<(Option<String>, Value), &'static str> {
-        let resume_id = self.restart_with(shared, |guard| {
+        let resume_id = self.restart_with(shared, move |guard| {
             if let Some(mode) = change.orchestrator {
                 guard.orchestrator = mode;
             }

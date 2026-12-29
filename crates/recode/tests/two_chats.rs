@@ -428,7 +428,7 @@ async fn the_output_of_a_command_is_that_of_the_chat_whose_agent_runs_it() {
         let command = output["command"].as_str().unwrap().to_string();
         (command, output["running"] == true)
     };
-    let long = (dashboard::LONG_COMMAND.to_string(), true);
+    let long = (dashboard::long_command(), true);
     dash.send("run something long").await;
     let mut asked = 0;
     while output(&dash, &first).await != long {
@@ -454,6 +454,61 @@ async fn the_output_of_a_command_is_that_of_the_chat_whose_agent_runs_it() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(kept, Vec::<std::ffi::OsString>::new());
+}
+
+/// The page of someone who was given a link that allows to write.
+async fn guest(dash: &Dashboard) -> Page {
+    let guest = json!({"label": "guest", "role": "participant"});
+    let (status, link) = dash.call("shares", guest).await;
+    assert_eq!(status, 200, "{link}");
+    let mut guest = dash.page_of(link["token"].as_str().unwrap(), "").await;
+    guest.until(|event| is(event, "caught_up")).await;
+    guest
+}
+
+#[tokio::test]
+async fn a_guest_hears_nothing_of_other_chats() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    dash.turn("read a.txt").await;
+    let mut early = guest(&dash).await;
+    let (_, mut page) = open_beside(&dash, &first).await;
+    page.turn("m1", "write new.txt").await;
+    while !is(&dash.event().await, "changed_elsewhere") {}
+    dash.turn("go on").await;
+    let said = early.until(|event| is(event, "idle")).await;
+    assert_eq!(replies(&said), 1, "{said:#?}");
+    assert!(!json!(said).to_string().contains("new.txt"), "{said:#?}");
+    // Nor when the line of the guest's page dropped, and it comes back.
+    let (status, link) = dash
+        .call("shares", json!({"label": "late", "role": "viewer"}))
+        .await;
+    assert_eq!(status, 200, "{link}");
+    let query = format!("?chat={first}&seen=1");
+    let mut late = dash.page_of(link["token"].as_str().unwrap(), &query).await;
+    let missed = late.until(|event| is(event, "caught_up")).await;
+    assert!(
+        !json!(missed).to_string().contains("new.txt"),
+        "{missed:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_guest_who_may_write_can_do_nothing_else() {
+    let mut dash = Dashboard::new().await;
+    dash.own_chat().await;
+    let mut guest = guest(&dash).await;
+    dash.send("wait long").await;
+    guest.until(|event| event["type"] == "user").await;
+    let stop = r#"{"type":"stop_turn"}"#;
+    let hidden = format!(r#"{{"type":"user","message":{{"content":"hi"}},"more":[{stop}]}}"#);
+    for text in [stop, &hidden.replace('[', "[\n").replace(']', "\n]")] {
+        guest.send_text(text).await;
+        guest.until(|event| is(event, "input_rejected")).await;
+    }
+    let said = guest.until(|event| is(event, "idle")).await;
+    assert_eq!(replies(&said), 1, "{said:#?}");
+    assert!(!said.iter().any(|event| is(event, "stopping")), "{said:#?}");
 }
 
 #[tokio::test]

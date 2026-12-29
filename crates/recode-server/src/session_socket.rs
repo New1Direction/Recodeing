@@ -16,6 +16,7 @@ pub(crate) const MAX_INPUT_LINE: usize = 16 * 1024;
 pub(crate) const MAX_INPUT_TOTAL: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_LINE: usize = 1024 * 1024;
 pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
+const STOP_LINE: &[u8] = b"{\"type\":\"stop_turn\"}\n";
 pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -85,8 +86,13 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
     }
 }
 
+/// Whether `next` more bytes may be sent. Room is kept for a stop, and for a cut after that.
 pub(crate) fn fits_input_budget(sent: usize, next: usize, is_cut: bool) -> bool {
-    let reserve = if is_cut { 0 } else { CUT_LINE.len() };
+    let reserve = if is_cut {
+        0
+    } else {
+        STOP_LINE.len() + CUT_LINE.len()
+    };
     sent.checked_add(next)
         .and_then(|size| size.checked_add(reserve))
         .is_some_and(|size| size <= MAX_INPUT_TOTAL)

@@ -35,7 +35,7 @@ struct Joined {
 }
 
 /// Why a page did not get onto a chat: the kind of notice, and what it says.
-type Refused = (&'static str, &'static str);
+pub(super) type Refused = (&'static str, &'static str);
 
 pub(super) const NOT_OPEN: Refused = (
     "not_open",
@@ -44,7 +44,7 @@ pub(super) const NOT_OPEN: Refused = (
 
 impl Chat {
     /// Start the agent if it is not there. A chat whose agent is being started anew is left to do that.
-    async fn wake(self: &Arc<Self>, shared: &Arc<Shared>) -> Result<(), Refused> {
+    pub(super) async fn wake(self: &Arc<Self>, shared: &Arc<Shared>) -> Result<(), Refused> {
         let _io = self.input_lock.lock().await;
         let mut guard = self.inner.lock().await;
         if guard.closed {
@@ -189,8 +189,11 @@ async fn pass_on(
 ) {
     let (role, share_id) = (ident.role, ident.share_id.as_deref());
     let mut rx = joined.rx;
+    let is_owner = role == crate::rbac::ShareRole::Owner;
+    // A guest was let into one chat, and hears nothing of the others.
+    let is_for_page = |line: &str| is_owner || !line.contains(r#""subtype":"changed_elsewhere""#);
     for line in joined.first {
-        if !send(socket, line).await {
+        if is_for_page(&line) && !send(socket, line).await {
             return;
         }
     }
@@ -223,7 +226,7 @@ async fn pass_on(
                     }
                     let allowed = match recode_line::parse_in_line(&line, 1) {
                         Ok(Some(msg)) => role.can_send_message(&msg),
-                        _ => role == crate::rbac::ShareRole::Owner,
+                        _ => is_owner,
                     };
                     if !allowed {
                         bus::audit_share_denied(state, share_id);
@@ -245,7 +248,7 @@ async fn pass_on(
             },
             outgoing = rx.recv() => match outgoing {
                 Some(line) => {
-                    if !send(socket, line).await {
+                    if is_for_page(&line) && !send(socket, line).await {
                         break;
                     }
                 }

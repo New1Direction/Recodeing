@@ -23,6 +23,15 @@ async fn stop(page: &mut Page) -> Vec<Value> {
     told
 }
 
+/// The person's settings, for `Dashboard::with`.
+fn settings(settings: Value) -> impl FnOnce(&std::path::Path, &mut tokio::process::Command) {
+    move |top, _| {
+        let config = top.join("state/config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.json"), settings.to_string()).unwrap();
+    }
+}
+
 fn at(events: &[Value], subtype: &str) -> usize {
     let found = events.iter().position(|event| is(event, subtype));
     found.unwrap_or_else(|| panic!("no {subtype}: {events:#?}"))
@@ -86,7 +95,8 @@ async fn a_command_ends_with_the_turn_and_the_model_learns_that() {
     let result = told.iter().find(is_result);
     let result = result.unwrap_or_else(|| panic!("no result: {told:#?}"));
     assert!(result.to_string().contains("begun"), "{result}");
-    let still = Command::new("pgrep").args(["-f", "sleep 31.4159"]).output();
+    let sleep = dashboard::long_sleep();
+    let still = Command::new("pgrep").args(["-f", &sleep]).output();
     assert_eq!(String::from_utf8(still.unwrap().stdout).unwrap(), "");
     assert!(!project.join("new.txt").exists(), "nor the call after it");
 
@@ -154,6 +164,47 @@ async fn what_waits_is_not_run_after_a_stop() {
     assert_eq!(asked.len(), 2, "{asked:#?}");
     let last = &asked[1].1;
     assert!(last.contains("this instead") && !last.contains("is waiting"));
+}
+
+#[tokio::test]
+async fn a_stop_counts_while_a_hook_looks_at_the_end_of_the_turn() {
+    let hook = json!({"event": "Stop", "command": "touch looks; sleep 20"});
+    let hooks = json!({"gate": {"hooks": [hook]}});
+    let mut dash = Dashboard::with(settings(hooks)).await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "hello")).await;
+    let looks = dash.top.path().join("project/looks");
+    while !looks.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut line = message("m2", "this waits");
+    line["delivery"] = json!("line_up");
+    page.send(line).await;
+    page.until(|event| is(event, "pending") && event["count"] == 1)
+        .await;
+    stop(&mut page).await;
+    assert_eq!(dash.asked().len(), 1);
+}
+
+/// The limit says so in `docs/DASHBOARD.md`: a cost that is not known is not zero.
+#[tokio::test]
+async fn under_a_spend_ceiling_nothing_is_asked_after_a_reply_was_stopped() {
+    let ceiling = json!({"limits": {"max_cost_micro_usd": 50_000_000}});
+    let mut dash = Dashboard::with(settings(ceiling)).await;
+    let chat = dash.own_chat().await;
+    let priced = json!({"provider": "anthropic", "model": "claude-sonnet-5-5"});
+    let (status, answer) = dash.call_in(&chat, "model", priced).await;
+    assert_eq!(status, 200, "{answer}");
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "speak slowly")).await;
+    page.until(|event| event["type"] == "stream_event").await;
+    stop(&mut page).await;
+    page.send(message("m2", "this instead")).await;
+    let told = page.until(|event| is(event, "turn_failed")).await;
+    let why = told.last().unwrap();
+    assert_eq!(why["error_code"], "spend_unknown", "{why}");
+    assert_eq!(dash.asked().len(), 1);
 }
 
 #[tokio::test]
