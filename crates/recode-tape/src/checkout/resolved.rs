@@ -9,7 +9,7 @@
 //! pinned to the open worktree descriptor.
 
 use super::pin::{DirId, PinError, PinnedDir, normalize_lexical, with_real_top};
-use super::start::{command_with_git, git_command};
+use super::start::{command_with_git_excluding, git_command_excluding};
 use super::{CommitError, printed_by};
 use recode_core::Coded;
 use std::ffi::OsStr;
@@ -191,9 +191,11 @@ impl Checkout {
     /// Builds a `git` command pinned to this checkout's verified admin dir and work tree.
     ///
     /// Uses `--git-dir <real_admin_dir> --work-tree <arg>` with `current_dir` pinned to the open
-    /// worktree descriptor, and scrubs inherited `GIT_DIR` / `GIT_WORK_TREE` / `GIT_COMMON_DIR`.
+    /// worktree descriptor, scrubs inherited `GIT_DIR` / `GIT_WORK_TREE` / `GIT_COMMON_DIR`, and
+    /// excludes this checkout's work tree and admin dir from `PATH`.
     pub fn git_command(&self) -> Command {
-        let mut cmd = git_command();
+        let mut cmd =
+            git_command_excluding(&[self.work_tree.real_path(), self.admin_dir.real_path()]);
         cmd.env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_COMMON_DIR")
@@ -208,7 +210,8 @@ impl Checkout {
     /// Builds a `git` command setting `GIT_DIR` and `GIT_WORK_TREE` in the environment instead of
     /// CLI flags, so callers like `project_git::looking` can override `GIT_DIR=/dev/null` on error.
     pub fn git_command_env(&self) -> Command {
-        let mut cmd = git_command();
+        let mut cmd =
+            git_command_excluding(&[self.work_tree.real_path(), self.admin_dir.real_path()]);
         cmd.env_remove("GIT_COMMON_DIR")
             .env("GIT_DIR", self.admin_dir.real_path())
             .env("GIT_WORK_TREE", &self.work_tree_arg)
@@ -217,9 +220,12 @@ impl Checkout {
     }
 
     /// Builds a `program` command (such as `gh`) with `GIT_DIR` and `GIT_WORK_TREE` pinned to this
-    /// checkout's verified admin directory.
+    /// checkout's verified admin directory and this checkout excluded from `PATH`.
     pub fn command_with_git(&self, program: &str) -> Command {
-        let mut cmd = command_with_git(program);
+        let mut cmd = command_with_git_excluding(
+            program,
+            &[self.work_tree.real_path(), self.admin_dir.real_path()],
+        );
         cmd.env_remove("GIT_COMMON_DIR")
             .env("GIT_DIR", self.admin_dir.real_path())
             .env("GIT_WORK_TREE", self.work_tree.real_path())

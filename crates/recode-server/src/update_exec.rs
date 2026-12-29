@@ -56,7 +56,7 @@ async fn download_or_copy_installer(dest: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    let mut curl = Command::new("curl");
+    let mut curl = Command::from(recode_tape::checkout::curl_command());
     curl.args(["-fsSL", "--proto", "=https", "--tlsv1.2", "-o"])
         .arg(dest)
         .arg(INSTALLER_URL);

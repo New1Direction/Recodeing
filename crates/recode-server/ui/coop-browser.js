@@ -296,7 +296,7 @@
       btn.addEventListener('click', () => void setViewportPreset(btn.dataset.vp));
     });
 
-    wrap.style.position = 'relative';
+    wrap.classList.add('rc-coop-stage-host');
     overlayEl = document.createElement('div');
     overlayEl.className = 'rc-coop-overlay';
     overlayEl.addEventListener('click', (ev) => void handleAnnotateClick(ev));

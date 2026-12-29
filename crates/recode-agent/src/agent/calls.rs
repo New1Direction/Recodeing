@@ -67,7 +67,7 @@ impl Agent {
                 return Err(interrupted());
             }
             let effect = self.record_tool_intent(with.run, tools, &call).await?;
-            super::finish::call_begins(rolling, &call.name, effect);
+            super::finish::call_begins(rolling, &call.name, &call.input, effect);
             let starts_server = tools.starts_server(&call);
             let started = Instant::now();
             on_update(Update::ToolCall(&call));

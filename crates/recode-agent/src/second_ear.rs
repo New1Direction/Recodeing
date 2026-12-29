@@ -158,8 +158,14 @@ impl Agent {
         if let Some(permit) = &mut permit {
             permit.mark_sent();
         }
-        let (reply, cost) =
-            read_second_ear_reply(ear_provider, ear_model, caps.price, request, cancel).await;
+        let (reply, cost) = read_second_ear_reply(
+            ear_provider,
+            caps.price_lookup_model(ear_model),
+            caps.price,
+            request,
+            cancel,
+        )
+        .await;
         if let Some(permit) = permit {
             permit.finish(cost).await?;
         }

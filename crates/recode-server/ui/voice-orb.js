@@ -237,6 +237,7 @@
           </div>
           <button type="button" id="rc-roam-close">Close</button>
         </div>
+        <p class="rc-roam-error" id="rc-roam-error" role="alert" hidden></p>
         <div class="rc-roam-grid">
           <section class="rc-roam-card">
             <h4>Hands-Free Voice Orb</h4>
@@ -280,6 +281,7 @@
     modalEl.querySelector('#rc-share-create').addEventListener('click', async () => {
       const label = modalEl.querySelector('#rc-share-label').value.trim() || 'Collaborator';
       const role = modalEl.querySelector('#rc-share-role').value;
+      showError('');
       try {
         const res = await api('/api/shares', 'POST', { label, role, scope: 'session', ttl_secs: 86400 });
         const box = modalEl.querySelector('#rc-share-new');
@@ -287,19 +289,21 @@
         box.textContent = `One-time ${role} link: ${res.share_url}`;
         await refreshPanels();
       } catch (err) {
-        alert(err.message);
+        showError(err.message);
       }
     });
     modalEl.querySelector('#rc-cu-toggle').addEventListener('click', async () => {
+      showError('');
       try {
         const cur = await api('/api/computer-use/status');
         await api('/api/computer-use/toggle', 'POST', { enabled: !cur.enabled, allowed_apps: cur.allowed_apps || [] });
         await refreshPanels();
       } catch (err) {
-        alert(err.message);
+        showError(err.message);
       }
     });
     modalEl.querySelector('#rc-push-enable').addEventListener('click', async () => {
+      showError('');
       try {
         if ('Notification' in window) {
           const perm = await Notification.requestPermission();
@@ -326,11 +330,18 @@
           }
         }
       } catch (err) {
-        alert(err.message);
+        showError(err.message);
       }
       await refreshPanels();
     });
     return modalEl;
+  }
+
+  function showError(msg) {
+    const banner = modalEl?.querySelector('#rc-roam-error');
+    if (!banner) return;
+    banner.textContent = msg || '';
+    banner.hidden = !msg;
   }
 
   async function refreshPanels() {

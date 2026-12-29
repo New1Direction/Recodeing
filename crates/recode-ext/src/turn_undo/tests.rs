@@ -240,3 +240,82 @@ fn a_turn_records_what_changed_and_nothing_else() {
     assert!(app_db);
     assert_eq!(missed, [["grows", "large"]]);
 }
+
+#[test]
+fn undo_restores_all_edited_files_beyond_1500_when_captured_before_edit() {
+    let (_tmp, project, undo) = place();
+    let total = MAX_WORKSPACE_FILES + 50;
+    for i in 0..total {
+        fs::write(project.join(format!("f{i:05}.txt")), format!("orig-{i}")).unwrap();
+    }
+    let far_edit_a = format!("f{:05}.txt", MAX_WORKSPACE_FILES + 5);
+    let far_edit_b = format!("f{:05}.txt", MAX_WORKSPACE_FILES + 30);
+    let far_delete = format!("f{:05}.txt", MAX_WORKSPACE_FILES + 40);
+    let far_create = format!("f{:05}.txt", total + 5);
+
+    let mut guard = TurnUndoGuard::capture(&project, &undo, "edit in large project");
+    // Inside initial 1,500-file snapshot
+    guard.capture_before_edit("f00000.txt");
+    fs::write(project.join("f00000.txt"), "new-0").unwrap();
+    // Beyond 1,500-file snapshot: edit twice (first capture must preserve original bytes!)
+    guard.capture_before_edit(&far_edit_a);
+    fs::write(project.join(&far_edit_a), "mid-a").unwrap();
+    guard.capture_before_edit(&far_edit_a);
+    fs::write(project.join(&far_edit_a), "new-a").unwrap();
+    // Second far edit via absolute path
+    let abs_b = project.join(&far_edit_b);
+    guard.capture_before_edit(abs_b.to_str().unwrap());
+    fs::write(&abs_b, "new-b").unwrap();
+    // Delete beyond 1,500
+    guard.capture_before_edit(&far_delete);
+    fs::remove_file(project.join(&far_delete)).unwrap();
+    // Create brand-new file beyond 1,500
+    guard.capture_before_edit(&far_create);
+    fs::write(project.join(&far_create), "created").unwrap();
+    drop(guard);
+
+    let undone = undo_with_base(&project, &undo, None).unwrap();
+    assert!(
+        undone.missed.is_empty(),
+        "expected zero missed files, got {:?}",
+        undone.missed
+    );
+    assert_eq!(undone.files_changed.len(), 5);
+    assert_eq!(
+        fs::read_to_string(project.join("f00000.txt")).unwrap(),
+        "orig-0"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join(&far_edit_a)).unwrap(),
+        format!("orig-{}", MAX_WORKSPACE_FILES + 5)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join(&far_edit_b)).unwrap(),
+        format!("orig-{}", MAX_WORKSPACE_FILES + 30)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join(&far_delete)).unwrap(),
+        format!("orig-{}", MAX_WORKSPACE_FILES + 40)
+    );
+    assert!(!project.join(&far_create).exists());
+
+    // Redo puts all 5 back cleanly.
+    redo_with_base(&project, &undo).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join(&far_edit_a)).unwrap(),
+        "new-a"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join(&far_create)).unwrap(),
+        "created"
+    );
+    assert!(!project.join(&far_delete).exists());
+}
+
+#[test]
+fn missed_text_names_snapshot_file_and_size_limits() {
+    let text = missed_text(&["f01600.txt".to_owned()]).unwrap();
+    assert!(text.contains("1,500-file"), "{text}");
+    assert!(text.contains("16 MB"), "{text}");
+    assert!(text.contains("512 KB"), "{text}");
+}

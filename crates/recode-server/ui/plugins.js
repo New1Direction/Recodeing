@@ -173,6 +173,7 @@
             <button type="button" id="rc-plugin-close-btn">Close</button>
           </div>
         </div>
+        <p class="rc-plugin-error" id="rc-plugins-error" role="alert" hidden></p>
         <div class="rc-plugins-body">
           <div class="rc-plugins-list" id="rc-plugins-list"></div>
           <div class="rc-plugins-stage" id="rc-plugins-stage">
@@ -195,15 +196,23 @@
       const inp = modalEl.querySelector('#rc-plugin-dir-input');
       const dir = (inp.value || '').trim();
       if (!dir) return;
+      showError('');
       try {
         await api('/api/plugins/install', 'POST', { dir, enable: true });
         inp.value = '';
         await refresh();
       } catch (err) {
-        alert(err.message);
+        showError(err.message);
       }
     });
     return modalEl;
+  }
+
+  function showError(msg) {
+    const banner = modalEl?.querySelector('#rc-plugins-error');
+    if (!banner) return;
+    banner.textContent = msg || '';
+    banner.hidden = !msg;
   }
 
   async function refresh() {
@@ -227,11 +236,12 @@
       btn.type = 'button';
       btn.textContent = 'Install';
       btn.addEventListener('click', async () => {
+        showError('');
         try {
           await api('/api/plugins/install', 'POST', { pressing_id: offer.pressing_id, enable: true });
           await refresh();
         } catch (err) {
-          alert(err.message);
+          showError(err.message);
         }
       });
       card.append(title, sub, btn);
@@ -257,6 +267,7 @@
         allowBtn.type = 'button';
         allowBtn.textContent = 'Approve Capabilities';
         allowBtn.addEventListener('click', async () => {
+          showError('');
           try {
             await api(`/api/plugins/${encodeURIComponent(plugin.id)}/grants`, 'POST', {
               approve: plugin.pending_capabilities.map((c) => c.name),
@@ -264,7 +275,7 @@
             });
             await refresh();
           } catch (err) {
-            alert(err.message);
+            showError(err.message);
           }
         });
         card.append(warn, allowBtn);
@@ -280,23 +291,25 @@
       reloadBtn.type = 'button';
       reloadBtn.textContent = 'Reload';
       reloadBtn.addEventListener('click', async () => {
+        showError('');
         try {
           await api(`/api/plugins/${encodeURIComponent(plugin.id)}/reload`, 'POST', {});
           await refresh();
         } catch (err) {
-          alert(err.message);
+          showError(err.message);
         }
       });
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.textContent = 'Remove';
       delBtn.addEventListener('click', async () => {
+        showError('');
         try {
           stopAllStreams();
           await api(`/api/plugins/${encodeURIComponent(plugin.id)}`, 'DELETE');
           await refresh();
         } catch (err) {
-          alert(err.message);
+          showError(err.message);
         }
       });
       row.append(openBtn, reloadBtn, delBtn);

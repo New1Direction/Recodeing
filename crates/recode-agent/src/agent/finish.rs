@@ -47,14 +47,57 @@ pub(crate) struct Rolling {
     stalled: u8,
 }
 
-/// Something that may change files is about to run in this turn. If Recodeing is killed, the turn can
-/// be undone up to here.
-pub(crate) fn call_begins(rolling: &mut Option<Rolling>, tool: &str, effect: Effect) {
+/// Something that may change files is about to run in this turn. Captures targeted file paths
+/// before mutation (so projects larger than 1,500 files still undo cleanly) and notes the call for
+/// crash-safe undo.
+pub(crate) fn call_begins(
+    rolling: &mut Option<Rolling>,
+    tool: &str,
+    input: &serde_json::Value,
+    effect: Effect,
+) {
     if effect != Effect::ReadOnly
         && let Some(guard) = undo_guard(rolling)
     {
+        for path in tool_target_paths(input) {
+            guard.capture_before_edit(path);
+        }
         guard.call_begins(tool);
     }
+}
+
+/// Extracts candidate file paths from a mutating tool's JSON arguments so `TurnUndoGuard` can
+/// snapshot them on demand before the tool runs.
+fn tool_target_paths(input: &serde_json::Value) -> Vec<&str> {
+    let mut out = Vec::new();
+    let Some(obj) = input.as_object() else {
+        return out;
+    };
+    for key in [
+        "path",
+        "file_path",
+        "from",
+        "to",
+        "source",
+        "destination",
+        "target",
+    ] {
+        if let Some(s) = obj.get(key).and_then(serde_json::Value::as_str) {
+            out.push(s);
+        }
+    }
+    for key in ["paths", "files", "edits"] {
+        if let Some(arr) = obj.get(key).and_then(serde_json::Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    out.push(s);
+                } else if let Some(s) = item.get("path").and_then(serde_json::Value::as_str) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// It has ended, and so have the hooks that run after it.

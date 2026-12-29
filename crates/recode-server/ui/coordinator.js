@@ -106,6 +106,7 @@
             <button type="button" id="rc-coord-close">Close</button>
           </div>
         </div>
+        <p class="rc-coord-error" id="rc-coord-error" role="alert" hidden></p>
         <div class="rc-coord-inbox" id="rc-coord-inbox"></div>
         <div class="rc-coord-lanes" id="rc-coord-lanes"></div>
         <div class="rc-coord-review" id="rc-coord-review" hidden></div>
@@ -124,6 +125,13 @@
       });
     });
     return modalEl;
+  }
+
+  function showError(msg) {
+    const banner = modalEl?.querySelector('#rc-coord-error');
+    if (!banner) return;
+    banner.textContent = msg || '';
+    banner.hidden = !msg;
   }
 
   async function openDiffReview(worktreeId, title) {
@@ -152,12 +160,13 @@
       sendBackBtn.textContent = 'Send Comments Back to Agent';
       sendBackBtn.addEventListener('click', async () => {
         const note = panel.querySelector('#rc-rev-note')?.value || '';
+        showError('');
         try {
           await api(`/api/threads/${encodeURIComponent(worktreeId)}/send-back`, 'POST', { note });
           panel.hidden = true;
           await refreshBoard();
         } catch (err) {
-          alert(err.message);
+          showError(err.message);
         }
       });
       hdr.append(hTitle, sendBackBtn, closeBtn);
@@ -176,11 +185,12 @@
         const line_num = Number(form.querySelector('#rc-cmt-line').value || 1);
         const body = form.querySelector('#rc-cmt-body').value.trim();
         if (!file_path || !body) return;
+        showError('');
         try {
           await api('/api/changes/comments', 'POST', { target_id: worktreeId, file_path, line_num, body });
           await openDiffReview(worktreeId, title);
         } catch (err) {
-          alert(err.message);
+          showError(err.message);
         }
       });
       panel.appendChild(form);
@@ -205,11 +215,12 @@
         del.type = 'button';
         del.textContent = 'Delete';
         del.addEventListener('click', async () => {
+          showError('');
           try {
             await api(`/api/changes/comments/${encodeURIComponent(c.id)}`, 'DELETE');
             await openDiffReview(worktreeId, title);
           } catch (err) {
-            alert(err.message);
+            showError(err.message);
           }
         });
         row.append(loc, txt, del);
@@ -280,11 +291,12 @@
           btn.type = 'button';
           btn.textContent = 'Approve Grants';
           btn.addEventListener('click', async () => {
+            showError('');
             try {
               await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'approve' });
               await refreshBoard();
             } catch (err) {
-              alert(err.message);
+              showError(err.message);
             }
           });
           acts.appendChild(btn);
@@ -293,11 +305,12 @@
           btn.type = 'button';
           btn.textContent = 'Resolve';
           btn.addEventListener('click', async () => {
+            showError('');
             try {
               await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'resolve' });
               await refreshBoard();
             } catch (err) {
-              alert(err.message);
+              showError(err.message);
             }
           });
           acts.appendChild(btn);
@@ -310,11 +323,12 @@
           merge.type = 'button';
           merge.textContent = 'Merge';
           merge.addEventListener('click', async () => {
+            showError('');
             try {
               await api(`/api/threads/${encodeURIComponent(item.target_id)}/merge`, 'POST', {});
               await refreshBoard();
             } catch (err) {
-              alert(err.message);
+              showError(err.message);
             }
           });
           acts.append(rev, merge);

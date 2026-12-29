@@ -74,7 +74,7 @@ pub struct CurlHealthChecker;
 impl HealthChecker for CurlHealthChecker {
     fn check(&self, base_url: &str, path: &str, expect: Option<&str>) -> HealthResult {
         let url = join_health_url(base_url, path);
-        let output = Command::new("curl")
+        let output = recode_tape::checkout::curl_command()
             .args([
                 "-sS",
                 "-L",

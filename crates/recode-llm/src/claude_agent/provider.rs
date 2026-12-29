@@ -123,13 +123,13 @@ impl Provider for ClaudeAgentProvider {
     fn caps(&self, model: &str) -> ModelCaps {
         let mapped = map_alias_for_caps(model);
         let mut caps = caps::caps_for_vendor(Vendor::Anthropic, mapped);
-        // Subscription usage has no per-token dollar price here; unknown, not zero.
         caps.price = None;
-        // Claude Code takes no output limit, so a reply is bounded only by the model.
+        if mapped != model && caps::lookup_vendor(Vendor::Anthropic, mapped).is_some() {
+            caps.price_model = Some(mapped.to_owned());
+        }
         caps.ignores_output_cap = true;
         if caps.context_window.is_none() {
-            caps.tools = true;
-            caps.vision = true;
+            (caps.tools, caps.vision) = (true, true);
         }
         caps
     }

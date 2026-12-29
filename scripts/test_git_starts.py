@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SHARED = "crates/recode-tape/src/checkout/start.rs"
 LEGACY_AT_TOP = "crates/recode-tape/src/checkout.rs"
 
-_START = re.compile(r'\bCommand::new\(\s*"((?:/usr/bin/)?(?:git|gh))"\s*,?\s*\)')
+_START = re.compile(r'\bCommand::new\(\s*"((?:/usr/bin/)?(?:git|gh|curl))"\s*,?\s*\)')
 _WORKTREE_DOT_GIT = re.compile(r'\b(?:AT_TOP|look_at_top)\b|--git-dir=\.git|"GIT_DIR",\s*"\.git"')
 _TESTS = re.compile(r"#\[cfg\((?:all\()?test\b[^\n]*\n(?:#\[[^\n]*\n)*(?:pub(?:\([^)]*\))? )?mod \w+ \{")
 _TEST_FILE = re.compile(r"(?:^|[_/])tests?(?:\.rs$|/)")
