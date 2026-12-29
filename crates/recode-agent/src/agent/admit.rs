@@ -10,6 +10,7 @@ pub(crate) type Channels<'a> = (bool, Option<&'a mpsc::Sender<ApprovalRequest>>)
 impl Agent {
     /// `None` when the call may begin. Otherwise its answer, which says why it did not run. An interrupted turn is an
     /// error: a hook or a person can take long, and a yes that comes after the person pressed stop starts nothing.
+    /// Where the conversation goes on after a stop, the call has its answer then, too.
     pub(crate) async fn admit(
         &self,
         request: GateRequest<'_>,
@@ -20,9 +21,18 @@ impl Agent {
         let call = request.call;
         let request = request.cwd(&self.root);
         let request = request.can_ask(can_ask || approvals.is_some());
-        let outcome = self.check_call(request, cancel).await?;
-        let answer = self.resolve_gate(outcome.decision, call, ask, approvals, cancel);
-        let refused = match answer.await {
+        let is_stopped = || cancel.is_some_and(|cancel| self.is_stopped(cancel));
+        let not_run = || Ok(Some(ToolOutput::error(super::stopped::NOT_RUN)));
+        let outcome = self.check_call(request, cancel).await;
+        if is_stopped() {
+            return not_run();
+        }
+        let answer = self.resolve_gate(outcome?.decision, call, ask, approvals, cancel);
+        let answer = answer.await;
+        if is_stopped() {
+            return not_run();
+        }
+        let refused = match answer {
             Decision::Allow if cancel.is_some_and(CancellationToken::is_cancelled) => {
                 let why = "the turn was interrupted before the tool ran";
                 return Err(AgentError::Stop(why.into()));

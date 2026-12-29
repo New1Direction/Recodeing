@@ -40,6 +40,8 @@ fn only_supported_bounded_text_inputs_can_reach_child() {
     assert!(valid_input(user, false));
     assert!(!valid_input(r#"{"type":"cut"}"#, false));
     assert!(valid_input(r#"{"type":"cut"}"#, true));
+    assert!(!valid_input(r#"{"type":"stop_turn"}"#, false));
+    assert!(valid_input(r#"{"type":"stop_turn"}"#, true));
     // The page's Dismiss button sends this; the child ends the turn and keeps the session.
     assert!(valid_input(
         r#"{"type":"answer","id":"ask_r_1","dismissed":true}"#,

@@ -1,0 +1,188 @@
+//! The person stops what the agent does, in the real dashboard, and tells it something else. It is the same agent
+//! in the same chat, and it knows what was cut off. The model is a small server in this test.
+#![cfg(unix)]
+
+#[path = "common/dashboard.rs"]
+mod dashboard;
+
+use dashboard::{Dashboard, Page, is, message};
+use serde_json::{Value, json};
+use std::process::Command;
+use std::time::Duration;
+
+/// Press Stop, and give what the page is told until the agent waits for the person.
+async fn stop(page: &mut Page) -> Vec<Value> {
+    page.send(json!({"type": "stop_turn"})).await;
+    let told = page.until(|event| is(event, "idle")).await;
+    let bad =
+        |event: &&Value| is(event, "closed") || is(event, "error") || is(event, "turn_failed");
+    assert_eq!(told.iter().find(bad), None, "{told:#?}");
+    let ends = told.iter().filter(|event| is(event, "turn_finished"));
+    let ends: Vec<&Value> = ends.map(|event| &event["stop_reason"]).collect();
+    assert_eq!(ends, [&json!("cancelled")], "{told:#?}");
+    told
+}
+
+fn at(events: &[Value], subtype: &str) -> usize {
+    let found = events.iter().position(|event| is(event, subtype));
+    found.unwrap_or_else(|| panic!("no {subtype}: {events:#?}"))
+}
+
+/// The text of what was sent last, message by message, each with its role.
+fn last_request(dash: &Dashboard) -> Vec<(String, String)> {
+    let sent: Vec<Value> = serde_json::from_str(&dash.sent()).unwrap();
+    let of = |message: &Value| {
+        let role = message["role"].as_str().unwrap().to_string();
+        (role, message["content"].to_string())
+    };
+    sent.iter().map(of).collect()
+}
+
+#[tokio::test]
+async fn what_was_said_is_kept_and_the_correction_reaches_the_same_agent() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "speak slowly")).await;
+    page.until(|event| event["type"] == "stream_event").await;
+    let told = stop(&mut page).await;
+    let reply = told.iter().position(|event| event["type"] == "assistant");
+    let reply = reply.unwrap_or_else(|| panic!("no reply: {told:#?}"));
+    assert_eq!(
+        told[reply]["message"]["content"][0]["text"],
+        "A plain reply"
+    );
+    assert!(at(&told, "stopping") < reply && reply < at(&told, "turn_finished"));
+
+    let said = page.turn("m2", "this instead").await;
+    assert!(!said.iter().any(|event| is(event, "init")), "{said:#?}");
+    let sent = last_request(&dash);
+    assert_eq!(sent.len(), 3, "{sent:#?}");
+    assert!(sent[1].0 == "assistant" && sent[1].1.contains("A plain reply"));
+    let last = &sent[2].1;
+    let note = last.find("stopped this turn").expect(last);
+    assert!(note < last.find("this instead").unwrap(), "{last}");
+
+    // A page that opens later sees the same.
+    let mut late = dash.page(&format!("?chat={chat}")).await;
+    let all = late.until(|event| is(event, "caught_up")).await;
+    let replies = all.iter().filter(|event| event["type"] == "assistant");
+    assert_eq!(replies.count(), 2, "{all:#?}");
+    assert!(at(&all, "stopping") < at(&all, "turn_finished"));
+}
+
+#[tokio::test]
+async fn a_command_ends_with_the_turn_and_the_model_learns_that() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "run something long")).await;
+    let project = dash.top.path().join("project");
+    while !project.join("begun.txt").exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = stop(&mut page).await;
+    let is_result = |event: &&Value| event["message"]["content"][0]["type"] == "tool_result";
+    let result = told.iter().find(is_result);
+    let result = result.unwrap_or_else(|| panic!("no result: {told:#?}"));
+    assert!(result.to_string().contains("begun"), "{result}");
+    let still = Command::new("pgrep").args(["-f", "sleep 31.4159"]).output();
+    assert_eq!(String::from_utf8(still.unwrap().stdout).unwrap(), "");
+    assert!(!project.join("new.txt").exists(), "nor the call after it");
+
+    // Another model means another agent, which has the conversation as it is saved.
+    for model in ["test-model", "other-model"] {
+        let body = json!({"provider": "anthropic", "model": model});
+        let (status, answer) = dash.call_in(&chat, "model", body).await;
+        assert_eq!(status, 200, "{answer}");
+        page.turn("m2", "and on").await;
+        assert_eq!(dash.asked().last().unwrap().0, model);
+        let sent = last_request(&dash);
+        let results = &sent[2].1;
+        for part in ["interrupted", "begun", "before this call ran", "and on"] {
+            assert!(results.contains(part), "no {part}: {results}");
+        }
+    }
+    assert!(!project.join("late.txt").exists());
+}
+
+#[tokio::test]
+async fn a_question_is_closed_and_nothing_runs() {
+    let ask_first = |top: &std::path::Path, _: &mut tokio::process::Command| {
+        let config = top.join("state/config");
+        std::fs::create_dir_all(&config).unwrap();
+        let asks = json!({"gate": {"mode": "ask"}}).to_string();
+        std::fs::write(config.join("settings.json"), asks).unwrap();
+    };
+    let mut dash = Dashboard::with(ask_first).await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "write new.txt")).await;
+    page.until(|event| is(event, "ask")).await;
+    let told = stop(&mut page).await;
+    assert!(at(&told, "ask_closed") < at(&told, "turn_finished"));
+    page.turn("m2", "do not").await;
+    assert!(!dash.top.path().join("project/new.txt").exists());
+    let sent = last_request(&dash);
+    for part in ["tool_result", "before this call ran", "do not"] {
+        assert!(sent[2].1.contains(part), "no {part}: {}", sent[2].1);
+    }
+}
+
+#[tokio::test]
+async fn what_waits_is_not_run_after_a_stop() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "speak slowly")).await;
+    page.until(|event| event["type"] == "stream_event").await;
+    for (id, delivery) in [("m2", "punch_in"), ("m3", "line_up")] {
+        let mut line = message(id, &format!("{delivery} is waiting"));
+        line["delivery"] = json!(delivery);
+        page.send(line).await;
+    }
+    page.until(|event| is(event, "pending") && event["count"] == 2)
+        .await;
+    let told = stop(&mut page).await;
+    let pending = told.iter().rfind(|event| is(event, "pending")).unwrap();
+    assert_eq!(pending["count"], 0, "{told:#?}");
+    let told = json!(told).to_string();
+    assert!(told.contains("2 queued messages were not run"), "{told}");
+    // One that comes after the stop is for the next turn.
+    page.turn("m4", "this instead").await;
+    let asked = dash.asked();
+    assert_eq!(asked.len(), 2, "{asked:#?}");
+    let last = &asked[1].1;
+    assert!(last.contains("this instead") && !last.contains("is waiting"));
+}
+
+#[tokio::test]
+async fn a_stop_that_comes_too_late_changes_nothing() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.turn("m1", "hello").await;
+    page.send(json!({"type": "stop_turn"})).await;
+    let told = page.until(|event| is(event, "notice")).await;
+    assert!(
+        told[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was stopped")
+    );
+    page.turn("m2", "again").await;
+    let sent = last_request(&dash);
+    assert_eq!(sent.len(), 3, "{sent:#?}");
+    assert!(!dash.sent().contains("stopped this turn"));
+}
+
+#[test]
+fn a_client_can_tell_that_a_turn_can_be_stopped() {
+    let home = tempfile::tempdir().unwrap();
+    let mut ask = Command::new(env!("CARGO_BIN_EXE_recode"));
+    let answer = ask.arg("capabilities").env("RECODE_HOME", home.path());
+    let report: Value = serde_json::from_slice(&answer.output().unwrap().stdout).unwrap();
+    let controls = &report["live_json_input"];
+    assert_eq!(controls["stop_turn"], true);
+    assert_eq!(controls["stop_turn_keeps_session"], true);
+}

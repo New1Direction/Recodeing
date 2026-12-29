@@ -20,7 +20,8 @@ const WAIT: Duration = Duration::from_secs(20);
 type Requests = Arc<Mutex<Vec<Value>>>;
 
 /// Answers as Anthropic's API does: after a tool call when the person asks to read or write, late when they ask
-/// to wait, and with an error when they ask it to break.
+/// to wait, with a break before the end when they ask it to speak slowly, and with an error when they ask it to
+/// break.
 async fn answer(mut stream: TcpStream, requests: Requests) {
     let mut reader = BufReader::new(&mut stream);
     let mut length = 0;
@@ -63,22 +64,26 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
     } else if last.contains("wait") {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
-    let (text, call) = if last.contains("tool_result") {
-        ("Reply after the tool", None)
+    let write = json!({"path": "new.txt", "content": "written by the agent"});
+    let (text, calls) = if last.contains("tool_result") {
+        ("Reply after the tool", vec![])
     } else if last.contains("read a.txt") {
-        (
-            "Let me look.",
-            Some(("read_file", json!({"path": "a.txt"}))),
-        )
+        let input = json!({"path": "a.txt"});
+        ("Let me look.", vec![("read_file", input)])
     } else if last.contains("write new.txt") {
-        let input = json!({"path": "new.txt", "content": "written by the agent"});
-        ("Writing it.", Some(("write_file", input)))
+        ("Writing it.", vec![("write_file", write)])
     } else if let Some((_, rest)) = last.split_once("please touch ") {
         let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
         let input = json!({"command": format!("touch {path}")});
-        ("Leaving.", Some(("execute_command", input)))
+        ("Leaving.", vec![("execute_command", input)])
+    } else if last.contains("run something long") {
+        let input = json!({"command": LONG_COMMAND});
+        (
+            "Running it.",
+            vec![("execute_command", input), ("write_file", write)],
+        )
     } else {
-        ("A plain reply", None)
+        ("A plain reply", vec![])
     };
     // $10 with `claude-sonnet-5-5`.
     let output = if last.contains("costly") {
@@ -94,19 +99,19 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
         json!({"type": "content_block_stop", "index": 0}),
     ];
-    let stop = if call.is_some() {
-        "tool_use"
-    } else {
+    let stop = if calls.is_empty() {
         "end_turn"
+    } else {
+        "tool_use"
     };
-    if let Some((name, input)) = call {
+    for (at, (name, input)) in (1..).zip(calls) {
         events.push(
-            json!({"type": "content_block_start", "index": 1, "content_block":
-            {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}}),
+            json!({"type": "content_block_start", "index": at, "content_block":
+            {"type": "tool_use", "id": format!("toolu_{at}"), "name": name, "input": {}}}),
         );
-        events.push(json!({"type": "content_block_delta", "index": 1, "delta":
+        events.push(json!({"type": "content_block_delta", "index": at, "delta":
             {"type": "input_json_delta", "partial_json": input.to_string()}}));
-        events.push(json!({"type": "content_block_stop", "index": 1}));
+        events.push(json!({"type": "content_block_stop", "index": at}));
     }
     events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": output}}));
     events.push(json!({"type": "message_stop"}));
@@ -121,7 +126,27 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all((head + &body).as_bytes()).await;
+    let slowly = last.contains("speak slowly");
+    let end = slowly.then(|| body.find("event: content_block_stop"));
+    let (first, rest) = body.split_at(end.flatten().unwrap_or(body.len()));
+    let _ = stream.write_all((head + first).as_bytes()).await;
+    if !rest.is_empty() {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = stream.write_all(rest.as_bytes()).await;
+    }
+}
+
+/// What the model runs when it is asked to run something long. It says when it has begun.
+pub const LONG_COMMAND: &str = "echo begun | tee begun.txt; sleep 31.4159; touch late.txt";
+
+/// Whether `event` is the one that the agent or the dashboard calls `subtype`.
+pub fn is(event: &Value, subtype: &str) -> bool {
+    event["subtype"] == subtype
+}
+
+/// A message of the person's, as the page sends it.
+pub fn message(id: &str, text: &str) -> Value {
+    json!({"type": "user", "id": id, "message": {"content": text}})
 }
 
 /// What a person does after reading the settings file of a project.
@@ -192,6 +217,12 @@ impl Page {
     pub async fn send(&mut self, line: Value) {
         let line = Message::Text(line.to_string().into());
         self.0.send(line).await.unwrap();
+    }
+
+    /// Send a message, and give what the page is told until the agent waits for the next one.
+    pub async fn turn(&mut self, id: &str, text: &str) -> Vec<Value> {
+        self.send(message(id, text)).await;
+        self.until(|event| is(event, "idle")).await
     }
 }
 
@@ -284,6 +315,21 @@ impl Dashboard {
     /// Open one more page. `query` says which chat, and what of it the page has already.
     pub async fn page(&self, query: &str) -> Page {
         Page(connect(&self.origin, &self.token, query).await)
+    }
+
+    /// The name of the chat that this page itself shows. Ask before anything else.
+    pub async fn own_chat(&mut self) -> String {
+        let ready = self.event().await;
+        assert_eq!(ready["subtype"], "ready", "{ready}");
+        let name = ready["chat"].as_str();
+        name.expect("a chat has a name").to_string()
+    }
+
+    /// A page on `chat` that has been told everything there is.
+    pub async fn page_on(&self, chat: &str) -> Page {
+        let mut page = self.page(&format!("?chat={chat}")).await;
+        page.until(|event| is(event, "caught_up")).await;
+        page
     }
 
     pub async fn send(&mut self, text: &str) {

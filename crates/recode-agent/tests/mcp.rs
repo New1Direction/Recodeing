@@ -19,6 +19,8 @@ use tokio::sync::mpsc;
 struct Fake {
     calls: AtomicUsize,
     fail: AtomicBool,
+    /// What the person presses while a call runs.
+    stop: Mutex<Option<CancellationToken>>,
     info: Mutex<Vec<ToolInfo>>,
     result: String,
 }
@@ -40,6 +42,9 @@ impl McpClient for Fake {
         _options: CallOptions,
     ) -> Result<CallResult, McpError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(stop) = self.stop.lock().unwrap().take() {
+            stop.cancel();
+        }
         if self.fail.load(Ordering::SeqCst) {
             return Err(McpError::Transport {
                 server: "local".into(),
@@ -107,6 +112,7 @@ async fn setup_with_root(
     let fake = Arc::new(Fake {
         calls: AtomicUsize::new(0),
         fail: AtomicBool::new(false),
+        stop: Mutex::new(None),
         info: Mutex::new(vec![ToolInfo {
             name: "inspect".into(),
             description: Some(description.into()),
@@ -312,6 +318,37 @@ async fn project_approval_revoked_during_live_gate_prompt_prevents_dispatch() {
     result.unwrap();
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     assert!(format!("{:?}", provider.requests()[1].messages.last()).contains("awaiting-approval"));
+    hub.shutdown().await;
+}
+
+/// Nobody knows what the call did when the person stopped the turn. The conversation says so and goes on, here and
+/// from its saved copy.
+#[tokio::test]
+async fn a_stopped_external_call_is_answered_with_an_unknown_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (hub, fake, _) = setup(&root, false, false, "Inspect", "ok").await;
+    let session = CancellationToken::new();
+    let stop = session.child_token();
+    fake.fail.store(true, Ordering::SeqCst);
+    *fake.stop.lock().unwrap() = Some(stop.clone());
+    let provider = provider();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &root).unwrap();
+    agent.goes_on_after_a_stop(session);
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent
+        .turn_asking_with_cancel("Inspect", |_| {}, false, |_| Answer::Unavailable, stop)
+        .await
+        .unwrap();
+    assert!(agent.was_stopped());
+    assert_eq!(store.open_tool_calls(Some(&take)).unwrap().len(), 1);
+    recode_agent::check_reopen(&store, &root, take.as_str()).unwrap();
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let sent = format!("{:?}", provider.requests()[1].messages);
+    assert!(sent.contains("Its outcome is unknown"), "{sent}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     hub.shutdown().await;
 }
 

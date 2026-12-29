@@ -562,6 +562,19 @@ automatically resume a saved turn once it has started and been cut; earlier side
 {"type":"cut"}
 ```
 
+### `stop_turn`
+
+**ext** Request that the turn in progress stop now, and stay for the next message. Running tools are
+cancelled, an open question is closed, and messages that wait are not run. The turn then ends with
+[`turn_finished`](#turn_finished-turn_failed-and-idle) and `stop_reason` `cancelled`, not with an error. The next message
+begins another turn of the same conversation. By then the model has what it had said, a result for
+every call of its last reply, and a note that it was stopped. When no turn is running, a notice says
+so and nothing changes.
+
+```json
+{"type":"stop_turn"}
+```
+
 ### `answer`
 
 Answer an `ask` line. Send `value`, or `dismissed: true` to close the question without

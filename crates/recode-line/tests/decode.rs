@@ -145,6 +145,7 @@ fn punch_in_versus_line_up() {
 #[test]
 fn cut_bounce_shutdown_unsend() {
     assert_eq!(command(r#"{"type":"cut"}"#), AgentCommand::Cut);
+    assert_eq!(command(r#"{"type":"stop_turn"}"#), AgentCommand::StopTurn);
     assert_eq!(command(r#"{"type":"bounce"}"#), AgentCommand::Bounce);
     assert_eq!(command(r#"{"type":"shutdown"}"#), AgentCommand::Shutdown);
     assert_eq!(
@@ -579,6 +580,7 @@ fn commands_survive_a_trip_over_the_wire() {
         send(vec![Block::text("now")], Delivery::PunchIn),
         AgentCommand::Unsend { index: 7 },
         AgentCommand::Cut,
+        AgentCommand::StopTurn,
         AgentCommand::Answer {
             id: "ask_9".into(),
             answer: Answer::Chose {
@@ -652,6 +654,7 @@ fn typed_messages_have_the_documented_shape() {
     assert_eq!(message.type_name(), "user");
     for message in [
         InMessage::Cut,
+        InMessage::StopTurn,
         InMessage::Bounce,
         InMessage::Shutdown,
         InMessage::ShutdownAfterTurn,

@@ -780,6 +780,9 @@ When a turn finishes, the next queued message runs. A `system`/`idle` line means
 empty and the session is waiting for more input. Send `{"type":"shutdown"}` while idle to finish;
 closing stdin lets the active turn and queued messages finish if no later choice needs an answer.
 While a turn is active, `{"type":"cut"}` requests cancellation and discards queued messages.
+`{"type":"stop_turn"}` does the same and keeps the session: the turn ends with `turn_finished` and
+`stop_reason` `cancelled`, and the next message goes to the same conversation. The model then has what
+it had said until then, a result for every tool call of its last reply, and a note that it was stopped.
 
 To finish the current turn and then exit without waiting for stdin to close, send
 `{"type":"shutdown_after_turn"}`. The session discards undelivered queued messages and reports
@@ -822,6 +825,13 @@ may remain blocked in a detached thread until the process exits. An open questio
 until an answer, cut, input EOF or interruption. Common credential patterns in choice answers are
 redacted before model use or storage; other private information may remain.
 
+**Stop-turn limits:** `stop_turn` does not roll back file changes, and what the stopped request cost
+is not known. Of a reply that was cut off the text is kept, and only with `--partial-messages`;
+thinking and tool calls the model was still writing are dropped. A command that was stopped may have
+done part of its work; its result says so and holds its output until then. The outcome of a stopped
+call to an MCP server is unknown, and its result says that. A stop that arrives while the session is
+busy between turns, as during `/handoff`, is read after that and stops nothing.
+
 **Shutdown-after-turn limits:** This command does not cancel the active request or tools, and the
 turn can issue further model requests and tool calls before it ends. A question can still wait for
 an answer; input EOF leaves it unavailable as usual. A steering message already selected for
@@ -832,7 +842,7 @@ of `recode_core::AgentCommand` and `recode_line::InMessage` require exhaustive R
 updated.
 
 **Steering limits:** Steering does not cancel model requests or tool calls already in progress; use
-`cut` to request cancellation. A waiting choice or permission question still needs an answer. At
+`stop_turn` or `cut` to request cancellation. A waiting choice or permission question still needs an answer. At
 most 16 queued messages are accepted; `unsend` works until a message is selected for delivery.
 If a turn fails or is cut, queued messages are discarded. Input processing can race with the end of
 a turn; a message processed after it ends starts a new turn. If a final answer uses the turn's last

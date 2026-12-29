@@ -70,6 +70,7 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
         }
         InMessage::Answer { .. }
         | InMessage::Cut
+        | InMessage::StopTurn
         | InMessage::Pause
         | InMessage::Resume
         | InMessage::Unsend { .. }

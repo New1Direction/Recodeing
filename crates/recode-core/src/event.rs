@@ -219,6 +219,8 @@ pub enum AgentCommand {
     Unsend { index: u32 },
     /// Cut: stop the current turn now. Running tools are cancelled; the take stays usable.
     Cut,
+    /// Stop the current turn now, drop the messages that wait, and stay for the next one.
+    StopTurn,
     /// Answer an [`AgentEvent::Asked`].
     Answer { id: String, answer: Answer },
     /// Bounce now instead of waiting for the threshold.
@@ -286,6 +288,8 @@ mod tests {
         );
         let cut: AgentCommand = serde_json::from_str(r#"{"type":"cut"}"#).unwrap();
         assert_eq!(cut, AgentCommand::Cut);
+        let stop: AgentCommand = serde_json::from_str(r#"{"type":"stop_turn"}"#).unwrap();
+        assert_eq!(stop, AgentCommand::StopTurn);
         let pause: AgentCommand = serde_json::from_str(r#"{"type":"pause"}"#).unwrap();
         assert_eq!(pause, AgentCommand::Pause);
         let resume: AgentCommand = serde_json::from_str(r#"{"type":"resume"}"#).unwrap();

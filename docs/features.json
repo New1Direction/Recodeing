@@ -961,6 +961,7 @@
         "line_input_types": [
           "user",
           "cut",
+          "stop_turn",
           "answer",
           "unsend",
           "bounce",
@@ -8595,6 +8596,12 @@
         ],
         "ws_messages_dashboard_made": [
           "ready",
+          "sent",
+          "caught_up",
+          "stopping",
+          "restarted",
+          "changed_elsewhere",
+          "not_open",
           "input_rejected",
           "error",
           "closed"
@@ -8602,6 +8609,7 @@
         "ws_messages_page_to_server": [
           "user",
           "cut",
+          "stop_turn",
           "unsend",
           "shutdown",
           "shutdown_after_turn",

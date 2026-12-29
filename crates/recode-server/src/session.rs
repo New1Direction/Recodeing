@@ -453,7 +453,8 @@ impl Chat {
         let _files = shared.files_gate.message(line).await?;
         let size = line.len().saturating_add(1);
         let message = recode_line::parse_in_line(line, 1).ok().flatten();
-        let is_cut = matches!(message, Some(recode_line::InMessage::Cut));
+        let is_stop = matches!(message, Some(recode_line::InMessage::StopTurn));
+        let is_cut = is_stop || matches!(message, Some(recode_line::InMessage::Cut));
         let (mut stdin, mut epoch, respawning_needed, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
             (
@@ -504,6 +505,13 @@ impl Chat {
             guard.told.clear();
             if let Some(sent) = sent_event(line) {
                 guard.record(sent).await;
+            }
+        }
+        if is_stop {
+            // Its place among the messages says which of them came before it: those that wait are not run.
+            let mut guard = self.inner.lock().await;
+            if guard.active_turn {
+                guard.record(event("stopping", json!({}))).await;
             }
         }
         if !write_input(&mut stdin, line.as_bytes(), INPUT_TIMEOUT).await {

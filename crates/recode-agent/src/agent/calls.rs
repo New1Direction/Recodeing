@@ -79,7 +79,7 @@ impl Agent {
             let output = if let Some(blocked) = self.loop_breaker_blocked(&call) {
                 blocked
             } else {
-                Box::pin(self.call_tool(
+                let output = Box::pin(self.call_tool(
                     &call,
                     ToolAccess {
                         specs: &tools.specs,
@@ -92,7 +92,12 @@ impl Agent {
                     },
                     ask,
                 ))
-                .await?
+                .await;
+                // Its answer then says that nobody knows what it did.
+                if output.is_err() && self.is_stopped(with.cancel) {
+                    return Err(interrupted());
+                }
+                output?
             };
             let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             question_closed |= call.name == "ask_choice"

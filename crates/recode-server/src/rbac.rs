@@ -114,6 +114,7 @@ impl ShareRole {
                 msg,
                 InMessage::User { .. }
                     | InMessage::Cut
+                    | InMessage::StopTurn
                     | InMessage::Pause
                     | InMessage::Resume
                     | InMessage::Unsend { .. }
@@ -776,8 +777,11 @@ mod tests {
         };
         assert!(ShareRole::Participant.can_send_message(&user_msg));
         assert!(!ShareRole::Participant.can_send_message(&ans_msg));
-        assert!(!ShareRole::Participant.can_send_message(&recode_line::InMessage::Cut));
-        assert!(ShareRole::Editor.can_send_message(&recode_line::InMessage::Pause));
+        use recode_line::InMessage::{Cut, Pause, StopTurn};
+        for control in [Cut, StopTurn, Pause] {
+            assert!(!ShareRole::Participant.can_send_message(&control));
+            assert!(ShareRole::Editor.can_send_message(&control));
+        }
         assert!(!ShareRole::Editor.can_send_message(&ans_msg));
         assert!(!ShareRole::Editor.can_send_message(&recode_line::InMessage::Shutdown));
         assert!(ShareRole::Owner.can_send_message(&ans_msg));

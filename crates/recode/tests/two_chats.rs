@@ -5,33 +5,10 @@
 #[path = "common/dashboard.rs"]
 mod dashboard;
 
-use dashboard::{Dashboard, Page};
+use dashboard::{Dashboard, Page, is, message};
 use serde_json::{Value, json};
 use std::process::Command;
 use std::time::Duration;
-
-fn is(event: &Value, subtype: &str) -> bool {
-    event["subtype"] == subtype
-}
-
-fn message(id: &str, text: &str) -> Value {
-    json!({"type": "user", "id": id, "message": {"content": text}})
-}
-
-/// The name of the chat that the page of `dash` itself shows.
-async fn own_chat(dash: &mut Dashboard) -> String {
-    let ready = dash.event().await;
-    assert_eq!(ready["subtype"], "ready", "{ready}");
-    let name = ready["chat"].as_str();
-    name.expect("a chat has a name").to_string()
-}
-
-/// A page on `chat` that has been told everything there is.
-async fn page_on(dash: &Dashboard, chat: &str) -> Page {
-    let mut page = dash.page(&format!("?chat={chat}")).await;
-    page.until(|event| is(event, "caught_up")).await;
-    page
-}
 
 /// Open a chat from the page that shows `beside`.
 async fn open_beside(dash: &Dashboard, beside: &str) -> (String, Page) {
@@ -39,12 +16,7 @@ async fn open_beside(dash: &Dashboard, beside: &str) -> (String, Page) {
     assert_eq!(status, 200, "{opened}");
     let name = opened["chat"].as_str().expect("the new chat's name");
     assert_ne!(name, beside);
-    (name.to_string(), page_on(dash, name).await)
-}
-
-async fn turn(page: &mut Page, id: &str, text: &str) -> Vec<Value> {
-    page.send(message(id, text)).await;
-    page.until(|event| is(event, "idle")).await
+    (name.to_string(), dash.page_on(name).await)
 }
 
 fn replies(events: &[Value]) -> usize {
@@ -55,13 +27,13 @@ fn replies(events: &[Value]) -> usize {
 #[tokio::test]
 async fn opening_a_second_chat_leaves_the_first_agent_at_work() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     // Longer than a stopped agent is given to end by itself.
     dash.send("wait long, this is the first").await;
     while dash.event().await["type"] != "user" {}
 
     let (_, mut second) = open_beside(&dash, &first).await;
-    let said = turn(&mut second, "m1", "this is the second").await;
+    let said = second.turn("m1", "this is the second").await;
     assert_eq!(replies(&said), 1, "{said:#?}");
 
     let mut said = Vec::new();
@@ -80,12 +52,12 @@ async fn opening_a_second_chat_leaves_the_first_agent_at_work() {
 #[tokio::test]
 async fn a_request_changes_only_the_chat_it_names() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     let (second, mut page) = open_beside(&dash, &first).await;
     let other = json!({"provider": "anthropic", "model": "other-model"});
     let (status, answer) = dash.call_in(&second, "model", other.clone()).await;
     assert_eq!(status, 200, "{answer}");
-    turn(&mut page, "m1", "in the second").await;
+    page.turn("m1", "in the second").await;
     dash.turn("in the first").await;
 
     // It must not reach another chat instead.
@@ -104,7 +76,7 @@ async fn a_request_changes_only_the_chat_it_names() {
 #[tokio::test]
 async fn a_saved_chat_has_one_agent_however_often_it_is_opened() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     dash.turn("the first").await;
     let take = dash.history().await[0].1.clone();
     let (second, _page) = open_beside(&dash, &first).await;
@@ -123,8 +95,8 @@ async fn a_saved_chat_has_one_agent_however_often_it_is_opened() {
     let name = one.1["chat"].as_str().unwrap().to_string();
     assert_eq!(other.1["chat"], json!(name), "asked for twice at once");
     assert_ne!(name, first);
-    let mut page = page_on(&dash, &name).await;
-    turn(&mut page, "m1", "and on").await;
+    let mut page = dash.page_on(&name).await;
+    page.turn("m1", "and on").await;
     assert!(dash.sent().contains("the first"), "{}", dash.sent());
 }
 
@@ -136,7 +108,7 @@ async fn a_page_that_comes_back_gets_only_what_it_missed() {
     };
     let caught_up = |event: &Value| is(event, "caught_up");
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     dash.turn("one").await;
     let mut page = dash.page(&format!("?chat={first}")).await;
     let all = page.until(caught_up).await;
@@ -172,8 +144,8 @@ async fn a_page_that_comes_back_gets_only_what_it_missed() {
 #[tokio::test]
 async fn a_page_learns_that_its_message_arrived() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
-    let mut page = page_on(&dash, &first).await;
+    let first = dash.own_chat().await;
+    let mut page = dash.page_on(&first).await;
     page.send(message("m1", "wait for it")).await;
     let taken = |event: &Value| event["type"] == "user";
     let events = page.until(taken).await;
@@ -197,11 +169,11 @@ async fn a_page_learns_that_its_message_arrived() {
 #[tokio::test]
 async fn a_chat_is_told_which_files_another_one_changed() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     dash.turn("hello").await;
     let (second, mut page) = open_beside(&dash, &first).await;
-    let mut said = turn(&mut page, "m1", "write new.txt").await;
-    said.extend(turn(&mut page, "m2", "please touch made.txt").await);
+    let mut said = page.turn("m1", "write new.txt").await;
+    said.extend(page.turn("m2", "please touch made.txt").await);
     let told = |event: &Value| is(event, "changed_elsewhere");
     assert!(!said.iter().any(told), "not of its own changes: {said:#?}");
 
@@ -223,11 +195,11 @@ async fn a_chat_is_told_which_files_another_one_changed() {
 #[tokio::test]
 async fn the_list_says_which_chats_are_open_and_at_work() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     dash.send("wait long").await;
     while dash.event().await["type"] != "user" {}
     let (second, mut page) = open_beside(&dash, &first).await;
-    turn(&mut page, "m1", "quick").await;
+    page.turn("m1", "quick").await;
     let listed = dash.get("takes").await;
     let open = |title: &str| {
         let mut takes = listed["takes"].as_array().unwrap().iter();
@@ -244,7 +216,7 @@ async fn the_list_says_which_chats_are_open_and_at_work() {
 #[tokio::test]
 async fn the_end_of_the_dashboard_is_the_end_of_every_agent() {
     let mut dash = Dashboard::new().await;
-    let first = own_chat(&mut dash).await;
+    let first = dash.own_chat().await;
     dash.send("wait long").await;
     while dash.event().await["type"] != "user" {}
     let (_, mut page) = open_beside(&dash, &first).await;

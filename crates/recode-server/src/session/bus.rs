@@ -208,7 +208,7 @@ pub(super) async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
                     let size = line.len().saturating_add(1);
-                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut)));
+                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut | recode_line::InMessage::StopTurn)));
                     if size > MAX_INPUT_LINE || !fits_input_budget(sent_bytes, size, is_cut)
                         || !valid_input(&line, first_sent) {
                         notice(&mut socket, "input_rejected", "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.").await;

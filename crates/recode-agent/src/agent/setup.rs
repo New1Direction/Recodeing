@@ -51,6 +51,8 @@ impl Agent {
             overdubs_counted: None,
             takes_left: HashMap::new(),
             cancelled_cleanly: false,
+            session_cancel: None,
+            was_stopped: false,
             withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
             outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
