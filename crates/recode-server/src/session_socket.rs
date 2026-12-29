@@ -61,6 +61,10 @@ pub(crate) async fn upgrade(
 }
 
 pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
+    // The agent reads line by line: whatever follows a line break would be another input.
+    if line.contains('\n') {
+        return false;
+    }
     let Ok(Some(input)) = recode_line::parse_in_line(line, 1) else {
         return false;
     };

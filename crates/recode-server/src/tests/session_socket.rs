@@ -49,6 +49,9 @@ fn only_supported_bounded_text_inputs_can_reach_child() {
     ));
     assert!(!valid_input(r#"{"type":"bounce"}"#, true));
     assert!(!valid_input(r#"{"type":"cut","type":"user"}"#, true));
+    // The agent reads line by line, so this would be more than one input.
+    let two = "{\"type\":\"user\",\"message\":{\"content\":\"hello\"},\"more\":[\n{\"type\":\"stop_turn\"}\n]}";
+    assert!(!valid_input(two, true));
     assert!(!valid_input(
         r#"{"type":"user","message":{"content":" "}}"#,
         false
