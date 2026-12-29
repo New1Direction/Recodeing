@@ -1,7 +1,7 @@
 //! Persisted takes, using the store's append-only messages and intent journal.
 
-use crate::AgentError;
 use crate::reopen::{self, ReopenError};
+use crate::{Agent, AgentError};
 use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
 use recode_store::{NewTake, RunState, Store};
 use recode_tape::redact::redact_string;
@@ -65,6 +65,7 @@ pub(crate) async fn attach(
     root: &Path,
     model: ModelRef,
     resume: Option<String>,
+    deferred_create: bool,
 ) -> Result<Attached, AgentError> {
     let root = root.to_string_lossy().into_owned();
     crate::require_clean(&serde_json::json!({"root":root,"model":model.to_string()}))?;
@@ -76,7 +77,12 @@ pub(crate) async fn attach(
             Some(id) => reopen_take(db, &id, &root)?,
             None => {
                 let new = NewTake::new(root.clone(), root, Gain::Hot, chosen_model);
-                (db.create_take(&new)?.id, None)
+                let created = if deferred_create {
+                    db.create_take_for_request(&new)?
+                } else {
+                    db.create_take(&new)?
+                };
+                (created.id, None)
             }
         };
         let context = db.context(&take)?.into_iter();
@@ -99,6 +105,62 @@ pub(crate) async fn attach(
         ends,
         notice,
     })
+}
+
+impl Agent {
+    /// Create a saved take or resume one when a turn is about to start right away.
+    ///
+    /// Unlike [`Agent::attach_store`], a newly created take is written with
+    /// [`Store::create_take_for_request`] so its commit shares the disk sync of the turn's first
+    /// model request (or [`Store::end_run`] if the turn stops before sending one). Use
+    /// [`Agent::attach_store`] when the take may wait idle before any prompt arrives.
+    pub async fn attach_store_for_turn(
+        &mut self,
+        store: Arc<Store>,
+        resume: Option<String>,
+    ) -> Result<TakeId, AgentError> {
+        self.attach_store_with(store, resume, true).await
+    }
+
+    pub(crate) async fn attach_store_with(
+        &mut self,
+        store: Arc<Store>,
+        resume: Option<String>,
+        deferred_create: bool,
+    ) -> Result<TakeId, AgentError> {
+        if resume.is_some() && !self.skills.is_empty() {
+            return Err(AgentError::Skill(
+                "skills cannot be selected when resuming a conversation".into(),
+            ));
+        }
+        if !self.messages.is_empty() || self.session.is_some() || self.guidance_checked {
+            return Err(AgentError::Session(
+                "attach storage before loading guidance or starting the conversation".into(),
+            ));
+        }
+        let model = ModelRef::new(self.provider.connection(), &self.model);
+        // A fresh take has spent nothing yet, so every overdub of it is counted in full.
+        let fresh = resume.is_none();
+        let Attached {
+            session,
+            messages,
+            ends,
+            notice,
+        } = attach(store, &self.root, model, resume, deferred_create).await?;
+        self.reopened_notice = notice;
+        if fresh {
+            self.overdubs_counted = Some(recode_store::Totals::default());
+        }
+        let take = session.take.clone();
+        let seen = crate::tool_support::extract_successful_read_paths(&messages, &ends, &self.root);
+        self.record_read_paths(seen);
+        self.messages = messages;
+        self.session = Some(session);
+        if !fresh {
+            self.load_mcp_off().await?;
+        }
+        Ok(take)
+    }
 }
 
 /// The saved conversation whose ID starts with `id`, if it can go on in the project at `root`,

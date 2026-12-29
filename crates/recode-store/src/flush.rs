@@ -8,9 +8,12 @@
 //!   its own commits, and with them every earlier one.
 
 use crate::journal::parse_effect;
-use crate::messages::{IndexText, StoredMessage, append_in};
+use crate::messages::{IndexText, StoredMessage, append_in, require_seq};
 use crate::store::{Result, Store};
-use crate::takes::require_take_exists;
+use crate::takes::{
+    NewTake, Take, TakeState, Totals, check_ids, check_model, check_shape, clean_title,
+    insert_take, normalize_tags, require_take_exists,
+};
 use recode_core::{Effect, Message, RunId, TakeId};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -99,6 +102,55 @@ pub(crate) fn flush_for_call(conn: &Connection, run: &RunId, call_id: &str) -> R
 }
 
 impl Store {
+    /// Create a take that a request is about to run in, right before that request is journaled
+    /// ([`Store::model_call_sent`]). Unlike [`Store::create_take`] it does not wait for the disk:
+    /// the request's own row (or [`Store::end_run`]) is synced and takes this take with it. Do not
+    /// use it for an empty take that may wait before a turn starts.
+    pub fn create_take_for_request(&self, new: &NewTake) -> Result<Take> {
+        self.create_take_with(new, Flush::WithNext)
+    }
+
+    pub(crate) fn create_take_with(&self, new: &NewTake, flush: Flush) -> Result<Take> {
+        check_shape(&new.cwd, &new.project_root, new.kind, new.parent.is_some())?;
+        let tags = normalize_tags(&new.tags)?;
+        let now = self.now_ms();
+        let take = Take {
+            id: new.id.clone().unwrap_or_default(),
+            title: clean_title(new.title.as_deref()),
+            cwd: new.cwd.clone(),
+            project_root: new.project_root.clone(),
+            gain: new.gain,
+            model: new.model.clone(),
+            kind: new.kind,
+            parent: new.parent.clone(),
+            tags,
+            pinned: false,
+            shelved: false,
+            hold: None,
+            share: new.share,
+            state: TakeState::Idle,
+            created_ms: now,
+            updated_ms: now,
+            message_count: 0,
+            totals: Totals::default(),
+        };
+        check_ids(&take.id, take.parent.as_ref())?;
+        check_model(&take.model)?;
+        self.write_flushed(
+            |_| Ok(flush),
+            |tx| {
+                if let Some(parent) = &take.parent {
+                    require_take_exists(tx, &parent.take)?;
+                    if let Some(message) = &parent.message {
+                        require_seq(tx, &parent.take, message)?;
+                    }
+                }
+                insert_take(tx, &take)
+            },
+        )?;
+        Ok(take)
+    }
+
     /// Append a message that the take's next request carries, right before that request is
     /// journaled ([`Store::model_call_sent`]). Unlike [`Store::append_message`] it does not wait
     /// for the disk: the request's own row is synced before the request leaves, and takes this
@@ -109,13 +161,10 @@ impl Store {
         message: &Message,
     ) -> Result<StoredMessage> {
         let now = self.now_ms();
-        self.write_flushed(
-            |_| Ok(Flush::WithNext),
-            |tx| {
-                require_take_exists(tx, take)?;
-                append_in(tx, take.as_str(), message, &IndexText::Default, now)
-            },
-        )
+        self.write_deferred(|tx| {
+            require_take_exists(tx, take)?;
+            append_in(tx, take.as_str(), message, &IndexText::Default, now)
+        })
     }
 }
 

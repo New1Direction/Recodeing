@@ -299,6 +299,7 @@ impl Agent {
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();
         self.begin_limits();
+        self.begin_loop_breaker();
         self.pending_hook_context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await?;
         self.delegate_calls.store(0, Ordering::Relaxed);
         self.begin_background_turn(&mut on_update, &mut on_observation)

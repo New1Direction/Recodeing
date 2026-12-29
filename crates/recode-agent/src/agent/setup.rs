@@ -125,6 +125,7 @@ impl Agent {
             spend_take: None,
             unplugged: None,
             pause_rx: None,
+            loop_breaker: std::sync::Mutex::default(),
         })
     }
 
@@ -607,38 +608,7 @@ impl Agent {
         store: Arc<Store>,
         resume: Option<String>,
     ) -> Result<TakeId, AgentError> {
-        if resume.is_some() && !self.skills.is_empty() {
-            return Err(AgentError::Skill(
-                "skills cannot be selected when resuming a conversation".into(),
-            ));
-        }
-        if !self.messages.is_empty() || self.session.is_some() || self.guidance_checked {
-            return Err(AgentError::Session(
-                "attach storage before loading guidance or starting the conversation".into(),
-            ));
-        }
-        let model = ModelRef::new(self.provider.connection(), &self.model);
-        // A fresh take has spent nothing yet, so every overdub of it is counted in full.
-        let fresh = resume.is_none();
-        let session::Attached {
-            session,
-            messages,
-            ends,
-            notice,
-        } = session::attach(store, &self.root, model, resume).await?;
-        self.reopened_notice = notice;
-        if fresh {
-            self.overdubs_counted = Some(recode_store::Totals::default());
-        }
-        let take = session.take.clone();
-        let seen = extract_successful_read_paths(&messages, &ends, &self.root);
-        self.record_read_paths(seen);
-        self.messages = messages;
-        self.session = Some(session);
-        if !fresh {
-            self.load_mcp_off().await?;
-        }
-        Ok(take)
+        self.attach_store_with(store, resume, false).await
     }
 
     /// What the person should know about the conversation just reopened, when a crash cut its last
@@ -698,7 +668,7 @@ impl Agent {
             messages,
             ends,
             notice,
-        } = session::attach(store, &self.root, model, Some(take_id.to_owned())).await?;
+        } = session::attach(store, &self.root, model, Some(take_id.to_owned()), false).await?;
         self.reopened_notice = notice;
         let id = new_session.take.clone();
         self.forget_reads();

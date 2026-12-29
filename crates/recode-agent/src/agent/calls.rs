@@ -76,20 +76,24 @@ impl Agent {
                 effect,
             });
             // A helper is a whole agent inside this call. In a box it does not make the turn itself larger.
-            let output = Box::pin(self.call_tool(
-                &call,
-                ToolAccess {
-                    specs: &tools.specs,
-                    external: Some(&tools.external),
-                    run: Some(with.effects),
-                    can_ask: with.can_ask,
-                    cancel: Some(with.cancel),
-                    choices: with.channels.choices,
-                    approvals: with.channels.approvals,
-                },
-                ask,
-            ))
-            .await?;
+            let output = if let Some(blocked) = self.loop_breaker_blocked(&call) {
+                blocked
+            } else {
+                Box::pin(self.call_tool(
+                    &call,
+                    ToolAccess {
+                        specs: &tools.specs,
+                        external: Some(&tools.external),
+                        run: Some(with.effects),
+                        can_ask: with.can_ask,
+                        cancel: Some(with.cancel),
+                        choices: with.channels.choices,
+                        approvals: with.channels.approvals,
+                    },
+                    ask,
+                ))
+                .await?
+            };
             let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             question_closed |= call.name == "ask_choice"
                 && output.data.get("answer_dismissed").and_then(Value::as_bool) == Some(true);
@@ -130,6 +134,10 @@ impl Agent {
                 return Err(interrupted());
             }
             self.record_tool_intent(with.run, tools, &call).await?;
+            if let Some(output) = self.loop_breaker_blocked(&call) {
+                prepared_batch.push(ParallelItem::Immediate { call, output });
+                continue;
+            }
             let Some(spec) = tools.specs.iter().find(|s| s.name == call.name) else {
                 prepared_batch.push(ParallelItem::Immediate {
                     call: call.clone(),

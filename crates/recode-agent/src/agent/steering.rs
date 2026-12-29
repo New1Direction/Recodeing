@@ -49,7 +49,7 @@ impl Agent {
         // with nothing saved or sent.
         let riff = self.prepare_riffs(&cleaned, &typed).await?;
         let message = Message::user_blocks(cleaned);
-        self.append_message(&message).await?;
+        self.append_message_for_request(&message).await?;
         on_observation(TurnObservation::UserMessage(&message));
         self.messages.push(message);
         if let Some(riff) = riff {
@@ -57,13 +57,13 @@ impl Agent {
             if let Some(text) = riff.message {
                 let mut message = Message::user(text);
                 message.meta.kind = recode_core::MessageKind::Harness;
-                self.append_message(&message).await?;
+                self.append_message_for_request(&message).await?;
                 self.messages.push(message);
             }
         }
         self.append_pending_context().await?;
         self.record_read_paths(mention_paths.iter().cloned());
-        self.activate_nested_guidance(&mention_paths).await
+        self.activate_nested_guidance(&mention_paths, true).await
     }
 
     pub(crate) async fn append_steering(
@@ -117,13 +117,13 @@ impl Agent {
             let (cleaned, mention_paths) = self.readied_input(blocks, on_update).await?;
             let mut message = Message::user_blocks(cleaned);
             message.meta.kind = recode_core::MessageKind::PunchIn;
-            self.append_message(&message).await?;
+            self.append_message_for_request(&message).await?;
             on_observation(TurnObservation::SteeringMessage(&message));
             self.messages.push(message);
             self.pending_hook_context = added;
             self.append_pending_context().await?;
             self.record_read_paths(mention_paths.iter().cloned());
-            self.activate_nested_guidance(&mention_paths).await?;
+            self.activate_nested_guidance(&mention_paths, true).await?;
             delivered += 1;
         }
         Ok(delivered)

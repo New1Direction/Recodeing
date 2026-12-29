@@ -1,8 +1,8 @@
 use recode_agent::budget::{RunBudget, RunLimits};
-use recode_agent::{Agent, AgentError};
-use recode_core::{Block, Part};
+use recode_agent::{Agent, AgentError, TurnObservation};
+use recode_core::{Answer, Block, CancellationToken, Part};
 use recode_llm::{MockError, MockProvider, MockStep};
-use recode_store::{RunState, Store};
+use recode_store::{CommitCounts, RunState, Store, TakeState};
 use serde_json::json;
 use std::fs;
 use std::sync::Arc;
@@ -195,4 +195,137 @@ async fn stale_session_does_not_send_or_append_over_newer_history() {
         .await
         .unwrap();
     fresh.turn("Continue", |_| {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_short_turn_syncs_only_request_reply_and_run_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let store = Arc::new(Store::open(dir.path().join("recode.db")).unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Hello back.")],
+    ));
+    let mut agent = Agent::new(provider, "model", &project, &project).unwrap();
+    let take = agent
+        .attach_store_for_turn(store.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 0,
+            deferred: 1,
+        }
+    );
+
+    agent.turn("Hello", |_| {}).await.unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 3,
+            deferred: 3,
+        }
+    );
+    let stored = store.messages(&take).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].message.text(), "Hello");
+    assert_eq!(stored[1].message.text(), "Hello back.");
+    assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Finished);
+    assert_eq!(store.model_calls(&take).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn turn_stopped_before_first_request_syncs_take_and_user_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let db = dir.path().join("recode.db");
+    let store = Arc::new(Store::open(&db).unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Must not be sent.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "model", &project, &project).unwrap();
+    let take = agent
+        .attach_store_for_turn(store.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 0,
+            deferred: 1,
+        }
+    );
+
+    let cancel = CancellationToken::new();
+    let stop_on_user = cancel.clone();
+    let outcome = agent
+        .turn_asking_observed_with_cancel(
+            "Stop before send",
+            |_| {},
+            move |observation| {
+                if matches!(observation, TurnObservation::UserMessage(_)) {
+                    stop_on_user.cancel();
+                }
+            },
+            false,
+            |_| Answer::Unavailable,
+            cancel,
+        )
+        .await;
+    assert!(outcome.is_err());
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 1,
+            deferred: 3,
+        }
+    );
+
+    let copy = dir.path().join("survivor.db");
+    fs::copy(&db, &copy).unwrap();
+    fs::copy(db.with_extension("db-wal"), copy.with_extension("db-wal")).unwrap();
+    let reopened = Store::open(&copy).unwrap();
+    reopened.recover().unwrap();
+    assert_eq!(reopened.take(&take).unwrap().state, TakeState::Error);
+    let runs = reopened.runs(&take).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, RunState::Failed);
+    let stored = reopened.messages(&take).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].message.text(), "Stop before send");
+    assert!(reopened.model_calls(&take).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn synced_attach_store_syncs_empty_take_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let db = dir.path().join("recode.db");
+    let store = Arc::new(Store::open(&db).unwrap());
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
+    let mut agent = Agent::new(provider, "model", &project, &project).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+
+    assert_eq!(
+        store.commit_counts(),
+        CommitCounts {
+            synced: 1,
+            deferred: 0,
+        }
+    );
+
+    let copy = dir.path().join("empty-survivor.db");
+    fs::copy(&db, &copy).unwrap();
+    fs::copy(db.with_extension("db-wal"), copy.with_extension("db-wal")).unwrap();
+    let reopened = Store::open(&copy).unwrap();
+    let saved = reopened.take(&take).unwrap();
+    assert_eq!(saved.id, take);
+    assert_eq!(saved.state, TakeState::Idle);
+    assert_eq!(saved.message_count, 0);
 }

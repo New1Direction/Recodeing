@@ -115,6 +115,15 @@ impl Agent {
                 }
             }
         }
+        match self.record_loop_breaker(&call, &output) {
+            super::loop_breaker::BreakerAction::Hint(msg)
+            | super::loop_breaker::BreakerAction::Tripped(msg) => {
+                output.parts.push(Part::Text {
+                    text: clean_text(&msg)?,
+                });
+            }
+            super::loop_breaker::BreakerAction::None => {}
+        }
         Ok(Block::ToolResult {
             call_id: call.id,
             is_error: output.is_error,

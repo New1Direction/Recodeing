@@ -320,7 +320,7 @@ fn open_call(
     start: &ModelCallStart,
 ) -> Result<(RunId, ModelCallId), AskError> {
     let parent = store.take(take)?;
-    let overdub = store.create_take(
+    let overdub = store.create_take_for_request(
         &NewTake::new(parent.cwd, parent.project_root, parent.gain, model)
             .child_of(TakeKind::Overdub, take.clone(), None)
             .with_title(title),

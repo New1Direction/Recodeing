@@ -44,6 +44,7 @@ share, state, created_ms, updated_ms, message_count, totals }` (serde).
 | Call | Returns |
 | --- | --- |
 | `create_take(&NewTake)` | `Take`. `NewTake::new(cwd, project_root, gain, model)` then `.with_id/.with_title/.with_tags/.child_of(kind, parent, message)`. `bad_take` for an empty directory, a kind that does not fit its parent, a malformed id, or a model that is not `connection/model` |
+| `create_take_for_request(&NewTake)` | The same, for a take that a request is about to run in: it is on disk with that request's `sent` row (or `end_run`), not before. Not for an empty take that may wait before a turn starts |
 | `take(&id)` / `find_take(&id)` | `Take` / `Option<Take>` |
 | `resolve_take("01jab")` | `Take` by id prefix, with or without `tk_`. `NoSuchTake`, `AmbiguousTake` |
 | `children(&id)` | `Vec<Take>`, every kind, oldest first |
@@ -102,7 +103,7 @@ Intent before effect. Hashes are opaque strings the caller makes after redaction
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `start_run(&take, &RunId)` | `RunRecord` | Take becomes `Running`. `TakeBusy` if the take already has a running run, in any process |
+| `start_run(&take, &RunId)` | `RunRecord` | Take becomes `Running`. `TakeBusy` if the take already has a running run, in any process. Its commit waits for the next synced write (`model_call_sent`, an effectful `tool_intent` or `end_run`) |
 | `end_run(&run, &RunOutcome)` | `RunRecord` | `Finished { stop }` sets the take `Idle`; `Failed { code, message }` sets `Error`. Model calls still `sent` become `lost` |
 | `model_call_sent(&run, &ModelCallStart { channel, model, request_hash })` | `ModelCallId` | **Call before the request leaves**. `bad_call` if the model is not `connection/model` |
 | `model_call_completed(id, &ModelCallDone { usage, stop, cost_micro_usd, served_by }, Some(&reply))` | `Option<StoredMessage>` | Appends the reply and adds to the take's totals in the same transaction. `ModelCallDone::from_completion` |
@@ -236,12 +237,12 @@ position in the stored JSON. It never quotes the stored text.
 - Search has no stemming and does not segment scripts written without spaces.
 - No Remaster (importing other agents' transcripts); that needs a reader per foreign format.
 - Linux was not exercised: tests ran on macOS only. File locks use `std::fs::File::try_lock`.
-- Three kinds of commit are not synced themselves but with the next one that is: the intent and the
-  result of a read-only tool call, a message appended with `append_message_for_request`, and the
-  claim of a journaled request with its release. The log is written in order, so a power cut or a
-  system crash takes only the newest of them, and a request or an effect that got out always has
-  its row. A crash of the process alone loses nothing. `commit_counts()` says how many of each
-  kind an open store has made.
+- Five kinds of commit are not synced themselves but with the next one that is: a take created with
+  `create_take_for_request`, `start_run`, a message appended with `append_message_for_request`, the
+  intent and the result of a read-only tool call, and the claim of a journaled request with its
+  release. The log is written in order, so a power cut or a system crash takes only the newest of
+  them, and a request or an effect that got out always has its row. A crash of the process alone
+  loses nothing. `commit_counts()` says how many of each kind an open store has made.
 - Power loss on macOS: `synchronous=FULL` syncs every other commit, but macOS only makes the drive
   flush its own cache with `PRAGMA fullfsync`, which is not set (it slows every commit). A
   `sent` row survives a process or system crash; a power cut can still lose the last commits.

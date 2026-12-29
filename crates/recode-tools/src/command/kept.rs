@@ -76,6 +76,11 @@ impl Kept {
         }
     }
 
+    /// Approximate byte length of the retained redacted text.
+    pub(super) fn approx_len(&self) -> usize {
+        self.head.len() + self.tail.as_ref().map_or(0, |(a, _)| a.len())
+    }
+
     /// All of it.
     pub(super) fn text(&self) -> String {
         self.shortened(usize::MAX, usize::MAX, None).0
