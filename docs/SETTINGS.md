@@ -224,6 +224,8 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_ANTHROPIC_REFUSAL_FALLBACK` | `1` lets Anthropic answer a declined request with another of its models. The answer says so |
 | `RECODE_LOCAL_CHAT_URL` | The address of the `local` connection, on this computer only. Not set: `http://localhost:11434/v1` |
 | `RECODE_CLAUDE_PATH`, `RECODE_GEMINI_PATH` | Where the `claude` or `gemini` program is, when it is not on your `PATH` |
+| `RECODE_MARROW_TIER3` | Set to `1` to opt in to Chromium requests from the [personal Marrow preset](MCP_GUIDE.md#marrow-browser). The tool gate and daemon policy still apply. |
+| `MARROW_SOCKET` | Absolute path to your private `marrowd` Unix socket. Defaults to `/tmp/marrowd.sock`. |
 | `RECODE_CHROME_BIN` | The Chrome, Chromium or Edge that looks at pages. Not set: one that is installed. One in the project or a temporary folder is used only when it is named here |
 | `RECODE_NODE_BIN` | The Node.js, 24 or newer, that runs [Linux sandboxes](SANDBOX.md) |
 | `RECODE_MEMORY_DIR` | Where conversations are written as text files, as `--memory-dir`. Not set: `memory` in the data folder |

@@ -78,6 +78,7 @@ fn build_catalog_json(dirs: &Dirs) -> Value {
                 "icon": p.icon,
                 "category": p.category,
                 "description": p.description,
+                "setup_hint": entry.and_then(|s| mcp_catalog::setup_hint(p.id, Some(s))),
                 "secret_env": p.secret_env,
                 "secret_hint": p.secret_hint,
                 "secret_configured": secret_configured,
@@ -104,7 +105,7 @@ fn build_catalog_json(dirs: &Dirs) -> Value {
 
     let active_count = preset_rows
         .iter()
-        .filter(|r| r["installed"] == true && r["disabled"] == false)
+        .filter(|r| r["installed"] == true && r["disabled"] == false && r["setup_hint"].is_null())
         .count()
         + custom_rows
             .iter()

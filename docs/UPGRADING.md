@@ -1,7 +1,20 @@
-# Upgrading from 1.31.0
+# Upgrading Recodeing
 
-For most people there is nothing to do: settings, keys, conversations and snapshots open as they are, and no command,
-flag or setting went away. This page lists what acts differently after the update. The [changelog](../CHANGELOG.md) summarizes the update.
+## Trying the unreleased build after 1.35.0
+
+**Use a separate `RECODE_HOME` to try this branch.** Opening an existing conversation database
+with the new build applies schema 8 for background helper reports. Before upgrading your normal
+data, quit all Recodeing processes and back up the entire data directory, including any SQLite
+WAL files. Keep that backup outside the active data directory.
+
+**Limits.** Version 1.35.0 cannot open a schema 8 database. To return to 1.35.0,
+close the new build and use your untouched original data or restore the backup to a separate
+directory. A restored backup lacks later conversations. Never change the schema number by hand.
+
+## Earlier upgrade notes for 1.31.0
+
+The following notes apply to the original upgrade from 1.31.0. See the
+[changelog](../CHANGELOG.md) for changes in later releases.
 
 ## Before you update
 

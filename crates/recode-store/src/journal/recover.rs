@@ -12,6 +12,7 @@ impl Store {
     ///   request of unknown cost;
     /// - its `running` runs become `interrupted`, and their takes are set to `error` (unless
     ///   another run of the take is running);
+    /// - its unfinished background helpers become `lost`. Committed reports await delivery;
     /// - the tool calls of those runs that have an intent and no result are reported, and left
     ///   open for the caller to resolve;
     /// - its open spend claims end: a journaled request's claim is released, as its call is
@@ -88,6 +89,10 @@ impl Store {
             let mut another = tx.prepare_cached(
                 "SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running' LIMIT 1",
             )?;
+            let mut lose_helpers = tx.prepare_cached(
+                "UPDATE background_helpers SET state = 'lost'
+                 WHERE run_id = ?1 AND state = 'running'",
+            )?;
             for owner in &dead {
                 recovery.lost_calls.extend(lose_calls(
                     tx,
@@ -102,6 +107,7 @@ impl Store {
 
                 for mut run in runs_of.remove(owner).unwrap_or_default() {
                     interrupt.execute(params![run.id.as_str(), now])?;
+                    lose_helpers.execute([run.id.as_str()])?;
                     run.state = RunState::Interrupted;
                     run.ended_ms = Some(now);
                     recovery

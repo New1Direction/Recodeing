@@ -125,20 +125,41 @@ pub(crate) fn close(db: &Store, take: &TakeId, run: &RunRecord) -> Result<String
     let last_seq = context.iter().map(|stored| stored.seq).max().unwrap_or(0);
     let messages: Vec<Message> = context.into_iter().map(|stored| stored.message).collect();
 
+    let helpers = db.background_helpers(&run.id)?;
     let mut missing = Vec::new();
     let unanswered = messages.last().map(Message::tool_calls).unwrap_or_default();
     if !unanswered.is_empty() {
         let answers = unanswered.iter().map(|call| {
+            if let Some(helper) = helpers.iter().find(|helper| helper.call_id == call.id) {
+                return Block::tool_result_text(
+                    call.id.clone(),
+                    format!("Background helper bg{} was registered. See its separate report before considering any more work.", helper.number),
+                    false,
+                );
+            }
             let journaled = calls.iter().find(|record| record.call_id == call.id);
             Block::tool_result_text(call.id.clone(), what_is_known(journaled), true)
         });
         missing.push(Message::tool_results(answers.collect()));
     }
-    missing.extend(background::notes_for_lost_helpers(&messages));
+    if helpers.is_empty() {
+        // Older releases recorded helper activity only in the text of a conversation.
+        missing.extend(background::notes_for_lost_helpers(&messages, &calls));
+    }
     if !missing.is_empty() && !db.append_if_unchanged(take, last_seq, &missing)? {
         return Err(AgentError::Session(
             "the saved conversation changed in another process; reopen it before continuing".into(),
         ));
+    }
+
+    // Complete the tool batch first, then deliver any saved results. Each append
+    // and its delivery marker are committed together, even across repeated opens.
+    for helper in helpers.into_iter().filter(|h| h.delivered_seq.is_none()) {
+        let lost = Message::user(format!(
+            "Background helper bg{} ended when Recodeing stopped. No report was saved. Its outcome is unknown and it was not retried.",
+            helper.number
+        )).with_kind(recode_core::MessageKind::HelperReport);
+        db.deliver_helper_report(&run.id, &helper.call_id, Some(&lost))?;
     }
 
     let request_lost = db

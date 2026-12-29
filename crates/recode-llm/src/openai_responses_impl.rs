@@ -7,7 +7,6 @@ use crate::http::{
 };
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
-use bytes::Bytes;
 use futures_util::stream;
 use recode_core::{
     Block, CancellationToken, Completion, EventStream, ImageSource, LlmError, Message,
@@ -1027,12 +1026,11 @@ async fn send(
     base_url: &str,
     transport: &Transport,
     headers: HeaderMap,
-    request: ModelRequest,
+    mut request: ModelRequest,
     shape: Shape,
     cancel: CancellationToken,
 ) -> Result<EventStream, LlmError> {
-    let body = serde_json::to_vec(&request_body(&request, shape)?)
-        .map_err(|_| LlmError::Routing("could not encode OpenAI request".into()))?;
+    let body = transport.history.responses(&mut request, shape)?;
     let base = base_url.trim_end_matches('/');
     let url = if base.ends_with("/v1") {
         format!("{base}/responses")
@@ -1044,7 +1042,7 @@ async fn send(
         Shape::ChatGptPlan => &classify_plan,
     };
     let response_body = transport
-        .post_json(&url, &headers, Bytes::from(body), classify, &cancel)
+        .post_json(&url, &headers, body, classify, &cancel)
         .await?;
     let content_type = response_body
         .headers()

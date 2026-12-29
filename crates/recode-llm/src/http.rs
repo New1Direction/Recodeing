@@ -250,6 +250,7 @@ pub struct Transport {
     connection: String,
     idle_timeout: Duration,
     retry: RetryPolicy,
+    pub(crate) history: crate::wire_history::History,
 }
 
 impl Transport {
@@ -260,6 +261,7 @@ impl Transport {
             connection: connection.to_string(),
             idle_timeout: options.idle_timeout,
             retry: options.retry.clone(),
+            history: Default::default(),
         })
     }
 

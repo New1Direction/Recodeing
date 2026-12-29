@@ -2,6 +2,25 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Ask a read-only question with `/side` in the terminal. Review the answer before sharing it with `/side send`.
+- Install the Marrow Browser MCP preset from Studio or the CLI. Chromium requests require explicit opt-in.
+- Recover committed background helper reports after a crash. Native helpers share the parent's spending limit.
+
+### Changed
+
+- **Conversation database upgrade.** Opening a database with this build applies schema 8.
+  Back up first or use a separate `RECODE_HOME` for trials. Earlier releases cannot open the upgraded database.
+- Reuse encoded history for supported Anthropic and OpenAI requests. Refresh changed MCP tool lists between requests.
+
+### Fixed
+
+- Saved conversations can compact between completed tool steps. The next request sees the checkpoint
+  and verification still accounts for earlier edits. Original messages remain in the archive.
+
 ## [1.35.0] - 2026-12-29
 
 ### Added

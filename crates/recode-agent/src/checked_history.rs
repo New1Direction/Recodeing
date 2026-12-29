@@ -14,7 +14,7 @@
 //! # Limits
 //!
 //! - It holds a second copy of the conversation in memory.
-//! - The request is still copied, and written as JSON whole, when it is sent.
+//! - The request is still copied. Some adapters reuse the encoded message prefix.
 //! - Two tool inputs that differ only in the order of their keys count as the same, so the hash of
 //!   the first stands for both.
 

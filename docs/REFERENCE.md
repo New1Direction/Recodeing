@@ -2182,16 +2182,25 @@ arrives. The TUI shows the report as a row of its own. Line out writes a `helper
 [`recode-line@v1`](../spec/recode-line-v1.md#helper_report). A saved conversation keeps each report
 as a message of kind `helper_report`.
 
-**Limits.** A helper never outlives its turn; none reports in a later turn. Under a spend ceiling a
-background call is refused with `background_unmetered`, and helpers can still run blocking. Up to
-three helpers run per turn, background or not, and they share the model request limit with the
-main agent, so a busy helper can use requests the main agent wanted. A report can arrive several
-steps after its helper started, when the agent may have done the same work; the started result
-asks it not to. Waiting at the end of a reply listens for helpers and cancellation, not for new
-messages: a message typed meanwhile is delivered at the next point. If the process dies while a
-helper runs, the helper is lost, its copy may remain, and a resumed conversation shows that it
-started but has no report. An older Recodeing cannot open a conversation that holds a helper
-report. With `--provider claude-agent`, the main agent and its helpers share one Claude Code
+For a saved conversation the store records the run and tool call before dispatch. It saves
+the redacted report before notifying the parent. Appending it to the conversation also records
+its delivery in the same transaction. After a crash, reopening the conversation delivers a
+saved report once or marks the helper lost. Recovery still works after compaction. The helper
+is never restarted automatically. For workers that must continue after a controller restart,
+use [Bots](BOTS.md#recovery).
+
+Native helpers share the parent's spend ceiling. Each request must fit together with every
+other request in flight. If a background helper's reservation blocks the next parent request,
+the parent waits for a report and checks the new total before sending. An unknown cost blocks
+further requests under the ceiling. External CLI workers that cannot report costs are refused
+under a ceiling (`spend_unmetered`).
+
+**Limits.** A helper runs within one turn. A crash can leave its temporary copy behind and lose
+a report that had yet to reach storage. The helper journal uses schema 8. Older builds cannot
+open an upgraded database. Up to three helpers run per turn and share the main agent's request
+limit. A busy helper can consume requests or spend the main agent needed. A report can arrive
+several steps after the helper started. Messages typed during a wait reach the next delivery
+point. With `--provider claude-agent`, the main agent and its helpers share one Claude Code
 process: each switch between them starts a new one and sends that agent's whole conversation
 again, so background helpers there cost more time and tokens. The app does not pass the flag. Not
 measured yet: the flag stays off by default until a
@@ -2503,7 +2512,15 @@ The tasks of `--worktree-task` share one budget too: each of these limits, and t
 below, is for all tasks together. A task that reaches one ends with an error, and what it had changed is on its branch.
 Budgets are not persisted across a resumed conversation or a new invocation; the
 [spend ceiling](#spend-ceiling) is the one exception. Long conversations can
-still exceed a provider's context limit; automatic compaction is not yet implemented. When the
+still exceed a provider's context limit. With automatic compaction enabled and a known window,
+the agent adds an estimate for tool results to the latest input count. At the configured
+threshold it can checkpoint a saved conversation between completed steps. The next request
+uses the summary and retained guidance. The original messages remain available for recall.
+Only the owner of the current run can do this. Pending calls or a changed revision block
+the write. Manual compaction still requires an idle conversation.
+
+**Limits.** The estimate uses one token per four bytes of tool output. The deterministic
+summary uses no model call. A configured model summary can incur a charge. When the
 build knows the model's context window and observed input counts total at least 90% of it, the
 agent warns once per turn. Missing counts remain unknown, so no warning does not prove the next
 request will fit. Model limits in the build may be outdated. You can review and apply your own

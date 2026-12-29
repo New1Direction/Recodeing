@@ -52,6 +52,11 @@ async fn cancelling_while_waiting_stops_helpers_at_once_and_removes_their_copies
     );
     let saved = saved_reports(&store, &take);
     assert_eq!(saved.len(), 1, "{saved:?}");
+    let run = &store.runs(&take).unwrap()[0].id;
+    let records = store.background_helpers(run).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, recode_store::HelperState::Stopped);
+    assert!(records[0].delivered_seq.is_some());
     assert!(
         saved[0].starts_with(
             "Background helper bg1 (code) was stopped before it finished: the turn was cancelled."

@@ -17,6 +17,29 @@ struct CallFailure {
     may_have_dispatched: bool,
 }
 
+fn requests_chromium(tool: &str, arguments: &Map<String, Value>) -> bool {
+    tool == "screenshot"
+        || arguments
+            .get("tier")
+            .is_some_and(|v| !matches!(v.as_str(), Some("1" | "2" | "auto")))
+        || ["require_visual", "auto_escalate"]
+            .iter()
+            .any(|key| arguments.get(*key).is_some_and(|v| v != false))
+}
+
+#[test]
+fn marrow_native_reads_and_visual_opt_ins_are_distinct() {
+    use serde_json::json;
+    let needs_opt_in = |v: Value| requests_chromium("open", v.as_object().unwrap());
+    assert!(!needs_opt_in(json!({})));
+    assert!(!needs_opt_in(json!({"tier":"2","auto_escalate":false})));
+    assert!(needs_opt_in(json!({"tier":"3"})));
+    assert!(needs_opt_in(json!({"tier":"auto-escalate"})));
+    assert!(needs_opt_in(json!({"require_visual":true})));
+    assert!(needs_opt_in(json!({"auto_escalate":true})));
+    assert!(requests_chromium("screenshot", &Map::new()));
+}
+
 impl CallFailure {
     fn before(error: McpError) -> Self {
         Self {
@@ -152,6 +175,33 @@ impl Hub {
             },
             None => Some(current),
         };
+        if server == "marrow" {
+            let socket = lock(&self.inner.state)
+                .slots
+                .get(server)
+                .and_then(|slot| slot.marrow_socket.clone());
+            if let Some(path) = socket {
+                let reason = if requests_chromium(tool, &arguments)
+                    && (self.inner.options.env)("RECODE_MARROW_TIER3").as_deref() != Some("1")
+                {
+                    Some(
+                        "Chromium is off for this preset. The user can opt in by launching Recodeing with RECODE_MARROW_TIER3=1 and configuring Tier 3 in marrowd.",
+                    )
+                } else {
+                    recode_ext::mcp_catalog::marrow_socket_issue(&path)
+                };
+                if let Some(reason) = reason {
+                    return convert::rejected_error_output(
+                        server,
+                        tool,
+                        &McpError::NotReady {
+                            server: server.into(),
+                            state: reason.into(),
+                        },
+                    );
+                }
+            }
+        }
         let options = CallOptions {
             cancel: Some(cx.cancel.clone()),
             asker: Some(Arc::new(HostAsker(cx.host.clone()))),

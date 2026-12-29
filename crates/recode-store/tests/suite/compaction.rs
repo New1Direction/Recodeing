@@ -512,3 +512,99 @@ fn nine_helper_reports_do_not_stop_compaction() {
         .unwrap();
     assert_eq!(texts(&store.context(&take.id).unwrap()), ["compacted"]);
 }
+
+#[test]
+fn only_the_owner_can_checkpoint_its_settled_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.db");
+    let store = open(&path);
+    let other = open(&path);
+    let take = new_take(&store).id;
+    let run = RunId::new();
+    store.start_run(&take, &run).unwrap();
+    store.append_message(&take, &user("inspect")).unwrap();
+    let revision = store
+        .compaction_snapshot_for_run(&take, &run)
+        .unwrap()
+        .revision;
+    let message = summary("inspected");
+    for result in [
+        other.compaction_snapshot_for_run(&take, &run),
+        store.compaction_snapshot_for_run(&take, &RunId::new()),
+        store.compaction_snapshot(&take),
+    ] {
+        assert_eq!(result.unwrap_err().code(), "context_not_idle");
+    }
+    assert_eq!(
+        other
+            .bounce_automatic(&take, Some(&run), &revision, &message, (100, 10), &[])
+            .unwrap_err()
+            .code(),
+        "context_not_idle"
+    );
+    store.append_message(&take, &user("later")).unwrap();
+    assert_eq!(
+        store
+            .bounce_automatic(&take, Some(&run), &revision, &message, (100, 10), &[])
+            .unwrap_err()
+            .code(),
+        "context_changed"
+    );
+    let revision = store
+        .compaction_snapshot_for_run(&take, &run)
+        .unwrap()
+        .revision;
+    store
+        .tool_intent(
+            &run,
+            &ToolIntent {
+                call_id: "open".into(),
+                tool: "write_file".into(),
+                input_hash: "sha256:test".into(),
+                effect: Effect::NonIdempotentEffect,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .bounce_automatic(&take, Some(&run), &revision, &message, (100, 10), &[])
+            .unwrap_err()
+            .code(),
+        "context_not_idle"
+    );
+    assert!(store.bounces(&take).unwrap().is_empty());
+}
+
+#[test]
+fn automatic_notes_are_refreshed_once_and_bad_updates_roll_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("notes.db"));
+    let take = new_take(&store).id;
+    let run = RunId::new();
+    store.start_run(&take, &run).unwrap();
+    store.append_message(&take, &user("inspect")).unwrap();
+    let update = |body: &str| {
+        let rev = store
+            .compaction_snapshot_for_run(&take, &run)
+            .unwrap()
+            .revision;
+        let notes = Message::user(format!("[Recodeing preserved notes]\n{body}"))
+            .with_kind(MessageKind::Harness);
+        store.bounce_automatic(
+            &take,
+            Some(&run),
+            &rev,
+            &summary("summary"),
+            (100, 10),
+            &[notes],
+        )
+    };
+    update("first").unwrap();
+    update("second").unwrap();
+    assert!(update(&"x".repeat(260 * 1024)).is_err());
+    assert_eq!(store.bounces(&take).unwrap().len(), 2);
+    assert_eq!(
+        texts(&store.context(&take).unwrap()),
+        ["summary", "[Recodeing preserved notes]\nsecond"]
+    );
+}

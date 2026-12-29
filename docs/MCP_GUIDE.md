@@ -58,7 +58,40 @@ recode mcp add github --secret ghp_your_token
 recode mcp remove github
 ```
 
-Built-in presets include `github`, `playwright`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, and `recode-tui`. When `--secret` is provided (or pasted in Studio), the credential is saved inside the owner-only (`0600`) `mcp-secrets.json` lockbox in your Recodeing data directory while `settings.json` stores only a `${VAR_NAME}` reference.
+Built-in presets include `github`, `playwright`, `marrow`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, and `recode-tui`. When `--secret` is provided (or pasted in Studio), the credential is saved inside the owner-only (`0600`) `mcp-secrets.json` lockbox in your Recodeing data directory while `settings.json` stores only a `${VAR_NAME}` reference.
+
+### Marrow Browser
+
+Install [Marrow](https://github.com/New1Direction/marrow/releases/tag/v0.4.0) on Linux or
+Apple Silicon first. Put `marrow` on the PATH of the process running Recodeing. Choose
+**Marrow Browser → Install** in Studio or run `recode mcp add marrow`. Both save the absolute
+client path and the arguments `connect recodeing`. They leave a different existing configuration
+alone. You can do this before the daemon starts.
+
+Start `marrowd` separately with a dedicated browsing profile. Keep the vault key with
+the daemon. For a custom socket, start the daemon with `--socket /absolute/path` and set
+`MARROW_SOCKET` to the same path when starting Recodeing. The default is `/tmp/marrowd.sock`.
+Check the connection and select the server in the CLI.
+
+```sh
+marrow doctor --json
+recode mcp inspect marrow --personal
+recode --mcp-server marrow --gate ask
+```
+
+The preset offers `open`, `snapshot`, `wait`, `act`, `preview`, `screenshot` and `stats`.
+For agent requests that explicitly use Chromium, configure a Tier 3 browser on the daemon
+and start the session with `RECODE_MARROW_TIER3=1 recode --mcp-server marrow --gate ask`.
+Screenshots, Tier 3, automatic escalation and requests for visual rendering require this
+opt-in. The usual MCP gate still applies. A refusal sends no action to Marrow.
+
+**Limits.** Studio manages the preset. The CLI runs the tools. Recodeing checks the socket
+type, ownership and privacy before sending an agent call. This cannot verify daemon health,
+authenticate the peer or prevent a replacement after the check. The daemon controls its own
+policies and existing tabs. For a native-only session, leave Chromium and automatic escalation
+unconfigured on the daemon and use a fresh profile. The preset controls apply only to this
+personal integration. The built-in browser and custom MCP definitions keep their own behavior.
+Run `cargo test -p recode --test marrow` to check setup and refused calls with a local fixture.
 
 ## Choose where to configure a server
 

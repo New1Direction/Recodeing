@@ -21,13 +21,13 @@ pub(super) struct CallsWith<'a> {
 }
 
 impl Agent {
-    /// The results of `calls`, in order, and whether the person closed a question without an answer. `tools` is
-    /// another list afterwards when a call started a server.
+    /// The results of `calls`, in order, and whether the person closed a question without an answer.
+    /// A reply keeps its original tool handles through its last call.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_calls(
         &self,
         calls: &[ToolCall],
-        tools: &mut mcp::Snapshot,
+        tools: &mcp::Snapshot,
         rolling: &mut Option<super::finish::Rolling>,
         with: CallsWith<'_>,
         ask: &mut impl FnMut(&Question) -> Answer,
@@ -68,7 +68,6 @@ impl Agent {
             }
             let effect = self.record_tool_intent(with.run, tools, &call).await?;
             super::finish::call_begins(rolling, &call.name, &call.input, effect);
-            let starts_server = tools.starts_server(&call);
             let started = Instant::now();
             on_update(Update::ToolCall(&call));
             on_observation(TurnObservation::ToolStarted {
@@ -111,11 +110,6 @@ impl Agent {
                 .await?;
             super::finish::call_ended(rolling, effect);
             results.push(block);
-            // The server that just started may list its tools differently than last
-            // time. If the new list cannot be taken, calls to it say why.
-            if starts_server && let Ok(current) = self.offered_tools_for_turn(with.cancel).await {
-                *tools = current;
-            }
         }
         Ok((results, question_closed))
     }

@@ -55,6 +55,7 @@ pub mod routing;
 mod routing_tables;
 mod sent_history;
 pub mod sse;
+mod wire_history;
 pub mod worst_case;
 
 pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};

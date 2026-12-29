@@ -1,8 +1,7 @@
 //! Curated 1-Click MCP Integrations Catalog and owner-only (`0600`) `mcp-secrets.json` lockbox.
 //!
-//! Lets users install, toggle, or remove verified MCP servers (GitHub, Playwright, PostgreSQL,
-//! SQLite, Linear, Sentry, Stripe, Recode TUI) in 1 click without hand-editing JSON or putting
-//! raw API tokens into `settings.json`.
+//! Lets users configure, pause or remove personal MCP servers without editing JSON or
+//! putting raw API tokens into `settings.json`.
 
 use crate::fsutil::read_text;
 use crate::settings;
@@ -18,6 +17,7 @@ use std::path::Path;
 
 const MCP_SECRETS_FILE: &str = "mcp-secrets.json";
 const MAX_MCP_SECRETS_BYTES: u64 = 64 * 1024;
+const MARROW_SOCKET: &str = "${MARROW_SOCKET:-/tmp/marrowd.sock}";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpCatalogPreset {
@@ -47,6 +47,15 @@ pub fn presets() -> Vec<McpCatalogPreset> {
             icon: "globe",
             category: "Browser & E2E",
             description: "Drive headless Chromium tabs, accessibility snapshots, forms, and E2E flows.",
+            secret_env: None,
+            secret_hint: None,
+        },
+        McpCatalogPreset {
+            id: "marrow",
+            title: "Marrow Browser",
+            icon: "globe",
+            category: "Browser & E2E",
+            description: "Connect a local Marrow installation to browse pages. Start marrowd separately. Chromium needs explicit opt-in.",
             secret_env: None,
             secret_hint: None,
         },
@@ -133,6 +142,24 @@ pub fn build_preset_server(id: &str) -> Option<McpServer> {
             args: vec!["-y".into(), "@playwright/mcp@latest".into()],
             ..McpServer::default()
         },
+        "marrow" => McpServer {
+            command: Some("marrow".into()),
+            args: vec!["connect".into(), "recodeing".into()],
+            env: BTreeMap::from([("MARROW_SOCKET".into(), MARROW_SOCKET.into())]),
+            // Keep vault exports, policy changes and human login out of the agent's catalog.
+            include_tools: [
+                "open",
+                "snapshot",
+                "wait",
+                "act",
+                "preview",
+                "screenshot",
+                "stats",
+            ]
+            .map(str::to_owned)
+            .into(),
+            ..McpServer::default()
+        },
         "postgres" => McpServer {
             command: Some("npx".into()),
             args: vec![
@@ -190,6 +217,76 @@ pub fn build_preset_server(id: &str) -> Option<McpServer> {
         _ => return None,
     };
     Some(server)
+}
+
+/// Distinguish the local preset from manually configured connectors with the same name.
+pub fn is_marrow_preset(name: &str, server: &McpServer) -> bool {
+    name == "marrow"
+        && server.url.is_none()
+        && server.args == ["connect", "recodeing"]
+        && server.env.get("MARROW_SOCKET").map(String::as_str) == Some(MARROW_SOCKET)
+        && server
+            .command
+            .as_deref()
+            .is_some_and(|cmd| Path::new(cmd).is_absolute())
+        && !server.include_tools.is_empty()
+}
+
+// Store an absolute path. MCP servers start in the project's directory, which must
+// never decide which executable a catalog entry launches.
+#[cfg(unix)]
+fn marrow_executable(path: &std::ffi::OsStr) -> Option<String> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("marrow"))
+        .find(|file| {
+            file.is_file() && rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
+        })?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
+
+#[cfg(not(unix))]
+fn marrow_executable(_: &std::ffi::OsStr) -> Option<String> {
+    None
+}
+
+/// Check metadata only. A live daemon is verified separately by `marrow doctor`.
+pub fn marrow_socket_issue(socket: &Path) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        if !socket.is_absolute() {
+            return Some("Set MARROW_SOCKET to an absolute path to your local marrowd socket.");
+        }
+        let Ok(meta) = fs::symlink_metadata(socket) else {
+            return Some("Start marrowd on the selected socket and run `marrow doctor --json`.");
+        };
+        if !meta.file_type().is_socket()
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+        {
+            return Some("Marrow needs a private Unix socket owned by this user (mode 0600).");
+        }
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        Some("The Marrow preset requires macOS or Linux.")
+    }
+}
+
+/// Catalog feedback only. The hub validates the actual resolved socket before dispatch.
+pub fn setup_hint(name: &str, installed: Option<&McpServer>) -> Option<&'static str> {
+    if name != "marrow" || installed.is_some_and(|server| !is_marrow_preset(name, server)) {
+        return None;
+    }
+    let socket = std::env::var_os("MARROW_SOCKET")
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| "/tmp/marrowd.sock".into());
+    marrow_socket_issue(Path::new(&socket))
 }
 
 fn valid_env_key(key: &str) -> bool {
@@ -267,20 +364,34 @@ pub fn install_preset(
 ) -> Result<McpCatalogPreset, String> {
     let preset =
         find_preset(preset_id).ok_or_else(|| format!("unknown MCP preset `{preset_id}`"))?;
-    let server =
+    let mut server =
         build_preset_server(preset.id).ok_or_else(|| format!("cannot build `{}`", preset.id))?;
+    if preset.id == "marrow" {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let binary = marrow_executable(&path)
+            .ok_or("Install Marrow on macOS or Linux and add its bin directory to PATH first.")?;
+        server.command = Some(binary);
+    }
     if let (Some(env_key), Some(val)) = (preset.secret_env, secret_value)
         && !val.trim().is_empty()
     {
         save_mcp_secret(&dirs.data, env_key, val)?;
     }
     let val = serde_json::to_value(&server).map_err(|e| e.to_string())?;
-    settings::write_setting(
-        &dirs.settings_file(),
-        &["mcp", "servers", preset.id],
-        Some(&val),
-    )
+    let conflict = Cell::new(false);
+    settings::change_settings(&dirs.settings_file(), |held| {
+        let current = &held["mcp"]["servers"][preset.id];
+        // A manual connector may point to a different daemon or restrict the tools.
+        conflict.set(preset.id == "marrow" && !current.is_null() && current != &val);
+        if conflict.get() {
+            return vec![];
+        }
+        vec![(vec!["mcp", "servers", preset.id], Some(val.clone()))]
+    })
     .map_err(|e| format!("cannot update settings.json: {e}"))?;
+    if conflict.get() {
+        return Err("A different Marrow configuration exists. Inspect it with `recode mcp inspect marrow --personal` before replacing it.".into());
+    }
     Ok(preset)
 }
 
@@ -317,6 +428,25 @@ pub fn remove_personal_server(dirs: &Dirs, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn marrow_refuses_relative_missing_non_socket_and_linked_targets() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        let link = dir.path().join("socket");
+        assert!(marrow_socket_issue(Path::new("local.sock")).is_some());
+        assert!(
+            marrow_socket_issue(&file)
+                .unwrap()
+                .contains("marrow doctor")
+        );
+        fs::write(&file, "test").unwrap();
+        symlink(&file, &link).unwrap();
+        assert!(marrow_socket_issue(&file).unwrap().contains("0600"));
+        assert!(marrow_socket_issue(&link).unwrap().contains("0600"));
+    }
 
     #[test]
     fn a_damaged_lockbox_is_not_replaced_by_the_one_new_secret() {

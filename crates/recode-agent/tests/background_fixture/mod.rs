@@ -27,6 +27,7 @@ pub struct RoleRouted {
     helper: Arc<MockProvider>,
     gate: Arc<Semaphore>,
     hold: Arc<AtomicUsize>,
+    wait: Arc<AtomicUsize>,
     roots: Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
@@ -66,6 +67,12 @@ impl Provider for RoleRouted {
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
         if !is_helper(&request) {
+            if self.parent.requests().len() == self.wait.load(Ordering::SeqCst) {
+                // Keep the parent at this step until a helper has actually acquired its permit.
+                while self.roots.lock().unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            }
             if self.parent.requests().len() == self.hold.load(Ordering::SeqCst) {
                 let answered = self.helper.requests().len();
                 self.gate.add_permits(1);
@@ -94,6 +101,7 @@ pub struct Fixture {
     pub helper: Arc<MockProvider>,
     pub gate: Arc<Semaphore>,
     pub hold: Arc<AtomicUsize>,
+    pub wait: Arc<AtomicUsize>,
     pub roots: Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
@@ -150,12 +158,14 @@ pub fn fixture(
     let helper = Arc::new(MockProvider::with_steps("mock", helper));
     let gate = Arc::new(Semaphore::new(0));
     let hold = Arc::new(AtomicUsize::new(usize::MAX));
+    let wait = Arc::new(AtomicUsize::new(usize::MAX));
     let roots = Arc::new(std::sync::Mutex::new(Vec::new()));
     let routed = Arc::new(RoleRouted {
         parent: parent.clone(),
         helper: helper.clone(),
         gate: gate.clone(),
         hold: hold.clone(),
+        wait: wait.clone(),
         roots: roots.clone(),
     });
     let mut agent = Agent::new(routed, "mock", &root, &home).unwrap();
@@ -169,6 +179,7 @@ pub fn fixture(
         helper,
         gate,
         hold,
+        wait,
         roots,
     };
     (fixture, agent)

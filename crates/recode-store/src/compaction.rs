@@ -4,7 +4,7 @@ use crate::StoreError;
 use crate::messages::{BouncePoint, IndexText, StoredMessage, append_in, query_messages};
 use crate::store::{Result, Store};
 use crate::takes::require_take_exists;
-use recode_core::{Block, Message, MessageKind, Role, TakeId};
+use recode_core::{Block, Message, MessageKind, Role, RunId, TakeId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +75,16 @@ pub struct CompactionSourcePage {
 }
 
 fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
+    checked_snapshot(conn, take, None)
+}
+
+// The only exception to idle-only compaction is the owner of this exact running
+// turn, between completed steps. All calls still have to have settled.
+fn checked_snapshot(
+    conn: &Connection,
+    take: &TakeId,
+    active: Option<(&RunId, &str)>,
+) -> Result<CompactionSnapshot> {
     require_take_exists(conn, take)?;
     let revision: ContextRevision = conn.query_row(
         "SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE take_id = ?1), 0), \
@@ -91,27 +101,27 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     )?;
     // A call that a dead process left open stays open: its outcome is unknown for good. Once a later
     // run has finished, the conversation has an answer to it and is as settled as any other.
+    let (run, owner) = active.unzip();
     let unresolved: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running') \
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running' \
+                        AND (?2 IS NULL OR id != ?2 OR owner != ?3)) \
           OR EXISTS(SELECT 1 FROM model_calls WHERE take_id = ?1 AND state = 'sent') \
           OR EXISTS(SELECT 1 FROM tool_calls JOIN runs ON runs.id = tool_calls.run_id \
                     WHERE tool_calls.take_id = ?1 AND outcome IS NULL \
                       AND runs.state != 'interrupted')",
-        [take.as_str()],
+        params![take.as_str(), run.map(RunId::as_str), owner],
         |row| row.get(0),
     )?;
-    let latest_run: Option<String> = conn
+    let latest_ok: Option<bool> = conn
         .query_row(
-            "SELECT state FROM runs WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1",
-            [take.as_str()],
+            "SELECT CASE WHEN ?2 IS NULL THEN state = 'finished' \
+                         ELSE state = 'running' AND id = ?2 AND owner = ?3 END \
+             FROM runs WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1",
+            params![take.as_str(), run.map(RunId::as_str), owner],
             |row| row.get(0),
         )
         .optional()?;
-    if unresolved
-        || latest_run
-            .as_deref()
-            .is_some_and(|state| state != "finished")
-    {
+    if unresolved || !latest_ok.unwrap_or(active.is_none()) {
         return Err(StoreError::ContextNotIdle);
     }
 
@@ -251,6 +261,16 @@ impl Store {
     /// limits. Database work and SQLite memory are not bounded by the guidance limits.
     pub fn compaction_snapshot(&self, take: &TakeId) -> Result<CompactionSnapshot> {
         self.read(|conn| snapshot_in(conn, take))
+    }
+
+    /// Checkpoint for the current turn only. Reject a different writer, any
+    /// unresolved call, or a run that has already ended.
+    pub fn compaction_snapshot_for_run(
+        &self,
+        take: &TakeId,
+        run: &RunId,
+    ) -> Result<CompactionSnapshot> {
+        self.read(|conn| checked_snapshot(conn, take, Some((run, self.owner()))))
     }
 
     /// Read an idle context and revision in one transaction, refusing to truncate it.
@@ -469,10 +489,66 @@ impl Store {
         before_tokens: Option<u64>,
         after_tokens: Option<u64>,
     ) -> Result<BouncePoint> {
+        self.commit_bounce(
+            take,
+            None,
+            expected,
+            summary,
+            (before_tokens, after_tokens),
+            &[],
+        )
+    }
+
+    /// Commit an automatic checkpoint after a settled step or an idle turn.
+    /// New notes and lessons replace their previous effective copies atomically.
+    /// As with manual compaction, callers must screen all text for secrets.
+    pub fn bounce_automatic(
+        &self,
+        take: &TakeId,
+        run: Option<&RunId>,
+        expected: &ContextRevision,
+        summary: &Message,
+        tokens: (u64, u64),
+        refreshed: &[Message],
+    ) -> Result<BouncePoint> {
+        self.commit_bounce(
+            take,
+            run,
+            expected,
+            summary,
+            (Some(tokens.0), Some(tokens.1)),
+            refreshed,
+        )
+    }
+
+    fn commit_bounce(
+        &self,
+        take: &TakeId,
+        run: Option<&RunId>,
+        expected: &ContextRevision,
+        summary: &Message,
+        (before_tokens, after_tokens): (Option<u64>, Option<u64>),
+        refreshed: &[Message],
+    ) -> Result<BouncePoint> {
         check_summary(summary)?;
+        let mut replace = Vec::new();
+        for message in refreshed {
+            let text = message.text();
+            let prefix = [
+                "[Recodeing preserved notes]\n",
+                "[Recodeing verified project lessons]\n",
+            ]
+            .into_iter()
+            .find(|tag| text.starts_with(tag))
+            .ok_or_else(|| StoreError::BadBounce("unknown guidance refresh".into()))?;
+            if message.meta.kind != MessageKind::Harness || replace.contains(&prefix) {
+                return Err(StoreError::BadBounce("invalid guidance refresh".into()));
+            }
+            replace.push(prefix);
+        }
         let now = self.now_ms();
         self.write(|tx| {
-            let current = snapshot_in(tx, take)?;
+            let current = checked_snapshot(tx, take, run.map(|id| (id, self.owner())))?;
             if current.revision != *expected {
                 return Err(StoreError::ContextChanged);
             }
@@ -491,9 +567,22 @@ impl Store {
                 |row| row.get(0),
             )?;
             for original in current.guidance {
+                if replace
+                    .iter()
+                    .any(|tag| original.message.text().starts_with(tag))
+                {
+                    continue;
+                }
                 let copy =
                     Message::user_blocks(original.message.blocks).with_kind(MessageKind::Harness);
                 append_in(tx, take.as_str(), &copy, &IndexText::None, now)?;
+            }
+            if !refreshed.is_empty() {
+                for message in refreshed {
+                    append_in(tx, take.as_str(), message, &IndexText::None, now)?;
+                }
+                // Reject unsupported blocks or excessive guidance before committing.
+                checked_snapshot(tx, take, run.map(|id| (id, self.owner())))?;
             }
             Ok(BouncePoint {
                 n,

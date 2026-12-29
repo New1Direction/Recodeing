@@ -192,8 +192,8 @@ impl Agent {
     }
 
     /// Offer `background` on `delegate_investigation` and `delegate_edit`: the helper runs while
-    /// the agent keeps working, and its report is delivered before the turn ends. Refused under a
-    /// spend ceiling.
+    /// the agent keeps working, and its report is delivered before the turn ends. Native helpers share the
+    /// parent's spend ceiling. A worker that reports no cost cannot run under it.
     pub fn enable_background_helpers(&mut self) {
         self.background_helpers = true;
     }

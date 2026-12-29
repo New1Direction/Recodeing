@@ -30,6 +30,7 @@ async fn stateless_function_round_trip_preserves_reasoning_and_results() {
         "help",
         vec![Message::user("Read x")],
     );
+    request.take = Some(recode_core::TakeId::new());
     request.tools.push(ToolSpec::builtin(
         "read_file",
         "Read a file",

@@ -90,7 +90,6 @@ use crate::json::{ToolInput, ToolInputBuffer, object_or_wrapped, truncate};
 use crate::sse::{SseFrame, SsePayload};
 use async_trait::async_trait;
 use base64::Engine;
-use bytes::Bytes;
 use recode_core::content::MessageMeta;
 use recode_core::{
     Block, CancellationToken, Completion, Effort, EventStream, ImageSource, LlmError, Message,
@@ -374,7 +373,7 @@ fn wire_messages(messages: &[Message]) -> Vec<Value> {
 }
 
 /// The `content` array for an assistant message. Empty when there is nothing sendable.
-fn assistant_content(message: &Message) -> Vec<Value> {
+pub(crate) fn assistant_content(message: &Message) -> Vec<Value> {
     if let Some(origin) = &message.origin
         && origin.family == FAMILY
         && let Value::Array(wire) = &origin.wire
@@ -668,21 +667,20 @@ impl Provider for AnthropicProvider {
     /// errors while the reply streams arrive as the stream's last item.
     async fn stream(
         &self,
-        request: ModelRequest,
+        mut request: ModelRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
         validate_thinking(&request, &self.options)?;
-        let wire = build_request(&request, &self.options);
-        let headers = self.headers(wire.betas)?;
-        let body = serde_json::to_vec(&wire.body).map_err(|error| LlmError::InvalidRequest {
-            status: 0,
-            message: format!("the request could not be written as JSON: {error}"),
-        })?;
+        let (body, betas) = self
+            .transport
+            .history
+            .anthropic(&mut request, &self.options)?;
+        let headers = self.headers(betas)?;
         let model = request.model.clone();
         let classify = move |failure: &HttpFailure| classify(failure, &model);
         let response = self
             .transport
-            .post_json(&self.url(), &headers, Bytes::from(body), &classify, &cancel)
+            .post_json(&self.url(), &headers, body, &classify, &cancel)
             .await?;
         let decoder = Decoder::new(self.spec.name.clone(), request.model);
         Ok(decode_sse(response, decoder, cancel))

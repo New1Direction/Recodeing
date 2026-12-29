@@ -454,7 +454,7 @@ fn query_runs(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<R
     rows.into_iter().map(RunRow::into_record).collect()
 }
 
-fn require_run(conn: &Connection, run: &RunId) -> Result<RunRecord> {
+pub(crate) fn require_run(conn: &Connection, run: &RunId) -> Result<RunRecord> {
     query_runs(
         conn,
         &format!("SELECT {RUN_COLUMNS} FROM runs WHERE id = ?1"),

@@ -203,6 +203,31 @@
       }
     },
     {
+      "id": "side-questions",
+      "name": "Read-only side conversations during a terminal turn",
+      "group": "agent",
+      "tier": "core",
+      "part": "always",
+      "surfaces": ["tui"],
+      "default_state": "opt_in",
+      "files": [
+        "crates/recode-agent/src/side.rs",
+        "crates/recode-tui/src/runtime/side.rs",
+        "crates/recode-tui/src/state/steering.rs"
+      ],
+      "tests": [
+        "crates/recode-tui/src/state_tests.rs",
+        "crates/recode-agent/src/side.rs"
+      ],
+      "depends_on": ["chat-history"],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {
+        "terminal_slash_commands": ["/side"]
+      }
+    },
+    {
       "id": "image-and-document-input",
       "name": "Images and PDFs in messages and in read_file results",
       "group": "agent",
@@ -1495,7 +1520,8 @@
       ],
       "default_state": "opt_in",
       "files": [
-        "crates/recode-agent/src/background.rs"
+        "crates/recode-agent/src/background.rs",
+        "crates/recode-store/src/helpers.rs"
       ],
       "tests": [
         "crates/recode-agent/tests/background_helpers.rs",
@@ -2314,7 +2340,8 @@
         "crates/recode-ext/src/mcp_catalog.rs"
       ],
       "tests": [
-        "crates/recode/tests/mcp_cli.rs"
+        "crates/recode/tests/mcp_cli.rs",
+        "crates/recode/tests/marrow.rs"
       ],
       "depends_on": [
         "mcp-client",
@@ -2356,6 +2383,7 @@
         "mcp_presets": [
           "github",
           "playwright",
+          "marrow",
           "postgres",
           "sqlite",
           "linear",
@@ -2619,6 +2647,7 @@
       "default_state": "on",
       "files": [
         "crates/recode-llm/src/http.rs",
+        "crates/recode-llm/src/wire_history.rs",
         "crates/recode-llm/src/http/failure.rs",
         "crates/recode-llm/src/sse.rs",
         "crates/recode-llm/src/json.rs"
@@ -6141,6 +6170,7 @@
         "mcp_catalog_presets": [
           "github",
           "playwright",
+          "marrow",
           "postgres",
           "sqlite",
           "linear",

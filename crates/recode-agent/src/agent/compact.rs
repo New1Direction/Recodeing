@@ -32,37 +32,16 @@ impl Agent {
         })
     }
 
-    /// Compacts in the middle of a turn when the next request, with `result_bytes` more of tool results, would
-    /// pass the limit. `last_context` is the size and the window that the last reply reported, and the new size
-    /// afterwards.
-    pub(super) async fn compact_if_due(
-        &mut self,
-        last_context: &mut Option<(u64, u64)>,
+    pub(super) fn compact_projection(
+        &self,
+        last: Option<(u64, u64)>,
         result_bytes: usize,
-        on_update: &mut impl FnMut(Update<'_>),
-        on_observation: &mut impl FnMut(TurnObservation<'_>),
-        cancel: &CancellationToken,
-    ) {
-        let Some((used, window)) = *last_context else {
-            return;
-        };
-        let Some(ceiling) = self.effective_compact_ceiling(window) else {
-            return;
-        };
-        let projected = used.saturating_add(u64::try_from(result_bytes / 4).unwrap_or(0));
-        if cancel.is_cancelled() || projected < ceiling {
-            return;
-        }
-        if let Ok((before, after)) = self.auto_compact(projected, cancel).await {
-            *last_context = Some((after, window));
-            on_observation(TurnObservation::Bounced {
-                before_tokens: Some(before),
-                after_tokens: Some(after),
-            });
-            on_update(Update::Notice(
-                "Mid-turn automatic context compaction completed.",
-            ));
-        }
+    ) -> Option<(u64, u64)> {
+        let (used, window) = last?;
+        let ceiling = self.effective_compact_ceiling(window)?;
+        let projected =
+            used.saturating_add(u64::try_from(result_bytes.div_ceil(4)).unwrap_or(u64::MAX));
+        (projected >= ceiling).then_some((projected, window))
     }
 
     pub(crate) async fn auto_compact(
@@ -70,6 +49,36 @@ impl Agent {
         used: u64,
         cancel: &CancellationToken,
     ) -> Result<(u64, u64), AgentError> {
+        self.compact_step(None, used, cancel).await
+    }
+
+    pub(super) async fn compact_step(
+        &mut self,
+        run: Option<&RunId>,
+        used: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, u64), AgentError> {
+        // Read the revision BEFORE starting a possibly billed summary. A writer
+        // racing with generation must invalidate it, never be summarized away.
+        let checkpoint = if let Some(session) = self.session.clone() {
+            let take = session.take.clone();
+            let active = run.cloned();
+            let ids: Vec<_> = self.messages.iter().map(|m| m.id.clone()).collect();
+            let revision = blocking(session.store.clone(), move |db| {
+                let snapshot = match &active {
+                    Some(id) => db.compaction_snapshot_for_run(&take, id)?,
+                    None => db.compaction_snapshot(&take)?,
+                };
+                if db.context_message_ids(&take)? != ids {
+                    return Err(recode_store::StoreError::ContextChanged.into());
+                }
+                Ok(snapshot.revision)
+            })
+            .await?;
+            Some((session, revision))
+        } else {
+            None
+        };
         let summary = match self.bounce.mode {
             recode_core::config::BounceMode::Deterministic => {
                 let projected_path = self.project_session_to_memory().await;
@@ -77,11 +86,14 @@ impl Agent {
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned());
                 let take_id_str = self.current_take_id().to_string();
-                let approx_seq = u64::try_from(self.messages.len()).unwrap_or(1);
+                let archived = checkpoint.as_ref().map_or_else(
+                    || u64::try_from(self.messages.len()).unwrap_or(1),
+                    |(_, rev)| rev.last_message_seq,
+                );
                 compaction::build_deterministic_chapter(
                     &take_id_str,
                     &self.messages,
-                    approx_seq,
+                    archived,
                     hint.as_deref(),
                 )?
             }
@@ -102,8 +114,21 @@ impl Agent {
                 .await?
             }
         };
-        let summary_msg =
-            compaction::build_summary_message("[Recodeing compacted context]", None, &summary)?;
+        if cancel.is_cancelled() {
+            return Err(crate::check_run::interrupted());
+        }
+        let waiting = self
+            .background
+            .get_mut()
+            .map_err(|_| AgentError::Session("cannot inspect background helpers".into()))?
+            .waiting_on();
+        let mut header = String::from("[Recodeing compacted context]");
+        if !waiting.is_empty() {
+            header.push_str(&format!(
+                "\nBackground helpers awaiting reports: {waiting}. Do not restart their work."
+            ));
+        }
+        let summary_msg = compaction::build_summary_message(&header, None, &summary)?;
         let current_notes = self
             .notes
             .lock()
@@ -146,17 +171,21 @@ impl Agent {
         );
         let est = (total_bytes as u64).div_ceil(4).max(1);
         let after = if used > 1 { est.min(used - 1) } else { 0 };
-        if let Some(session) = &self.session {
-            let take = session.take.clone();
-            let msg_clone = summary_msg.clone();
-            let context = blocking(session.store.clone(), move |db| {
-                let snapshot = db.compaction_snapshot(&take)?;
-                db.bounce_if_unchanged_with_tokens(
+        if let Some((session, revision)) = checkpoint {
+            let take = session.take;
+            let active = run.cloned();
+            let refreshed: Vec<_> = preserved_notes_msg.into_iter().chain(lessons_msg).collect();
+            for message in &refreshed {
+                require_clean(&serde_json::to_value(message)?)?;
+            }
+            let context = blocking(session.store, move |db| {
+                db.bounce_automatic(
                     &take,
-                    &snapshot.revision,
-                    &msg_clone,
-                    Some(used),
-                    Some(after),
+                    active.as_ref(),
+                    &revision,
+                    &summary_msg,
+                    (used, after),
+                    &refreshed,
                 )?;
                 let context = db
                     .context(&take)?
@@ -167,14 +196,6 @@ impl Agent {
             })
             .await?;
             self.messages = context;
-            if let Some(notes_msg) = preserved_notes_msg {
-                self.append_message(&notes_msg).await?;
-                self.messages.push(notes_msg);
-            }
-            if let Some(l_msg) = lessons_msg {
-                self.append_message(&l_msg).await?;
-                self.messages.push(l_msg);
-            }
         } else {
             self.messages = std::iter::once(summary_msg)
                 .chain(preserved_harness)

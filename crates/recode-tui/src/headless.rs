@@ -468,6 +468,7 @@ fn describe_ui_action(action: &UiAction) -> &'static str {
         UiAction::UndoTurn(_) => "undo_turn",
         UiAction::RedoTurn => "redo_turn",
         UiAction::Handoff(_) => "handoff",
+        UiAction::Side(_) => "side",
         UiAction::Mcp(_) => "mcp",
         UiAction::Sandbox(_) => "sandbox",
         UiAction::InlineShell(_) => "inline_shell",

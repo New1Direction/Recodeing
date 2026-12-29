@@ -77,8 +77,8 @@ The filtered copies normally disappear after use, but may remain after interrupt
 
 With `--delegate-background` as well, `"background": true` starts the helper and returns at once
 with its id; its report is added to the conversation later in the same turn, and the turn cannot
-end before it arrives. `delegate_edit` takes the same field; the batch tools do not. Refused under
-a spend ceiling. See [Background helpers](REFERENCE.md#background-helpers) for the limits.
+end before it arrives. `delegate_edit` takes the same field; the batch tools do not. Native helpers share
+the parent’s spend ceiling. See [Background helpers](REFERENCE.md#background-helpers) for the limits.
 
 ### `delegate_investigations`
 

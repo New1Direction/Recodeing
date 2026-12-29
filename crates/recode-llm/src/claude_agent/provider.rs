@@ -156,18 +156,17 @@ impl Provider for ClaudeAgentProvider {
             SystemPromptMode::Append(system_text.clone())
         };
         let launch_key = LaunchKey::from_request(&request, &system_text);
-        let sent = SentHistory::of(&request.messages);
-
         let existing = if is_main {
             self.live.lock().await.take()
         } else {
             None
         };
-
+        let (sent, matches) =
+            SentHistory::inspect(&request.messages, existing.as_ref().map(|s| s.sent));
         let mut reused_process: Option<ClaudeProcess> = None;
         if let Some(session) = existing
             && session.launch_key == launch_key
-            && session.sent.is_prefix_of(&request.messages)
+            && matches
         {
             if !session.waiting_tool_ids.is_empty() {
                 if let Some(delivery) = try_build_tool_delivery(

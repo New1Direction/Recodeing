@@ -285,3 +285,48 @@ async fn multi_turn_body_matches_the_fixture() {
         assert_eq!(second[key], body[key], "`{key}` changed between requests");
     }
 }
+
+/// Replay actual fixture streams through the transport on the same connection. Each captured
+/// HTTP body must match an independent full encode, including the order of signed content.
+#[tokio::test]
+async fn cached_requests_replay_the_same_bytes_as_full_requests() {
+    let fixtures = ["parallel_tools.sse", "thinking.sse", "text_only.sse"];
+    let server = TestServer::start(
+        fixtures
+            .iter()
+            .map(|name| Reply::sse(&read(name), 47))
+            .collect(),
+    )
+    .await;
+    let spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, server.url())
+        .with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-test"));
+    let provider = AnthropicProvider::new(spec, &HttpOptions::default()).unwrap();
+    let mut request =
+        conversation(&serde_json::from_slice(&read("request_multi_turn.json")).unwrap());
+    request.take = Some(recode_core::TakeId::new());
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let expected = recode_llm::anthropic::build_request(&request, provider.options());
+        let stream = provider
+            .stream(request.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        let reply = drain(stream).await.unwrap();
+        assert_eq!(
+            server.requests()[index].body,
+            serde_json::to_vec(&expected.body).unwrap(),
+            "{fixture}"
+        );
+        let calls = reply.message.tool_calls();
+        request.messages.push(reply.message);
+        if calls.is_empty() {
+            request.messages.push(Message::user("Continue"));
+        } else {
+            request.messages.push(Message::tool_results(
+                calls
+                    .into_iter()
+                    .map(|call| Block::tool_result_text(call.id, "fixture output", false))
+                    .collect(),
+            ));
+        }
+    }
+}

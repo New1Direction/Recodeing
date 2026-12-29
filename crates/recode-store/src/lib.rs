@@ -86,6 +86,7 @@ mod compaction;
 mod error;
 mod export;
 mod flush;
+mod helpers;
 mod journal;
 mod kv;
 mod messages;
@@ -112,6 +113,7 @@ pub use compaction::{
 pub use error::StoreError;
 pub use export::{EXPORT_FORMAT, ExportedMessage, ExportedTake, ImportMode, TakeExport};
 pub use flush::CommitCounts;
+pub use helpers::{BackgroundHelper, HelperState};
 pub use journal::{
     CallError, ModelCallDone, ModelCallFailure, ModelCallId, ModelCallRecord, ModelCallStart,
     ModelCallState, Recovery, Resolution, RunOutcome, RunRecord, RunState, ToolCallEnd,

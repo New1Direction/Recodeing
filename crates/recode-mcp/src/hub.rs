@@ -204,6 +204,8 @@ struct Slot {
     state: ServerState,
     error: Option<McpError>,
     client: Option<Arc<dyn McpClient>>,
+    /// Actual socket handed to the local Marrow preset for this connection.
+    marrow_socket: Option<PathBuf>,
     /// Tools as the server listed them, after `include_tools`.
     listed: Vec<ToolInfo>,
     filter: Option<GlobSet>,
@@ -241,6 +243,7 @@ impl Slot {
             state: ServerState::Stopped,
             error: None,
             client: None,
+            marrow_socket: None,
             listed: Vec::new(),
             filter: None,
             warnings: Vec::new(),
@@ -261,6 +264,7 @@ impl Slot {
     /// Give the slot a new generation: whatever was in flight for the old one is now stale.
     fn renew(&mut self, generation: u64) {
         self.generation = generation;
+        self.marrow_socket = None;
         self.offered_as = None;
         self.tool_revision = generation;
         self.tools_uncertain = false;

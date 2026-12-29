@@ -125,8 +125,82 @@ between; median of 3 runs of 400 requests (`bench/loop-latency/growth.py`):
 | 351 to 400 | 2.54 MB | 28.8 | 7.8 |
 | CPU time of the whole run | | 6,550 | 2,020 |
 
-What still grows is copying the conversation into the request and writing it as JSON for the provider. A model takes
-seconds to answer, so in one conversation this is hardly felt. It counts where many agents share a machine.
+### Reusing the encoded history
+
+Anthropic Messages, OpenAI Responses and the ChatGPT plan route can reuse the last request's
+encoded message array. Every request still carries the full history. The adapter compares the
+take, model, route and previous messages, including signed content, JSON key order and floating-point
+zero signs. On a match it encodes just the new messages and rebuilds the other fields. Anthropic
+can merge an open user turn, so that path requires a visible assistant at the join. A rewrite,
+compaction, shorter context or switch to another take gets a full encode. The Claude and Gemini
+CLI adapters now check the previous prefix and measure the new history in one pass.
+
+MCP catalog changes take effect between requests. Each tool call keeps the handle the provider
+saw for that reply. The hub still checks it before dispatch. Where both the old and new catalogs
+offer discovery and dispatch, previously inline names keep their slots within the existing limits.
+New tools remain available through `find_mcp_tools` and `use_mcp_tool`. A changed inline definition
+or removal changes the prompt. An unverified catalog stops the next request.
+
+These commands check byte equivalence and measure timing separately.
+
+```sh
+cargo test --locked -p recode-llm wire_history
+cargo test --locked -p recode-llm --test it cached_requests_replay
+cargo test --locked -p recode-agent --test mcp_catalog
+cargo test --locked --release -p recode-llm --lib compare_history_encoding -- --ignored --nocapture
+```
+
+The timing test starts with 400 tool calls and results of about 6 KB each. It adds 30 more,
+alternates the order of the two encoders and checks all 90 paired bodies byte for byte across
+the three routes. It times only the request clone and encode. Use `bench/loop-latency/growth.py`
+for the separate end-to-end loop with a scripted model.
+
+On a shared Linux x86-64 host, all 450 pairs matched across five runs. Each entry below is
+the median of the five per-run medians, in milliseconds of elapsed time.
+
+| Route | Full encode | Reuse prefix | Reduction |
+| --- | ---: | ---: | ---: |
+| Anthropic Messages | 10.873 | 2.086 | 80.8% |
+| OpenAI Responses | 10.096 | 2.350 | 76.7% |
+| ChatGPT plan | 8.814 | 2.061 | 76.6% |
+
+This measurement used the test profile with optimization for three crates. The release
+command above is for a separate check on the target machine. To repeat the test profile run,
+
+```sh
+cargo test --locked -p recode-llm --lib \
+  --config 'profile.test.package.recode-llm.opt-level=3' \
+  --config 'profile.test.package.recode-core.opt-level=3' \
+  --config 'profile.test.package.serde_json.opt-level=3' \
+  compare_history_encoding -- --ignored --nocapture
+```
+
+**Limits.** A connection retains one named main request's typed messages and a slice of its
+encoded body until replacement or transport drop. Bodies over 8 MiB and more than 4,096 messages
+are excluded. The typed copy and allocator capacity add memory beyond the body length. The agent
+still clones the request, compares its prefix and transmits the whole body. Chat Completions and
+the Gemini HTTP adapter retain their existing encoders. These offline tests measure neither
+provider prompt-cache hits nor actual charges.
+
+### Comparing local read loops
+
+Use `--opencode` to run a locally installed OpenCode executable against the same scripted
+Anthropic endpoint, files and sequence as Recodeing. The adapter uses OpenCode's `read`
+tool with a `path` argument. It sets a temporary home, disables automatic compaction and
+uses a dummy key. A missing file marker in any follow-up fails the run for sizes of at least
+64 bytes. The time measured runs from the end of the scripted response to the next request
+headers arriving. It includes tool execution, local persistence and request preparation.
+
+```sh
+python3 bench/loop-latency/growth.py --steps 120 --size 6000 --rounds 3 \
+  --program before=/path/to/old/recode --program after=/path/to/new/recode \
+  --opencode /path/to/opencode
+```
+
+**Limits.** This exercises file reads with a local model fixture. The tools format their
+results differently and send different system prompts. Compare builds with identical profiles
+for performance work. Record the version, host, request sizes and compiler settings. The
+harness measures no real model latency, price or task success.
 
 ### One short turn
 

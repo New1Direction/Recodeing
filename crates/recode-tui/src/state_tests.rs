@@ -1,7 +1,7 @@
 use super::*;
 use crate::sanitize::display_path;
 
-fn test_status() -> StatusInfo {
+pub(crate) fn test_status() -> StatusInfo {
     StatusInfo {
         model: "claude-sonnet-5-5".into(),
         provider: "anthropic".into(),
@@ -409,4 +409,19 @@ fn a_new_level_does_not_hide_that_plan_asks() {
         let said = &state.entries.last().unwrap().text;
         assert!(said.contains(expected), "{mode}: {said}");
     }
+}
+
+#[test]
+fn side_questions_bypass_the_steering_queue_even_during_a_turn() {
+    let mut state = AppState::new(test_status(), Vec::new());
+    assert_eq!(
+        state.submit_text("/side why".into()),
+        UiAction::Side("why".into())
+    );
+    state.begin_turn();
+    state.input = "/side what changed?".into();
+    let action = state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(action, UiAction::Side("what changed?".into()));
+    assert!(state.take_steering().is_empty());
+    assert_eq!(state.finish_turn(), None);
 }
