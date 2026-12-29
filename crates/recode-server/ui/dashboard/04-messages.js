@@ -561,6 +561,8 @@ function upsertToolEntry(key, name, phase, inputOrDetail, diffObj) {
     writeToolStep(existing.row, toolName, input, phase);
     const detailWrap = existing.row.querySelector(".activity-detail");
     if (detailWrap) fillToolDetail(detailWrap, input, result, diff);
+    // At once: the thread glides to what only changed its size, and the end of the output would come in sight later.
+    scrollIfFollowing(timelineFollowing);
     return existing.row;
   }
   const row = entry("tool", toolName, phase, "", "");

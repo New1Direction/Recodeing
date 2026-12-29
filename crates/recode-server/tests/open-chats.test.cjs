@@ -191,6 +191,19 @@ test("the page follows the newest text until the reader scrolls back, not until 
   assert.equal(reader("wheel", { scrollTop: 900 }), true, "to the end");
 });
 
+test("the end of a command's output is in sight as soon as the output is there", async () => {
+  const { page, a } = await atWork("Fix the limiter");
+  const thread = page.$("timeline");
+  a.say(system("tool_started", { tool_use_id: "call_1", name: "execute_command", input: { command: "npm test" } }));
+  await page.pass(50);
+  // A scroll that glides is at its end some frames later.
+  Object.assign(thread, { scrollHeight: 1200, scrollTo() {} });
+  const result = { type: "tool_result", tool_use_id: "call_1", content: "3 passed" };
+  a.say({ type: "user", tool: { name: "execute_command" }, message: { content: [result] } });
+  assert.match(page.thread(), /3 passed/);
+  assert.equal(thread.scrollTop, 1200);
+});
+
 test("a message goes to the agent of the chat on the screen", async () => {
   const { page, a, b } = await withSecond();
   await say(page, "How do I run it?");
