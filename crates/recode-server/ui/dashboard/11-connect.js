@@ -1,41 +1,80 @@
 
+/* The lines to the server: one for each open chat. When one drops, the page connects again by itself and gets what it
+   missed. It never sends a message again: one that did not arrive goes back into the box (11-waiting.js). What is needed
+   to open the chats again after the page is loaded again is kept in the tab.
+
+   # Limits
+
+   - A line that is dead without being closed is noticed only when the browser closes it.
+   - After a restart the dashboard has a new link. The page then says so, and keeps what is in the boxes.
+   - Images in a box are not kept when the page is loaded again. */
+
+/** Who this page is to the server. All chats of the page have the same link. */
+let role = "owner";
+const RETRY_FIRST_MS = 250;
+const RETRY_MOST_MS = 5_000;
+let retryDelay = RETRY_FIRST_MS;
+let retryTimer = 0;
+
+/** What the server accepts from a page that has been here before, while it serves chats. */
+const lineProtocols = () => [`recode-v1r.${authToken}`];
+
+/** Whether the page connects the chat at hand again by itself. */
+function joinsAgain() {
+  return sessionMode === "live" && rejoins && !ended && chatId !== null && hadSessionConnection;
+}
+
+/** Connects the chat at hand. A page that knows its name joins that chat, else the one the server has open. It ends when
+    all that was said is there, or the line is closed. */
 function connectSocket(protocols) {
-  socket = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session`, protocols);
-  socket.addEventListener("open", () => {
+  const asks = chatId ? `?${new URLSearchParams({ chat: chatId, ...(seen > 0 && { seen }) })}` : "";
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session${asks}`, protocols);
+  socket = line;
+  let settle;
+  const settled = new Promise((done) => { settle = done; });
+  // It speaks for its chat until another line takes its place.
+  const on = (run) => inThisChat((event) => { if (socket === line) run(event); });
+  drawConnection();
+  socket.addEventListener("open", on(() => {
     ready = false;
     connected = true;
     hadSessionConnection = true;
-    ui.connection.classList.remove("offline");
-    ui.connection.classList.add("online");
-    ui["connection-text"].textContent = "Connected";
+    drawConnection();
     setStatus("Preparing", "Waiting for the local session details");
     controls();
-  });
-  socket.addEventListener("message", (event) => {
+  }));
+  socket.addEventListener("message", on((event) => {
+    let said;
     try {
-      onEvent(JSON.parse(event.data));
+      said = JSON.parse(event.data);
+      if (Number.isSafeInteger(said?.n)) seen = said.n;
+      onEvent(said);
     } catch {
+      rejoins = false;
       entry(
         "warning",
         "Invalid session event",
         "inspect before retrying",
         "The dashboard could not read an event.",
       );
-      socket.close();
+      line.close();
     }
-  });
-  socket.addEventListener("error", () => {
+    if (ready && !catchingUp) settle();
+  }));
+  line.addEventListener("close", settle);
+  socket.addEventListener("error", on(() => {
     authChecked = true;
-    ui["connection-text"].textContent = "Connection failed";
     controls();
-  });
-  socket.addEventListener("close", () => {
+  }));
+  socket.addEventListener("close", on(() => {
     connected = false;
     authChecked = true;
-    ui.connection.classList.remove("online");
-    ui.connection.classList.add("offline");
-    ui["connection-text"].textContent = "Disconnected";
-    if (!ended) {
+    settle();
+    drawConnection();
+    if (joinsAgain()) {
+      drawStatus();
+      rejoinLater();
+    } else if (!ended && chatId === null) {
       renderReceipt(
         receiptTracker.observe({ type: "dashboard", subtype: "error" }),
       );
@@ -49,9 +88,240 @@ function connectSocket(protocols) {
         "outcome may be unknown",
         "The session is not automatically restarted. Actions already started may still have had effects.",
       );
+    } else if (!ended && !hadSessionConnection) {
+      setStatus("Disconnected", "Your next message connects this chat again");
     }
     controls();
+  }));
+  return settled;
+}
+
+/** What the page says about the line of the chat on the screen. */
+function drawConnection() {
+  if (isAway()) return;
+  ui.connection.classList.toggle("online", connected);
+  ui.connection.classList.toggle("offline", !connected && (hadSessionConnection || authChecked));
+  ui["connection-text"].textContent = connected
+    ? "Connected"
+    : hadSessionConnection || (authChecked && !chatId) ? "Disconnected" : "Connecting";
+}
+
+/** Connects the chats whose line dropped again, after a while. */
+function rejoinLater() {
+  if (retryTimer) return;
+  retryTimer = window.setTimeout(rejoinNow, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, RETRY_MOST_MS);
+}
+
+async function rejoinNow() {
+  window.clearTimeout(retryTimer);
+  retryTimer = 0;
+  const isDown = (chat) => inChat(chat, () => joinsAgain() && !connected && !(socket?.readyState < WebSocket.CLOSING));
+  if (!openChats.some(isDown)) return;
+  const answer = await fetch("/api/auth", { credentials: "same-origin", headers: apiHeaders(false) })
+    .then((res) => (res.ok ? res.json() : null))
+    .catch(() => null);
+  // Only the link of the owner is known here. Another one that is not valid any more is refused when it is used.
+  const isRefused = answer?.authenticated === false && role === "owner";
+  for (const chat of openChats.filter(isDown)) {
+    inChat(chat, () => {
+      if (isRefused) loseLink();
+      else if (answer) void connectSocket(lineProtocols());
+    });
+  }
+  if (!isRefused && !answer) rejoinLater();
+}
+
+/** The dashboard was started again, and this page's link is not valid any more. */
+function loseLink() {
+  rejoins = false;
+  entry("warning", "This page's link is no longer valid", "dashboard restarted", "Open the new link from the terminal. Your saved chats are there, and what is in the box is still here.");
+  setStatus("Link unavailable", "Open the private link from the launching terminal");
+  controls();
+}
+
+const KEPT_CHATS = "recode.chats.v1";
+/** Tells one start of the dashboard from another. */
+const linkName = () => authToken.slice(0, 16);
+
+/** Keeps in the tab what it takes to open the chats again after the page is loaded again. */
+function keepChats() {
+  if (sessionMode !== "live") return;
+  const chats = openChats.map((chat) => {
+    const its = stateOf(chat);
+    const { value, selectionStart, selectionEnd } = chat.places.prompt;
+    const traces = (chat === shown ? globalThis.RecodeComposerContext?.getPastedTraces() : chat.traces) ?? [];
+    const pasted = traces.map(({ raw }) => `\`\`\`text\n${raw}\n\`\`\``);
+    const onTheirWay = its.waiting.filter((message) => message.isMine).map(({ images, shown: _, row, ...message }) => message);
+    return {
+      chatId: its.chatId, takeId: its.takeId, title: its.activeThreadTitle, isShown: chat === shown, wasLeft: chat.wasLeft,
+      draft: [value, ...pasted].filter(Boolean).join("\n\n"), cursor: [selectionStart, selectionEnd], waiting: onTheirWay,
+    };
   });
+  try {
+    sessionStorage.setItem(KEPT_CHATS, JSON.stringify({ link: linkName(), chats }));
+  } catch {
+    // The tab keeps nothing. After a reload the page has the chat that the server opened last, and its box is empty.
+  }
+}
+
+let keepTimer = 0;
+/** Soon, and not for every letter. */
+function keepChatsSoon() {
+  keepTimer ||= window.setTimeout(() => {
+    keepTimer = 0;
+    keepChats();
+  }, 250);
+}
+thePlaces.prompt?.addEventListener("input", keepChatsSoon);
+window.addEventListener("pagehide", keepChats);
+
+/** Opens the chats again that this tab had before the page was loaded again. False when it had none with this link. */
+function takeUpChats() {
+  let kept;
+  try {
+    kept = JSON.parse(sessionStorage.getItem(KEPT_CHATS));
+  } catch {
+    return false;
+  }
+  if (kept?.link !== linkName() || !kept.chats.some((one) => one.chatId)) return false;
+  // The page was made with one chat, which is on the screen.
+  const first = at;
+  const known = kept.chats.map((one) => [one.isShown ? first : newChat(), one]);
+  openChats = known.map(([chat]) => chat);
+  sessionMode = "live";
+  for (const [chat, one] of known) {
+    chat.wasLeft = one.wasLeft;
+    inChat(chat, () => {
+      ({ chatId, takeId } = one);
+      activeThreadTitle = one.title;
+      waiting = one.waiting.map((message) => ({ ...message, images: [], row: null, isMine: true }));
+      ui.prompt.value = one.draft;
+      ui.prompt.setSelectionRange(...one.cursor);
+      joinHere();
+    });
+  }
+  drawChat();
+  return true;
+}
+
+const rejoinSoon = () => { if (retryTimer) void rejoinNow(); };
+window.addEventListener("online", rejoinSoon);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") rejoinSoon(); });
+
+/** What the server says about a chat itself, which nothing the agent says tells. */
+function onChatEvent(event) {
+  switch (event.subtype) {
+    case "sent":
+      noteSent(event);
+      break;
+    case "stopping":
+      stopping = active;
+      noteStop();
+      if (stopping) setStatus("Stopping", "Waiting for the agent to stop");
+      controls();
+      break;
+    case "changed_elsewhere":
+      noteChangedElsewhere(event);
+      break;
+    case "replaced":
+      void takeOther(event.take_id ?? null);
+      break;
+    case "restarted":
+      endOfAgent();
+      entry("warning", "The agent started again with the new settings", "turn stopped", "What it was doing was stopped. It knows the conversation so far.");
+      setStatus("Ready", "Waiting for your next instruction");
+      controls();
+      break;
+    case "error":
+      // An agent that does not start would not start the next time either. The next message tries again.
+      if (!ready) rejoins = false;
+      // This page began with the chat, and is not told anything else about it.
+      if (event.chat) [chatId, sessionMode] = [event.chat, "live"];
+      endOfAgent();
+      entry("warning", "Session interrupted", "inspect before retrying", event.message);
+      setStatus("Interrupted", "Your next message starts the agent again");
+      controls();
+      break;
+    case "closed":
+      endOfAgent();
+      // The person ended it, or the link of this page did not last longer.
+      ended = finishing || event.link_ended === true;
+      if (ended) setStatus("Session ended", safe(event.message));
+      else setStatus("Ready", "Your next message starts the agent again");
+      controls();
+      break;
+    case "not_open":
+      // Closed on the server, as chats are that rest. What was said in it is saved.
+      chatId = null;
+      seen = 0;
+      if (takeId) joinHere();
+      else setStatus("Not started", "Your next message starts the agent");
+      controls();
+      break;
+    case "caught_up":
+      catchUp(event.working === true);
+      break;
+  }
+}
+
+/** The agent of the chat ended, or was stopped at once: nothing of its turn goes on. */
+function endOfAgent() {
+  resetStreaming();
+  finalizeActiveToolRows();
+  settleActivity();
+  active = stopping = false;
+  question = answerLine = null;
+  drawQuestion();
+  giveUp((message) => message.isSent);
+}
+
+/** The page has everything that was said until now. */
+function catchUp(isWorking) {
+  catchingUp = false;
+  retryDelay = RETRY_FIRST_MS;
+  const wasStopping = stopping;
+  active = isWorking;
+  if (!isWorking) {
+    resetStreaming();
+    finalizeActiveToolRows();
+    settleActivity();
+    stopping = false;
+  }
+  findLost();
+  if (question) setStatus(...waitingWords());
+  else if (wasStopping && isWorking) setStatus("Stopping", "Waiting for the agent to stop");
+  else setStatus(isWorking ? "Working" : "Ready", isWorking ? "The agent is processing your task" : "Waiting for your next instruction");
+  controls();
+  loadAfterTurn();
+}
+
+/** What the page shows of the project changed with a turn. While the page catches up it is loaded once, at the end. */
+function loadAfterTurn() {
+  if (catchingUp) return;
+  void loadSavedTakes();
+  void loadChanges(false);
+}
+
+/** Another chat changed files. The agent here may have read them, and has to read them again before it can change them. */
+function noteChangedElsewhere({ chat, files, more }) {
+  const last = (endOfThread() ?? null)?.previousElementSibling ?? ui.timeline.lastElementChild;
+  const before = last?.dataset.changedBy === chat ? JSON.parse(last.dataset.changedFiles) : [];
+  if (before.length) {
+    last.remove();
+    entries -= 1;
+  }
+  const all = [...new Set([...before, ...files])];
+  const other = openChats.find((one) => stateOf(one).chatId === chat);
+  const where = other ? `In "${titleOf(other)}"` : "In another chat";
+  const rest = all.length > 1 || more ? ` and ${all.length > 1 ? `${all.length - 1} more` : "others"}` : "";
+  const row = entry(
+    "warning",
+    `Another chat changed ${safe(all[0])}${rest}`,
+    "changed elsewhere",
+    `${where}: ${all.map(safe).join(", ")}${more ? ", and more" : ""}. The agent here has to read a changed file again before it can change it.`,
+  );
+  Object.assign(row.dataset, { changedBy: chat, changedFiles: JSON.stringify(all) });
 }
 
 async function bootStandaloneBrowserOs() {
@@ -106,6 +376,9 @@ async function init() {
     return;
   }
   if (authToken) {
+    // The rest of this script runs first.
+    await null;
+    if (takeUpChats()) return;
     // A fresh link opens the session; a reload offers the resume protocol, which the server
     // accepts only for a live session.
     connectSocket([linkToken ? `recode-v1.${authToken}` : `recode-v1r.${authToken}`]);

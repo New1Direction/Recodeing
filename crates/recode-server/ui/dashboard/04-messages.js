@@ -516,7 +516,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     forkBtn.className = "entry-action-btn entry-fork-btn";
     forkBtn.textContent = "Fork";
     forkBtn.title = "Go on from this reply in a copy of the conversation";
-    forkBtn.addEventListener("click", () => void forkThread(row));
+    forkBtn.addEventListener("click", () => void forkHere(row));
     const reportBtn = document.createElement("button");
     reportBtn.type = "button";
     reportBtn.className = "entry-action-btn";
@@ -591,7 +591,7 @@ function entry(kind, title, tag, text, detail, options = {}) {
     chatActivity.addStep(openActivityGroup(), row);
   } else {
     settleActivity();
-    ui.timeline.insertBefore(row, typingIndicatorEl());
+    ui.timeline.insertBefore(row, globalThis.endOfThread?.() ?? typingIndicatorEl());
   }
   entries++;
   if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
@@ -660,7 +660,8 @@ function updateLiveStreamingEntry(type, chunk) {
   }
   if (immediate) {
     flushStreamingNow();
-  } else if (!streaming.rafId) {
+  } else if (!streaming.rafId && !globalThis.isAway?.()) {
+    // A chat that is away has all of it written when it comes back.
     streaming.rafId = window.requestAnimationFrame(flushStreamingNow);
   }
 }
@@ -670,45 +671,52 @@ function updateLiveStreamingEntry(type, chunk) {
 const FOLLOW_NEAR_BOTTOM_PX = 80;
 const READER_SCROLL_WINDOW_MS = 600;
 let lastReaderScrollAt = 0;
-for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
-  ui.timeline.addEventListener(type, () => (lastReaderScrollAt = performance.now()), {
-    passive: true,
-  });
+
+/** What the reader does in a thread. */
+function readThread(thread) {
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+    thread.addEventListener(type, () => (lastReaderScrollAt = performance.now()), {
+      passive: true,
+    });
+  }
+
+  /* Opening a closed step pushes what is below it down. While following, the thread would
+     then scroll to the bottom and carry the opened steps out of view, so opening one (except in
+     the live group, where the newest step is at the bottom) stops following. The click runs
+     before the fold opens. */
+  thread.addEventListener(
+    "click",
+    (event) => {
+      const summary =
+        event.target instanceof Element
+          ? event.target.closest(".activity-group-summary, .activity-summary")
+          : null;
+      const fold = summary?.parentElement;
+      if (!fold || fold.open || summary.closest(".activity-group.is-live")) return;
+      timelineFollowing = false;
+    },
+    true,
+  );
+
+  let before = 0;
+  thread.addEventListener(
+    "scroll",
+    () => {
+      const isBack = thread.scrollTop < before;
+      before = thread.scrollTop;
+      // The news of it can come after the reader went to another chat.
+      if (thread !== ui.timeline) return;
+      const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < FOLLOW_NEAR_BOTTOM_PX;
+      const readerScrolled = performance.now() - lastReaderScrollAt < READER_SCROLL_WINDOW_MS;
+      if (nearBottom) timelineFollowing = true;
+      else if (readerScrolled && isBack) timelineFollowing = false;
+      if (!trimmed && timelineFollowing) {
+        ui["thread-caption"].textContent = "In order";
+      }
+    },
+    { passive: true },
+  );
 }
-
-/* Opening a closed step pushes what is below it down. While following, the thread would
-   then scroll to the bottom and carry the opened steps out of view, so opening one (except in
-   the live group, where the newest step is at the bottom) stops following. The click runs
-   before the fold opens. */
-ui.timeline.addEventListener(
-  "click",
-  (event) => {
-    const summary =
-      event.target instanceof Element
-        ? event.target.closest(".activity-group-summary, .activity-summary")
-        : null;
-    const fold = summary?.parentElement;
-    if (!fold || fold.open || summary.closest(".activity-group.is-live")) return;
-    timelineFollowing = false;
-  },
-  true,
-);
-
-ui.timeline.addEventListener(
-  "scroll",
-  () => {
-    const nearBottom =
-      ui.timeline.scrollHeight - ui.timeline.scrollTop - ui.timeline.clientHeight <
-      FOLLOW_NEAR_BOTTOM_PX;
-    const readerScrolled = performance.now() - lastReaderScrollAt < READER_SCROLL_WINDOW_MS;
-    if (nearBottom) timelineFollowing = true;
-    else if (readerScrolled) timelineFollowing = false;
-    if (!trimmed && timelineFollowing) {
-      ui["thread-caption"].textContent = "In order";
-    }
-  },
-  { passive: true },
-);
 
 function showEditorContext(value) {
   if (

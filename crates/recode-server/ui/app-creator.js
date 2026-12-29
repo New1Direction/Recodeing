@@ -259,6 +259,7 @@
           template: tplSel.value,
         });
         closeModal();
+        globalThis.recodeProjectSwitched?.();
         runtimeErrors = [];
         renderRuntimeState();
         const wsLabel = document.getElementById("workspace-name");

@@ -68,7 +68,7 @@ function syncPromptRows() {
 if (ui.composer && typeof ResizeObserver !== "undefined") new ResizeObserver(syncPromptRows).observe(ui.composer);
 
 function syncBangShellState() {
-  if (!ui.prompt) return;
+  if (!ui.prompt || globalThis.isAway?.()) return;
   if (!ui.prompt.value) syncPromptRows();
   const isBang = ui.prompt.value.trimStart().startsWith("!");
   ui.composer?.classList.toggle("is-shell-mode", isBang);
@@ -152,7 +152,7 @@ async function runInlineBangShell(command) {
 
 function renderComposerAttachments() {
   const strip = ui["composer-attachments"];
-  if (!strip) return;
+  if (!strip || globalThis.isAway?.()) return;
   strip.replaceChildren();
   if (pendingAttachments.length === 0) {
     strip.hidden = true;
@@ -197,7 +197,7 @@ function attachImageFile(file) {
       if (!rawUrl.startsWith("data:image/")) throw new Error("That file is not an image.");
       return chatImages.encodeForUpload(rawUrl);
     })
-    .then(({ dataUrl, mime, width, height }) => {
+    .then(inThisChat(({ dataUrl, mime, width, height }) => {
       if (pendingAttachments.length >= MAX_PENDING_IMAGES) {
         showMagicToast("Attachment limit", `At most ${MAX_PENDING_IMAGES} images per message.`, "");
         return;
@@ -207,7 +207,7 @@ function attachImageFile(file) {
       pendingAttachments = [...pendingAttachments, { name, mime, dataUrl, width, height }];
       renderComposerAttachments();
       showMagicToast("Image attached", `${label} (${width}×${height})`, "ok");
-    })
+    }))
     .catch((error) => showMagicToast("Image not attached", `${label}: ${safe(error.message)}`, ""));
 }
 
@@ -245,7 +245,7 @@ document.addEventListener("paste", (event) => {
   ui.prompt?.focus();
 });
 
-for (const zone of [ui.composer, ui.timeline]) {
+for (const zone of [ui.composer, document.querySelector(".timeline-frame")]) {
   zone?.addEventListener("dragover", (event) => {
     if (event.dataTransfer?.types?.includes("Files")) {
       event.preventDefault();
@@ -316,9 +316,10 @@ function maybeAppendPlanApproveBar() {
   execSmart.className = "button primary btn-xs";
   execSmart.textContent = "Approve & Execute";
   execSmart.addEventListener("click", async () => {
+    const here = stayHere();
     bar.remove();
     await switchOrchestrator("smart");
-    await submitPromptText("Approved. Execute the plan carefully and verify changes.");
+    await here(() => submitPromptText("Approved. Execute the plan carefully and verify changes."));
   });
 
   const partnerInfo = resolvePlanExecutionPartner();
@@ -331,6 +332,7 @@ function maybeAppendPlanApproveBar() {
       ? `Execute on ${partnerInfo.partnerModel} with ${partnerInfo.leadModel} reviewing the changes`
       : `Execute on ${partnerInfo.partnerModel}`;
     execPartner.addEventListener("click", async () => {
+      const here = stayHere();
       bar.remove();
       const swapBody = {
         provider: partnerInfo.partnerProvider,
@@ -349,29 +351,31 @@ function maybeAppendPlanApproveBar() {
         });
         if (res.ok) {
           const data = await res.json();
-          renderProvidersModal(data);
-          showNotSaved(data);
-          const merged = mergeAvailableModels(availableModels, data.available_models);
-          if (merged.length > 0) {
-            syncModelSwitcher(
-              partnerInfo.partnerProvider,
-              partnerInfo.partnerModel,
-              merged,
-            );
-          }
-          if (ui.model) {
-            ui.model.textContent = safe(
-              `${partnerInfo.partnerProvider} / ${partnerInfo.partnerModel}`,
-            );
-          }
+          here(() => {
+            renderProvidersModal(data);
+            showNotSaved(data);
+            const merged = mergeAvailableModels(availableModels, data.available_models);
+            if (merged.length > 0) {
+              syncModelSwitcher(
+                partnerInfo.partnerProvider,
+                partnerInfo.partnerModel,
+                merged,
+              );
+            }
+            if (ui.model) {
+              ui.model.textContent = safe(
+                `${partnerInfo.partnerProvider} / ${partnerInfo.partnerModel}`,
+              );
+            }
+          });
         }
       } catch {
         // Proceed cleanly on active model if routing swap failed.
       }
-      await switchOrchestrator("smart");
-      await submitPromptText(
+      await here(() => switchOrchestrator("smart"));
+      await here(() => submitPromptText(
         "Approved. Execute the plan above carefully, run targeted verification checks, and report concrete evidence.",
-      );
+      ));
     });
     actions.append(execSmart, execPartner);
   } else {
@@ -383,9 +387,10 @@ function maybeAppendPlanApproveBar() {
   execDeep.className = "button secondary btn-xs";
   execDeep.textContent = "Execute thoroughly";
   execDeep.addEventListener("click", async () => {
+    const here = stayHere();
     bar.remove();
     await switchOrchestrator("deep", "high");
-    await submitPromptText("Approved. Execute the plan thoroughly and verify with checks.");
+    await here(() => submitPromptText("Approved. Execute the plan thoroughly and verify with checks."));
   });
 
   const revise = document.createElement("button");
@@ -564,6 +569,7 @@ ui["changes-pr-create-btn"]?.addEventListener("click", async () => {
 });
 
 ui["changes-ci-fix-btn"]?.addEventListener("click", async () => {
+  const here = stayHere();
   setBanner(ui["changes-feedback"], "Fetching failing CI logs…");
   try {
     const res = await fetch("/api/changes/ci-logs", {
@@ -576,7 +582,7 @@ ui["changes-ci-fix-btn"]?.addEventListener("click", async () => {
     if (res.ok && data.log) {
       closeChangesModal();
       switchView("session");
-      await submitPromptText(`Fix the failing CI workflow (${safe(data.name || "CI")}, run ${safe(data.run_id || "")}):\n\`\`\`\n${String(data.log).slice(-3200)}\n\`\`\``);
+      await here(() => submitPromptText(`Fix the failing CI workflow (${safe(data.name || "CI")}, run ${safe(data.run_id || "")}):\n\`\`\`\n${String(data.log).slice(-3200)}\n\`\`\``));
     } else {
       setBanner(ui["changes-feedback"], safe(data.error || "Could not load CI logs."), "error");
     }

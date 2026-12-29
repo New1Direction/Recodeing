@@ -10,6 +10,7 @@ async function runLibrarianSearch(queryText) {
     setStatus("Librarian ready", "Enter a symbol, package, or question after /librarian");
     return;
   }
+  const here = stayHere();
   switchView("session");
   setStatus("Librarian searching", `Indexing workspace for "${q}"`);
   try {
@@ -21,19 +22,21 @@ async function runLibrarianSearch(queryText) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      entry("warning", "Librarian", "error", data.message || `HTTP ${res.status}`);
-      setStatus("Ready", "Waiting for your next instruction");
+      here(() => {
+        entry("warning", "Librarian", "error", data.message || `HTTP ${res.status}`);
+        setStatus("Ready", "Waiting for your next instruction");
+      });
       return;
     }
     const libEngine = data.engine === "llm" ? "LLM" : "Local";
-    const row = entry(
+    const row = here(() => entry(
       "assistant",
       "Librarian",
       `${Number(data.files_indexed || 0)} files · ${libEngine}`,
       data.summary || `Results for ${q}`,
       "",
       { forkable: true },
-    );
+    ));
     const body = row.querySelector(".entry-main");
     if (body) {
       const list = document.createElement("ul");
@@ -71,10 +74,12 @@ async function runLibrarianSearch(queryText) {
       }
       if (list.childElementCount > 0) body.append(list);
     }
-    setStatus("Ready", "Librarian search complete");
+    here(() => setStatus("Ready", "Librarian search complete"));
   } catch {
-    entry("warning", "Librarian", "offline", "Could not run Librarian retrieval.");
-    setStatus("Ready", "Waiting for your next instruction");
+    here(() => {
+      entry("warning", "Librarian", "offline", "Could not run Librarian retrieval.");
+      setStatus("Ready", "Waiting for your next instruction");
+    });
   }
 }
 
@@ -129,6 +134,7 @@ async function reportMistake(row) {
 async function forkThread(upToEl, noteText = "") {
   const live = sessionMode === "live";
   if (live && active) return setStatus("Working", "Wait for the agent to finish, or stop it, before forking");
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   const title = noteText || (live ? "" : ui.project?.textContent || "Forked thread");
   const what = live ? { message: upToEl ? savedReplyAt(upToEl) || "none" : undefined } : { messages: collectTimelineMessages(upToEl) };
   try {
@@ -141,23 +147,29 @@ async function forkThread(upToEl, noteText = "") {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      entry("warning", "Fork failed", `HTTP ${res.status}`, data.message || "Could not fork thread.");
-      setStatus("Ready", "Waiting for your next instruction");
+      here(() => {
+        entry("warning", "Fork failed", `HTTP ${res.status}`, data.message || "Could not fork thread.");
+        setStatus("Ready", "Waiting for your next instruction");
+      });
       return;
     }
-    if (live) showConversation(data);
-    else clearTimelineEntries();
-    const seed = live ? noteText : asWritten((data.seed_prompt || "") + (noteText ? `\nFocus: ${noteText}` : ""));
-    if (ui.prompt) {
-      ui.prompt.value = seed;
-      ui.prompt.focus();
-      ui.prompt.setSelectionRange(seed.length, seed.length);
-    }
-    setStatus("Forked", live ? "You are in the copy. The original is saved" : "Started from an excerpt");
-    if (live) loadSavedTakes();
+    here(() => {
+      if (live) showConversation(data);
+      else clearTimelineEntries();
+      const seed = live ? noteText : asWritten((data.seed_prompt || "") + (noteText ? `\nFocus: ${noteText}` : ""));
+      if (ui.prompt) {
+        ui.prompt.value = seed;
+        ui.prompt.focus();
+        ui.prompt.setSelectionRange(seed.length, seed.length);
+      }
+      setStatus("Forked", live ? "You are in the copy. The original is saved" : "Started from an excerpt");
+      if (live) loadSavedTakes();
+    });
   } catch {
-    entry("warning", "Fork failed", "network", "Could not fork thread.");
-    setStatus("Ready", "Waiting for your next instruction");
+    here(() => {
+      entry("warning", "Fork failed", "network", "Could not fork thread.");
+      setStatus("Ready", "Waiting for your next instruction");
+    });
   }
 }
 
@@ -541,7 +553,7 @@ ui["handoff-goal-input"]?.addEventListener("input", () => {
 });
 ui["handoff-confirm-btn"]?.addEventListener("click", () => {
   const brief = ui["handoff-brief-input"]?.value || collectHandoffBrief("");
-  pendingAction = finalizeHandoffWithBrief(brief);
+  void finalizeHandoffWithBrief(brief);
 });
 
 ui["toolbox-add-agents-btn"]?.addEventListener("click", () => void createToolboxStarter("agents_md"));

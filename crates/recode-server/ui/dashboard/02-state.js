@@ -31,7 +31,7 @@ const FONT_LABELS = {
   "studio-mono": "Studio Mono",
 };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const receiptTracker = new globalThis.WorkReceipt();
+let receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
 let active = false;
 /** Whether the key that sent the message already chose steer or queue. */
@@ -78,7 +78,7 @@ let selectedCliMode = "turn";
 let cliRunning = false;
 let cliPollTimer = null;
 let activeThreadTitle = "";
-const toolRowMap = new Map();
+let toolRowMap = new Map();
 
 /* A turn's steps (thinking, tool calls and info notices) gather into one activity group: a
    live line while the turn works, a closed "View activity" row once the reply starts. The
@@ -92,7 +92,7 @@ const MAX_TIMELINE_ENTRIES = 400;
 function openActivityGroup() {
   if (openActivity?.isConnected && chatActivity.isOpenGroup(openActivity)) return openActivity;
   openActivity = chatActivity.createGroup(document);
-  ui.timeline.insertBefore(openActivity, typingIndicatorEl());
+  ui.timeline.insertBefore(openActivity, globalThis.endOfThread?.() ?? typingIndicatorEl());
   return openActivity;
 }
 
@@ -204,12 +204,12 @@ function openImageViewer(src, name) {
 function insertTimelineCard(card) {
   if (!card) return;
   settleActivity();
-  ui.timeline.insertBefore(card, typingIndicatorEl());
+  ui.timeline.insertBefore(card, globalThis.endOfThread?.() ?? typingIndicatorEl());
   if (++entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
   scrollIfFollowing(timelineFollowing);
 }
 
-const chatMediaTracker = (globalThis.recodeChatMediaTracker = globalThis.RecodeChatMedia?.createSessionTracker({
+const newMediaTracker = () => globalThis.RecodeChatMedia?.createSessionTracker({
   resolveTicket: (path) =>
     fetch("/api/media/ticket", { method: "POST", credentials: "same-origin", headers: { ...apiHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ path }) })
       .then((r) => r.json())
@@ -226,7 +226,8 @@ const chatMediaTracker = (globalThis.recodeChatMediaTracker = globalThis.RecodeC
     ui.prompt?.focus();
   },
   onNotify: (title, detail) => showMagicToast(safe(title), safe(detail), ""),
-}));
+});
+let chatMediaTracker = (globalThis.recodeChatMediaTracker = newMediaTracker());
 
 /** Unplugged mode's meter line after a step, as the model reads it: `[meter] step 3 · …`. */
 const METER_PREFIX = /^\[meter\]\s*/;
@@ -260,6 +261,7 @@ function setActiveThreadTitle(rawText) {
   if (currentView === "session" && ui["breadcrumb-view"]) {
     ui["breadcrumb-view"].textContent = activeThreadTitle;
   }
+  globalThis.drawOpenChats?.();
 }
 
 function formatRelativeAge(tsMs) {
@@ -272,35 +274,6 @@ function formatRelativeAge(tsMs) {
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h`;
   return `${Math.floor(hrs / 24)}d`;
-}
-
-function renderRailConversations(takes) {
-  const host = ui["rail-convs-list"];
-  if (!host) return;
-  host.replaceChildren();
-  const list = Array.isArray(takes) ? takes.slice(0, 5) : [];
-  if (list.length === 0) {
-    host.hidden = true;
-    return;
-  }
-  for (const take of list) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "rail-conv-item";
-    const t = document.createElement("span");
-    t.className = "rail-conv-title";
-    t.textContent = safe(take.title || take.preview || "Saved conversation");
-    btn.title = t.textContent;
-    const age = document.createElement("span");
-    age.className = "rail-conv-age";
-    age.textContent = formatRelativeAge(take.updated_at_ms || take.created_at_ms) || "";
-    btn.append(t, age);
-    btn.addEventListener("click", () => {
-      pendingAction = resumeTake(take.id);
-    });
-    host.append(btn);
-  }
-  host.hidden = false;
 }
 
 const LAYOUT_STORAGE_KEY = "recode.layout.v1";
@@ -456,9 +429,10 @@ function buildTypingIndicator() {
   return row;
 }
 
-/** Show the indicator while a turn runs, labelled by what is streaming right now. */
+/** Show the indicator while a turn runs, labelled by what is streaming right now. While the line is down it says that:
+    what the agent does meanwhile is not known. */
 function syncTypingIndicator() {
-  const busy = active && connected && !ended;
+  const busy = active && (connected || joinsAgain()) && !ended;
   if (!busy) {
     typingIndicatorEl()?.remove();
     settleActivity();
@@ -466,14 +440,18 @@ function syncTypingIndicator() {
   }
   if (!typingIndicator) typingIndicator = buildTypingIndicator();
   const writing = Boolean(streaming.textEl);
-  const label = writing ? TYPING_LABELS.writing : TYPING_LABELS.thinking;
+  const label = !connected
+    ? "Connecting again"
+    : stopping
+      ? "Stopping"
+      : writing ? TYPING_LABELS.writing : TYPING_LABELS.thinking;
   const labelEl = typingIndicator.querySelector(".typing-label");
   if (labelEl.textContent !== label) labelEl.textContent = label;
-  typingIndicator.classList.toggle("is-writing", writing);
+  typingIndicator.classList.toggle("is-writing", writing && connected && !stopping);
   if (!typingIndicatorEl()) {
     const follow = timelineFollowing;
     ui["empty-state"].hidden = true;
-    ui.timeline.append(typingIndicator);
+    ui.timeline.insertBefore(typingIndicator, globalThis.firstWaitingRow?.() ?? null);
     scrollIfFollowing(follow);
   }
 }
@@ -496,32 +474,43 @@ function followToBottom() {
   });
 }
 
-const timelineResizeObserver = new ResizeObserver(followToBottom);
-timelineResizeObserver.observe(ui.timeline);
-new MutationObserver((records) => {
-  for (const record of records) {
-    for (const node of record.addedNodes) {
-      if (node instanceof Element && node.parentNode === ui.timeline) {
-        timelineResizeObserver.observe(node);
+/** Each open chat has a thread of its own. Only the one on the screen has an end to follow. Gives what ends that. */
+function followThread(thread) {
+  readThread(thread);
+  const follow = () => { if (thread === ui.timeline) followToBottom(); };
+  const sizes = new ResizeObserver((drawn) => {
+    // The browser knows its height now, and need not lay it out while it is out of sight. A guess would put the reader
+    // in another place when the chat comes back.
+    for (const { target, contentRect } of drawn) {
+      const isWhole = target !== thread && contentRect.height > 0 && !target.classList.contains("streaming");
+      if (isWhole) target.classList.add("is-measured");
+    }
+    follow();
+  });
+  sizes.observe(thread);
+  const changes = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && node.parentNode === thread) sizes.observe(node);
+      }
+      for (const node of record.removedNodes) {
+        if (node instanceof Element) sizes.unobserve(node);
       }
     }
-    for (const node of record.removedNodes) {
-      if (node instanceof Element) timelineResizeObserver.unobserve(node);
-    }
-  }
-  followToBottom();
-}).observe(ui.timeline, { childList: true, subtree: true, characterData: true });
-let streaming = {
-  thinkingEl: null,
-  thinkingBody: null,
-  thinkingText: "",
-  dirtyThinking: false,
-  textEl: null,
-  textBody: null,
-  textContent: "",
-  dirtyText: false,
-  rafId: 0,
-};
+    follow();
+  });
+  changes.observe(thread, { childList: true, subtree: true, characterData: true });
+  return () => {
+    sizes.disconnect();
+    changes.disconnect();
+  };
+}
+
+const nothingStreaming = () => ({
+  thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
+  textEl: null, textBody: null, textContent: "", dirtyText: false, rafId: 0,
+});
+let streaming = nothingStreaming();
 
 function scheduleIdle(fn) {
   if (typeof window.requestIdleCallback === "function") {
@@ -551,6 +540,8 @@ function displayText(value, limit = 32000) {
 function apiHeaders(isJson = false) {
   const headers = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  // Which of the open chats a request is about.
+  if (chatId) headers["x-recode-chat"] = chatId;
   if (isJson) headers["Content-Type"] = "application/json";
   return headers;
 }

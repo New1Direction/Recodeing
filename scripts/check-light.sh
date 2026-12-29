@@ -31,6 +31,9 @@ node --test crates/recode-server/tests/dollars.test.cjs
 node --test crates/recode-server/tests/capture-and-remote.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs
 node --test crates/recode-server/tests/connection.test.cjs
+node --test crates/recode-server/tests/open-chats.test.cjs
+node --test crates/recode-server/tests/rejoin.test.cjs
+node --test crates/recode-server/tests/chat-actions.test.cjs
 node --test crates/recode-server/tests/run-choices.test.cjs
 node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs

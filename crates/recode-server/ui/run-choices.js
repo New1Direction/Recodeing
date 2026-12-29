@@ -19,6 +19,7 @@ const KEEP_ROLLING_MINUTES = 120;
 let keepRolling = null;
 
 function renderEffortUi() {
+  if (globalThis.isAway?.()) return;
   const effort = EFFORT_LABELS[activeEffort] ? activeEffort : "default";
   if (ui["effort-label"]) ui["effort-label"].textContent = EFFORT_LABELS[effort];
   if (ui["effort-btn"]) {
@@ -37,6 +38,7 @@ function renderEffortUi() {
 }
 
 function renderKeepRollingUi() {
+  if (globalThis.isAway?.()) return;
   const pill = document.getElementById("keep-rolling-btn");
   if (pill) {
     pill.dataset.on = keepRolling ? "true" : "false";
@@ -87,6 +89,7 @@ function toggleRunChoiceMenu(menuId, buttonId) {
 /** Sends a keep-rolling change; `until` is `{ command, minutes }` or `null` to turn it off. */
 async function sendKeepRolling(until) {
   if (sessionMode !== "live" && sessionMode !== "demo") return;
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   setStatus("Updating", until ? `Keep rolling until \`${until.command}\` passes` : "Keep rolling off");
   try {
     const res = await fetch("/api/orchestrator", {
@@ -97,19 +100,22 @@ async function sendKeepRolling(until) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      entry("warning", "Keep rolling not changed", `HTTP ${res.status}`, data.message || "");
+      here(() => entry("warning", "Keep rolling not changed", `HTTP ${res.status}`, data.message || ""));
       return;
     }
-    keepRolling = data.until || null;
-    renderKeepRollingUi();
+    here(() => {
+      keepRolling = data.until || null;
+      renderKeepRollingUi();
+    });
   } finally {
-    setStatus("Ready", "Waiting for your next instruction");
+    here(() => setStatus("Ready", "Waiting for your next instruction"));
     pendingAction = null;
   }
 }
 
 /** Reads the chat's effort and keep rolling from the server, so a reload shows what is in force. */
 async function loadRunChoices() {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   try {
     const res = await fetch("/api/orchestrator", {
       credentials: "same-origin",
@@ -117,13 +123,17 @@ async function loadRunChoices() {
     });
     if (!res.ok) return;
     const data = await res.json();
-    if (typeof data.effort === "string" && EFFORT_LABELS[data.effort]) activeEffort = data.effort;
-    keepRolling = data.until || null;
+    here(() => {
+      if (typeof data.effort === "string" && EFFORT_LABELS[data.effort]) activeEffort = data.effort;
+      keepRolling = data.until || null;
+    });
   } catch {
     // The controls keep what they show; the next change reports any failure.
   }
-  renderEffortUi();
-  renderKeepRollingUi();
+  here(() => {
+    renderEffortUi();
+    renderKeepRollingUi();
+  });
 }
 
 function initRunChoices() {

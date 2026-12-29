@@ -16,6 +16,7 @@
   let lastLineSeq = 0;
   let pollTimer = null;
   let pollBusy = false;
+  let polledChat = "";
 
   function token() {
     try {
@@ -32,10 +33,14 @@
     return node;
   }
 
+  /** The chat on the screen, whose agent runs the command. */
+  const chatOnScreen = () => document.getElementById("state")?.dataset?.chat || "";
+
   async function apiGet(path) {
     const headers = {};
     const tok = token();
     if (tok) headers.Authorization = `Bearer ${tok}`;
+    if (polledChat) headers["x-recode-chat"] = polledChat;
     const res = await fetch(path, { headers, credentials: "same-origin" });
     if (!res.ok) return null;
     return res.json();
@@ -152,10 +157,12 @@
     if (!dock) return;
 
     pollBusy = true;
+    const chat = polledChat;
     try {
       const snap = await apiGet(`/api/tools/stream?after_seq=${currentRunSeq ? lastLineSeq : 0}`).catch(
         () => null,
       );
+      if (chat !== polledChat) return;
       const cmdRunning = Boolean(snap && snap.active && snap.running && snap.command);
       if (!cmdRunning) {
         dock.hidden = true;
@@ -170,6 +177,7 @@
           termBodyEl.hidden = true;
         }
         const full = await apiGet("/api/tools/stream?after_seq=0").catch(() => null);
+        if (chat !== polledChat) return;
         if (full && Array.isArray(full.lines)) appendLines(full.lines);
       } else if (Array.isArray(snap.lines) && snap.lines.length > 0) {
         appendLines(snap.lines);
@@ -188,10 +196,17 @@
       dock.hidden = false;
     } finally {
       pollBusy = false;
+      if (chat !== polledChat) void pollStream();
     }
   }
 
   function syncPollingState() {
+    if (polledChat !== chatOnScreen()) {
+      polledChat = chatOnScreen();
+      currentRunSeq = lastLineSeq = 0;
+      termBodyEl?.replaceChildren();
+      if (dockEl) dockEl.hidden = true;
+    }
     if (document.hidden || !isTurnWorking()) {
       stopPolling();
       return;

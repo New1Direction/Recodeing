@@ -218,13 +218,43 @@ choosing for you; the chat stays open, and your next message is your answer. Dis
 permission request refuses that call. An approval does not guarantee that the files or environment
 stay unchanged while you review it.
 
-**Stop turn** requests cancellation and ends the session; effects already started may remain.
+**Stop** ends the turn, and you can go on in the same chat. The page says **Stopping** until the agent
+has stopped. Messages it had not taken yet are back in the message box. Effects already started may remain.
 **End session** discards undelivered queued messages and allows the active turn to finish; it may
 still issue further model calls or run tools. A question may still need an answer.
 
-Closing or refreshing the browser interrupts the session. The page asks the browser to warn you
-while connected, but the browser or operating system may suppress the warning. There is no
-reconnection, automatic retry or rollback; inspect the project and any ongoing work before retrying.
+When the connection drops, or you load the page again, the page finds back to your chats by itself and shows
+what it missed. The agents work on meanwhile, also when you close the tab, and end with the dashboard. A
+message is never sent again by itself: one that did not arrive is back in the message box. There is no rollback.
+
+### Several chats at once
+
+**New chat** opens a chat beside the others. Each has an agent of its own, and they all work in the project's
+folder. The list on the left names the open chats, the newest first, and says which one is working or needs
+your answer. With more than one open, the line above the message box says which chat gets what you type.
+
+- Going to another chat stops nothing. Your text, the cursor, the words you marked and your place in the chat
+  are as you left them when you come back.
+- A message is in the chat as soon as you send it. Its tag says what it waits for until the agent takes it.
+- When a file is changed from another chat, this one says so and names the file.
+- When you come back to a chat that was idle, its agent reads the list of the project's
+  [latest conversations](MEMORY_AND_VAULT.md#memory) again before its next turn.
+
+Limits:
+
+- Nothing keeps two agents from work that does not fit together. An edit is refused when the file is not as
+  the agent has read it. A command that writes to a file is not checked like that.
+- At most 32 chats are open. Beyond eight, those that are idle and on no page are closed. They are saved, and
+  open again from the list.
+- The permission level is the same for all chats. Changing it starts every agent again and ends their turns.
+- Another project closes all chats of this one. Text that you had not sent is then in the message box.
+- Pictures in the message box are gone after a reload. The text is kept.
+- When the dashboard was started again its link is a new one. The page says so and keeps your text, but
+  you have to open the new link.
+
+The page's part is tested with `crates/recode-server/tests/open-chats.test.cjs`, `rejoin.test.cjs` and
+`chat-actions.test.cjs`, the dashboard's with `crates/recode/tests/two_chats.rs`, and both together in Chrome
+with [`bench/two-chats`](../bench/two-chats/README.md).
 
 Limits of the approval preview: it is drawn from the call's own input. An edit's removed lines
 are the text the agent asked to replace, not a fresh read of the file, and a whole-file write
@@ -650,8 +680,8 @@ Limits:
 - **The files are not copied.** Both conversations work in the same project folder, and it stays as it
   is now, also when you fork from an earlier reply. To try something with files of its own, use a
   [Walk Away race](STUDIO_AND_CLOUD.md) or a worktree.
-- You cannot fork while the agent works, because the dashboard has one agent and its turn would be cut
-  off. Wait for it or stop it.
+- You cannot fork while the chat's agent works, because the copy takes the place of the original and the turn
+  would be cut off. Wait for it or stop it.
 - A turn that was cut off while its tools ran cannot be the end of a copy. Fork from an earlier reply.
 - What the original spends counts towards a spending limit in the copy too, also what it spends after the
   fork. A fork does not give the money back.
@@ -733,7 +763,7 @@ fresh, unpredictable capability in the link. The browser removes the fragment fr
 URL and keeps it in that tab's session storage, so a reload can rejoin a live session. No cookie
 is set, because a browser sends cookies to every other server on `127.0.0.1`. `recode desktop`
 hands the browser a private file that forwards to the link, so the secret is not in any
-process's arguments. One browser connection is served at a time, but the link itself stays valid
+process's arguments. The demo serves one browser connection at a time. The link itself stays valid
 until the command exits: do not share it or publish the launching terminal's output. The
 dashboard will not switch its workspace to the filesystem root, your home directory, or a folder
 that contains it. These measures reduce accidental

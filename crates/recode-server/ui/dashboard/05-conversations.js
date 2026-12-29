@@ -67,7 +67,8 @@ function optionsSupportFrontierPair(options) {
 }
 
 function syncModelSwitcher(provider, model, options) {
-  if (!ui["model-switcher"] || !ui["model-select"]) return;
+  modelInUse = { provider, model };
+  if (isAway() || !ui["model-switcher"] || !ui["model-select"]) return;
   if (sessionMode !== "live" || !Array.isArray(options) || options.length === 0) {
     ui["model-switcher"].hidden = true;
     return;
@@ -177,9 +178,7 @@ function updateMainChatCard(takes) {
     } catch {
       shouldAuto = false;
     }
-    if (shouldAuto && latest.id && !active) {
-      pendingAction = resumeTake(latest.id);
-    }
+    if (shouldAuto && latest.id && !active) void resumeTake(latest.id);
   }
 }
 
@@ -225,7 +224,7 @@ function renderTakesInto(listEl, takes, compact) {
       btn.className = "button saved-empty-cta";
       btn.textContent = "+ Start new session";
       btn.addEventListener("click", () => {
-        pendingAction = startNewSession();
+        startNewSession();
       });
       li.append(iconWrap, title, sub, btn);
     }
@@ -255,31 +254,26 @@ function renderTakesInto(listEl, takes, compact) {
       metaSpan.append(badge);
     }
     btn.append(titleSpan, metaSpan);
-    btn.addEventListener("click", () => {
-      pendingAction = resumeTake(take.id);
-    });
+    btn.addEventListener("click", () => void resumeTake(take.id));
     li.append(btn);
     listEl.append(li);
   }
 }
 
-async function startNewSession() {
+/** A new chat with an agent of its own. Where there is one agent only, its session starts again in place. */
+function startNewSession() {
+  if (sessionMode === "live") return startNewChat();
+  return (pendingAction = startNewHere());
+}
+
+async function startNewHere() {
   try {
     setStatus("Starting new session", "Preparing fresh thread");
-    const res = await fetch("/api/takes/new", {
+    await fetch("/api/takes/new", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
     });
-    if (!res.ok && sessionMode === "live") {
-      entry(
-        "warning",
-        "Could not start new session",
-        `HTTP ${res.status}`,
-        "The server could not initialize a fresh session.",
-      );
-      return;
-    }
     clearTimelineEntries();
     window.RecodeWebGPU?.resetHistory?.();
     if (ralphState.active) stopRalphLoop("New session started.");
@@ -304,33 +298,10 @@ async function startNewSession() {
   }
 }
 
-async function resumeTake(takeId) {
-  if (sessionMode !== "live" || !takeId) return;
-  try {
-    const res = await fetch(`/api/takes/${encodeURIComponent(takeId)}/resume`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-    });
-    if (!res.ok) {
-      entry(
-        "warning",
-        "Could not load saved session",
-        `HTTP ${res.status}`,
-        "The selected conversation could not be loaded.",
-      );
-      return;
-    }
-    showConversation(await res.json());
-    setStatus("Ready", "Resumed saved session");
-  } finally {
-    pendingAction = null;
-  }
-}
-
 // Draws the saved conversation the agent is in now, in place of what the page shows.
 function showConversation(data) {
   clearTimelineEntries();
+  if (data.take?.id) takeId = data.take.id;
   startMissing = data.start_missing === true;
   const msgs = Array.isArray(data.messages) ? data.messages : [];
   for (const msg of msgs) renderStoredOrLiveMessage(msg);
@@ -339,7 +310,6 @@ function showConversation(data) {
   switchView("session");
   controls();
 }
-globalThis.recodeResumeTake = (id) => { if (id) pendingAction = resumeTake(id); };
 
 /** Says in the conversation that a choice holds now and is forgotten at the next start. */
 function showNotSaved({ not_saved: why }) {
@@ -348,6 +318,8 @@ function showNotSaved({ not_saved: why }) {
 
 async function switchModel(provider, model) {
   if (sessionMode !== "live") return;
+  // Whichever chat is on the screen when the answer comes, it is about this one.
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   try {
     setStatus("Switching model", `${safe(provider)} / ${safe(model)}`);
     const res = await fetch("/api/model", {
@@ -357,26 +329,30 @@ async function switchModel(provider, model) {
       body: JSON.stringify({ provider, model }),
     });
     if (!res.ok) {
-      entry(
-        "warning",
-        "Model switch rejected",
-        `HTTP ${res.status}`,
-        "Could not switch provider or model.",
-      );
-      setStatus("Ready", "Waiting for your next instruction");
+      here(() => {
+        entry(
+          "warning",
+          "Model switch rejected",
+          `HTTP ${res.status}`,
+          "Could not switch provider or model.",
+        );
+        setStatus("Ready", "Waiting for your next instruction");
+      });
       return;
     }
     const data = await res.json();
     const source = `${safe(data.provider)} / ${safe(data.model)}`;
-    ui["start-model"].textContent = source;
-    ui.model.textContent = source;
-    ended = false;
-    finishing = false;
-    active = false;
-    firstSent = false;
-    setStatus("Ready", `Using ${source}`);
-    controls();
-    showNotSaved(data);
+    here(() => {
+      ui["start-model"].textContent = source;
+      ui.model.textContent = source;
+      // The agent starts again with the new model and goes on with the conversation. What it says shows the rest.
+      modelInUse = { provider: data.provider, model: data.model };
+      globalThis.drawModelMix?.();
+      ended = finishing = false;
+      setStatus(active ? "Working" : "Ready", `Using ${source}`);
+      controls();
+      showNotSaved(data);
+    });
     postMacShellMessage({ action: "syncModel", provider: data.provider, model: data.model });
   } finally {
     pendingAction = null;
@@ -394,6 +370,7 @@ async function switchOrchestrator(mode, effortOverride) {
   if (sessionMode !== "live" && sessionMode !== "demo" && sessionMode !== "browser_os") {
     return;
   }
+  const here = stayHere();
   try {
     setStatus("Updating mode", `${ORCHESTRATORS[targetMode].label} · ${nextEffort}`);
     const res = await fetch("/api/orchestrator", {
@@ -402,24 +379,26 @@ async function switchOrchestrator(mode, effortOverride) {
       headers: apiHeaders(true),
       body: JSON.stringify({ orchestrator: targetMode, effort: nextEffort }),
     });
-    if (!res.ok) {
-      activeEffort = prevEffort;
-      renderOrchestratorUi(previous);
-      renderEffortUi();
-      entry(
-        "warning",
-        "Mode switch rejected",
-        `HTTP ${res.status}`,
-        "Could not update agent mode.",
-      );
-      setStatus("Ready", "Waiting for your next instruction");
-      return;
-    }
-    ended = false;
-    finishing = false;
-    active = false;
-    setStatus("Ready", `${ORCHESTRATORS[targetMode].label} mode (${nextEffort} effort)`);
-    controls();
+    here(() => {
+      if (!res.ok) {
+        activeEffort = prevEffort;
+        renderOrchestratorUi(previous);
+        renderEffortUi();
+        entry(
+          "warning",
+          "Mode switch rejected",
+          `HTTP ${res.status}`,
+          "Could not update agent mode.",
+        );
+        setStatus(active ? "Working" : "Ready", "Waiting for your next instruction");
+        return;
+      }
+      ended = finishing = false;
+      // In a chat the agent starts again with the new mode, and what it says shows whether it works.
+      if (sessionMode !== "live") active = false;
+      setStatus(active ? "Working" : "Ready", `${ORCHESTRATORS[targetMode].label} mode (${nextEffort} effort)`);
+      controls();
+    });
   } finally {
     pendingAction = null;
   }
@@ -437,8 +416,16 @@ function showReady(event) {
     throw new Error("unsupported dashboard startup");
   }
   ready = true;
-  startMissing = event.start_missing === true;
   sessionMode = event.mode;
+  // Everything up to `caught_up` was said before the page joined.
+  catchingUp = event.mode === "live";
+  if (typeof event.chat === "string") chatId = event.chat;
+  if (typeof event.take_id === "string") takeId = event.take_id;
+  if (typeof event.role === "string") role = event.role;
+  if (event.resumed === false) drawAgain();
+  // What is being written now comes whole, into the row that has the beginning of it.
+  else Object.assign(streaming, { thinkingText: "", dirtyThinking: false, textContent: "", dirtyText: false });
+  startMissing = event.start_missing === true;
   if (event.mode === "live" && !event.editor_context && !document.body.dataset.projectReady) {
     document.body.dataset.projectReady = "true";
     document.dispatchEvent(new Event("recode-project-ready"));
@@ -512,12 +499,26 @@ function showReady(event) {
   );
   void loadRunChoices();
   syncModelSwitcher(provider, model, event.available_models);
-  loadSavedTakes();
+  helperInUse = { provider: event.subagent_provider, model: event.subagent_model };
+  drawModelMix();
+  if (!isProjectShown) showProject(event);
+  if (!catchingUp) setStatus("Ready", "Send a task to start");
+  controls();
+}
+
+let isProjectShown = false;
+/** What the page shows of the project whichever chat is open: loaded once, with the first of them. */
+function showProject(event) {
+  isProjectShown = true;
+  // In a chat these two come with the end of what was said before.
+  if (!catchingUp) {
+    loadSavedTakes();
+    void loadChanges(false);
+  }
   loadThemes();
   void loadPermissions();
   void loadTraceVault();
   void loadProviders(true);
-  void loadChanges(false);
   scheduleIdle(() => {
     void loadCliStatus();
     void loadOrchestratorConfig();
@@ -526,16 +527,14 @@ function showReady(event) {
     void loadGateConfig();
     void loadAutomations();
   });
-syncInspectorVisibility();
+  syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
-  setStatus("Ready", "Send a task to start");
-  controls();
 }
 
 let lastReceiptRenderKey = "";
 function renderReceipt(receipt) {
-  if (!receipt) return;
+  if (!receipt || globalThis.isAway?.()) return;
   const prior =
     receiptTracker.current !== receipt &&
     receiptTracker.current &&

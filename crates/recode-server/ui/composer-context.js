@@ -13,22 +13,31 @@ function rememberSent(message) {
   sentMessages = [...sentMessages, message].slice(-MOST_SENT_MESSAGES);
 }
 
-/** Put a refused message back into the box, before what was typed since. */
+/** Put a message back into the box, before what was typed since. The cursor stays at the word where it is. */
+function putBack({ typed, images }) {
+  const box = ui.prompt;
+  const { value: since, selectionStart: from, selectionEnd: to } = box;
+  box.value = [typed, since].filter((part) => part.trim()).join("\n\n");
+  const added = box.value.length - since.length;
+  if (from !== undefined && since.trim()) box.setSelectionRange?.(from + added, to + added);
+  pendingAttachments = [...images, ...pendingAttachments];
+  syncBangShellState();
+  renderComposerAttachments();
+}
+
+/** Put a refused message back into the box. */
 function putBackRefused(text) {
   if (typeof text !== "string") return;
   // A page that was loaded again since does not know it. Its text names its images, which were uploaded.
   const unknown = { typed: text, images: [], startedTurn: false };
   const message = sentMessages.findLast(({ sent }) => sent === text) || unknown;
   sentMessages = sentMessages.filter((other) => other !== message);
-  ui.prompt.value = [message.typed, ui.prompt.value].filter((part) => part.trim()).join("\n\n");
-  pendingAttachments = [...message.images, ...pendingAttachments];
+  putBack(message);
   if (message.startedTurn) {
     active = false;
     firstSent = message.firstSent;
     setStatus("Ready", "Your message was not sent");
   }
-  syncBangShellState();
-  renderComposerAttachments();
 }
 
 (() => {
@@ -309,6 +318,13 @@ function putBackRefused(text) {
   globalThis.RecodeComposerContext = {
     detectStackTrace,
     getPastedTraces: () => pastedTraces.slice(),
+    /** Another chat is on the screen: shows its chips, and gives those of the one before. */
+    changeTraces(traces) {
+      const before = pastedTraces;
+      pastedTraces = traces;
+      renderTraceChips();
+      return before;
+    },
   };
 
   if (document.readyState === "loading") {

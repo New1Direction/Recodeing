@@ -155,11 +155,13 @@
     acts.append(
       icoBtn("eye", "Visual Check", "button quiet btn-xs", async (b) => {
         b.disabled = true;
+        // The chat it was asked in, whichever is on the screen by then.
+        const thread = b.closest(".timeline") ?? undefined;
         try {
           const audit = await api("POST", "/api/visual/audit", {});
-          appendVisualAuditEntry(audit);
+          appendVisualAuditEntry(audit, thread);
         } catch (e) {
-          appendVisualAuditEntry({ ok: false, summary: e.message, findings: [] });
+          appendVisualAuditEntry({ ok: false, summary: e.message, findings: [] }, thread);
         } finally { b.disabled = false; }
       }, "Render with headless Chrome, check DOM layout, and show screenshot inline"),
     );
@@ -202,8 +204,7 @@
     return card;
   }
 
-  function appendVisualAuditEntry(audit) {
-    const timeline = document.getElementById("timeline");
+  function appendVisualAuditEntry(audit, timeline = document.getElementById("timeline")) {
     if (!timeline) return;
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const entry = make("article", "entry assistant ft-lib-entry");
@@ -361,21 +362,20 @@
   }
 
   function watchTurnCompletions() {
-    const stateEl = document.getElementById("state");
-    if (!stateEl || typeof MutationObserver === "undefined") return;
-    let wasBusy = false;
-    const obs = new MutationObserver(async () => {
-      const txt = (stateEl.textContent || "").trim().toLowerCase();
+    // The threads whose agent is at work. Each open chat has a thread of its own.
+    const busy = new WeakSet();
+    document.addEventListener("recode-status", async ({ detail: { label, thread } }) => {
+      const txt = String(label || "").trim().toLowerCase();
       const busyNow = txt.includes("running") || txt.includes("thinking") || txt.includes("working") || txt.includes("streaming");
       if (busyNow) {
-        wasBusy = true;
+        busy.add(thread);
         return;
       }
-      if (!wasBusy || !txt.includes("ready")) return;
-      wasBusy = false;
+      if (!busy.has(thread) || !txt.includes("ready")) return;
+      busy.delete(thread);
       globalThis.RecodeAppCreator?.reloadPreview?.();
 
-      const entries = document.querySelectorAll("#timeline .entry.assistant");
+      const entries = thread.querySelectorAll(".entry.assistant");
       const last = entries[entries.length - 1];
       if (!last || last.querySelector(".wr-card")) return;
       try {
@@ -389,7 +389,6 @@
         }
       } catch {}
     });
-    obs.observe(stateEl, { childList: true, characterData: true, subtree: true });
   }
 
   function boot() {

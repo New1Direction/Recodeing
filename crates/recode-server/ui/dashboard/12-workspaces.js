@@ -162,6 +162,7 @@ async function switchWorkspacePath(path) {
 }
 // Loads again what the page shows of a project, for the one that is open now. Its models replace the other's.
 globalThis.recodeProjectSwitched = () => {
+  globalThis.recodeForgetOtherChats?.();
   if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
   setSandboxBanner("", false);
   for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true, [])]) void load();
@@ -254,7 +255,7 @@ ui["changes-tidy-btn"]?.addEventListener("click", () => {
     return;
   }
   if (typeof closeChangesModal === "function") closeChangesModal();
-  pendingAction = submitPromptText(TIDY_COMMITS_PROMPT);
+  void submitPromptText(TIDY_COMMITS_PROMPT);
 });
 ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {

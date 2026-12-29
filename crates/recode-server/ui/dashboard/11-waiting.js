@@ -1,0 +1,182 @@
+/* Messages that the agent has not taken yet. A message leaves the box when it is sent and stands in the thread at once.
+   Until the agent has taken it, it says what it waits for. One that the agent does not get goes back into the box of its
+   chat, before what was typed since. None is ever sent again by itself.
+
+   A message goes through three hands: the page sends it, the server notes it for all pages on the chat (`sent`), and the
+   agent says that it took it (`user`).
+
+   # Limits
+
+   - A message is known by its text when the agent takes it. Of two that say the same the one sent first is taken first.
+   - Its pictures do not come back into the box after the page was loaded again.
+   - Only the page that sent a message has a box to put it back into. Elsewhere it stays in the thread as not used. */
+
+const WAITS_FOR = { punch_in: "waits for the next step", line_up: "waits for the end of this turn" };
+
+/** A name for a message. `randomUUID` is missing on a page that came over plain HTTP from another computer. */
+const newName = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (part) => part.toString(16).padStart(2, "0")).join("");
+
+/** The first message that waits for something the agent does now. What is written next goes above it. */
+function firstWaitingRow() {
+  return waiting.find(({ row, startedTurn }) => !startedTurn && row?.isConnected)?.row ?? null;
+}
+
+/** Where what is written next goes. */
+function endOfThread() {
+  const end = typingIndicatorEl();
+  const first = firstWaitingRow();
+  return first && !(end?.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) ? first : end;
+}
+
+/** Says of a message in the thread what it waits for. */
+function tagWaiting({ row, delivery, startedTurn, isSent, out }) {
+  const tag = row?.querySelector(".entry-tag");
+  if (!tag) return;
+  const isOut = isSent || out !== undefined;
+  tag.textContent = !isOut ? "sending" : startedTurn ? "task" : (WAITS_FOR[delivery] ?? WAITS_FOR.line_up);
+  row.classList.toggle("is-waiting", !startedTurn);
+}
+
+/** Puts `message` in the thread. What starts a turn stands where it stays; what waits stands below what is written. */
+function showWaiting(message) {
+  const { text, images } = message.shown ?? { text: message.typed.trim(), images: message.images };
+  message.row = createEntryElement("user", "You", "task", text, "", { attachments: images });
+  tagWaiting(message);
+  setActiveThreadTitle(text || message.typed || "Images");
+  ui.timeline.insertBefore(message.row, message.startedTurn ? typingIndicatorEl() : null);
+  entries += 1;
+  if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
+  scrollIfFollowing(timelineFollowing);
+}
+
+/** The person sends a message: `typed` and `images` are what the box had. */
+function keepWaiting({ typed, images, delivery }) {
+  const startedTurn = !active && !waiting.length;
+  // Its agent is told that the person was in another chat meanwhile, with the first message of the next turn.
+  const cameBack = startedTurn && at.wasLeft;
+  if (cameBack) at.wasLeft = false;
+  const message = { id: newName(), typed, images, delivery, startedTurn, firstSent, cameBack, isMine: true };
+  waiting = [...waiting, message];
+  timelineFollowing = true;
+  showWaiting(message);
+  return message;
+}
+
+/** The server has a message, from this page or from another one. The agent gets it next. */
+function noteSent({ id, text, delivery }) {
+  const known = waiting.find((message) => message.id === id);
+  if (known) {
+    Object.assign(known, { isSent: true, sent: text });
+    if (known.row) tagWaiting(known);
+    else showWaiting(known);
+    return;
+  }
+  const startedTurn = !active && !waiting.length;
+  const message = { id, typed: text, images: [], shown: chatImages.splitImageRefs(text), delivery, startedTurn, isSent: true, sent: text };
+  waiting = [...waiting, message];
+  showWaiting(message);
+}
+
+function forgetWaiting(message) {
+  waiting = waiting.filter((other) => other !== message);
+  if (message.cameBack) at.wasLeft = true;
+  if (!message.row?.isConnected) return;
+  message.row.remove();
+  entries -= 1;
+}
+
+/** The agent took the message that says `text`. False when none like that waits: it is drawn as a new one then. */
+function takeWaiting(text, delivery) {
+  const message = waiting.find((one) => one.sent === text || one.out === text);
+  if (!message) return false;
+  waiting = waiting.filter((other) => other !== message);
+  const { row } = message;
+  if (!row?.isConnected) return false;
+  settleActivity();
+  row.classList.remove("is-waiting");
+  row.querySelector(".entry-tag").textContent = delivery === "punch_in" ? "steering" : "task";
+  // The typing line goes below it, and a message that still waits too. Its own row stays: words may be marked in it.
+  const next = firstWaitingRow();
+  if (next && next.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) ui.timeline.insertBefore(row, next);
+  const end = typingIndicatorEl();
+  if (end && end.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) {
+    end.classList.add("was-here");
+    row.after(end);
+  }
+  return true;
+}
+
+/** Puts `messages` back into the box, in their order. The agent did not get them. */
+function giveBack(messages, title, why) {
+  if (!messages.length) return;
+  for (const message of [...messages].reverse()) {
+    forgetWaiting(message);
+    if (message.out !== undefined && message.firstSent === false) firstSent = false;
+    putBack(message);
+  }
+  if (!firstSent && !waiting.length) forgetTitle();
+  if (!isAway()) showMagicToast(title, why, "");
+}
+
+/** Nothing was said in this chat after all. */
+function forgetTitle() {
+  activeThreadTitle = "";
+  if (currentView === "session") ui["breadcrumb-view"].textContent = "Chat";
+  drawOpenChats();
+}
+
+/** The agent was told to stop. What waits now is not run, if the stop comes in time. */
+function noteStop() {
+  for (const message of waiting) message.isStopped = message.isSent === true;
+}
+
+/** The agent will not take the messages that `isLost` picks. */
+function giveUp(isLost) {
+  const lost = waiting.filter(isLost);
+  // Only the page that sent a message has a box to put it back into. After a reload nobody can tell which one it was.
+  const mine = lost.filter((message) => message.isMine);
+  for (const message of lost.filter((one) => !one.isMine)) {
+    waiting = waiting.filter((other) => other !== message);
+    if (!message.row) continue;
+    message.row.classList.remove("is-waiting");
+    message.row.querySelector(".entry-tag").textContent = "not used";
+  }
+  giveBack(mine, "Not run", "The agent stopped before it took your message. It is back in the box.");
+}
+
+/** The server refused the message that went out as `text`. */
+function forgetRefused(text) {
+  const message = waiting.find((one) => one.out === text && !one.isSent);
+  if (!message) return;
+  forgetWaiting(message);
+  if (message.firstSent === false && !waiting.length) forgetTitle();
+}
+
+/** The page has all that the server knows. A message the server does not know never arrived. */
+function findLost() {
+  const why = startMissing
+    ? "The connection dropped, and the page cannot tell whether it arrived. It is back in the box: check the chat before you send it again."
+    : "The connection dropped before it arrived. It is back in the box.";
+  const isLost = ({ out, isSent, row }) => (out !== undefined && !isSent) || (isSent && !row);
+  giveBack(waiting.filter(isLost), "Message not sent", why);
+}
+
+/** What the page has of the conversation does not go on from here, and is drawn again. What is not out yet stays. */
+function drawAgain() {
+  if (entries) clearTimelineEntries();
+  question = answerLine = null;
+  active = false;
+  drawQuestion();
+  for (const message of waiting) Object.assign(message, { row: null, startedTurn: false });
+  for (const message of waiting) if (!message.isSent) showWaiting(message);
+}
+
+/** Does `run` in this chat once all that was sent before is out, what the page does now is done and the chat is connected. */
+function inTurn(run) {
+  const before = pendingAction;
+  const here = stayHere();
+  const connected = async () => { for (let work; (work = here(() => connecting)); ) await work; };
+  const mine = sending.then(() => before).catch(() => {}).then(connected).then(inThisChat(run));
+  sending = mine.catch(() => {});
+  return mine;
+}

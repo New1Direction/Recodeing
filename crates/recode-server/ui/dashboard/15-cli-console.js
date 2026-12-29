@@ -216,7 +216,7 @@ ui["memory-search-form"]?.addEventListener("submit", (event) => {
 });
 ui["main-chat-resume-btn"]?.addEventListener("click", () => {
   if (latestMainTakeId) {
-    pendingAction = resumeTake(latestMainTakeId);
+    void resumeTake(latestMainTakeId);
   }
 });
 ui["main-chat-auto-toggle"]?.addEventListener("change", (ev) => {

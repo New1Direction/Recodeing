@@ -8058,6 +8058,7 @@ body.is-resizing * {
   display: block;
   padding: 6px 0;
   border-bottom: 0;
+  contain-intrinsic-size: auto 72px;
 }
 
 .entry.user {
@@ -10345,9 +10346,8 @@ body.is-resizing * {
   font-size: 12px;
 }
 
-.entry:not(.streaming) {
+.entry.is-measured:not(.streaming) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
 }
 
 .files-graph-canvas-wrap {
@@ -10626,7 +10626,7 @@ body.is-resizing * {
   margin-inline: auto;
 }
 
-/* New rows rise in gently as they arrive. */
+/* New rows rise in gently as they arrive. They can be read at once. */
 #timeline > .entry,
 #timeline > .typing-indicator {
   animation: chat-enter var(--chat-enter) both;
@@ -10634,11 +10634,9 @@ body.is-resizing * {
 
 @keyframes chat-enter {
   from {
-    opacity: 0;
     transform: translateY(8px);
   }
   to {
-    opacity: 1;
     transform: none;
   }
 }
