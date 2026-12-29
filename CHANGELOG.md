@@ -2,6 +2,16 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.34.0] - 2026-12-29
+
+### Added
+
+- **Capability-gated full-stack plugins (`Plugins` view in the dashboard).** Install local plugin directories that declare capabilities (`storage`, `events`, `sessions.spawn`, `network:<host>`) bound to the plugin bundle's SHA-256 digest. Plugins render inside sandboxed iframes (`sandbox="allow-scripts"`, `script-src 'none'` on the outer frame, scoped `postMessage` SDK) backed by per-plugin SQLite storage and live SSE event streams. Any bundle change invalidates grants until re-approved, and `sessions.spawn` always runs in an isolated worktree without custom `verify_command` execution.
+- **Co-op live browser, click-to-annotate & mid-turn pause/resume (`Field` view).** Stream live CDP frames over WebSocket, switch between Desktop/Tablet/Mobile viewport presets, click directly on the live page to drop visual annotations (`POST /api/field/inspect-point`), and pause or resume an active agent mid-turn between tool steps while you inspect or steer the page. Respects the browser `deny` policy and caps concurrent live streams.
+- **Unified Coordinator Kanban board & inline diff review inbox (`Board` view).** Track worktree threads (persisted per project in SQLite), swarms, Walk Away runs, plugin events, and browser activity in one board with a unified human review inbox. Review committed worktree diffs file-by-file with inline comments and **Send back** fixes into a follow-up worktree branch.
+- **Multiplayer session bus, SQLite RBAC share links, PWA push & local Voice Orb (`Voice & Roam` controls).** Share active sessions with expiring, revocable `viewer`, `participant`, and `editor` links (each enforced across HTTP, WebSocket, and terminal input locking), subscribe to Web Push notifications via the dashboard service worker (`/sw.js`, NIST P-256 VAPID keys, SSRF-checked endpoints), and talk hands-free through the local CPU Voice Orb (`say` / local voice models with Blob playback).
+- **Opt-in background macOS Computer Use (`RECODE_COMPUTER_USE=1`).** Experimental background window capture and control gated behind explicit environment opt-in and an application allowlist (`allowed_apps`).
+
 ## [1.33.1] - 2026-12-28
 
 > **Security update:** please upgrade from 1.33.0 or earlier (closes the remaining Linux linked-worktree `.git` gap).
