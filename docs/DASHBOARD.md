@@ -714,7 +714,7 @@ The left rail and chat workspace now expose several workflow controls:
 - **Memory Search (`/recall <query>`)**: Searches local projected Markdown transcripts with literal or regex matching across the current project or all workspaces, showing exact `take#seq` pointers with one-click **Open**.
 - **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).
 - **Effort and Keep rolling**: the effort pill beside the mode opens a menu: **Auto** (no effort is sent, so the connection's default applies), Low, Medium, High, Extra high and Max. **Keep rolling** next to it takes a check command and a time limit; the chat's agent then works until the check passes (see [Keep rolling](REFERENCE.md#keep-rolling-until-a-check-passes)). Either change restarts the chat's agent with `--effort` or `--until`, and it resumes the take; neither can change while a turn runs. `GET /api/orchestrator` reports both. Limits: they last until the dashboard stops; nothing saves them.
-- **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full Access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints), **Unplugged** (`--unplugged`, see [UNPLUGGED.md](UNPLUGGED.md); while on, the pill says `· Unplugged`, an Unplugged chip sits next to the effort pill and the latest meter line shows above the message box) and **Block `git push`** toggles.
+- **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints), **Unplugged** (`--unplugged`, see [UNPLUGGED.md](UNPLUGGED.md); while on, the pill says `· Unplugged`, an Unplugged chip sits next to the effort pill and the latest meter line shows above the message box) and **Block `git push`** toggles.
 
 ## Forking a conversation
 
@@ -825,7 +825,7 @@ as the same user. Do not expose or proxy the listener to a network.
 
 ### What runs commands, and when
 
-| Path | Guarded · Ask | Full Access |
+| Path | Guarded · Ask | Full access |
 | --- | --- | --- |
 | Agent tool calls | The agent asks before changes. | Allowed. |
 | Commands the agent runs | In the sandbox the dashboard was started with (on by default, network off). A command can ask to leave it, and you answer in the chat. | No sandbox: commands run with your ordinary permissions and the network. Applies from the next message. |
@@ -934,7 +934,7 @@ name are read under the new one. The tools the page offers WebMCP agents are now
 `recode.field_navigate`, `recode.field_action` and `recode.field_extract`; `/browser` and
 `/field` open Field, and `/split field` puts it beside the chat.
 
-**Limits:** Switching to Full Access and approving a browser tool call are requests sent by the
+**Limits:** Switching to Full access and approving a browser tool call are requests sent by the
 page itself, so they are choices recorded by the server, not checks it can verify. The browser
 address filter allows `localhost` and private-network addresses on purpose, and it does not check
 where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while

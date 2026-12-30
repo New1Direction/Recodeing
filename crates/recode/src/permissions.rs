@@ -502,7 +502,7 @@ impl Permissions {
     pub(crate) fn booth_notice(&self, probe: &BoothProbe, is_walkaway: bool) -> Option<String> {
         (self.has_booth_to_tell(is_walkaway) && !probe.can_confine).then(|| {
             let way_out = if is_walkaway {
-                "start the run with Full Access"
+                "start the run with Full access"
             } else {
                 "pass --booth off (or set booth.mode to off in your settings file)"
             };
@@ -675,7 +675,7 @@ impl UnaskedRefusals {
             if self.is_walkaway {
                 // No level allows more than `free`. What is still asked there has another reason.
                 let way_out = if self.mode == "free" {
-                    "Commands leave the sandbox only with Full Access, and what an `ask` rule of your \
+                    "Commands leave the sandbox only with Full access, and what an `ask` rule of your \
                      settings names is refused until you change that rule."
                 } else {
                     "To let such a run act, start it at a level that allows more."

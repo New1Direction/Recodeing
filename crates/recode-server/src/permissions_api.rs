@@ -53,7 +53,7 @@ impl PermissionState {
         Self::at_start(&intro.gate, &intro.booth)
     }
 
-    /// What the dashboard starts with. No questions (`free`) is Full Access only without the sandbox.
+    /// What the dashboard starts with. No questions (`free`) is Full access only without the sandbox.
     pub(crate) fn at_start(gate: &str, booth: &str) -> Self {
         let resolved = valid_gate_mode(gate).unwrap_or("ask").to_string();
         let full = resolved == "free" && booth == "off";
@@ -73,7 +73,7 @@ impl PermissionState {
     }
 
     /// The agent asks nothing, and its commands stay in the sandbox: the person's settings say so,
-    /// and nobody chose Full Access here.
+    /// and nobody chose Full access here.
     pub(crate) fn free_in_sandbox(&self) -> bool {
         self.gate_mode == "free" && !self.full_access_confirmed
     }
@@ -223,7 +223,7 @@ pub(crate) async fn set_permissions(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({
-                "error": "Full Access requires explicit confirmation (`confirm_full_access: true`)."
+                "error": "Full access requires explicit confirmation (`confirm_full_access: true`)."
             })),
         )
             .into_response();

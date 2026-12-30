@@ -4339,7 +4339,7 @@ select option {
   }
 }
 
-/* Unplugged mode: an outline of its own, so it never hides the Full Access colours. */
+/* Unplugged mode: an outline of its own, so it never hides the Full access colours. */
 .session-state.is-unplugged {
   outline: 1px dashed var(--violet);
   outline-offset: 2px;

@@ -537,7 +537,7 @@ mod tests {
         assert!(
             view["settings_trust"]["notice"]
                 .as_str()
-                .is_some_and(|notice| notice.contains("trusted")),
+                .is_some_and(|notice| notice.starts_with("You trust ")),
             "{view}"
         );
         let (status, saved) = bench

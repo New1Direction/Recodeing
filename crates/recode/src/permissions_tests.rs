@@ -309,7 +309,7 @@ fn a_default_booth_that_cannot_start_says_what_failed_and_which_flag_runs_withou
     let chosen = resolve(false, None, Some(BoothArg::Required), UserChoice::default()).unwrap();
     assert!(chosen.booth_notice(&broken, false).is_none());
     let notice = chosen.booth_notice(&broken, true).unwrap();
-    assert!(notice.contains("Full Access"), "{notice}");
+    assert!(notice.contains("Full access"), "{notice}");
     assert!(chosen.booth_unavailable_hint().is_none());
 }
 

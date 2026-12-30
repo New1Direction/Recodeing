@@ -170,7 +170,7 @@ async fn no_questions_does_not_mean_no_sandbox() {
     })
     .await;
     let shown = dash.get("permissions").await;
-    assert_ne!(shown["label"], "Full Access", "{shown}");
+    assert_ne!(shown["label"], "Full access", "{shown}");
     let outside = outside_the_sandbox();
     let left = outside.path().join("left.txt");
     let leave = format!("please touch {}", left.display());
@@ -183,7 +183,7 @@ async fn no_questions_does_not_mean_no_sandbox() {
     // To choose it does, though the agent was not asking before either.
     let full = json!({"gate_mode": "free", "confirm_full_access": true});
     let (_, shown) = dash.call("permissions", full).await;
-    assert_eq!(shown["label"], "Full Access", "{shown}");
+    assert_eq!(shown["label"], "Full access", "{shown}");
     dash.turn(&leave).await;
     assert!(left.exists());
 }

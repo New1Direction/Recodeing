@@ -12,7 +12,7 @@ use tokio::process::Command;
 
 /// Permission arguments for a background thread's `recode -x` child.
 ///
-/// A terminal-free worker needs workspace edits. Even a Full Access parent cannot
+/// A terminal-free worker needs workspace edits. Even a Full access parent cannot
 /// delegate unrestricted execution or network access to a background worker.
 pub(crate) fn thread_permission_args(_gate_mode: &str, _booth: &str) -> [&'static str; 7] {
     [

@@ -10,11 +10,11 @@ Home lists Swarms and Walk Away runs for this folder and remote agents for its G
 
 ## Local execution
 
-Local Swarm and thread workers use the workspace gate, a required command sandbox, denied command network access and push blocking, even when the parent has Full Access. Thread verification, Swarm pre-merge checks and approved shell automations require the sandbox too. A missing sandbox fails the check. A failed check leaves the merge pending.
+Local Swarm and thread workers use the workspace gate, a required command sandbox, denied command network access and push blocking, even when the parent has Full access. Thread verification, Swarm pre-merge checks and approved shell automations require the sandbox too. A missing sandbox fails the check. A failed check leaves the merge pending.
 
 Walk Away defaults to the dashboard's own `recode` executable. The dashboard passes the remaining dollar limit and requires an offline sandbox. The built-in agent blocks pushes and credential reads. A run that starts with Ask keeps that restriction even if the page later grants more access. A standalone launch without a dashboard level uses guarded full-auto mode. Set a model with known prices for budgeted runs. Third-party Walk Away CLIs require starting the server with `RECODE_EXTERNAL_WALKAWAY=1`. The setting applies to the whole server, including resumed runs.
 
-**Limits** — External CLIs have their own permissions and accounting. Codex reports usage after execution. Only enable these drivers if you accept those differences. Remote machines, explicitly trusted scripts, MCP servers, interactive Full Access, Git operations and the browser have separate policies. No shared team budget is enforced. See [Safety](SAFETY.md) for platform differences.
+**Limits** — External CLIs have their own permissions and accounting. Codex reports usage after execution. Only enable these drivers if you accept those differences. Remote machines, explicitly trusted scripts, MCP servers, interactive Full access, Git operations and the browser have separate policies. No shared team budget is enforced. See [Safety](SAFETY.md) for platform differences.
 
 ## Dashboard commands and markup
 

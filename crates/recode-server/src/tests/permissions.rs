@@ -55,7 +55,7 @@ async fn api_permissions_enforces_auth_and_requires_full_access_confirmation() {
     let ws_json: Value = ws.json().await.unwrap();
     assert_eq!(ws_json["gate_mode"], "workspace");
 
-    // Confirmed Full Access succeeds cleanly
+    // Confirmed Full access succeeds cleanly
     let full = client
         .post(format!("{base}/api/permissions"))
         .header("Origin", &base)
