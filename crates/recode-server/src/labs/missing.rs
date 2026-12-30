@@ -31,6 +31,9 @@ pub(crate) fn stores(_state: &Shared) -> Vec<Store> {
     Vec::new()
 }
 
-pub(crate) fn walkaway_board_cards(_state: &Shared) -> Vec<serde_json::Value> {
+pub(crate) fn walkaway_board_cards(
+    _state: &Shared,
+    _project: &std::path::Path,
+) -> Vec<serde_json::Value> {
     Vec::new()
 }

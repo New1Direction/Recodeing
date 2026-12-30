@@ -1139,9 +1139,9 @@ export async function installStandaloneFetch(): Promise<void> {
         const mins = Number(parsedBody.interval_minutes || 0);
         const created = {
           id: `auto-${Math.random().toString(16).slice(2, 10)}`,
-          name: String(parsedBody.name || "Workspace Check"),
-          prompt: String(parsedBody.prompt || "Check OPFS workspace"),
+          name: String(parsedBody.name || parsedBody.command || "Automation"),
           command: parsedBody.command ? String(parsedBody.command) : null,
+          approved: true,
           schedule_label: mins === 0 ? "Manual" : mins === 60 ? "Hourly" : mins === 1440 ? "Daily" : `Every ${mins}m`,
           interval_minutes: mins,
           enabled: parsedBody.enabled !== undefined ? Boolean(parsedBody.enabled) : true,
@@ -1156,16 +1156,17 @@ export async function installStandaloneFetch(): Promise<void> {
         const id = pathname.slice("/api/automations/".length, -"/run".length);
         const job = autos.find((a) => a.id === id);
         if (!job) return jsonResp({ error: "Not found" }, 404);
-        const files = scanWasmWorkspaceFiles(mod).map((f) => f.path);
+        const startedAt = Date.now();
+        const out = job.command && linux ? await linux.exec(job.command, mod) : null;
         const run = {
           id: `run-${Math.random().toString(16).slice(2, 10)}`,
           automation_id: job.id,
           automation_name: job.name,
-          started_at_ms: Date.now(),
+          started_at_ms: startedAt,
           finished_at_ms: Date.now(),
-          status: "ok",
-          summary: `Scanned ${files.length} Browser OS file(s) for "${job.name}".`,
-          output: `Prompt: ${job.prompt}\nFiles: ${files.join(", ")}`,
+          status: out?.ok ? "ok" : "failed",
+          summary: out ? `The command ended with ${Number(out.exit_code ?? 0)}.` : "This preview cannot run commands yet.",
+          output: [out?.stdout, out?.stderr].filter(Boolean).join("\n"),
           unread: true,
         };
         job.last_run_at_ms = run.finished_at_ms;
@@ -1191,8 +1192,7 @@ export async function installStandaloneFetch(): Promise<void> {
         runs,
         unread_count: runs.filter((r) => r.unread).length,
         presets: [
-          { id: "nightly-test-triage", name: "Nightly Test Triage", prompt: "Inspect /work Python files and run checks", command: "ls -la /work", interval_minutes: 1440, mode: "smart" },
-          { id: "repo-health-audit", name: "Workspace Diff Audit", prompt: "Review uncommitted Browser OS changes", command: "ls -la /work", interval_minutes: 360, mode: "deep" },
+          { name: "List the files", command: "ls -la /work", interval_minutes: 1440 },
         ],
       });
     }

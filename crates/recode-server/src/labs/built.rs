@@ -6,9 +6,11 @@ use crate::bots_cloud_api::{multiplayer_api, orb_fleet_api, portal_proxy};
 use crate::chat_visuals_assets::phone_pair_api;
 use crate::provider_detect::Detector;
 use crate::swarm_api::jam::guests;
-use crate::walkaway::{self, WalkAwayManager};
+use crate::walkaway::{self, WalkAwayManager, WalkAwayRunView};
 use axum::Router;
 use axum::routing::{any, delete, get, post};
+use recode_core::dollars::{Digits, dollars};
+use recode_core::walkaway::WalkAwayRunState;
 use recode_ext::state_file::Store;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -106,36 +108,45 @@ pub(crate) fn stores(state: &Shared) -> Vec<Store> {
     orb_fleet_api::stores(state)
 }
 
-/// Projects any already-opened Walk Away runs into Coordinator Board Kanban cards.
-pub(crate) fn walkaway_board_cards(state: &Shared) -> Vec<serde_json::Value> {
-    let Some(mgr) = state.labs.walkaway.get() else {
+/// The Walk Away runs of `project` as cards of the Board: the column of each, and in words what its column does not say.
+/// Runs that were not opened yet are not there (see [`open_saved_runs`]).
+pub(crate) fn walkaway_board_cards(state: &Shared, project: &Path) -> Vec<serde_json::Value> {
+    let Some(manager) = state.labs.walkaway.get() else {
         return Vec::new();
     };
-    mgr.runs_for(None)
-        .into_iter()
-        .map(|run| {
-            let status = serde_json::to_value(run.state)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_else(|| "running".to_owned());
-            let lane = match status.as_str() {
-                "queued" | "starting" => "queued",
-                "running" => "working",
-                "fuse_blown" | "paused" | "needs_approval" => "needs_human",
-                "completed" | "ready" => "ready_review",
-                "merged" => "merged",
-                _ => "rejected",
-            };
-            serde_json::json!({
-                "id": format!("walkaway:{}", run.id),
-                "item_id": run.id,
-                "source": "walkaway",
-                "lane": lane,
-                "title": run.title,
-                "subtitle": format!("{} · {} · {}", run.branch, run.model, status),
-                "status": status,
-                "updated_ms": run.updated_ms,
-            })
+    let card = |run: WalkAwayRunView| {
+        let spent = run.fuse.spent_micro_usd;
+        let model_and_cost = || match spent {
+            Some(spent) => format!("{}, {}", run.model, dollars(spent, Digits::Cents)),
+            None => run.model.clone(),
+        };
+        let (lane, words) = match run.state {
+            WalkAwayRunState::Running | WalkAwayRunState::Resumed => ("working", model_and_cost()),
+            WalkAwayRunState::Completed => ("ready_review", model_and_cost()),
+            WalkAwayRunState::FuseBlown => {
+                let limit = dollars(run.fuse.cap_micro_usd, Digits::Exact);
+                (
+                    "needs_human",
+                    format!("It reached its spend limit of {limit}"),
+                )
+            }
+            WalkAwayRunState::Failed => {
+                let why = run.error_message.clone();
+                ("rejected", why.unwrap_or_else(|| "It failed".to_owned()))
+            }
+            WalkAwayRunState::Cancelled => ("rejected", "You stopped it".to_owned()),
+        };
+        serde_json::json!({
+            "id": format!("walkaway:{}", run.id),
+            "item_id": run.id,
+            "source": "walkaway",
+            "lane": lane,
+            "title": run.title,
+            "subtitle": words,
+            "status": run.state,
+            "updated_ms": run.updated_ms,
         })
-        .collect()
+    };
+    let runs = manager.runs_for(Some(project));
+    runs.into_iter().map(card).collect()
 }

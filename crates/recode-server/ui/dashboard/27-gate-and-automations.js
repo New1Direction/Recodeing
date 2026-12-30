@@ -252,13 +252,16 @@ function renderAutomationsUi() {
   const offers = (automationsData.presets || []).filter((offer) => offer.command && !autos.some((one) => one.command === offer.command));
   ui["automations-presets"]?.replaceChildren(...offers.map((offer) => autoButton(safe(offer.name), "secondary btn-xs", () => void createAutomation(offer))));
 
+  const running = new Set(automationsData.running || []);
   const rows = autos.map((one) => {
     const { id, run_revision, command } = one;
+    const run = autoButton(running.has(id) ? "Running…" : "Run now", "secondary tiny", () => void runAutomationNow(id, run_revision));
+    run.disabled = running.has(id);
     // A command that came with the project never runs by itself until the person has run it here once.
     const waits = one.approved === false ? "This came with the project. It does not run at its times until you have run it here once." : "";
     const does = command ? { tag: "code", says: command } : { tag: "small", says: "It has no command, so nothing is done." };
     return autoRow("auto-item-row", `${one.name}, ${howOften(one.interval_minutes)}`, does, command ? waits : "",
-      autoButton("Run now", "secondary tiny", () => void runAutomationNow(id, run_revision)),
+      run,
       autoButton("Delete", "quiet tiny", () => void deleteAutomation(id)));
   });
   ui["automations-list"]?.replaceChildren(...(rows.length > 0 ? rows : [nothing("None yet.")]));
@@ -274,6 +277,23 @@ function renderAutomationsUi() {
   });
   const empty = automationsData.runs_error ? "They cannot be shown, and nothing runs at its time until their file is put right." : "Nothing has run yet.";
   ui["automations-runs-list"]?.replaceChildren(...(outcomes.length > 0 ? outcomes : [nothing(empty)]));
+}
+
+/** Looks again until the run is over, and says how it ended. */
+function awaitAutomation(id) {
+  setTimeout(async () => {
+    await loadAutomations();
+    if ((automationsData.running || []).includes(id)) return awaitAutomation(id);
+    const run = (automationsData.runs || []).find((one) => one.automation_id === id);
+    if (run) sayHowItEnded(run);
+  }, 3000);
+}
+
+function sayHowItEnded(run) {
+  const isOk = run.status === "ok";
+  const text = `${safe(run.automation_name || "The automation")} ${isOk ? "passed" : "failed"}.`;
+  notifyUser("Automation", text);
+  setBanner(ui["automations-feedback"], text, isOk ? "ok" : "error");
 }
 
 /** The agent has not seen what came out, so it goes into the message box and not into the chat. */
@@ -330,11 +350,12 @@ async function runAutomationNow(id, revision) {
       body: JSON.stringify({ run_revision: revision }),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      const isOk = data.run?.status === "ok";
-      const text = `${safe(data.run?.automation_name || "The automation")} ${isOk ? "passed" : "failed"}.`;
-      notifyUser("Automation", text);
-      setBanner(ui["automations-feedback"], text, isOk ? "ok" : "error");
+    if (data.running) {
+      setBanner(ui["automations-feedback"], "It takes longer and goes on by itself. What it says is shown when it is over.");
+      await loadAutomations();
+      awaitAutomation(id);
+    } else if (res.ok) {
+      sayHowItEnded(data.run || {});
       await loadAutomations();
     } else {
       if (res.status === 409) await loadAutomations();

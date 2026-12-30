@@ -1,6 +1,7 @@
 //! The scheduler and its state files: it runs nothing that it could not record.
 
-use crate::automations_api::{approve_command, tick_due_automations};
+use crate::automations_api::runs::{ended_within, start_run};
+use crate::automations_api::{Automation, approve_command, ready_made, tick_due_automations};
 use crate::tests::automation_state;
 use crate::{Shared, trace_vault_api};
 use recode_tape::preference::{CandidateTrace, PREFERENCE_SCHEMA, PreferencePair};
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A project with one due job that runs `command`, which the person approved.
 fn due_job(command: &str) -> (tempfile::TempDir, PathBuf, Arc<Shared>) {
@@ -68,6 +69,74 @@ async fn a_run_that_cannot_be_recorded_is_not_repeated_at_every_tick() {
     tick_due_automations(&state).await;
     let ran = fs::read_to_string(project.join("ran.txt")).unwrap();
     assert_eq!(ran, "ran\n");
+}
+
+#[tokio::test]
+async fn what_is_ready_made_does_what_its_name_says_and_fits_the_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let offered = || -> Vec<(String, String)> {
+        let offers = ready_made(temp.path());
+        let word = |offer: &Value, field: &str| offer[field].as_str().unwrap().to_owned();
+        offers
+            .iter()
+            .map(|offer| (word(offer, "name"), word(offer, "command")))
+            .collect()
+    };
+    assert_eq!(offered(), []);
+    fs::write(
+        temp.path().join("package.json"),
+        r#"{"scripts":{"test":"node --test"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        offered(),
+        [("Run the tests".to_owned(), "npm test".to_owned())]
+    );
+    fs::create_dir(temp.path().join(".git")).unwrap();
+    let names: Vec<_> = offered().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["Run the tests", "List what is not committed"]);
+}
+
+#[tokio::test]
+async fn a_run_that_takes_longer_goes_on_by_itself_and_does_not_start_twice() {
+    let go = "while [ ! -e go ]; do sleep 0.1; done; echo ran >> ran.txt";
+    let (_temp, project, state) = due_job(go);
+    let job = first_job(&project);
+    let run = start_run(&state, &project, job.clone()).expect("it starts");
+    assert!(
+        ended_within(run, Duration::ZERO).await.is_none(),
+        "it still waits for `go`"
+    );
+    assert!(
+        start_run(&state, &project, job).is_none(),
+        "it runs already"
+    );
+    tick_due_automations(&state).await;
+
+    fs::write(project.join("go"), "").unwrap();
+    let runs = project.join(".recode/automation_runs.json");
+    for _ in 0..200 {
+        if runs.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let runs: Value = serde_json::from_slice(&fs::read(&runs).unwrap()).unwrap();
+    assert_eq!(
+        (runs.as_array().unwrap().len(), &runs[0]["status"]),
+        (1, &json!("ok"))
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("ran.txt")).unwrap(),
+        "ran\n"
+    );
+}
+
+fn first_job(project: &Path) -> Automation {
+    let jobs = fs::read(project.join(".recode/automations.json")).unwrap();
+    serde_json::from_slice::<Vec<Automation>>(&jobs)
+        .unwrap()
+        .remove(0)
 }
 
 fn now_ms() -> u64 {

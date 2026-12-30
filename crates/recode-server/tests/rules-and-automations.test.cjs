@@ -99,10 +99,11 @@ test("nothing is allowed by an empty field", async () => {
   assert.deepEqual(saved.at(-1).rules, []);
 });
 
-async function openAutomations({ automations = [], runs = [], presets = [] } = {}) {
+async function openAutomations({ automations = [], runs = [], presets = [], running = [], answers = {} } = {}) {
   const asked = [];
   const page = await openTab("labs", "automations", {
-    "GET /api/automations": () => ({ automations, runs, presets }),
+    ...answers,
+    "GET /api/automations": () => ({ automations, runs, presets, running }),
     "POST /api/automations": ({ body }) => (asked.push(body), { ok: true, automation: { id: "a1", ...body } }),
     "POST /api/automations/runs/r1/read": () => ({ ok: true }),
   });
@@ -139,6 +140,29 @@ test("the automations say when they run, and what came with the project waits", 
   assert.match(old, /^Old, when you run it .*no command, so nothing is done/);
   assert.match(often, /^Often, every 90 minutes/);
   assert.equal(words(page.$("automations-count-badge")), "4");
+});
+
+test("a run that takes longer is shown as running until it is over", async () => {
+  const [running, runs] = [[], []];
+  const { page, panel } = await openAutomations({
+    automations: [{ id: "a", name: "Tests", command: "npm test", interval_minutes: 0, approved: true }],
+    runs, running,
+    answers: { "POST /api/automations/a/run": () => (running.push("a"), { ok: true, running: true }) },
+  });
+  button(panel, "Run now").click();
+  await page.settle();
+  assert.equal(button(panel, "Running…").disabled, true);
+  assert.match(words(page.$("automations-feedback")), /goes on/);
+  running.pop();
+  runs.push({ id: "r1", automation_id: "a", automation_name: "Tests", status: "ok", output: "9 passed", finished_at_ms: 1, unread: true });
+  await page.pass(3500);
+  await page.settle();
+  assert.match(listed(page, "automations-runs-list")[0], /^Tests passed .*9 passed/);
+  assert.equal(button(panel, "Run now").disabled, false);
+  assert.equal(words(page.$("automations-feedback")), "Tests passed.");
+  const asked = page.asked.length;
+  await page.pass(9000);
+  assert.equal(page.asked.length, asked, "nothing is asked again when nothing runs");
 });
 
 test("what came out goes into the message box, not into the chat as if the agent had said it", async () => {

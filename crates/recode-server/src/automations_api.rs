@@ -13,7 +13,10 @@
 //! automations is shown without the runs or the approvals when only those cannot be read.
 //!
 //! Limits: approval binds the command text and the project path, not the programs the command
-//! starts or the files it reads. Approved commands require the offline OS sandbox.
+//! starts or the files it reads. Approved commands require the offline OS sandbox. What is due runs one after the
+//! other, so a long run holds up the next.
+
+pub(crate) mod runs;
 
 use crate::state_reply::{Refusal, Trouble, error_view, respond};
 use crate::{Shared, api_authenticated, json_response, status_response};
@@ -22,6 +25,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_ext::state_file::{StateFile, StateFileError, Store};
+use recode_tape::preference::detect_repo_verify_command;
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,13 +33,10 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
 const MAX_AUTOMATIONS: usize = 32;
-const MAX_RUNS: usize = 25;
-const RUN_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_APPROVALS: usize = 512;
 const NEEDS_APPROVAL_STATUS: &str = "needs approval";
 
@@ -101,7 +102,7 @@ fn job_command(job: &Automation) -> Option<&str> {
     job.command.as_deref().filter(|s| !s.trim().is_empty())
 }
 
-/// A job without a command only lists directory names, so it needs no approval.
+/// A job without a command does nothing, so it needs no approval.
 fn job_is_approved(
     state: &Shared,
     project: &Path,
@@ -143,6 +144,7 @@ pub(crate) struct AutomationRun {
 #[derive(Default)]
 pub(crate) struct AutomationManager {
     trouble: Trouble,
+    running: Arc<runs::Running>,
 }
 
 fn now_ms() -> u64 {
@@ -200,33 +202,16 @@ fn schedule_label_for(minutes: u64) -> String {
     }
 }
 
-fn starter_presets() -> Vec<serde_json::Value> {
-    vec![
-        json!({
-            "id": "nightly-test-triage",
-            "name": "Nightly Test Triage",
-            "prompt": "Check project git status, run fast workspace checks, and summarize regressions.",
-            "command": "git status -sb",
-            "interval_minutes": 1440,
-            "mode": "smart"
-        }),
-        json!({
-            "id": "repo-health-audit",
-            "name": "Repo Health & Diff Audit",
-            "prompt": "Inspect uncommitted changes and flag risky patterns or missing tests.",
-            "command": "git diff --stat",
-            "interval_minutes": 360,
-            "mode": "deep"
-        }),
-        json!({
-            "id": "dependency-check",
-            "name": "Dependency & Outdated Check",
-            "prompt": "Inspect Cargo/package manifests and note stale dependencies or lockfile drift.",
-            "command": "ls -la",
-            "interval_minutes": 60,
-            "mode": "rush"
-        }),
-    ]
+/// Automations that fit `project`, ready to add. Each does what its name says.
+pub(crate) fn ready_made(project: &Path) -> Vec<Value> {
+    let tests =
+        detect_repo_verify_command(project, &[]).map(|command| ("Run the tests", command, 24 * 60));
+    let open_work = project.join(".git").exists().then(|| {
+        let command = "git status --short --branch && git diff --stat HEAD".to_owned();
+        ("List what is not committed", command, 6 * 60)
+    });
+    let offer = |(name, command, minutes): (&str, String, u64)| json!({ "name": name, "command": command, "interval_minutes": minutes });
+    tests.into_iter().chain(open_work).map(offer).collect()
 }
 
 fn bounded_redacted(raw: &str, max_bytes: usize) -> String {
@@ -239,86 +224,6 @@ fn bounded_redacted(raw: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     format!("{}…", &clean[..end])
-}
-
-/// What came of an automation: how it ended, that in a sentence, and what it said.
-struct Ran {
-    is_ok: bool,
-    summary: String,
-    output: String,
-}
-
-async fn run_line(line: &str, project: &Path, limit: Duration, launcher: &Path) -> Ran {
-    let (verdict, code, text, _) = crate::worktree_api::verify::sandbox_check_with_launcher(
-        project,
-        line.to_owned(),
-        limit,
-        None,
-        Some(launcher.to_owned()),
-    )
-    .await;
-    let is_ok = verdict == "passed";
-    let summary = match (is_ok, code) {
-        (true, _) => "Sandboxed command passed.".to_string(),
-        (false, Some(c)) => format!("Sandboxed command exited with status {c}."),
-        (false, None) => "No exit status from sandboxed command.".to_string(),
-    };
-    Ran {
-        is_ok,
-        summary,
-        output: bounded_redacted(&text, MAX_OUTPUT_BYTES),
-    }
-}
-
-async fn execute_automation_job(
-    project: &Path,
-    job: &Automation,
-    launcher: &Path,
-) -> AutomationRun {
-    let started = now_ms();
-    let ran = if let Some(line) = job_command(job) {
-        run_line(line, project, RUN_TIMEOUT, launcher).await
-    } else {
-        let mut entries = Vec::new();
-        if let Ok(rd) = fs::read_dir(project) {
-            for ent in rd.flatten().take(12) {
-                entries.push(ent.file_name().to_string_lossy().into_owned());
-            }
-        }
-        entries.sort();
-        let summary = format!(
-            "Scanned {} workspace entries for `{}`.",
-            entries.len(),
-            job.name
-        );
-        let output = format!(
-            "Prompt: {}\nMode: {}\nEntries: {}",
-            job.prompt,
-            job.mode,
-            if entries.is_empty() {
-                "(none)".to_string()
-            } else {
-                entries.join(", ")
-            }
-        );
-        Ran {
-            is_ok: true,
-            summary,
-            output,
-        }
-    };
-
-    AutomationRun {
-        id: random_id("run"),
-        automation_id: job.id.clone(),
-        automation_name: job.name.clone(),
-        started_at_ms: started,
-        finished_at_ms: now_ms(),
-        status: if ran.is_ok { "ok" } else { "failed" }.to_string(),
-        summary: bounded_redacted(&ran.summary, 512),
-        output: ran.output,
-        unread: true,
-    }
 }
 
 pub(crate) async fn tick_due_automations(state: &Shared) {
@@ -343,9 +248,15 @@ async fn run_due_automations(state: &Shared) -> Result<(), StateFileError> {
     for job in jobs.into_iter().filter(|job| is_due(job, now)) {
         if !job_is_approved(state, &project, &job)? {
             mark_needs_approval(state, &project, &job)?;
-        } else if claim(state, &project, &job.id, now)? {
-            let run = execute_automation_job(&project, &job, &state.config.executable).await;
-            record_run(state, &project, &run)?;
+            continue;
+        }
+        // Somebody pressed "Run now", and that run is not over.
+        let Some(_turn) = state.automation_manager.running.begin(&job.id) else {
+            continue;
+        };
+        if claim(state, &project, &job.id, now)? {
+            let run = runs::execute(&project, &job, &state.config.executable).await;
+            runs::record(state, &project, &run)?;
         }
     }
     Ok(())
@@ -361,22 +272,6 @@ fn claim(state: &Shared, project: &Path, id: &str, now: u64) -> Result<bool, Sta
             job.last_run_at_ms = now_ms();
         }
         Ok(is_claimed)
-    })
-}
-
-/// Notes on the job how its run ended, and puts the run in the inbox.
-fn record_run(state: &Shared, project: &Path, run: &AutomationRun) -> Result<(), StateFileError> {
-    automations_file(state, project).update(|jobs: &mut Vec<Automation>| {
-        if let Some(job) = jobs.iter_mut().find(|job| job.id == run.automation_id) {
-            job.last_run_at_ms = run.finished_at_ms;
-            job.last_status.clone_from(&run.status);
-        }
-        Ok::<(), StateFileError>(())
-    })?;
-    runs_file(state, project).update(|runs: &mut Vec<AutomationRun>| {
-        runs.insert(0, run.clone());
-        runs.truncate(MAX_RUNS);
-        Ok(())
     })
 }
 
@@ -476,7 +371,8 @@ fn automations_view(state: &Shared) -> Result<Value, Refusal> {
         "automations": automations,
         "unread_count": runs.as_ref().map(unread),
         "runs": runs,
-        "presets": starter_presets(),
+        "running": state.automation_manager.running.ids(),
+        "presets": ready_made(&project),
     });
     for (field, error) in [
         ("runs_error", runs_error),
@@ -644,15 +540,27 @@ pub(crate) async fn run_automation_now(
         .and_then(|command| approve_command(&state, &project, command).err())
         .map(|refusal| refusal.to_string());
 
-    let run = execute_automation_job(&project, &job, &state.config.executable).await;
-    if let Err(error) = record_run(&state, &project, &run) {
-        return Refusal::from(error).answer_with(&state, json!({ "run": run }));
-    }
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "ok": true, "run": run, "approval_warning": approval_warning }),
-    )
+    let Some(work) = runs::start_run(&state, &project, job) else {
+        return json_response(
+            &state,
+            StatusCode::CONFLICT,
+            json!({
+                "error": "already_running",
+                "message": "It is running already. What it says is shown when it is over."
+            }),
+        );
+    };
+    let answer = match runs::ended_within(work, runs::RUN_PATIENCE).await {
+        None => json!({ "ok": true, "running": true, "approval_warning": approval_warning }),
+        Some(Ok((run, Ok(())))) => {
+            json!({ "ok": true, "run": run, "approval_warning": approval_warning })
+        }
+        Some(Ok((run, Err(error)))) => {
+            return Refusal::from(error).answer_with(&state, json!({ "run": run }));
+        }
+        Some(Err(_)) => return status_response(&state, StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    json_response(&state, StatusCode::OK, answer)
 }
 
 /// The job, once both files that its run is recorded in can be read.
@@ -702,68 +610,4 @@ pub(crate) async fn delete_automation(
             .ok_or_else(|| Refusal::new(StatusCode::NOT_FOUND, "Automation not found"))
     });
     respond(&state, deleted)
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_relative_launcher_cannot_run_a_command() {
-        let folder = tempfile::tempdir().unwrap();
-        let ran = run_line(
-            "touch unexpected",
-            folder.path(),
-            RUN_TIMEOUT,
-            Path::new("recode"),
-        )
-        .await;
-        assert!(!ran.is_ok);
-        assert!(!folder.path().join("unexpected").exists());
-    }
-
-    #[tokio::test]
-    async fn a_line_that_leaves_something_running_has_failed_and_all_of_it_is_stopped() {
-        let launcher = crate::worktree_api::verify::launcher().expect("build the native launcher");
-        let folder = tempfile::tempdir().unwrap();
-        let limit = Duration::from_secs(1);
-        let ran = run_line(
-            "(sleep 3; touch late) & exit 0",
-            folder.path(),
-            limit,
-            &launcher,
-        )
-        .await;
-        assert!(!ran.is_ok);
-        if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
-            assert!(!folder.path().join("late").exists());
-            return;
-        }
-        assert!(ran.output.contains("left work running"), "{}", ran.output);
-        let slow = run_line("sleep 10", folder.path(), limit, &launcher).await;
-        assert!(!slow.is_ok);
-        assert_eq!(slow.output, "Verify timed out after 1s.");
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        assert!(!folder.path().join("late").exists());
-
-        let ran = run_line(
-            "echo a; echo b >&2; exit 4",
-            folder.path(),
-            RUN_TIMEOUT,
-            &launcher,
-        )
-        .await;
-        assert!(!ran.is_ok);
-        let lines: Vec<_> = ran.output.lines().collect();
-        assert!(
-            lines.contains(&"a") && lines.contains(&"b"),
-            "{}",
-            ran.output
-        );
-        assert!(
-            ran.summary.ends_with("exited with status 4."),
-            "{}",
-            ran.summary
-        );
-    }
 }
