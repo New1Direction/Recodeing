@@ -13,7 +13,7 @@ const REPLY = '.entry.assistant .entry-body';
 /** Nobody types a letter, presses a key and clicks somewhere else in the same instant. */
 const HAND = 80;
 /** A new pair of chats after this many rounds. */
-const ROUNDS_PER_PAIR = 5;
+export const ROUNDS_PER_PAIR = 5;
 
 export class Story {
   /** With `alone` there is no second chat: what one agent on its own feels like. `tell` hears what the person does. */

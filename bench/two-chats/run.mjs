@@ -121,14 +121,14 @@ const chrome = await startChrome({ folder: out });
 try {
   if (withStory) {
     const { story, readings } = await playStory(chrome);
-    const lines = judge(story.samples());
-    const verdict = memoryVerdict(readings);
+    const lines = judge(story.samples(), asked['one-chat']);
+    const verdict = memoryVerdict(readings, asked['one-chat'] ? 1 : 2);
     const also = [browsersOwnClock(story.noted), busyShare(readings)].filter(Boolean).join(' ');
     parts.push(`## The story, ${readings.length} rounds`, timesTable(lines), also, checksTable(tally(notes.checks)), memoryTable(verdict));
     // Whether it is still as fast at the end of a long run.
     const last = readings[Math.floor(readings.length * 0.75) - 1]?.at;
     if (asked.minutes && last) {
-      const late = judge(story.samples(last));
+      const late = judge(story.samples(last), asked['one-chat']);
       parts.push('### Only the last quarter of the time', timesTable(late));
       good &&= late.every((one) => !one.counts || one.met);
     }

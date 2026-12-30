@@ -44,6 +44,9 @@ node bench/two-chats/film.mjs --recode /path/to/recode --to story.mp4
   back, for new text, and for the output of a command.
 - Text is timed from the moment it leaves the model, a command's output from the moment the command prints it, Stop from
   the yes to its question, and everything else from the key press or the click.
+- Memory is judged in a run of 20 minutes. A page keeps eight chats open, and the story has opened as many after 20
+  rounds. From then on the highest value of the last five rounds may be a tenth above that of the first five. A shorter
+  run says "too few rounds".
 
 ## Limits
 
