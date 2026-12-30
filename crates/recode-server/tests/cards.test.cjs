@@ -52,3 +52,48 @@ test("a remote agent gets the steps of the plan", async () => {
   await press("Give them to a remote agent");
   assert.match(got[0], /1\. Change the limiter\n2\. Run the tests/);
 });
+
+// ---- the first steps ---------------------------------------------------------------------------------
+
+const APP = { project_name: "cafe", slug: "cafe", preview_url: "/app-preview/" };
+
+test("in the simple view Home begins with three apps, in plain words", async () => {
+  const { page, $, document, load } = await openWith([]);
+  const [shell, steps] = [document.createElement("div"), document.createElement("div")];
+  shell.className = "rebot-shell is-local";
+  steps.className = "home-steps";
+  shell.append(steps);
+  $("home-view").replaceChildren(shell);
+  load("experience-mode.js");
+  page.RecodeExperienceMode.setMode("builder");
+  assert.deepEqual(steps.querySelectorAll("button").map(words), ["Quotes and invoices", "Stock and orders", "Bookings"]);
+  assert.deepEqual(oddWords(steps), []);
+});
+
+test("a starter app is made once, however often it is pressed, and by the name that the server knows", async () => {
+  const { page, sent, load, settle } = await openWith([], { "POST /api/apps/create": () => APP });
+  load("experience-mode.js");
+  void page.RecodeExperienceMode.launchBusinessTemplate("quotes");
+  void page.RecodeExperienceMode.launchBusinessTemplate("quotes");
+  await settle();
+  assert.deepEqual(sent("POST /api/apps/create").map((one) => [one.name, one.template]), [["Client Quotes & Invoices", "quotes"]]);
+});
+
+test("the apps to start from speak plainly, too", async () => {
+  const { page, document, load } = await openWith([]);
+  load("business-starters.js");
+  load("home-quickstart.js");
+  const part = document.createElement("div");
+  const add = (tag, text) => part.append(Object.assign(document.createElement(tag), { textContent: text.replaceAll("&amp;", "&") }));
+  for (const id of ["quotes", "inventory", "booking"]) {
+    const { files, title } = page.RecodeBusinessStarters.getStarterBundle(id);
+    add("h1", title);
+    for (const [, tag, text] of files["index.html"].matchAll(/<(button|h1|h2|p|div)[^>]*>([^<]+)</g)) add(tag, text);
+    for (const [, text] of files["app.js"].matchAll(/el\("button", "[^"]*", "([^"]+)"/g)) add("button", text);
+  }
+  for (const { title, meta } of page.RecodeHomeQuickstart.BLUEPRINTS) {
+    add("button", title);
+    add("p", meta);
+  }
+  assert.deepEqual(oddWords(part), []);
+});

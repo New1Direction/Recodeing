@@ -1,13 +1,13 @@
 "use strict";
-// Curated starter blueprints catalog (`RecodeHomeQuickstart`).
+// Four first tasks for a new person, for whoever wants to offer them (`RecodeHomeQuickstart`).
 // Home draws its own first steps (`rebot-home.js`) and does not show these.
 (() => {
   const BLUEPRINTS = [
     {
       id: "fullstack-app",
       icon: "database",
-      title: "Full-Stack App + DB",
-      meta: "Zero-repo app with live preview & RecodeDB",
+      title: "An app with its own data",
+      meta: "From an idea, with a preview beside the chat",
       run(area) {
         if (globalThis.RecodeAppCreator?.openNewApp) {
           globalThis.RecodeAppCreator.openNewApp();
@@ -22,8 +22,8 @@
     {
       id: "landing-page",
       icon: "desktop",
-      title: "Landing Page + Waitlist",
-      meta: "Responsive desktop & mobile UI verified visually",
+      title: "A page with a waiting list",
+      meta: "Looked at on a big and a small screen",
       run(area) {
         fillHomeArea(
           area,
@@ -34,8 +34,8 @@
     {
       id: "fix-tests",
       icon: "check",
-      title: "Audit & Fix Failing Tests",
-      meta: "Run test suite, diagnose root cause & prove green",
+      title: "Repair failing tests",
+      meta: "Runs them, finds the cause, and shows that they pass",
       run(area) {
         fillHomeArea(
           area,
@@ -46,8 +46,8 @@
     {
       id: "codebase-tour",
       icon: "compass",
-      title: "5-Chapter Codebase Tour",
-      meta: "Understand architecture & active working-tree diffs",
+      title: "Step by step",
+      meta: "A walk through the changes in this project",
       run(area) {
         if (globalThis.RecodeFileTour?.open) {
           globalThis.RecodeFileTour.open("working");
@@ -69,8 +69,7 @@
   }
 
   function enhanceHomeShell() {
-    // Intentionally calm: `rebot-home.js` already renders the 3-tile starter row and
-    // single-line Models banner without visual duplication.
+    // Home has its own first steps, and nothing twice.
   }
 
   globalThis.RecodeHomeQuickstart = {
