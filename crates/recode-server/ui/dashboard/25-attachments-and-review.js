@@ -5,7 +5,6 @@ let pendingDiffComments = [];
 let threadsState = [];
 let threadsPollTimer = null;
 let lastKnownRunningThreads = new Set();
-let activeThreadsFilter = "all";
 let gateConfigState = { hooks: [], rules: [], presets: {} };
 let automationsData = { automations: [], runs: [], presets: [] };
 

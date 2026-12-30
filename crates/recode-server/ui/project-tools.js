@@ -158,8 +158,7 @@
     }
 
     function openRun(item) {
-      jumpTo("nav-walkaway");
-      void globalThis.RecodeWalkAway?.ensureLoaded().then(() => globalThis.RecodeWalkAwayApp?.selectRun(item.id, true));
+      void globalThis.RecodeWalkAway?.openRun(item.id);
     }
 
     /** The runs, swarms and remote agents of this project, and what could not be read. */
@@ -240,7 +239,7 @@
         const needs = (title, meta, side, open) => lines.push(row({ title, meta, side, tone: "wait" }, open));
         if (fieldPending) needs("A tool of the browser wants to run", "Browser", "Review", () => jumpTo("nav-field"));
         for (const thread of reviews) {
-          needs(thread.title || thread.id, "In a copy of the project", thread.status === "verified_ready" ? "Ready to merge" : "Has findings", () => jumpTo("nav-sessions"));
+          needs(thread.title || thread.id, "In a copy of the project", thread.status === "verified_ready" ? "Ready to merge" : "Has findings", () => void globalThis.RecodeCoordinator?.openTask(thread.id));
         }
         if (pending) needs(document.getElementById("question-title")?.textContent || "The agent asks something", "Chat", "Answer", () => jumpTo("nav-session"));
         for (const entry of inbox) needs(entry.item.title, entry.bot_name, "Answer", () => showBotTab("inbox"));

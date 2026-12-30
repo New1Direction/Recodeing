@@ -90,7 +90,7 @@
     <script src="/home-quickstart.js" defer></script>
     <script src="/business-starters.js" defer></script>
     <script src="/experience-mode.js" defer></script>
-    <script src="/studio-hub.js" defer></script><script src="/plugins.js" defer></script><script src="/coop-browser.js" defer></script><script src="/coordinator.js" defer></script><script src="/voice-orb.js" defer></script>
+    <script src="/studio-hub.js" defer></script><script src="/coop-browser.js" defer></script><script src="/coordinator.js" defer></script><script src="/voice-orb.js" defer></script>
     <script src="/state-files.js" defer></script>
   </head>
   <body>
@@ -137,6 +137,22 @@
             <span>Home</span>
             <span class="rail-count-badge" id="rail-home-badge" hidden>0</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-board"
+            role="tab"
+            aria-selected="false"
+            aria-controls="board-view"
+            aria-label="Board"
+            title="Everything that runs on its own, and what waits for you"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1"/><rect x="9.5" y="4.5" width="5" height="11" rx="1"/><rect x="15.5" y="4.5" width="5" height="13" rx="1"/></svg>
+            <span>Board</span>
+            <span class="rail-count-badge" id="rail-board-badge" hidden>0</span>
+          </button>
+          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
 
           <button
             type="button"
@@ -241,6 +257,20 @@
             <button
               type="button"
               class="rail-item"
+              id="nav-plugins"
+              role="tab"
+              aria-selected="false"
+              aria-controls="plugins-view"
+              aria-label="Plugins"
+              title="Small apps, each with only the rights you give it"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></svg>
+              <span>Plugins</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
               id="nav-swarm"
               role="tab"
               aria-selected="false"
@@ -296,33 +326,18 @@
 
             <button
               type="button"
-              class="rail-labs-toggle"
-              id="rail-labs-toggle"
-              aria-expanded="false"
-              aria-controls="rail-labs-list"
+              class="rail-item"
+              id="nav-labs"
+              role="tab"
+              aria-selected="false"
+              aria-controls="labs-view"
+              aria-label="Labs"
+              title="Labs"
             >
-              <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
               <span>Labs</span>
-              <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
-              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
+              <span class="rail-unread-dot" id="rail-labs-unread" title="An automation has run" hidden></span>
             </button>
-
-            <div class="rail-labs-list" id="rail-labs-list" hidden>
-              <button
-                type="button"
-                class="rail-item"
-                id="nav-labs"
-                role="tab"
-                aria-selected="false"
-                aria-controls="labs-view"
-                aria-label="Arena and automations"
-                title="Compare models, and jobs on a schedule"
-              >
-                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
-                <span>Arena and automations</span>
-              </button>
-
-            </div>
           </div>
 
           <button
@@ -337,9 +352,7 @@
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
             <span>History</span>
-            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
           </button>
-          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
           <div class="rail-convs-list" id="rail-convs-list" hidden></div>
         </nav>
 
@@ -739,10 +752,7 @@
                         <strong>Go on with your last chat</strong>
                         <small id="main-chat-meta"></small>
                       </div>
-                      <label class="main-chat-auto" for="main-chat-auto-toggle" title="Open the last chat whenever Recodeing starts">
-                        <input type="checkbox" id="main-chat-auto-toggle" />
-                        <span>At every start</span>
-                      </label>
+                      <label class="tick" title="Open the last chat whenever Recodeing starts"><input type="checkbox" id="main-chat-auto-toggle" /> At every start</label>
                       <button type="button" class="button secondary" id="main-chat-resume-btn">
                         Open
                       </button>
@@ -1132,15 +1142,9 @@
                     Time limit, minutes
                     <input type="number" id="keep-rolling-min" min="1" max="1440" value="120" />
                   </label>
-                  <label class="keep-rolling-field keep-rolling-field-check">
-                    <input type="checkbox" id="keep-rolling-lock-tests" />
-                    <span>Lock existing tests (SHA-256 anti-tamper)</span>
-                  </label>
-                  <label class="keep-rolling-field keep-rolling-field-check">
-                    <input type="checkbox" id="keep-rolling-sandboxed" />
-                    <span>Run check inside OS sandbox booth</span>
-                  </label>
-                  <p class="keep-rolling-hint">Unchecked checks run as you outside the sandbox.</p>
+                  <label class="tick" title="The run fails when a test that was there is changed"><input type="checkbox" id="keep-rolling-lock-tests" /> The tests that are there stay as they are</label>
+                  <label class="tick"><input type="checkbox" id="keep-rolling-sandboxed" /> Run the check in the sandbox</label>
+                  <p class="keep-rolling-hint">Otherwise the check runs with your permissions, outside the sandbox.</p>
                   <div class="keep-rolling-actions">
                     <button type="button" class="button quiet tiny" id="keep-rolling-off" hidden>
                       Turn off
@@ -1317,7 +1321,109 @@
             </section>
 
             <section
-              class="bots-view"
+              class="conversation secondary-view is-wide"
+              id="board-view"
+              role="tabpanel"
+              aria-labelledby="board-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="board-title">Board</h1>
+                  <p>Everything that runs on its own, and what waits for you.</p>
+                </div>
+              </div>
+              <div class="models-banner" id="thread-feedback" role="status" hidden></div>
+              <div id="board-overview">
+                <div class="threads-composer" id="threads-panel">
+                  <input
+                    type="text"
+                    id="thread-prompt-input"
+                    class="threads-prompt-input"
+                    maxlength="2000"
+                    placeholder="What should be done? It works on its own and is tested before you see it."
+                    aria-label="What should be done?"
+                  />
+                  <textarea
+                    id="thread-batch-input"
+                    class="threads-batch-input"
+                    rows="4"
+                    maxlength="8000"
+                    placeholder="One task on each line, up to 8. They run at the same time."
+                    aria-label="Several tasks, one on each line"
+                    hidden
+                  ></textarea>
+                  <div class="threads-composer-bar">
+                    <div class="threads-composer-meta">
+                      <select id="thread-strategy-select" class="threads-strategy-select" aria-label="How it is tried">
+                        <option value="cascade" selected>A fast model first, then a stronger one</option>
+                        <option value="single">One try</option>
+                        <option value="best_of_n">Several tries, the best is kept</option>
+                      </select>
+                      <input
+                        type="text"
+                        id="thread-verify-input"
+                        class="threads-verify-input"
+                        maxlength="200"
+                        placeholder="Test command (found if empty)"
+                        aria-label="Test command"
+                      />
+                      <label class="threads-branch-field">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="4" cy="3.5" r="1.5" />
+                          <circle cx="4" cy="12.5" r="1.5" />
+                          <circle cx="12" cy="5.5" r="1.5" />
+                          <path d="M4 5v6M12 7a4 4 0 0 1-4 4H4" />
+                        </svg>
+                        <input
+                          type="text"
+                          id="thread-branch-input"
+                          class="threads-branch-input"
+                          maxlength="48"
+                          placeholder="Branch name"
+                          aria-label="Branch name, if you want your own"
+                        />
+                      </label>
+                      <label class="tick" title="Your own files stay as they are until you merge"><input type="checkbox" id="thread-worktree-toggle" checked /> In its own copy</label>
+                      <label class="tick"><input type="checkbox" id="thread-batch-toggle" /> Several tasks</label>
+                    </div>
+                    <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">Start</button>
+                  </div>
+                </div>
+                <div class="board-waiting" id="board-waiting"></div>
+                <div class="board-kinds" id="board-kinds" role="group" aria-label="What to show" hidden></div>
+                <div class="board-lanes" id="board-lanes"></div>
+              </div>
+              <div id="board-task" hidden>
+                <button type="button" class="button" id="board-back">Back to the board</button>
+                <div class="threads-list" id="threads-list"></div>
+                <div class="board-changes" id="board-changes"></div>
+              </div>
+            </section>
+
+            <section
+              class="conversation secondary-view is-wide"
+              id="plugins-view"
+              role="tabpanel"
+              aria-labelledby="plugins-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="plugins-title">Plugins</h1>
+                  <p>Small apps that agents make or you add. Each has only the rights that you give it.</p>
+                </div>
+                <form class="secondary-actions" id="plugins-add">
+                  <input type="text" id="plugins-folder" placeholder="Folder of a plugin" aria-label="Folder of a plugin" />
+                  <button type="submit" class="button">Add</button>
+                </form>
+              </div>
+              <div class="models-banner" id="plugins-problem" role="alert" hidden></div>
+              <div id="plugins-body"></div>
+            </section>
+
+            <section
+              class="secondary-view is-wide"
               id="bots-view"
               role="tabpanel"
               aria-labelledby="nav-bots"
@@ -1325,7 +1431,7 @@
             ></section>
 
             <section
-              class="swarms-view"
+              class="secondary-view is-wide"
               id="swarms-view"
               role="tabpanel"
               aria-labelledby="nav-swarms"
@@ -1333,7 +1439,7 @@
             ></section>
 
             <section
-              class="walkaway-view"
+              class="secondary-view is-wide"
               id="walkaway-view"
               role="tabpanel"
               aria-labelledby="nav-walkaway"
@@ -1341,7 +1447,7 @@
             ></section>
 
             <section
-              class="pressings-view"
+              class="secondary-view is-wide"
               id="pressings-view"
               role="tabpanel"
               aria-labelledby="nav-pressings"
@@ -1358,7 +1464,7 @@
               <div class="secondary-head">
                 <div>
                   <h1 id="saved-sessions-title">History</h1>
-                  <p>Resume a past conversation or start a new chat.</p>
+                  <p>Your past chats. Open one to go on with it.</p>
                 </div>
                 <div class="secondary-actions">
                   <button
@@ -1382,105 +1488,7 @@
                   </button>
                 </div>
               </div>
-              <div class="threads-section" id="threads-panel">
-                <div class="threads-section-head">
-                  <div>
-                    <h3>Verified PR Inbox</h3>
-                    <p class="threads-section-sub">
-                      Speculative Cascade &amp; Best-of-N threads in isolated Git worktrees with deterministic test + diff hygiene gates.
-                    </p>
-                  </div>
-                  <span class="threads-count-pill" id="threads-count-badge">0 running · 0 total</span>
-                </div>
-                <div class="threads-composer">
-                  <input
-                    type="text"
-                    id="thread-prompt-input"
-                    class="threads-prompt-input"
-                    maxlength="2000"
-                    placeholder="Spawn a verified task (e.g. Fix parser edge case and run cargo test)"
-                    aria-label="Spawn a verified task"
-                  />
-                  <textarea
-                    id="thread-batch-input"
-                    class="threads-batch-input"
-                    rows="4"
-                    maxlength="8000"
-                    placeholder="Batch Queue: paste one task spec per line (up to 8 parallel isolated worktrees)…"
-                    aria-label="Batch task queue"
-                    hidden
-                  ></textarea>
-                  <div class="threads-composer-bar">
-                    <div class="threads-composer-meta">
-                      <select
-                        id="thread-strategy-select"
-                        class="threads-strategy-select"
-                        aria-label="Execution strategy"
-                      >
-                        <option value="cascade" selected>Cascade (Fast → Strong)</option>
-                        <option value="single">Single Pass</option>
-                        <option value="best_of_n">Best-of-N (Parallel)</option>
-                      </select>
-                      <input
-                        type="text"
-                        id="thread-verify-input"
-                        class="threads-verify-input"
-                        maxlength="200"
-                        placeholder="Verify cmd (auto-detect)"
-                        aria-label="Verification command"
-                      />
-                      <label class="threads-branch-field">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <circle cx="4" cy="3.5" r="1.5" />
-                          <circle cx="4" cy="12.5" r="1.5" />
-                          <circle cx="12" cy="5.5" r="1.5" />
-                          <path d="M4 5v6M12 7a4 4 0 0 1-4 4H4" />
-                        </svg>
-                        <input
-                          type="text"
-                          id="thread-branch-input"
-                          class="threads-branch-input"
-                          maxlength="48"
-                          placeholder="Branch slug"
-                          aria-label="Optional branch slug"
-                        />
-                      </label>
-                      <label class="threads-wt-pill">
-                        <input type="checkbox" id="thread-worktree-toggle" class="threads-wt-input" checked />
-                        <span class="threads-wt-dot" aria-hidden="true"></span>
-                        <span>Worktree</span>
-                      </label>
-                      <label class="threads-wt-pill">
-                        <input type="checkbox" id="thread-batch-toggle" class="threads-wt-input" />
-                        <span class="threads-wt-dot" aria-hidden="true"></span>
-                        <span>Batch</span>
-                      </label>
-                    </div>
-                    <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">
-                      Spawn Verified
-                    </button>
-                  </div>
-                </div>
-                <div class="threads-filter-bar" id="threads-filter-bar" role="tablist" aria-label="Filter verified threads">
-                  <button type="button" class="threads-filter-btn active" data-filter="all">All</button>
-                  <button type="button" class="threads-filter-btn" data-filter="verified">Verified Ready</button>
-                  <button type="button" class="threads-filter-btn" data-filter="running">Running</button>
-                  <button type="button" class="threads-filter-btn" data-filter="flagged">Flagged / Review</button>
-                  <button type="button" class="threads-filter-btn" data-filter="merged">Merged</button>
-                </div>
-                <div class="models-banner" id="thread-feedback" hidden></div>
-                <div class="threads-list" id="threads-list"></div>
-              </div>
-
-              <div class="saved-sessions-section">
-                <div class="saved-sessions-section-head">
-                  <span>Saved Sessions</span>
-                </div>
-                <ul
-                  id="saved-sessions-full-list"
-                  class="saved-sessions-full-list"
-                ></ul>
-              </div>
+              <ul id="saved-sessions-full-list" class="saved-sessions-full-list"></ul>
             </section>
 
             <section
@@ -1494,10 +1502,10 @@
                 <div>
                   <h1 id="swarm-title">Rules and tools</h1>
                   <p>
-                    Manage AGENTS.md, scoped rules, skills, toolbox scripts, and agent routing.
+                    What every agent in this folder is told, may use and has to pass.
                   </p>
                 </div>
-                <span class="session-state">Standby</span>
+                
               </div>
 
               <div class="orch-subtabs" role="tablist" aria-label="Rules and tools tabs">
@@ -1509,7 +1517,7 @@
                   role="tab"
                   aria-selected="true"
                 >
-                  Rules &amp; Tools
+                  Instructions and skills
                 </button>
                 <button
                   type="button"
@@ -1519,7 +1527,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  Routing &amp; Checks
+                  Models and checks
                 </button>
                 <button
                   type="button"
@@ -1529,7 +1537,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  Hooks &amp; Gates
+                  Permissions and hooks
                 </button>
               </div>
 
@@ -1537,85 +1545,80 @@
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>AGENTS.md &amp; Scoped Rules</h3>
-                      <span class="provider-badge" id="toolbox-rules-count">0 active</span>
+                      <h3>Instructions</h3>
+                      <span class="provider-badge" id="toolbox-rules-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Auto-loaded workspace instructions and path-scoped Markdown rules.
+                      Read at the start of every chat in this folder: AGENTS.md, and rules that hold for some files only.
                     </p>
                     <ul class="toolbox-list" id="toolbox-rules-list"></ul>
                     <div class="toolbox-actions">
                       <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
-                        + AGENTS.md
+                        Write AGENTS.md
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-add-design-btn">
-                        + DESIGN.md
+                        Write DESIGN.md
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
-                        + Glob Rule
+                        Add a rule for some files
                       </button>
                     </div>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Workspace Skills</h3>
-                      <span class="provider-badge" id="toolbox-skills-count">0 found</span>
+                      <h3>Skills</h3>
+                      <span class="provider-badge" id="toolbox-skills-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
+                      Step-by-step help that an agent reads when a task needs it.
                     </p>
                     <ul class="toolbox-list" id="toolbox-skills-list"></ul>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>.recode/toolbox</h3>
-                      <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
+                      <h3>Scripts</h3>
+                      <span class="provider-badge" id="toolbox-tools-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Scripts this project ships. Run shows a script you have not trusted and asks
-                      first; a trusted script runs with your permissions, outside the sandbox.
+                      Programs of this project, in <code>.recode/toolbox</code>. One that you have not trusted is shown first. A trusted one runs with your permissions, outside the sandbox.
                     </p>
                     <ul class="toolbox-list" id="toolbox-tools-list"></ul>
                     <div class="toolbox-actions">
                       <button type="button" class="button secondary btn-xs" id="toolbox-add-script-btn">
-                        + Starter Tool
+                        Add an example
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-refresh-btn">
-                        Refresh
-                      </button>
+                        Look again </button>
                     </div>
                     <div class="toolbox-review" id="toolbox-review" role="region" aria-label="Review a toolbox script" hidden></div>
                     <pre class="toolbox-output" id="toolbox-output" hidden></pre>
                   </section>
                 </div>
 
-                <div class="orch-config-card orch-panel-card">
+                <div class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
-                    <span class="provider-badge" id="learn-takes-badge"
-                      >0 sessions scanned</span
-                    >
+                    <h3>Suggestions</h3>
+                    <span class="provider-badge" id="learn-takes-badge" hidden></span>
                   </div>
                   <p class="orch-config-sub">
-                    Suggests reusable project rules based on your stack and past runs.
+                    Rules that would have helped in your last chats. The ones that you choose go into <code>.recode/rules.md</code>.
                   </p>
                   <div class="learn-list" id="learn-suggestions-list"></div>
                   <div class="orch-save-bar">
                     <button
                       type="button"
-                      class="button primary"
-                      id="learn-apply-btn"
+                      class="button" id="learn-apply-btn"
                     >
-                      Apply selected rules
+                      Add the chosen ones
                     </button>
                     <button
                       type="button"
                       class="button quiet"
                       id="learn-refresh-btn"
                     >
-                      Refresh suggestions
+                      Look again
                     </button>
                     <div
                       class="models-banner"
@@ -1630,16 +1633,16 @@
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Mode picker</h3>
+                    <h3>Auto mode</h3>
                     <span class="provider-badge" id="decider-status-pill"
-                      >Heuristic fallback</span
+                      >Simple rules</span
                     >
                   </div>
                   <p class="orch-config-sub">
-                    When set to <strong>Auto</strong>, picks <strong>Fast</strong>, <strong>Plan</strong>, or <strong>Team</strong> per request.
+                    In Auto, each message goes to Fast, Plan or Team. Simple rules choose, or a router of your own.
                   </p>
                   <label class="orch-field">
-                    <span>Router URL (optional)</span>
+                    <span>Address of a router (optional)</span>
                     <input
                       id="decider-url-input"
                       type="url"
@@ -1649,32 +1652,25 @@
                   </label>
                   <label class="orch-field">
                     <span>
-                      Confidence threshold:
+                      How sure the router has to be:
                       <strong id="decider-threshold-value">75%</strong>
                     </span>
-                    <div class="orch-range-row">
-                      <input
-                        id="decider-threshold-input"
+                    <input id="decider-threshold-input"
                         type="range"
                         min="0.50"
                         max="0.95"
-                        step="0.05"
-                        value="0.75"
-                      />
-                    </div>
+                        step="0.05" value="0.75" />
                   </label>
-                  <div class="orch-route-meta" id="last-route-summary">
-                    Last route: waiting for an Auto turn.
-                  </div>
+                  <p class="orch-config-sub" id="last-route-summary">Nothing was sent in Auto yet.</p>
                 </section>
 
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Test Check &amp; Fallback Model</h3>
-                    <span class="provider-badge">Test &amp; retry</span>
+                    <h3>Tests</h3>
+                    
                   </div>
                   <p class="orch-config-sub">
-                    Runs your check command on changes before returning a diff, retrying on a stronger model if needed.
+                    Runs on what a helper changed, before you see it. When it fails, the helper tries again, with a stronger model if you choose one.
                   </p>
                   <div class="verify-presets" id="verify-presets">
                     <button
@@ -1689,7 +1685,7 @@
                       class="button secondary tiny"
                       data-verify-cmd="auto"
                     >
-                      Auto-detect
+                      Find it
                     </button>
                     <button
                       type="button"
@@ -1714,17 +1710,17 @@
                     </button>
                   </div>
                   <label class="orch-field">
-                    <span>Verification check command</span>
+                    <span>Command</span>
                     <input
                       id="verify-cmd-input"
                       type="text"
                       maxlength="256"
-                      placeholder="Off (or auto / cargo test --quiet)"
+                      placeholder="None. For example: cargo test"
                     />
                   </label>
                   <div class="orch-field-inline">
                     <label class="orch-field">
-                      <span>Max tries</span>
+                      <span>Tries</span>
                       <select id="verify-retries-select">
                         <option value="1">1</option>
                         <option value="2" selected>2</option>
@@ -1732,38 +1728,81 @@
                       </select>
                     </label>
                     <label class="orch-field">
-                      <span>Escalate on failure to</span>
+                      <span>After a failed try, go on with</span>
                       <select id="escalation-model-select"></select>
                     </label>
                   </div>
-                  <label class="threads-wt-pill swarm-sandbox-pill">
-                    <input type="checkbox" id="verify-sandbox-toggle" class="threads-wt-input" />
-                    <span class="threads-wt-dot" aria-hidden="true"></span>
-                    <span>Run the check in the sandbox</span>
-                  </label>
+                  <label class="tick"><input type="checkbox" id="verify-sandbox-toggle" /> Run it in the sandbox</label>
                 </section>
 
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>External CLI Workers</h3>
-                    <span class="provider-badge">Local CLIs</span>
+                    <h3>Helpers</h3>
+                    
                   </div>
                   <p class="orch-config-sub">
-                    Run helper tasks with your local Claude or Codex CLI in isolated workspace copies.
+                    Which program does the work of helpers. Each helper works in a copy of the project.
                   </p>
-                  <div class="cli-worker-pills" id="cli-workers-list"></div>
+                  
                   <label class="orch-field">
-                    <span>Sub-Agent Runtime</span>
+                    <span>Program</span>
                     <select id="cli-worker-select">
-                      <option value="">Built-in API agents (default)</option>
+                      <option value="">Recodeing</option>
                       <option value="claude">
-                        Claude Code CLI
+                        Claude Code
                       </option>
                       <option value="codex">
-                        Codex CLI
+                        Codex
                       </option>
                     </select>
                   </label>
+                </section>
+
+                <section class="orch-config-card">
+                  <div class="swarm-section-head"><h3>Who works in Plan and Team</h3></div>
+                  <div class="swarm-pipeline-strip">
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Investigator</span>
+                        <span class="swarm-badge" id="role-badge-investigator">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-investigator">
+                        Reads before anything is planned, and changes nothing.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Test scout</span>
+                        <span class="swarm-badge" id="role-badge-scout">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-scout">
+                        Finds the tests that matter.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Builder</span>
+                        <span class="swarm-badge" id="role-badge-builder">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-builder">
+                        Makes the changes in a copy.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Reviewer</span>
+                        <span class="swarm-badge" id="role-badge-reviewer">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-reviewer">
+                        Checks the changes before you get them.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="orch-live-feed" id="orch-live-feed">
+                    <div class="orch-live-feed-item">
+                      <span>What they do is listed here.</span>
+                    </div>
+                  </div>
                 </section>
               </div>
 
@@ -1773,7 +1812,7 @@
                   class="button primary"
                   id="orch-config-save"
                 >
-                  Save settings
+                  Save
                 </button>
                 <div
                   class="models-banner"
@@ -1787,122 +1826,53 @@
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Pre / Post Tool &amp; Turn Hooks</h3>
-                      <span class="provider-badge" id="gate-hooks-count">0 hooks</span>
+                      <h3>Permissions</h3>
+                      <span class="provider-badge" id="gate-rules-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Shell commands for UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
-                      <strong>Not enforced yet:</strong> hooks and rules saved here are stored in
-                      the project settings file, but this build's agent does not run or apply them.
-                      Do not rely on them to block anything.
+                      What runs without a question, what asks first and what is refused in this folder. The first
+                      that fits decides. They hold in every chat that starts after you add them.
                     </p>
-                    <div class="toolbox-actions" id="gate-hook-presets">
-                      <button type="button" class="button secondary btn-xs" data-preset="format">
-                        + Auto-format on edit
-                      </button>
-                      <button type="button" class="button quiet btn-xs" data-preset="check">
-                        + Run check on Stop
-                      </button>
-                    </div>
-                    <ul class="toolbox-list" id="gate-hooks-list"></ul>
+                    <ul class="toolbox-list" id="gate-rules-list"></ul>
                     <div class="gate-form-row">
-                      <select id="gate-hook-event" aria-label="Hook event">
-                        <option value="PreToolUse">PreToolUse</option>
-                        <option value="PostToolUse">PostToolUse</option>
-                        <option value="Stop">Stop</option>
-                        <option value="UserPromptSubmit">UserPromptSubmit</option>
+                      <select id="gate-rule-action" aria-label="What happens">
+                        <option value="allow">Allow</option>
+                        <option value="ask">Ask first</option>
+                        <option value="reject">Refuse</option>
                       </select>
-                      <input type="text" id="gate-hook-matcher" placeholder="Tool regex (optional)" />
-                      <input type="text" id="gate-hook-cmd" placeholder="Shell command (e.g. cargo check)" />
-                      <button type="button" class="button primary btn-xs" id="gate-hook-add-btn">
-                        + Add Hook
-                      </button>
+                      <input type="text" id="gate-rule-cmd" aria-label="Which command" placeholder="A command, for example cargo test*" />
+                      <input type="text" id="gate-rule-tool" aria-label="Which tool" value="execute_command" placeholder="The tool, for example execute_command" />
+                      <button type="button" class="button" id="gate-rule-add-btn">Add</button>
                     </div>
+                    <div class="toolbox-actions" id="gate-rule-presets"></div>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Allow / Ask / Block Patterns</h3>
-                      <span class="provider-badge" id="gate-rules-count">0 rules</span>
+                      <h3>Hooks</h3>
+                      <span class="provider-badge" id="gate-hooks-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Fine-grained per-tool allowlists and guardrails saved into .recode/settings.json.
+                      Commands of yours that run at a fixed moment, outside the sandbox. One that ends with status 2
+                      says no, and the agent is told why.
                     </p>
-                    <div class="toolbox-actions" id="gate-rule-presets">
-                      <button type="button" class="button secondary btn-xs" data-preset="allow-test">
-                        + Allow cargo test
-                      </button>
-                      <button type="button" class="button quiet btn-xs" data-preset="block-rm">
-                        + Block rm -rf
-                      </button>
-                    </div>
-                    <ul class="toolbox-list" id="gate-rules-list"></ul>
+                    <ul class="toolbox-list" id="gate-hooks-list"></ul>
                     <div class="gate-form-row">
-                      <select id="gate-rule-action" aria-label="Rule action">
-                        <option value="allow">Allow</option>
-                        <option value="ask">Ask</option>
-                        <option value="reject">Reject</option>
+                      <select id="gate-hook-event" aria-label="When it runs">
+                        <option value="Stop">Before the agent ends</option>
+                        <option value="PostToolUse">After a tool</option>
+                        <option value="PreToolUse">Before a tool</option>
+                        <option value="UserPromptSubmit">When you send a message</option>
                       </select>
-                      <input type="text" id="gate-rule-tool" value="execute_command" placeholder="Tool glob (e.g. execute_command)" />
-                      <input type="text" id="gate-rule-cmd" placeholder="Command glob (e.g. cargo test*)" />
-                      <button type="button" class="button primary btn-xs" id="gate-rule-add-btn">
-                        + Add Rule
-                      </button>
+                      <input type="text" id="gate-hook-cmd" aria-label="Which command" placeholder="A command, for example cargo check" />
+                      <input type="text" id="gate-hook-matcher" aria-label="For which tools" placeholder="For which tools (optional)" />
+                      <button type="button" class="button" id="gate-hook-add-btn">Add</button>
                     </div>
+                    <div class="toolbox-actions" id="gate-hook-presets"></div>
                   </section>
                 </div>
                 <div class="models-banner" id="gate-config-feedback" hidden></div>
                 <div class="models-banner" id="gate-config-trust" role="status" hidden></div>
-              </div>
-
-              <div class="swarm-pipeline-section">
-                <div class="saved-sessions-section-head">
-                  <span>Agent Pipeline</span>
-                </div>
-                <div class="swarm-pipeline-strip">
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Investigator</span>
-                      <span class="swarm-badge" id="role-badge-investigator">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-investigator">
-                      Explores files read-only before planning.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Test Scout</span>
-                      <span class="swarm-badge" id="role-badge-scout">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-scout">
-                      Finds relevant tests and project checks.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Builder</span>
-                      <span class="swarm-badge" id="role-badge-builder">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-builder">
-                      Makes focused edits in an isolated copy.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Reviewer</span>
-                      <span class="swarm-badge" id="role-badge-reviewer">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-reviewer">
-                      Verifies diffs and checks before apply.
-                    </p>
-                  </div>
-                </div>
-                <div class="orch-live-feed" id="orch-live-feed">
-                  <div class="orch-live-feed-item">
-                    <span>Waiting for a Plan or Team task.</span>
-                    <span class="orch-live-feed-meta">Standby</span>
-                  </div>
-                </div>
               </div>
             </section>
 
@@ -1915,31 +1885,13 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="labs-title">Arena and automations</h1>
+                  <h1 id="labs-title">Labs</h1>
                   <p>
-                    Compare models side-by-side and run scheduled background jobs.
+                    What is still being tried out.
                   </p>
                 </div>
-                <span class="session-state">Labs</span>
+                
               </div>
-
-              <section class="orch-config-card labs-switch-card" aria-labelledby="labs-switch-title">
-                <div class="swarm-section-head">
-                  <h3 id="labs-switch-title">Labs features</h3>
-                  <span class="provider-badge" id="labs-switch-state">Off</span>
-                </div>
-                <p>
-                  These features open something to other people or machines, so they are off until you turn them on
-                  here:
-                </p>
-                <ul id="labs-switch-list"></ul>
-                <label class="threads-wt-pill">
-                  <input type="checkbox" id="labs-switch" class="threads-wt-input" />
-                  <span class="threads-wt-dot" aria-hidden="true"></span>
-                  <span>Turn on labs features</span>
-                </label>
-                <p id="labs-switch-note" role="status" hidden></p>
-              </section>
 
               <div class="orch-subtabs" role="tablist" aria-label="Labs tools">
                 <button
@@ -1950,7 +1902,7 @@
                   role="tab"
                   aria-selected="true"
                 >
-                  Model Arena
+                  Compare models
                 </button>
                 <button
                   type="button"
@@ -1962,34 +1914,40 @@
                 >
                   Automations
                 </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-shared"
+                  data-orch-tab="shared"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Shared features
+                </button>
               </div>
 
               <div id="orch-panel-arena">
-                <div class="orch-config-card orch-panel-card">
-                  <div class="card-label">
-                    <span>Model Comparison</span>
-                    <span class="provider-badge">Side-by-side</span>
-                  </div>
-                  <h3>Compare Two Models Side-by-Side</h3>
+                <div class="orch-config-card">
+                  <h3>One task, two models</h3>
                   <p class="orch-config-sub">
-                    Run the same prompt on Model A and Model B to compare speed, quality, and test results.
+                    You see what each one answers and how long it took.
                   </p>
                   <label class="orch-field">
-                    <span>Task prompt</span>
+                    <span>Task</span>
                     <input
                       id="arena-task-input"
                       type="text"
                       maxlength="2048"
-                      placeholder="e.g. Find the bug in auth middleware and suggest a minimal fix"
+                      placeholder="For example: find the bug in the login and suggest a small fix"
                     />
                   </label>
-                  <div class="routing-grid">
+                  <div class="orch-field-pair">
                     <label class="orch-field">
-                      <span>Model A</span>
+                      <span>First model</span>
                       <select id="arena-mix-a"></select>
                     </label>
                     <label class="orch-field">
-                      <span>Model B</span>
+                      <span>Second model</span>
                       <select id="arena-mix-b"></select>
                     </label>
                   </div>
@@ -2014,47 +1972,53 @@
               <div id="orch-panel-automations" hidden>
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Scheduled Jobs</span>
-                      <span class="provider-badge" id="automations-count-badge">0 jobs</span>
+                    <div class="swarm-section-head">
+                      <h3>Automations</h3>
+                      <span class="provider-badge" id="automations-count-badge" hidden></span>
                     </div>
-                    <h3>Background Automations</h3>
                     <p class="orch-config-sub">
-                      Schedule recurring repo checks, triage passes, and digest runs into your Inbox.
+                      Commands that run in this folder at set times while Recodeing is open: in the sandbox, without
+                      internet, for 20 seconds at most.
                     </p>
-                    <div class="toolbox-actions" id="automations-presets"></div>
-                    <div class="auto-form-grid">
-                      <input type="text" id="auto-name-input" maxlength="80" placeholder="Automation name" />
-                      <input type="text" id="auto-prompt-input" maxlength="400" placeholder="Prompt or goal" />
-                      <input type="text" id="auto-cmd-input" maxlength="256" placeholder="Optional shell command (e.g. git status -sb)" />
-                      <div class="gate-form-row">
-                        <select id="auto-interval-select" aria-label="Schedule interval">
-                          <option value="0">Manual only</option>
-                          <option value="60">Hourly</option>
-                          <option value="360">Every 6h</option>
-                          <option value="1440">Daily</option>
-                        </select>
-                        <button type="button" class="button primary btn-xs" id="auto-create-btn">
-                          + Create Job
-                        </button>
-                      </div>
-                    </div>
                     <ul class="toolbox-list" id="automations-list"></ul>
+                    <div class="gate-form-row">
+                      <input type="text" id="auto-cmd-input" maxlength="256" aria-label="Which command" placeholder="A command, for example npm test" />
+                      <input type="text" id="auto-name-input" maxlength="80" aria-label="Name" placeholder="Name (optional)" />
+                      <select id="auto-interval-select" aria-label="How often">
+                        <option value="1440">Every day</option>
+                        <option value="360">Every 6 hours</option>
+                        <option value="60">Every hour</option>
+                        <option value="0">When I press Run now</option>
+                      </select>
+                      <button type="button" class="button" id="auto-create-btn">Add</button>
+                    </div>
+                    <div class="toolbox-actions" id="automations-presets"></div>
                   </section>
 
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Inbox</span>
-                      <span class="provider-badge" id="automations-unread-badge">0 unread</span>
-                    </div>
-                    <h3>Automation Run Results</h3>
+                    <div class="swarm-section-head"><h3>What came out</h3><span class="provider-badge" id="automations-unread-badge" hidden></span></div>
                     <p class="orch-config-sub">
-                      Review outputs from scheduled runs or send any finding into main Chat.
+                      Put one into a chat to go on with it.
                     </p>
                     <ul class="toolbox-list" id="automations-runs-list"></ul>
                   </section>
                 </div>
                 <div class="models-banner" id="automations-feedback" hidden></div>
+              </div>
+
+              <div id="orch-panel-shared" hidden>
+                <section class="orch-config-card labs-switch-card" aria-labelledby="labs-switch-title">
+                  <div class="swarm-section-head">
+                    <h3 id="labs-switch-title">Shared features</h3>
+                    <span class="provider-badge" id="labs-switch-state">Off</span>
+                  </div>
+                  <p class="orch-config-sub">
+                    These open something to other people or other computers, so they are off until you turn them on.
+                  </p>
+                  <ul id="labs-switch-list"></ul>
+                  <label class="tick"><input type="checkbox" id="labs-switch" /> Turn them on</label>
+                  <p class="orch-config-sub" id="labs-switch-note" role="status" hidden></p>
+                </section>
               </div>
             </section>
 
@@ -2069,7 +2033,7 @@
                 <div>
                   <h1 id="sandbox-title">Sandbox</h1>
                   <p>
-                    Run commands and tests in an isolated copy of your project.
+                    A small Linux computer to try things out in. It gets a copy, so your project stays as it is.
                   </p>
                 </div>
                 <span class="session-state" id="sandbox-status-pill">Off</span>
@@ -2080,18 +2044,35 @@
               <div class="sandbox-presets" id="sandbox-presets"></div>
 
               <div class="sandbox-controls">
-                <label class="threads-wt-pill sandbox-net-pill">
-                  <input type="checkbox" id="sandbox-net-toggle" class="threads-wt-input" />
-                  <span class="threads-wt-dot" aria-hidden="true"></span>
-                  <span>Allow internet access</span>
-                </label>
+                <label class="tick"><input type="checkbox" id="sandbox-net-toggle" /> Internet</label>
+                <details class="sandbox-advanced" id="sandbox-advanced">
+                <summary>Other settings</summary>
+                <div class="sandbox-advanced-grid">
+                  <label class="orch-field">
+                    <span>Address of a Linux image of your own (optional)</span>
+                    <input
+                      id="sandbox-distro-url"
+                      type="url"
+                      placeholder="https://.../alpine.erofs"
+                    />
+                  </label>
+                  <label class="orch-field">
+                    <span>Address of a Wisp server for the internet connection (optional)</span>
+                    <input
+                      id="sandbox-wisp-url"
+                      type="url"
+                      placeholder="wss://wisp.example/"
+                    />
+                  </label>
+                </div>
+              </details>
                 <div class="sandbox-btn-group">
                   <button
                     type="button"
                     class="button primary"
                     id="sandbox-start-btn"
                   >
-                    Start Sandbox
+                    Start
                   </button>
                   <button
                     type="button"
@@ -2099,7 +2080,7 @@
                     id="sandbox-reset-btn"
                     hidden
                   >
-                    Reset fresh
+                    Start over
                   </button>
                   <button
                     type="button"
@@ -2112,31 +2093,9 @@
                 </div>
               </div>
 
-              <details class="sandbox-advanced" id="sandbox-advanced">
-                <summary>Network &amp; image settings</summary>
-                <div class="sandbox-advanced-grid">
-                  <label class="orch-field">
-                    <span>Custom rootfs URL (optional)</span>
-                    <input
-                      id="sandbox-distro-url"
-                      type="url"
-                      placeholder="https://.../alpine.erofs"
-                    />
-                  </label>
-                  <label class="orch-field">
-                    <span>Wisp proxy URL (optional)</span>
-                    <input
-                      id="sandbox-wisp-url"
-                      type="url"
-                      placeholder="wss://wisp.example/"
-                    />
-                  </label>
-                </div>
-              </details>
-
               <div class="sandbox-console-card">
                 <div class="sandbox-console-bar">
-                  <span class="sandbox-console-label">Workspace: <code>/work</code></span>
+                  <span class="sandbox-console-label">Your copy is in <code>/work</code></span>
                   <div class="sandbox-quick-cmds" id="sandbox-quick-cmds">
                     <button
                       type="button"
@@ -2164,8 +2123,7 @@
                       class="sandbox-quick-btn"
                       data-sb-cmd="which sh python3 node apk apt-get 2>/dev/null || true"
                     >
-                      Tools
-                    </button>
+                      What is installed </button>
                     <button
                       type="button"
                       class="button quiet btn-xs"
@@ -2175,7 +2133,7 @@
                     </button>
                   </div>
                 </div>
-                <pre class="sandbox-output" id="sandbox-output">Start the sandbox or click a quick command to open a Linux terminal.</pre>
+                <pre class="sandbox-output" id="sandbox-output">Start it, or press one of the commands above.</pre>
                 <form class="sandbox-cmd-form" id="sandbox-cmd-form">
                   <span class="sandbox-prompt-mark mono" aria-hidden="true">$</span>
                   <input
@@ -2183,7 +2141,7 @@
                     type="text"
                     maxlength="8192"
                     autocomplete="off"
-                    placeholder="Run a command (ls, python3 main.py, node -e …)"
+                    placeholder="A command, for example python3 main.py"
                     disabled
                   />
                   <button
@@ -2209,12 +2167,12 @@
                 <div>
                   <h1 id="cli-title">CLI</h1>
                   <p>
-                    Run local <code>claude</code> or <code>codex</code> in your workspace.
+                    Use Claude Code, Codex or Pi in this folder, without leaving Recodeing.
                   </p>
                 </div>
                 <div class="secondary-actions">
-                  <span class="session-state" id="cli-perm-badge">Ask</span>
-                  <span class="session-state" id="cli-status-pill">Idle</span>
+                  
+                  <span class="session-state" id="cli-status-pill">Not running</span>
                 </div>
               </div>
 
@@ -2234,8 +2192,7 @@
                     id="cli-tool-codex"
                     data-cli-tool="codex"
                   >
-                    Codex CLI
-                  </button>
+                    Codex </button>
                   <button
                     type="button"
                     class="font-pill"
@@ -2252,15 +2209,14 @@
                     class="font-pill active"
                     data-cli-mode="turn"
                   >
-                    Prompt turn
+                    One task
                   </button>
                   <button
                     type="button"
                     class="font-pill"
                     data-cli-mode="interactive"
                   >
-                    Interactive PTY
-                  </button>
+                    Terminal </button>
                 </div>
 
                 <div class="cli-toolbar-actions">
@@ -2292,7 +2248,7 @@
                     class="button secondary btn-xs"
                     id="cli-send-thread-btn"
                   >
-                    Send to thread
+                    Send to chat
                   </button>
                 </div>
               </div>
@@ -2301,10 +2257,11 @@
 
               <div class="sandbox-console-card cli-console-card">
                 <div class="sandbox-console-bar">
-                  <span class="sandbox-console-label" id="cli-cwd-label">Workspace ready</span>
-                  <span class="theme-pop-hint" id="cli-detected-hint">Checking local CLIs…</span>
+                  <span class="sandbox-console-label" id="cli-cwd-label">This folder</span>
+                  <span class="sandbox-console-label" id="cli-detected-hint"></span>
+                  <span class="sandbox-console-label" id="cli-perm-badge"></span>
                 </div>
-                <pre class="sandbox-output cli-console" id="cli-console">Choose Claude Code or Codex CLI above, type a prompt (or switch to Interactive PTY and click Start), and run directly in your active project.</pre>
+                <pre class="sandbox-output cli-console" id="cli-console">Write below what it should do. In Terminal it runs as in your own terminal, and what you write goes to it.</pre>
                 <form class="sandbox-cmd-form cli-input-form" id="cli-form">
                   <span class="sandbox-prompt-mark mono" aria-hidden="true">&gt;</span>
                   <input
@@ -2312,7 +2269,7 @@
                     type="text"
                     maxlength="16000"
                     autocomplete="off"
-                    placeholder="Ask Claude/Codex a task, or press Run in Interactive PTY mode…"
+                    placeholder="What should it do?"
                   />
                   <button
                     type="submit"
@@ -2336,26 +2293,20 @@
                 <div>
                   <h1 id="field-title">Browser</h1>
                   <p>
-                    Isolated browser tab with Take Over and per-site permissions.
+                    A browser of its own for the agent. Watch it, take over, and decide which sites it may use.
                   </p>
                 </div>
                 <div class="secondary-actions">
-                  <label class="field-launch-opt" title="Open a visible desktop Chrome window for interactive sign-ins">
-                    <input type="checkbox" id="field-visible-toggle" />
-                    <span>Visible</span>
-                  </label>
-                  <label class="field-launch-opt" title="Persist cookies & sessions in .recode/field/chrome-profile">
-                    <input type="checkbox" id="field-persist-toggle" />
-                    <span>Keep session</span>
-                  </label>
-                  <span class="session-state" id="field-control-pill">Standby</span>
-                  <span class="session-state mono" id="field-origin-badge">No origin</span>
+                  <label class="tick" title="Opens a window of Chrome that you can use yourself, for example to sign in"><input type="checkbox" id="field-visible-toggle" /> In its own window</label>
+                  <label class="tick" title="Keeps its cookies in this folder, in .recode/field/chrome-profile"><input type="checkbox" id="field-persist-toggle" /> Stay signed in</label>
+                  <span class="session-state" id="field-control-pill">Not started</span>
+                  <span class="session-state mono" id="field-origin-badge" hidden></span>
                   <button
                     type="button"
                     class="button primary btn-xs"
                     id="field-start-btn"
                   >
-                    Launch Browser
+                    Start
                   </button>
                   <button
                     type="button"
@@ -2404,7 +2355,7 @@
                     type="text"
                     maxlength="2048"
                     autocomplete="off"
-                    placeholder="Enter http:// or https:// URL (e.g. localhost:3000)…"
+                    placeholder="An address, for example localhost:3000"
                   />
                   <button type="submit" class="button primary btn-xs" id="field-go-btn">
                     Go
@@ -2417,8 +2368,7 @@
                     id="field-takeover-btn"
                     disabled
                   >
-                    Take Over
-                  </button>
+                    Take over </button>
                   <button
                     type="button"
                     class="button quiet btn-xs"
@@ -2433,7 +2383,7 @@
                     id="field-send-thread-btn"
                     disabled
                   >
-                    Send to thread
+                    Send to chat
                   </button>
                 </div>
               </div>
@@ -2442,15 +2392,14 @@
 
               <div class="field-blocker-banner" id="field-blocker-banner" hidden>
                 <div class="field-blocker-copy">
-                  <strong id="field-blocker-title">Human action needed</strong>
-                  <span id="field-blocker-text">Complete sign-in or verification directly, then resume.</span>
+                  <strong id="field-blocker-title">It needs you</strong>
+                  <span id="field-blocker-text">Take over and do this step yourself, then let it go on.</span>
                 </div>
                 <div class="secondary-actions">
                   <button type="button" class="button secondary btn-xs" id="field-blocker-takeover-btn">
-                    Take Over
-                  </button>
+                    Take over </button>
                   <button type="button" class="button primary btn-xs" id="field-blocker-resume-btn">
-                    I'm Done · Resume
+                    Done, go on
                   </button>
                 </div>
               </div>
@@ -2460,21 +2409,20 @@
                   <div class="field-tabs-bar" id="field-tabs-bar">
                     <div class="field-tabs-list" id="field-tabs-list" role="tablist" aria-label="Browser tabs"></div>
                     <button type="button" class="button quiet tiny" id="field-new-tab-btn" disabled>
-                      + Tab
+                      New tab
                     </button>
                   </div>
                   <div class="field-viewport-wrap" id="field-viewport-wrap">
                     <img
                       id="field-viewport"
                       class="field-viewport"
-                      alt="Field live browser viewport"
+                      alt="What the agent's browser shows"
                       hidden
                     />
                     <div class="field-empty-stage" id="field-empty-stage">
-                      <strong>No active Agent Tab</strong>
+                      <strong>No page open</strong>
                       <p>
-                        Enter any URL above and press Go (or run <code>/browser &lt;url&gt;</code>)
-                        to spin up an isolated browser tab. Your personal logins never leak to the model.
+                        Write an address above, or <code>/browser</code> and an address in the chat. It is not your own browser: it knows none of the sites that you are signed in to there.
                       </p>
                     </div>
                   </div>
@@ -2485,30 +2433,27 @@
                         type="text"
                         maxlength="2048"
                         autocomplete="off"
-                        placeholder="Type text into focused page element & press Enter…"
+                        placeholder="Text for the field that is selected on the page"
                         disabled
                       />
                     </form>
-                    <div class="field-quick-bar" role="group" aria-label="Page quick actions">
+                    <div class="field-quick-bar" role="group" aria-label="Keys and scrolling">
                       <button type="button" class="button quiet tiny" id="field-key-enter" disabled>Enter</button>
                       <button type="button" class="button quiet tiny" id="field-key-esc" disabled>Esc</button>
                       <button type="button" class="button quiet tiny" id="field-key-tab" disabled>Tab</button>
                       <button type="button" class="button quiet tiny" id="field-scroll-up" disabled>Up</button>
                       <button type="button" class="button quiet tiny" id="field-scroll-down" disabled>Down</button>
-                      <button type="button" class="button secondary tiny" id="field-extract-btn" disabled>Extract</button>
+                      <button type="button" class="button secondary tiny" id="field-extract-btn" disabled>Read the page</button>
                     </div>
                     <div class="field-policy-bar">
-                      <span class="theme-pop-hint">Origin policy</span>
+                      <span class="theme-pop-hint">A new site</span>
                       <div class="font-pills field-policy-pills" id="field-origin-policy-pills">
                         <button type="button" class="font-pill active" data-origin-policy="ask">
-                          Ask
-                        </button>
+                          Ask first </button>
                         <button type="button" class="font-pill" data-origin-policy="allow">
                           Allow
                         </button>
-                        <button type="button" class="font-pill" data-origin-policy="deny">
-                          Deny
-                        </button>
+                        <button type="button" class="font-pill" data-origin-policy="deny"> Refuse </button>
                       </div>
                     </div>
                   </div>
@@ -2519,12 +2464,12 @@
                   id="splitter-field"
                   role="separator"
                   aria-orientation="vertical"
-                  aria-label="Resize browser viewport and tools drawer"
+                  aria-label="Resize the page and the tools"
                   tabindex="0"
-                  title="Drag to resize · Double-click to reset"
+                  title="Drag to resize, double-click to reset"
                 ></div>
 
-                <aside class="field-drawer-card" aria-label="Field tools and memory">
+                <aside class="field-drawer-card" aria-label="Tools of the browser">
                   <div class="orch-subtabs field-subtabs" role="tablist">
                     <button
                       type="button"
@@ -2533,8 +2478,7 @@
                       role="tab"
                       aria-selected="true"
                     >
-                      WebMCP
-                    </button>
+                      Page tools </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2542,8 +2486,7 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Inspect
-                    </button>
+                      Elements </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2551,8 +2494,7 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Memory
-                    </button>
+                      Notes </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2560,13 +2502,12 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Routines
-                    </button>
+                      Saved </button>
                   </div>
 
                   <div id="field-panel-inspect" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Interactive Elements (@ref)</span>
+                      <span>What can be pressed or filled in</span>
                       <span class="theme-pop-hint" id="field-elem-count">0</span>
                     </div>
                     <input
@@ -2574,88 +2515,85 @@
                       class="field-inline-input"
                       type="text"
                       maxlength="120"
-                      placeholder="Filter @e1, button, input, label…"
+                      placeholder="Find one"
                     />
                     <div class="field-tools-list field-elements-list" id="field-elements-list">
-                      <p class="mods-empty">Open a page to index interactive DOM, Shadow DOM, and iframe elements.</p>
+                      <p class="mods-empty">Open a page first.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Diagnostics <span class="mono" id="field-diag-count">0</span></span>
+                      <span>What went wrong <span id="field-diag-count">0</span></span>
                       <button type="button" class="button quiet tiny" id="field-diag-clear">Clear</button>
                     </div>
                     <div class="field-tools-list" id="field-diagnostics-list">
-                      <p class="mods-empty">No console, network, or dialog events recorded.</p>
+                      <p class="mods-empty">Nothing so far.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Extracted Structure</span>
-                      <button type="button" class="button secondary tiny" id="field-extract-send-btn" disabled>Send to Chat</button>
+                      <span>What the page says</span>
+                      <button type="button" class="button secondary tiny" id="field-extract-send-btn" disabled>Send to chat</button>
                     </div>
-                    <pre class="field-extract-preview mono" id="field-extract-preview">Click Extract to capture structured headings, links, tables, forms, and text.</pre>
+                    <pre class="field-extract-preview mono" id="field-extract-preview">Press Read the page to get its text, headings, links and tables.</pre>
                   </div>
 
                   <div id="field-panel-webmcp" class="field-drawer-panel">
                     <div class="perm-confirm-bar" id="field-approval-banner" hidden>
-                      <p id="field-approval-text">Approve running WebMCP tool?</p>
+                      <p id="field-approval-text">May this tool of the page run?</p>
                       <div class="secondary-actions">
                         <button type="button" class="button primary btn-xs" id="field-approval-confirm">
-                          Approve &amp; Run
+                          Allow
                         </button>
                         <button type="button" class="button quiet btn-xs" id="field-approval-cancel">
-                          Deny
-                        </button>
+                          Refuse </button>
                       </div>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Active Page WebMCP Tools</span>
+                      <span>Tools that this page offers</span>
                       <button type="button" class="button quiet tiny" id="field-webmcp-refresh">
-                        Scan
-                      </button>
+                        Look again </button>
                     </div>
                     <div class="field-tools-list" id="field-page-tools-list">
-                      <p class="mods-empty">Navigate to a site to discover <code>navigator.modelContext</code> or <code>toolname</code> forms.</p>
+                      <p class="mods-empty">Some pages offer tools to agents (WebMCP). They are listed here.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Recodeing Dashboard WebMCP Server</span>
-                      <span class="theme-pop-hint">Live</span>
+                      <span>Tools that Recodeing offers</span>
                     </div>
                     <div class="field-tools-list" id="field-dashboard-tools-list"></div>
                   </div>
 
                   <div id="field-panel-memory" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Local Field Memory</span>
+                      <span>Notes for the agent</span>
                       <button type="button" class="button secondary tiny" id="field-memory-capture-btn">
-                        + Capture page
+                        Note this page
                       </button>
                     </div>
                     <textarea
                       id="field-memory-text"
                       class="field-memory-text"
                       rows="10"
-                      placeholder="Stored in .recode/field/memory.md — notes about local apps, docs, and workflows…"
+                      placeholder="What the agent should know about your sites and apps. Kept in .recode/field/memory.md."
                     ></textarea>
                     <button type="button" class="button primary btn-xs" id="field-memory-save-btn">
-                      Save memory.md
+                      Save
                     </button>
                   </div>
 
                   <div id="field-panel-routines" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Saved Browser Routines</span>
+                      <span>Pages to come back to</span>
                     </div>
                     <form class="field-routine-form" id="field-routine-form">
                       <input
                         id="field-routine-name"
                         type="text"
                         maxlength="80"
-                        placeholder="Routine name (e.g. Open Staging Docs)"
+                        placeholder="A name for this page"
                       />
                       <button type="submit" class="button secondary btn-xs" id="field-routine-save-btn">
-                        + Save page
+                        Save this page
                       </button>
                     </form>
                     <div class="field-tools-list" id="field-routines-list"></div>
@@ -2676,8 +2614,7 @@
                 <div class="files-import-bar" id="files-import-bar" hidden>
                   <div class="files-import-actions">
                     <button type="button" class="button secondary btn-xs" id="import-folder-btn">
-                      Open Folder
-                    </button>
+                      Open a folder… </button>
                     <button type="button" class="button secondary btn-xs" id="import-zip-btn">
                       Import .zip
                     </button>
@@ -2690,8 +2627,7 @@
                         aria-label="GitHub repository owner/repo"
                       />
                       <button type="button" class="button primary btn-xs" id="import-gh-btn">
-                        Load Repo
-                      </button>
+                        Get it </button>
                     </div>
                   </div>
                   <div class="files-import-status" id="files-import-status">
@@ -2852,7 +2788,7 @@
                           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H6.5L3 14v-2.5A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5z" />
                           </svg>
-                          <span>Ask Chat</span>
+                          <span>Ask in the chat</span>
                         </button>
                         <div class="editor-more-wrap" id="editor-more-wrap">
                           <button
@@ -2872,31 +2808,31 @@
                           </button>
                           <div class="editor-more-menu" id="editor-more-menu" role="menu" hidden>
                             <button type="button" class="editor-menu-item" id="editor-find-btn" role="menuitem" disabled>
-                              <span>Find &amp; Replace</span>
+                              <span>Find and replace</span>
                               <kbd>⌘F</kbd>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-run-btn" role="menuitem" disabled>
-                              <span>Run in Sandbox</span>
+                              <span>Run in the sandbox</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-rename-btn" role="menuitem" disabled>
-                              <span>Rename or Move…</span>
+                              <span>Rename or move…</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-duplicate-btn" role="menuitem" disabled>
-                              <span>Duplicate File</span>
+                              <span>Duplicate</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-copy-path-btn" role="menuitem" disabled>
-                              <span>Copy Relative Path</span>
+                              <span>Copy its path</span>
                             </button>
                             <div class="editor-menu-sep" id="editor-browser-sep" hidden></div>
                             <button type="button" class="editor-menu-item" id="files-import-toggle" role="menuitem" hidden>
-                              <span>Import Folder or Repo…</span>
+                              <span>Bring in a folder or repository…</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="files-export-btn" role="menuitem" hidden>
-                              <span>Export Workspace .zip</span>
+                              <span>Download everything as .zip</span>
                             </button>
                             <div class="editor-menu-sep"></div>
                             <button type="button" class="editor-menu-item is-danger" id="editor-delete-btn" role="menuitem" disabled>
-                              <span>Delete File…</span>
+                              <span>Delete…</span>
                             </button>
                           </div>
                         </div>
@@ -2926,7 +2862,7 @@
 
                     <div class="editor-inline-bar is-danger" id="editor-delete-confirm" hidden>
                       <span class="editor-inline-label" id="editor-delete-label">Delete current file?</span>
-                      <button type="button" class="button primary tiny" id="editor-delete-yes-btn">Confirm Delete</button>
+                      <button type="button" class="button primary tiny" id="editor-delete-yes-btn">Delete</button>
                       <button type="button" class="button quiet tiny" id="editor-delete-no-btn">Cancel</button>
                     </div>
 

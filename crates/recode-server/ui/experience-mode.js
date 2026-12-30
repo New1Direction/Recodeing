@@ -160,7 +160,6 @@
         if (starter) globalThis.RecodeBusinessStarters?.setCurrentBundle?.({ ...starter, slug: res.slug || starter.slug });
         const wsLabel = document.getElementById("workspace-name");
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
-        globalThis.RecodeRebotHome?.close?.();
         document.getElementById("nav-session")?.click();
         globalThis.RecodeAppCreator?.openPreview?.(res.preview_url || "/app-preview/");
         const promptEl = document.getElementById("prompt");
@@ -176,7 +175,6 @@
       return;
     }
 
-    globalThis.RecodeRebotHome?.close?.();
     document.getElementById("nav-session")?.click();
     globalThis.RecodeBusinessStarters?.openInstantBrowserPreview?.(tpl.id);
     const promptEl = document.getElementById("prompt");

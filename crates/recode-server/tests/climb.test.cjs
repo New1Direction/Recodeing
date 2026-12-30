@@ -177,9 +177,10 @@ test("report text reaches the message as short single lines inside the data bloc
 test("Climb loads when it opens, and the offline worker still caches it", () => {
   assert.doesNotMatch(read("ui/index.html"), /climb\.(js|css)/, "the page does not load Climb at start");
   const dashboard = dashboardScript();
-  // Relative, so it also loads when the page lives under a path (the site's /Recodeing/app/).
-  assert.match(dashboard, /script\.src = "\.\/climb\.js"/);
-  assert.match(dashboard, /style\.href = "\.\/climb\.css"/);
+  assert.match(dashboard, /loadPart\("climb", \{ hasStyle: true \}\)/);
+  // Relative, so a part also loads when the page lives under a path (the site's /Recodeing/app/).
+  assert.match(dashboard, /script\.src = `\.\/\$\{name\}\.js`/);
+  assert.match(dashboard, /style\.href = `\.\/\$\{name\}\.css`/);
   const worker = read("ui/sw.js");
   assert.match(worker, /"\.\/climb\.js"/);
   assert.match(worker, /"\.\/climb\.css"/);

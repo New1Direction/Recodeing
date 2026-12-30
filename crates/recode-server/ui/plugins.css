@@ -1,105 +1,51 @@
-.rc-plugins-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 9200;
-  background: rgba(8, 10, 14, 0.72);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-.rc-plugins-backdrop[hidden] { display: none; }
-.rc-plugins-dialog {
-  width: min(1160px, 95vw);
-  height: min(760px, 90vh);
-  background: var(--surface, #14171f);
-  color: var(--ink, #eef2ff);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--r-3);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.rc-plugins-head {
+/* Plugins (plugins.js): one row for each, and the app of the one that is open. */
+.plugin-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 12px 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border-soft);
 }
-.rc-plugins-sub {
-  margin-left: 10px;
-  font-size: 12px;
-  opacity: 0.7;
+
+.plugin-row h2,
+.plugin-bar h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
 }
-.rc-plugins-actions {
+
+.plugin-row p {
+  margin: 4px 0 0;
+  max-width: 76ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.plugin-row .secondary-actions {
+  flex: 0 0 auto;
+}
+
+.plugin-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
+  margin-bottom: 14px;
 }
-.rc-plugins-actions input {
-  padding: 6px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, 0.25);
-  color: inherit;
-  width: 240px;
-}
-.rc-plugins-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 320px 1fr;
-}
-.rc-plugins-list {
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 12px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.rc-plugin-card {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--r-2);
-  padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.03);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rc-plugin-card.is-pending { border-color: rgba(245, 180, 65, 0.55); }
-.rc-plugin-card.is-offer { border-color: var(--mint-border); }
-.rc-plugin-card-title { font-weight: 600; font-size: 13px; }
-.rc-plugin-card-meta { font-size: 11px; opacity: 0.7; word-break: break-all; }
-.rc-plugin-pending { font-size: 11px; color: #fbbf24; }
-.rc-plugin-btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
-.rc-plugins-stage {
-  padding: 12px;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-}
+
 .rc-plugin-frame {
+  display: block;
   width: 100%;
-  flex: 1;
+  height: calc(100vh - 230px);
   min-height: 420px;
-  border: 0;
-  border-radius: var(--r-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-3);
+  background: var(--card);
 }
-.rc-plugin-error {
-  margin: 0;
-  padding: 8px 16px;
-  font-size: 12px;
-  color: #fecaca;
-  background: rgba(185, 28, 28, 0.22);
-  border-bottom: 1px solid rgba(248, 113, 113, 0.35);
-}
-.rc-plugin-error[hidden] { display: none; }
-.rc-plugin-empty {
-  opacity: 0.65;
-  font-size: 13px;
-  padding: 20px;
+
+@media (max-width: 780px) {
+  .plugin-row {
+    flex-wrap: wrap;
+  }
 }

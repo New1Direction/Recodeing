@@ -1,428 +1,389 @@
+// The Board: what runs on its own, what waits for the person, and one task with all that it changed. It is loaded at the
+// start, because the side bar shows how many things wait. Starting a task and the card of one are in 26-threads.js.
 (() => {
   if (window.RecodeCoordinator) return;
 
-  let modalEl = null;
-  let activeFilter = 'all';
-  let reviewTarget = null;
-  let sseAbort = null;
+  const LANES = [
+    ['Working', ['queued', 'working', 'verifying']],
+    ['Needs you', ['needs_human']],
+    ['Ready to review', ['ready_review']],
+    ['Merged', ['merged']],
+    ['Stopped', ['rejected']],
+  ];
+  const KINDS = { worktree: 'Task', swarm: 'Swarm', walkaway: 'Background run', plugin: 'Plugin', browser: 'Browser' };
+  const $ = (id) => document.getElementById(id);
+  let kind = 'all';
+  let task = null; // the id of the task that is open in the Board
+  let drawnAs = ''; // what its changes were when they were drawn
+  let stream = null;
 
-  function token() {
-    try { return sessionStorage.getItem('recode-session-token') || ''; } catch { return ''; }
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
-  function authHeaders(isWrite) {
-    const h = {};
-    const t = token();
-    if (t) h['Authorization'] = `Bearer ${t}`;
-    if (isWrite) h['Content-Type'] = 'application/json';
-    return h;
+  /** A button whose work may fail. Then the Board says why. */
+  function button(text, run, className = 'button') {
+    const node = el('button', className, text);
+    node.type = 'button';
+    node.addEventListener('click', () => void attempt(run, node));
+    return node;
+  }
+
+  async function attempt(run, control) {
+    setBanner($('thread-feedback'), '');
+    if (control) control.disabled = true;
+    try {
+      await run();
+    } catch (error) {
+      setBanner($('thread-feedback'), error.message, 'error');
+    } finally {
+      if (control) control.disabled = false;
+    }
+  }
+
+  function headers(isWrite) {
+    let token = '';
+    try { token = sessionStorage.getItem('recode-session-token') || ''; } catch { /* Storage can be off. */ }
+    return { ...(token && { Authorization: `Bearer ${token}` }), ...(isWrite && { 'Content-Type': 'application/json' }) };
   }
 
   async function api(path, method = 'GET', body = null) {
-    const opts = { method, credentials: 'same-origin', headers: authHeaders(method !== 'GET') };
-    if (body !== null) opts.body = JSON.stringify(body);
-    const res = await fetch(path, opts);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+    const sent = body === null ? {} : { body: JSON.stringify(body) };
+    const answer = await fetch(path, { method, credentials: 'same-origin', headers: headers(method !== 'GET'), ...sent });
+    const data = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw new Error(data.message || data.error || `The dashboard answered ${answer.status}.`);
     return data;
   }
 
-  function ensureStylesheet() {
-    if (document.querySelector('link[href="/coordinator.css"]')) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/coordinator.css';
-    document.head.appendChild(link);
-  }
-
-  function startSse() {
-    if (sseAbort) return;
-    sseAbort = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch('/api/coordinator/stream', {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: authHeaders(false),
-          signal: sseAbort.signal,
-        });
-        if (!res.ok || !res.body) return;
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        let buf = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          const chunks = buf.split('\n\n');
-          buf = chunks.pop() || '';
-          for (const frame of chunks) {
-            if (frame.includes('event: board') || frame.includes('event: resync')) {
-              void refreshBadge();
-              if (modalEl && !modalEl.hidden) void refreshBoard();
-            }
-          }
-        }
-      } catch {} finally {
-        sseAbort = null;
-      }
-    })();
-  }
-
-  async function refreshBadge() {
+  /** Follows what changes, for as long as the page is open. */
+  async function follow() {
+    if (stream) return;
+    stream = new AbortController();
     try {
-      const data = await api('/api/inbox');
-      const badge = document.getElementById('rail-board-badge');
-      if (badge) {
-        const count = Number(data.count || 0);
-        badge.textContent = String(count);
-        badge.hidden = count === 0;
+      const answer = await fetch('/api/coordinator/stream', { method: 'GET', credentials: 'same-origin', headers: headers(false), signal: stream.signal });
+      if (!answer.ok || !answer.body) return;
+      const reader = answer.body.getReader();
+      const decoder = new TextDecoder();
+      let rest = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const frames = (rest + decoder.decode(value, { stream: true })).split('\n\n');
+        rest = frames.pop() || '';
+        if (frames.some((frame) => /event: (board|resync)/.test(frame))) void renew();
       }
-    } catch {}
-  }
-
-  function ensureModal() {
-    if (modalEl) return modalEl;
-    modalEl = document.createElement('div');
-    modalEl.className = 'rc-coord-backdrop';
-    modalEl.hidden = true;
-    modalEl.innerHTML = `
-      <div class="rc-coord-dialog" role="dialog" aria-label="Board">
-        <div class="rc-coord-head">
-          <div>
-            <strong>Board</strong>
-            <span class="rc-coord-sub">Swarms, background runs and what waits for your review</span>
-          </div>
-          <div class="rc-coord-filters" id="rc-coord-filters">
-            <button type="button" class="is-active" data-filter="all">All</button>
-            <button type="button" data-filter="worktree">Worktrees</button>
-            <button type="button" data-filter="swarm">Swarms</button>
-            <button type="button" data-filter="walkaway">Background</button>
-            <button type="button" data-filter="plugin">Plugins</button>
-            <button type="button" data-filter="browser">Browser</button>
-          </div>
-          <div class="rc-coord-actions">
-            <button type="button" id="rc-coord-refresh">Refresh</button>
-            <button type="button" id="rc-coord-close">Close</button>
-          </div>
-        </div>
-        <p class="rc-coord-error" id="rc-coord-error" role="alert" hidden></p>
-        <div class="rc-coord-inbox" id="rc-coord-inbox"></div>
-        <div class="rc-coord-lanes" id="rc-coord-lanes"></div>
-        <div class="rc-coord-review" id="rc-coord-review" hidden></div>
-      </div>`;
-    document.body.appendChild(modalEl);
-    modalEl.querySelector('#rc-coord-close').addEventListener('click', () => { modalEl.hidden = true; });
-    modalEl.addEventListener('click', (ev) => {
-      if (ev.target === modalEl) modalEl.hidden = true;
-    });
-    modalEl.querySelector('#rc-coord-refresh').addEventListener('click', () => void refreshBoard());
-    modalEl.querySelectorAll('#rc-coord-filters button').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        activeFilter = btn.dataset.filter || 'all';
-        modalEl.querySelectorAll('#rc-coord-filters button').forEach((b) => b.classList.toggle('is-active', b === btn));
-        void refreshBoard();
-      });
-    });
-    return modalEl;
-  }
-
-  function showError(msg) {
-    const banner = modalEl?.querySelector('#rc-coord-error');
-    if (!banner) return;
-    banner.textContent = msg || '';
-    banner.hidden = !msg;
-  }
-
-  async function openDiffReview(worktreeId, title) {
-    reviewTarget = worktreeId;
-    const panel = ensureModal().querySelector('#rc-coord-review');
-    panel.hidden = false;
-    panel.textContent = 'Loading worktree diff and inline comments…';
-    try {
-      const [changes, cmts] = await Promise.all([
-        api(`/api/changes?worktree_id=${encodeURIComponent(worktreeId)}`),
-        api(`/api/changes/comments?target_id=${encodeURIComponent(worktreeId)}`),
-      ]);
-      panel.textContent = '';
-
-      const hdr = document.createElement('div');
-      hdr.className = 'rc-coord-rev-head';
-      const hTitle = document.createElement('strong');
-      hTitle.textContent = `Inline Diff Review: ${title} (${changes.branch || worktreeId})`;
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.textContent = 'Back to Board';
-      closeBtn.addEventListener('click', () => { panel.hidden = true; reviewTarget = null; });
-      const sendBackBtn = document.createElement('button');
-      sendBackBtn.type = 'button';
-      sendBackBtn.className = 'is-primary';
-      sendBackBtn.textContent = 'Send Comments Back to Agent';
-      sendBackBtn.addEventListener('click', async () => {
-        const note = panel.querySelector('#rc-rev-note')?.value || '';
-        showError('');
-        try {
-          await api(`/api/threads/${encodeURIComponent(worktreeId)}/send-back`, 'POST', { note });
-          panel.hidden = true;
-          await refreshBoard();
-        } catch (err) {
-          showError(err.message);
-        }
-      });
-      hdr.append(hTitle, sendBackBtn, closeBtn);
-      panel.appendChild(hdr);
-
-      const form = document.createElement('div');
-      form.className = 'rc-coord-cmt-form';
-      form.innerHTML = `
-        <input id="rc-cmt-file" class="rc-cmt-file" type="text" placeholder="file path (e.g. src/lib.rs)" />
-        <input id="rc-cmt-line" class="rc-cmt-line" type="number" min="1" value="1" />
-        <input id="rc-cmt-body" class="rc-cmt-body" type="text" placeholder="Inline review comment…" />
-        <button type="button" id="rc-cmt-add">Add @file:line Comment</button>
-      `;
-      form.querySelector('#rc-cmt-add').addEventListener('click', async () => {
-        const file_path = form.querySelector('#rc-cmt-file').value.trim();
-        const line_num = Number(form.querySelector('#rc-cmt-line').value || 1);
-        const body = form.querySelector('#rc-cmt-body').value.trim();
-        if (!file_path || !body) return;
-        showError('');
-        try {
-          await api('/api/changes/comments', 'POST', { target_id: worktreeId, file_path, line_num, body });
-          await openDiffReview(worktreeId, title);
-        } catch (err) {
-          showError(err.message);
-        }
-      });
-      panel.appendChild(form);
-
-      const noteIn = document.createElement('input');
-      noteIn.id = 'rc-rev-note';
-      noteIn.type = 'text';
-      noteIn.className = 'rc-coord-note';
-      noteIn.placeholder = 'Optional overall reviewer note for send-back…';
-      panel.appendChild(noteIn);
-
-      const cmtList = document.createElement('div');
-      cmtList.className = 'rc-coord-cmt-list';
-      for (const c of cmts.comments || []) {
-        const row = document.createElement('div');
-        row.className = 'rc-coord-cmt-row' + (c.resolved ? ' is-resolved' : '');
-        const loc = document.createElement('code');
-        loc.textContent = `@${c.file_path}:${c.line_num}`;
-        const txt = document.createElement('span');
-        txt.textContent = c.body;
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.textContent = 'Delete';
-        del.addEventListener('click', async () => {
-          showError('');
-          try {
-            await api(`/api/changes/comments/${encodeURIComponent(c.id)}`, 'DELETE');
-            await openDiffReview(worktreeId, title);
-          } catch (err) {
-            showError(err.message);
-          }
-        });
-        row.append(loc, txt, del);
-        cmtList.appendChild(row);
-      }
-      panel.appendChild(cmtList);
-
-      const diffBox = document.createElement('div');
-      diffBox.className = 'rc-coord-diff-files';
-      for (const file of changes.files || []) {
-        const details = document.createElement('details');
-        details.open = true;
-        const sum = document.createElement('summary');
-        sum.textContent = `${file.path} (+${file.added} -${file.removed})`;
-        sum.addEventListener('click', () => {
-          const inp = form.querySelector('#rc-cmt-file');
-          if (inp) inp.value = file.path;
-        });
-        const pre = document.createElement('pre');
-        pre.textContent = file.diff || '(binary or empty diff)';
-        details.append(sum, pre);
-        diffBox.appendChild(details);
-      }
-      if ((changes.files || []).length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'rc-coord-empty';
-        empty.textContent = 'No changed files reported for this worktree.';
-        diffBox.appendChild(empty);
-      }
-      panel.appendChild(diffBox);
-    } catch (err) {
-      panel.textContent = `Could not load diff: ${err.message}`;
+    } catch {
+      // The line is gone. The Board asks again when it is opened.
+    } finally {
+      stream = null;
     }
   }
 
-  async function refreshBoard() {
-    const el = ensureModal();
-    const inboxEl = el.querySelector('#rc-coord-inbox');
-    const lanesEl = el.querySelector('#rc-coord-lanes');
+  const isOpen = () => !$('board-view').hidden;
+
+  /** Something has changed. What the person is writing stays. */
+  async function renew() {
+    try {
+      if (!isOpen()) return await count();
+      await Promise.all([refresh(), loadThreads()]);
+      if (task && !$('board-changes').querySelector('.diff-inline-editor, .board-send :focus')) await drawChanges();
+    } catch {
+      // The next change brings it.
+    }
+  }
+
+  function showCount(number) {
+    $('rail-board-badge').textContent = String(number);
+    $('rail-board-badge').hidden = number === 0;
+  }
+
+  async function count() {
+    try {
+      showCount(Number((await api('/api/inbox')).count) || 0);
+    } catch {
+      // The number is only a hint.
+    }
+  }
+
+  /** Where each kind of card leads. */
+  const LEADS = {
+    worktree: (id) => openTask(id),
+    async swarm(id) {
+      switchView('swarms');
+      (await ensureSwarmsLoaded()).selectSwarm(id);
+    },
+    walkaway: (id) => window.RecodeWalkAway.openRun(id),
+    plugin: () => switchView('plugins'),
+    browser: () => switchView('field'),
+  };
+
+  /** What can be done about something that waits. */
+  function answersTo(item) {
+    const resolve = (action) => async () => {
+      await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action });
+      await refresh();
+    };
+    const lead = (source, id = item.target_id) => () => LEADS[source](id);
+    switch (item.kind) {
+      case 'plugin_grants':
+        return [button('Look at it', lead('plugin')), button('Allow', resolve('approve'), 'button primary')];
+      case 'diff_comment':
+        return [button('Look at it', lead('worktree')), button('Done', resolve('resolve'))];
+      case 'worktree_review':
+        return [button('Review', lead('worktree'), 'button primary')];
+      case 'walkaway_fuse':
+        return [button('Look at it', lead('walkaway'))];
+      case 'field_blocker':
+        return [button('Go to the browser', lead('browser'))];
+      default:
+        return [];
+    }
+  }
+
+  function drawWaiting(items) {
+    const place = $('board-waiting');
+    place.replaceChildren();
+    if (items.length === 0) return;
+    place.append(el('h2', '', 'Waits for you'));
+    for (const item of items) {
+      const row = el('div', 'board-waits');
+      const words = el('div', 'board-words');
+      words.append(el('strong', '', item.title), el('span', '', item.detail || ''));
+      row.append(words, ...answersTo(item));
+      place.append(row);
+    }
+  }
+
+  function drawCard(card) {
+    const node = button('', () => LEADS[card.source]?.(card.item_id), 'board-card');
+    node.append(el('strong', '', card.title), el('span', '', card.subtitle || ''));
+    const more = card.open_comments ? `${card.open_comments} comment${card.open_comments === 1 ? '' : 's'}` : '';
+    node.append(el('small', '', [KINDS[card.source] || card.source, more].filter(Boolean).join(', ')));
+    return node;
+  }
+
+  /** A choice of kinds is of use when there is more than one. */
+  function drawKinds(cards) {
+    const place = $('board-kinds');
+    const there = Object.keys(KINDS).filter((one) => cards.some((card) => card.source === one));
+    if (!there.includes(kind)) kind = 'all';
+    place.hidden = there.length < 2;
+    place.replaceChildren(...['all', ...there].map((one) => {
+      const choice = button(one === 'all' ? 'All' : `${KINDS[one]}s`.replace('Browsers', 'Browser'), () => {
+        kind = one;
+        drawKinds(cards);
+        drawLanes(cards);
+      }, `pill-btn${one === kind ? ' is-active' : ''}`);
+      choice.setAttribute('aria-pressed', String(one === kind));
+      return choice;
+    }));
+  }
+
+  function drawLanes(cards) {
+    const place = $('board-lanes');
+    place.replaceChildren();
+    if (cards.length === 0) {
+      place.append(emptyScreen('Nothing is running', 'Start a task above. It works on its own, and it is here when it is ready.'));
+      return;
+    }
+    const shownCards = cards.filter((card) => kind === 'all' || card.source === kind);
+    for (const [name, lanes] of LANES) {
+      const inLane = shownCards.filter((card) => lanes.includes(card.lane));
+      const lane = el('section', 'board-lane');
+      const head = el('h2', '', name);
+      head.append(el('span', '', String(inLane.length)));
+      lane.append(head, ...inLane.map(drawCard));
+      place.append(lane);
+    }
+  }
+
+  async function refresh() {
     const board = await api('/api/coordinator/board');
+    const waiting = board.inbox || [];
+    const cards = board.cards || [];
+    showCount(waiting.length);
+    drawWaiting(waiting);
+    drawKinds(cards);
+    drawLanes(cards);
+  }
 
-    inboxEl.textContent = '';
-    const items = board.inbox || [];
-    const badge = document.getElementById('rail-board-badge');
-    if (badge) {
-      badge.textContent = String(items.length);
-      badge.hidden = items.length === 0;
+  // ---- one task ----
+
+  function closeTask() {
+    task = null;
+    drawnAs = '';
+    showThread(null);
+    $('board-task').hidden = true;
+    $('board-overview').hidden = false;
+  }
+
+  /** The field for a comment, under the line that it is about. */
+  function writeComment(row, file, line) {
+    $('board-changes').querySelector('.diff-inline-editor')?.remove();
+    const form = el('form', 'diff-inline-editor');
+    const field = el('input');
+    field.type = 'text';
+    field.maxLength = 2000;
+    field.setAttribute('aria-label', `Comment on line ${line} of ${file}`);
+    field.placeholder = 'What should be different here?';
+    const save = el('button', 'button btn-xs', 'Add');
+    save.type = 'submit';
+    form.append(field, save, button('Cancel', () => form.remove(), 'pill-btn'));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const body = field.value.trim();
+      if (!body) return;
+      void attempt(async () => {
+        await api('/api/changes/comments', 'POST', { target_id: task, file_path: file, line_num: line, body });
+        await drawChanges();
+      }, save);
+    });
+    row.after(form);
+    field.focus();
+  }
+
+  function drawComment(comment) {
+    const row = el('div', `diff-inline-comment${comment.resolved ? ' is-resolved' : ''}`);
+    row.append(el('span', '', comment.body), button('Remove', async () => {
+      await api(`/api/changes/comments/${encodeURIComponent(comment.id)}`, 'DELETE');
+      await drawChanges();
+    }, 'pill-btn'));
+    return row;
+  }
+
+  /** One changed file. The number of a line is a button for a comment on it. */
+  function drawFile(file, comments) {
+    const box = el('details', 'board-file');
+    box.open = true;
+    const head = el('summary', '', file.path);
+    head.append(el('span', '', `+${file.added} −${file.removed}`));
+    box.append(head);
+    if (!file.diff) {
+      box.append(el('p', '', 'This file has no text to show.'));
+      return box;
     }
-    if (items.length > 0) {
-      const hdr = document.createElement('div');
-      hdr.className = 'rc-coord-inbox-head';
-      hdr.textContent = `Needs You (${items.length})`;
-      inboxEl.appendChild(hdr);
-      const strip = document.createElement('div');
-      strip.className = 'rc-coord-inbox-strip';
-      for (const item of items) {
-        const card = document.createElement('div');
-        card.className = 'rc-coord-inbox-card';
-        const t = document.createElement('strong');
-        t.textContent = item.title;
-        const d = document.createElement('div');
-        d.className = 'rc-coord-meta';
-        d.textContent = item.detail || '';
-        const acts = document.createElement('div');
-        acts.className = 'rc-coord-btn-row';
-        if (item.kind === 'plugin_grants') {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = 'Approve Grants';
-          btn.addEventListener('click', async () => {
-            showError('');
-            try {
-              await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'approve' });
-              await refreshBoard();
-            } catch (err) {
-              showError(err.message);
-            }
-          });
-          acts.appendChild(btn);
-        } else if (item.kind === 'diff_comment') {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = 'Resolve';
-          btn.addEventListener('click', async () => {
-            showError('');
-            try {
-              await api(`/api/inbox/${encodeURIComponent(item.id)}/resolve`, 'POST', { action: 'resolve' });
-              await refreshBoard();
-            } catch (err) {
-              showError(err.message);
-            }
-          });
-          acts.appendChild(btn);
-        } else if (item.kind === 'worktree_review') {
-          const rev = document.createElement('button');
-          rev.type = 'button';
-          rev.textContent = 'Review Diff';
-          rev.addEventListener('click', () => void openDiffReview(item.target_id, item.title));
-          const merge = document.createElement('button');
-          merge.type = 'button';
-          merge.textContent = 'Merge';
-          merge.addEventListener('click', async () => {
-            showError('');
-            try {
-              await api(`/api/threads/${encodeURIComponent(item.target_id)}/merge`, 'POST', {});
-              await refreshBoard();
-            } catch (err) {
-              showError(err.message);
-            }
-          });
-          acts.append(rev, merge);
-        }
-        card.append(t, d, acts);
-        strip.appendChild(card);
+    let line = 0;
+    let isInside = false;
+    const drawn = new Set();
+    for (const text of file.diff.replace(/\n$/, '').split('\n')) {
+      const start = /^@@ .*\+(\d+)/.exec(text);
+      if (start) {
+        line = Number(start[1]);
+        isInside = true;
+        box.append(el('div', 'diff-line diff-hunk', text));
+        continue;
       }
-      inboxEl.appendChild(strip);
-    }
-
-    const columns = [
-      { key: 'working', label: 'Working / Queued', match: ['queued', 'working', 'verifying'] },
-      { key: 'needs_human', label: 'Needs Human', match: ['needs_human'] },
-      { key: 'ready_review', label: 'Ready to Review', match: ['ready_review'] },
-      { key: 'merged', label: 'Merged / Done', match: ['merged'] },
-      { key: 'rejected', label: 'Rejected / Stopped', match: ['rejected'] },
-    ];
-    const cards = (board.cards || []).filter((c) => activeFilter === 'all' || c.source === activeFilter);
-    lanesEl.textContent = '';
-    for (const col of columns) {
-      const colEl = document.createElement('div');
-      colEl.className = 'rc-coord-col';
-      const list = cards.filter((c) => col.match.includes(c.lane));
-      const h = document.createElement('div');
-      h.className = 'rc-coord-col-head';
-      h.textContent = `${col.label} (${list.length})`;
-      colEl.appendChild(h);
-      for (const card of list) {
-        const cEl = document.createElement('div');
-        cEl.className = `rc-coord-card src-${card.source}`;
-        const tag = document.createElement('span');
-        tag.className = 'rc-coord-tag';
-        tag.textContent = card.source;
-        const title = document.createElement('div');
-        title.className = 'rc-coord-card-title';
-        title.textContent = card.title;
-        const sub = document.createElement('div');
-        sub.className = 'rc-coord-meta';
-        sub.textContent = card.subtitle || '';
-        cEl.append(tag, title, sub);
-        if (card.source === 'worktree') {
-          const row = document.createElement('div');
-          row.className = 'rc-coord-btn-row';
-          const diffBtn = document.createElement('button');
-          diffBtn.type = 'button';
-          diffBtn.textContent = card.open_comments ? `Diff (${card.open_comments})` : 'Review Diff';
-          diffBtn.addEventListener('click', () => void openDiffReview(card.item_id, card.title));
-          row.appendChild(diffBtn);
-          cEl.appendChild(row);
-        }
-        colEl.appendChild(cEl);
+      if (!isInside) continue;
+      if (text.startsWith('\\')) {
+        box.append(el('div', 'diff-line diff-hunk', text.slice(2)));
+        continue;
       }
-      lanesEl.appendChild(colEl);
+      const sort = { '+': 'add', '-': 'del' }[text[0]] || 'ctx';
+      const at = line;
+      const row = el('div', 'diff-line-row');
+      const number = el('button', 'board-line', sort === 'del' ? '' : String(at));
+      number.type = 'button';
+      number.title = `Comment on line ${at}`;
+      number.addEventListener('click', () => writeComment(row, file.path, at));
+      row.append(number, el('span', `diff-line diff-line-${sort}`, text));
+      box.append(row);
+      if (sort !== 'del') {
+        for (const comment of comments.filter((one) => one.line_num === at)) {
+          drawn.add(comment);
+          box.append(drawComment(comment));
+        }
+        line += 1;
+      }
     }
-    void refreshBadge();
+    // A comment on a line that is no longer in the change is still there.
+    box.append(...comments.filter((one) => !drawn.has(one)).map(drawComment));
+    return box;
   }
 
-  function mountNavButton() {
-    if (document.getElementById('nav-board')) return;
-    const homeBtn = document.getElementById('nav-home');
-    if (!homeBtn || !homeBtn.parentNode) return;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'rail-item';
-    btn.id = 'nav-board';
-    btn.setAttribute('aria-label', 'Board');
-    btn.title = 'Swarms, background runs and reviews in one place';
-    btn.innerHTML =
-      '<svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1"/><rect x="9.5" y="4.5" width="5" height="11" rx="1"/><rect x="15.5" y="4.5" width="5" height="13" rx="1"/></svg><span>Board</span><span class="rail-count-badge" id="rail-board-badge" hidden>0</span>';
-    btn.addEventListener('click', () => void window.RecodeCoordinator.open());
-    homeBtn.insertAdjacentElement('afterend', btn);
+  async function drawChanges() {
+    const id = task;
+    const [changes, said] = await Promise.all([
+      api(`/api/changes?worktree_id=${encodeURIComponent(id)}`),
+      api(`/api/changes/comments?target_id=${encodeURIComponent(id)}`),
+    ]);
+    if (task !== id) return;
+    const as = JSON.stringify([id, changes, said]);
+    if (as === drawnAs) return;
+    drawnAs = as;
+    const comments = said.comments || [];
+    const files = changes.files || [];
+    const place = $('board-changes');
+    place.replaceChildren();
+    const head = el('div', 'board-changes-head');
+    head.append(el('h2', '', files.length === 0 ? 'It changed no files' : `It changed ${files.length} file${files.length === 1 ? '' : 's'}`));
+    place.append(head, ...files.map((file) => drawFile(file, comments.filter((one) => one.file_path === file.path))));
+    const elsewhere = comments.filter((one) => !files.some((file) => file.path === one.file_path));
+    place.append(...elsewhere.map(drawComment));
+    const open = comments.filter((one) => !one.resolved).length;
+    if (files.length === 0 && open === 0) return;
+    const back = el('form', 'board-send');
+    const note = el('input');
+    note.type = 'text';
+    note.maxLength = 2000;
+    note.placeholder = open > 0 ? 'Anything else it should know' : 'What should be different? Or press a line number above.';
+    note.setAttribute('aria-label', 'A note for the agent');
+    const send = el('button', 'button', open > 0 ? `Send ${open} comment${open === 1 ? '' : 's'} to the agent` : 'Send to the agent');
+    send.type = 'submit';
+    back.append(note, send);
+    back.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (open === 0 && !note.value.trim()) return note.focus();
+      void attempt(async () => {
+        await api(`/api/threads/${encodeURIComponent(id)}/send-back`, 'POST', { note: note.value.trim() });
+        closeTask();
+        await Promise.all([loadThreads(), refresh()]);
+      }, send);
+    });
+    place.append(back);
   }
 
-  function init() {
-    ensureStylesheet();
-    mountNavButton();
-    startSse();
-    setTimeout(() => void refreshBadge(), 1500);
+  /** Shows one task: how it went, and each line that it changed. */
+  async function openTask(id) {
+    if (!isOpen()) switchView('board');
+    task = id;
+    drawnAs = '';
+    $('board-overview').hidden = true;
+    $('board-task').hidden = false;
+    $('board-changes').replaceChildren(el('p', '', 'Reading what it changed…'));
+    await loadThreads();
+    showThread(id);
+    try {
+      await drawChanges();
+    } catch (error) {
+      if (task === id) $('board-changes').replaceChildren(el('p', '', error.message));
+    }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  const style = el('link');
+  style.rel = 'stylesheet';
+  style.href = '/coordinator.css';
+  document.head.append(style);
+  const back = () => {
+    closeTask();
+    void attempt(refresh);
+  };
+  $('board-back').addEventListener('click', back);
+  // From another screen the Board comes back as it was left. On the Board itself its entry leads to all of it.
+  $('nav-board').addEventListener('click', () => { if (task && isOpen()) back(); }, { capture: true });
+  void follow();
+  setTimeout(() => void count(), 1500);
 
   window.RecodeCoordinator = {
-    async open() {
-      ensureStylesheet();
-      const el = ensureModal();
-      el.hidden = false;
-      await refreshBoard();
+    /** The Board as it is now. A task that is open in it stays open. */
+    open() {
+      void follow();
+      void loadThreads();
+      return attempt(refresh);
     },
-    openDiffReview,
-    refreshBoard,
+    openTask,
+    closeTask,
   };
 })();

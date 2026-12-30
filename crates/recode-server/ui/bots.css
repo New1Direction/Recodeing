@@ -10,45 +10,23 @@
   --bots-coral-border: rgba(248, 113, 113, 0.36);
   --bots-gap: 12px;
   container: bots / inline-size;
+}
+
+/* Its columns fill the window and scroll inside. */
+#bots-view:not([hidden]) {
   display: flex;
   flex-direction: column;
-  /* --bots-top is where the view starts on the page, measured by bots.js. */
-  height: calc(100dvh - var(--bots-top, 46px));
-  min-height: 0;
-  min-width: 0;
-  padding: 18px 20px 16px;
-  gap: 14px;
-}
-
-.bots-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
+  padding-bottom: 20px;
+  overflow: hidden;
 }
 
-.bots-head h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 26px;
-  letter-spacing: var(--display-tracking);
-  line-height: 1.1;
-}
+#bots-view > .secondary-head { margin: 0; }
 
-.bots-head p {
-  margin: 6px 0 0;
-  max-width: 62ch;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.bots-head-actions {
+.bots-pills {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .bots-pill {
@@ -102,6 +80,10 @@
   grid-template-columns: 228px minmax(0, 1fr) minmax(300px, 360px);
   gap: var(--bots-gap);
 }
+
+/* Without a bot there is nothing to choose from. */
+.bots-grid.has-no-bots { grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); }
+.bots-grid.has-no-bots .bots-list { display: none; }
 
 .bots-col {
   min-height: 0;
@@ -349,7 +331,7 @@
   gap: 6px;
 }
 
-.bots-tab-chat { display: none; }
+.bots-tab.bots-tab-chat { display: none; }
 
 .bots-side-body {
   flex: 1;
@@ -469,8 +451,6 @@
   line-height: 1.55;
 }
 
-.bots-empty h3 { margin: 0 0 6px; color: var(--text); font-size: 16px; }
-.bots-empty .button { margin-top: 14px; }
 
 /* Sheet: new bot and artifact viewer */
 .bots-sheet {
@@ -545,7 +525,7 @@
 @container bots (max-width: 719px) {
   .bots-grid { display: flex; flex-direction: column; }
   .bots-side { order: -1; flex: 0 0 auto; }
-  .bots-tab-chat { display: inline-flex; }
+  .bots-tab.bots-tab-chat { display: inline-flex; }
   .bots-grid[data-pane="chat"] .bots-side { border: 0; background: none; }
   .bots-grid[data-pane="chat"] .bots-side-body { display: none; }
 
@@ -555,14 +535,10 @@
   .bots-tab { flex: 0 0 auto; gap: 4px;
 }
   .bots-row { grid-template-columns: minmax(0, 1fr); }
-  .bots-head { flex-wrap: nowrap; align-items: center; }
-  .bots-head h1 { font-size: 22px; }
-  .bots-head p,
   .bots-pills { display: none; }
 }
 
 @media (max-width: 780px) {
-  #bots-view { padding: 10px; }
   .bots-sheet { padding: 0; place-items: stretch; }
   .bots-sheet-card { width: 100%; max-height: 100dvh; border-radius: 0; }
 }

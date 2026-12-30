@@ -30,8 +30,8 @@
     const spend = `${text(run.fuse?.spent_micro_usd)} / ${text(run.fuse?.cap_micro_usd, "exact")}`;
     return { state, tone, active: state === "RUNNING" || state === "RESUMED", spend };
   }
-  globalThis.RecodeHomeRuns = { describe: describeRun };
-  let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
+  globalThis.RecodeHomeRuns = { describe: describeRun, standing };
+  let sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
 
   function isCloudHost() {
     try {
@@ -125,7 +125,7 @@
     return res?.bot?.id || null;
   }
 
-  function jumpTo(navId) { setHomeActive(false); document.getElementById(navId)?.click(); }
+  function jumpTo(navId) { document.getElementById(navId)?.click(); }
   function putText(box, text) { box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); }
 
   /** Sends `text` in a new chat, so that nothing gets between a chat that is open and its agent. */
@@ -187,36 +187,14 @@
     obs.observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] });
   }
 
-  function stopPoll() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  }
+  const isHomeOpen = () => document.getElementById("home-view")?.hidden === false;
 
-  function setHomeActive(active) {
-    const navHome = document.getElementById("nav-home");
-    const homeView = document.getElementById("home-view");
-    const views = document.getElementById("workspace-views");
-    if (!navHome || !homeView || !views) return;
-    homeOpen = active;
-    homeView.hidden = !active;
-    views.classList.toggle("rebot-home-active", active);
-    document.body.classList.toggle("rebot-home-open", active);
-    navHome.classList.toggle("active", active);
-    navHome.setAttribute("aria-selected", active ? "true" : "false");
-    if (!active) { stopPoll(); return; }
-    views.classList.remove("wa-active");
-    document.body.classList.remove("wa-view-open");
-    document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
-      item.classList.remove("active");
-      item.setAttribute("aria-selected", "false");
-    });
-    const crumb = document.getElementById("breadcrumb-view");
-    if (crumb) crumb.textContent = "Home";
-    document.querySelector(".app-shell")?.classList.remove("mobile-rail-open");
-    void refreshHome();
-    stopPoll();
-    pollTimer = setInterval(() => {
-      if (!homeOpen || document.hidden) return;
-      if (homeView.contains?.(document.activeElement) || homeView.querySelector?.("details[open]")) return;
+  /** Home says how things are now for as long as it is on the screen, but never under the person's hands. */
+  function keepFresh() {
+    setInterval(() => {
+      const view = document.getElementById("home-view");
+      if (!isHomeOpen() || document.hidden) return;
+      if (view.contains?.(document.activeElement) || view.querySelector?.("details[open]")) return;
       void refreshHome();
     }, HOME_POLL_MS);
   }
@@ -423,7 +401,6 @@
       side: works ? "Working" : age(take.updated_ms || take.created_ms),
       tone: works ? "run" : "",
     }, () => {
-      setHomeActive(false);
       if (typeof globalThis.recodeResumeTake === "function") globalThis.recodeResumeTake(take.id);
       else jumpTo("nav-session");
     });
@@ -516,7 +493,7 @@
   const compose = (text) => { runMode = "chat"; draftText = text; void refreshHome().then(() => document.querySelector(".rebot-prompt-area")?.focus()); };
   let refreshId = 0;
   const board = globalThis.RecodeProjectTools?.createBoard({
-    api, refreshHome, isHomeOpen: () => homeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink, row, section, standing,
+    api, refreshHome, isHomeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink, row, section, standing,
   });
 
   function renderHome(data) {
@@ -655,7 +632,7 @@
     board?.renderRest(shell, foot, data);
     if (foot.childNodes.length) shell.append(foot);
     const place = !cloudMode && globalThis.RecodeProjectTools?.placeHome;
-    if (place) place(view, shell, { api, compose, isOpen: () => homeOpen }); else view.replaceChildren(shell);
+    if (place) place(view, shell, { api, compose, isOpen: isHomeOpen }); else view.replaceChildren(shell);
     syncArea();
   }
 
@@ -687,7 +664,7 @@
     if (homeRes) cloudAvailable = true;
     const runs = Array.isArray(runsRes) ? runsRes : runsRes?.runs || [];
     const takes = Array.isArray(takesRes?.takes) ? takesRes.takes : [];
-    if (homeOpen) {
+    if (isHomeOpen()) {
       renderHome({
         isCloud, home: homeRes, ports: portsRes?.ports || [], runs: runsRes ? runs : null, takes,
         teams: swarmRes?.swarms, remote: remoteRes?.orbs, inbox,
@@ -696,34 +673,31 @@
     }
   }
 
+  const openHome = () => switchView("home");
+
   function boot() {
     setupToolsFolder();
 
-    document.getElementById("nav-home")?.addEventListener("click", () => setHomeActive(true));
-    document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
-      item.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
-    });
-    document.getElementById("rail-new-chat-btn")?.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
-    if (isCloudHost() && token()) setHomeActive(true);
-    else if (typeof linkToken === "string" && !location.search) {
-      document.addEventListener("recode-project-ready", () => setHomeActive(true), { once: true });
-      if (document.body.dataset.projectReady === "true") setHomeActive(true);
-    }
+    keepFresh();
 
     globalThis.RecodeRebotHome = {
-      open: () => setHomeActive(true),
-      close: () => setHomeActive(false),
-      isOpen: () => homeOpen,
+      open: openHome,
+      isOpen: isHomeOpen,
       refresh: refreshHome,
       openFolder: openFolderChooser,
       openNewPortal: async () => {
-        setHomeActive(true);
+        openHome();
         const portsRes = await api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] }));
         openNewPortalModal(portsRes?.ports || []);
       },
-      openNewBox: () => { setHomeActive(true); openNewBoxModal(); },
-      openEnrollMac: () => { setHomeActive(true); void openEnrollMacModal(); },
+      openNewBox: () => { openHome(); openNewBoxModal(); },
+      openEnrollMac: () => { openHome(); void openEnrollMacModal(); },
     };
+    if (isCloudHost() && token()) openHome();
+    else if (typeof linkToken === "string" && !location.search) {
+      document.addEventListener("recode-project-ready", openHome, { once: true });
+      if (document.body.dataset.projectReady === "true") openHome();
+    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });

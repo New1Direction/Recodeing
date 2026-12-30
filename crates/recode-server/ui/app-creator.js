@@ -264,7 +264,6 @@
         renderRuntimeState();
         const wsLabel = document.getElementById("workspace-name");
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
-        globalThis.RecodeRebotHome?.close?.();
         document.getElementById("nav-session")?.click();
         openLivePreviewDock(res.preview_url || "/app-preview/");
 

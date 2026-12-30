@@ -220,21 +220,31 @@ function exportThread(format = "md") {
   entry("status", "Thread exported", format.toUpperCase(), `Downloaded ${filename} (${messages.length} messages). ${lacks}`.trim());
 }
 
+/** How many there are. The list itself says when there are none. */
+function showCount(badge, count, text = String(count)) {
+  if (!badge) return;
+  badge.textContent = text;
+  badge.hidden = !count;
+}
+
 function renderToolboxUi(data) {
   const rules = Array.isArray(data?.instructions) ? data.instructions : [];
   const skills = Array.isArray(data?.skills) ? data.skills : [];
   const tools = Array.isArray(data?.tools) ? data.tools : [];
 
-  if (ui["toolbox-rules-count"]) ui["toolbox-rules-count"].textContent = `${rules.length} active`;
-  if (ui["toolbox-skills-count"]) ui["toolbox-skills-count"].textContent = `${skills.length} found`;
-  if (ui["toolbox-tools-count"]) ui["toolbox-tools-count"].textContent = `${tools.length} tools`;
+  showCount(ui["toolbox-rules-count"], rules.length);
+  showCount(ui["toolbox-skills-count"], skills.length);
+  showCount(ui["toolbox-tools-count"], tools.length);
+  for (const [id, file] of [["toolbox-add-agents-btn", "AGENTS.md"], ["toolbox-add-design-btn", "DESIGN.md"]]) {
+    if (ui[id]) ui[id].hidden = rules.some((rule) => rule.path === file);
+  }
 
   if (ui["toolbox-rules-list"]) {
     ui["toolbox-rules-list"].replaceChildren();
     if (rules.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "No AGENTS.md or scoped rules found yet.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet. AGENTS.md can say how to build and test this project, and what to leave alone.";
       ui["toolbox-rules-list"].append(empty);
     } else {
       for (const r of rules) {
@@ -276,8 +286,8 @@ function renderToolboxUi(data) {
     ui["toolbox-skills-list"].replaceChildren();
     if (skills.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "Add SKILL.md folders under .agents/skills/ or .claude/skills/.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet. A skill is a folder with a SKILL.md in .agents/skills or .claude/skills.";
       ui["toolbox-skills-list"].append(empty);
     } else {
       for (const s of skills) {
@@ -286,7 +296,7 @@ function renderToolboxUi(data) {
         const main = document.createElement("div");
         main.className = "toolbox-item-main";
         const title = document.createElement("strong");
-        title.textContent = `${safe(s.name)} (${safe(s.source || "skill")})`;
+        title.textContent = safe(s.name);
         const desc = document.createElement("span");
         desc.textContent = safe(s.description || s.path || "");
         main.append(title, desc);
@@ -300,8 +310,8 @@ function renderToolboxUi(data) {
     ui["toolbox-tools-list"].replaceChildren();
     if (tools.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "No .recode/toolbox scripts yet — click + Starter Tool below.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet.";
       ui["toolbox-tools-list"].append(empty);
     } else {
       for (const t of tools) {
@@ -312,13 +322,13 @@ function renderToolboxUi(data) {
         const title = document.createElement("strong");
         title.textContent = safe(t.name || t.file);
         const desc = document.createElement("span");
-        desc.textContent = safe(`${t.file} — ${t.description || ""}`);
+        desc.textContent = safe(t.description || t.file);
         main.append(title, desc);
         const runBtn = document.createElement("button");
         runBtn.type = "button";
         runBtn.className = "button secondary tiny";
         // An untrusted script is shown and asked about before it runs.
-        runBtn.textContent = t.trusted ? "Run" : "Review…";
+        runBtn.textContent = t.trusted ? "Run" : "Look at it";
         runBtn.title = t.trusted
           ? "Trusted as it is now. Runs with your permissions, outside the sandbox."
           : "Not trusted yet: shows the script and asks before it runs.";
@@ -359,7 +369,7 @@ async function createToolboxStarter(kind) {
         ui["toolbox-output"].hidden = false;
         ui["toolbox-output"].textContent = data.notice
           ? safe(data.notice)
-          : `Created starter: ${safe(data.created)}`;
+          : `Made ${safe(data.created)}.`;
       }
     }
   } catch {
@@ -399,7 +409,7 @@ async function runToolboxTool(scriptName, shown = null) {
       return;
     }
     out.textContent = safe(
-      [data.stdout, data.stderr].filter(Boolean).join("\n") || `(exit ${data.exit_code ?? 0})`,
+      [data.stdout, data.stderr].filter(Boolean).join("\n") || `It said nothing and ended with status ${data.exit_code ?? 0}.`,
     );
     if (shown) void loadToolbox();
   } catch {

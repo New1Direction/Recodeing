@@ -402,23 +402,6 @@
     font-weight: 600;
   }
 
-  .rail-labs-toggle {
-    width: 100% !important;
-    min-height: 40px;
-    padding: 0 12px !important;
-    justify-content: flex-start !important;
-    border-radius: 12px;
-    font-size: 13px;
-  }
-
-  .rail-labs-list:not([hidden]) {
-    display: flex !important;
-    flex-direction: column !important;
-    flex-wrap: nowrap !important;
-    gap: 3px !important;
-    padding-left: 10px;
-  }
-
   /* Quick controls inside slide-over drawer */
   .mobile-drawer-quick {
     display: grid;
@@ -788,32 +771,8 @@
     overflow: hidden;
   }
 
-  #bots-view[hidden] {
-    display: none !important;
-  }
-
   html.mobile-kb-open #bots-view {
     padding-bottom: 8px !important;
-  }
-
-  #bots-view .bots-head {
-    gap: 8px;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  #bots-view .bots-head h1 {
-    font-size: 16px;
-    color: var(--muted);
-    font-weight: 600;
-  }
-
-  #bots-view .bots-head .button.primary {
-    min-height: 34px;
-    padding: 0 13px;
-    border-radius: 999px;
-    font-size: 12.5px;
   }
 
   #bots-view .bots-strip {
@@ -944,47 +903,7 @@
     border-bottom: 0 !important;
   }
 
-  /* ---- Walk Away Mobile Polish ---- */
-  .workspace-views.wa-active {
-    height: 100% !important;
-  }
-
-  #walkaway-view {
-    height: 100% !important;
-    padding-bottom: var(--mobile-tabbar-h);
-  }
-
-  .wa-cmdbar {
-    padding: 8px 12px !important;
-    gap: 6px !important;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .wa-cmdbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .wa-cmdbar .wa-cli-dots {
-    display: none !important;
-  }
-
-  .wa-cmdbar-right {
-    gap: 6px !important;
-    flex-shrink: 0;
-  }
-
-  .wa-canvas {
-    padding: 12px 12px 28px !important;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .wa-canvas::-webkit-scrollbar {
-    display: none;
-  }
-
+  /* ---- Background runs ---- */
   .wa-kbd {
     display: none !important;
   }

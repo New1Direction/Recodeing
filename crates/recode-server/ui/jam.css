@@ -53,9 +53,7 @@
 }
 
 .sw-body.is-jam-tab {
-  padding: 0;
-  overflow: hidden;
-  display: flex;
+  flex-direction: row;
 }
 
 .jam {

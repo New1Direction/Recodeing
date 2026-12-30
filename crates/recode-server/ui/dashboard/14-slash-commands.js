@@ -341,9 +341,9 @@ async function executeSlashCommand(parsed) {
     case "thread": {
       if (args.trim()) {
         await spawnWorktreeThread(args.trim(), "", true);
-        switchView("sessions");
+        switchView("board");
       } else {
-        switchView("sessions");
+        switchView("board");
         ui["thread-prompt-input"]?.focus();
       }
       return;

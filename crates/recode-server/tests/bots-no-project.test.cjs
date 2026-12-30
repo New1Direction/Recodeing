@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { SCREEN_PARTS } = require("./page_script.cjs");
 
 const SRC = fs.readFileSync(path.join(__dirname, "..", "ui", "bots.js"), "utf8");
 
@@ -54,7 +55,7 @@ async function load(status, webkit) {
     setTimeout: () => 0,
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(SRC, sandbox, { filename: "bots.js" });
+  vm.runInNewContext(`${SCREEN_PARTS}\n${SRC}`, sandbox, { filename: "bots.js" });
   const nav = element("button");
   const panel = element("section");
   sandbox.RecodeBots.init({ apiHeaders: () => ({}), nav, badge: element("span"), panel });
@@ -63,21 +64,21 @@ async function load(status, webkit) {
   return { nav, panel, posted };
 }
 
-test("with no project the Bots button stays, greyed, and the Mac app can open a project", async () => {
+test("with no folder the Bots button stays, greyed, and the Mac app can open a folder", async () => {
   const { nav, panel, posted } = await load(
-    { enabled: false, reason: "no_project", message: "Bots work on a real project." },
+    { enabled: false, reason: "no_project", message: "Bots work on a real folder." },
     true,
   );
   assert.equal(nav.hidden, false);
   assert.equal(nav.classList.contains("is-unavailable"), true);
-  assert.match(text(panel), /Bots need a project/);
-  const open = find(panel, (node) => node.textContent === "Open a project…");
-  assert.ok(open, "an Open a project button");
+  assert.match(text(panel), /Bots need a folder/);
+  const open = find(panel, (node) => node.textContent === "Open a folder…");
+  assert.ok(open, "a button that opens a folder");
   open.listeners.click();
   assert.equal(JSON.stringify(posted), JSON.stringify([{ action: "chooseProject" }]));
 });
 
-test("with no project in a browser the view shows the command instead", async () => {
+test("with no folder in a browser the view shows the command instead", async () => {
   const { panel } = await load({ enabled: false, reason: "no_project", message: "m" }, false);
   assert.match(text(panel), /recode dashboard --project/);
 });

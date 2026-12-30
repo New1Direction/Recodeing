@@ -30,54 +30,37 @@ function closeModelsModal() {
   }
 }
 
-// Climb loads its script and stylesheet the first time it opens, so the page does not carry them.
-let climbLoading = null;
+const partsAsked = new Map();
 
-function loadClimb() {
-  climbLoading ||= new Promise((resolve, reject) => {
+/** Loads a part of the page that has files of its own (ui/<name>.js, and ui/<name>.css), the first time it is needed. */
+function loadPart(name, { hasStyle = false } = {}) {
+  if (!partsAsked.has(name)) {
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "./climb.css";
-    document.head.append(style);
-    const script = document.createElement("script");
-    script.src = "./climb.js";
-    script.onload = () => resolve();
-    script.onerror = () => {
-      climbLoading = null;
-      script.remove();
-      reject(new Error("climb.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return climbLoading;
+    style.href = `./${name}.css`;
+    if (hasStyle) document.head.append(style);
+    partsAsked.set(name, new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `./${name}.js`;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        partsAsked.delete(name);
+        script.remove();
+        style.remove();
+        reject(new Error(`${name}.js did not load`));
+      };
+      document.head.append(script);
+    }));
+  }
+  return partsAsked.get(name);
 }
 
-let pressingsLoading = null;
+let swarmsReady = null;
 
-/** Loads ui/pressings-view.js the first time Pressings opens. */
-function loadPressings() {
-  pressingsLoading ||= new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "./pressings-view.js";
-    script.onload = () => resolve();
-    script.onerror = () => {
-      pressingsLoading = null;
-      script.remove();
-      reject(new Error("pressings-view.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return pressingsLoading;
-}
-
-let swarmsLoading = null;
-let swarmsInitialized = false;
-
-/** Loads ui/swarms.css and ui/swarms.js the first time Swarms opens or runs. */
+/** Loads Swarms the first time it opens or runs. */
 function ensureSwarmsLoaded() {
-  if (globalThis.RecodeSwarms) {
-    if (!swarmsInitialized) {
-      swarmsInitialized = true;
+  swarmsReady ??= loadPart("swarms", { hasStyle: true })
+    .then(() => {
       globalThis.RecodeSwarms.init({
         apiHeaders,
         nav: ui["nav-swarms"],
@@ -92,28 +75,13 @@ function ensureSwarmsLoaded() {
         onSwarmUpdate: (swarm, metrics, createIfMissing) =>
           upsertSwarmChatCard(swarm, metrics, createIfMissing),
       });
-    }
-    return Promise.resolve(globalThis.RecodeSwarms);
-  }
-  swarmsLoading ||= new Promise((resolve, reject) => {
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "./swarms.css";
-    document.head.append(style);
-    const script = document.createElement("script");
-    script.src = "./swarms.js";
-    script.onload = () => {
-      void ensureSwarmsLoaded().then(resolve, reject);
-    };
-    script.onerror = () => {
-      swarmsLoading = null;
-      style.remove();
-      script.remove();
-      reject(new Error("swarms.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return swarmsLoading;
+      return globalThis.RecodeSwarms;
+    })
+    .catch((error) => {
+      swarmsReady = null;
+      throw error;
+    });
+  return swarmsReady;
 }
 
 function openSwarms() {
@@ -124,7 +92,7 @@ function openSwarms() {
 
 /** Frames the Pressings gallery. Its "Ask an agent" fills the message box; it never sends. */
 function openPressings() {
-  loadPressings()
+  loadPart("pressings-view")
     .then(() =>
       globalThis.RecodePressings?.open(ui["pressings-view"], {
         apiHeaders,
@@ -135,9 +103,15 @@ function openPressings() {
     .catch((error) => showMagicToast("Pressings did not open", error.message, "error"));
 }
 
+function openPlugins() {
+  loadPart("plugins", { hasStyle: true })
+    .then(() => globalThis.RecodePlugins?.open())
+    .catch((error) => showMagicToast("Plugins did not open", error.message, "error"));
+}
+
 function openClimb() {
   closeTransientPopovers("climb");
-  loadClimb()
+  loadPart("climb", { hasStyle: true })
     .then(() => globalThis.RecodeClimb?.open())
     .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
 }

@@ -164,15 +164,45 @@ function closeOrchestratorMenu() {
   ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
 }
 
-function setLabsExpanded(expanded) {
-  if (ui["rail-labs-list"]) ui["rail-labs-list"].hidden = !expanded;
-  if (ui["rail-labs-toggle"]) {
-    ui["rail-labs-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
-  }
+/** The head of a screen that a script draws: what it is, one sentence, and what can be done. index.html has the same. */
+function screenHead(title, text, ...actions) {
+  const head = document.createElement("header");
+  head.className = "secondary-head";
+  const words = document.createElement("div");
+  words.append(textIn("h1", title), textIn("p", text));
+  head.append(words, ...actionRow(actions));
+  return head;
 }
 
+/** What a screen shows when there is nothing in it yet: what it is for, and how to begin. */
+function emptyScreen(title, text, ...actions) {
+  const empty = document.createElement("div");
+  empty.className = "screen-empty";
+  empty.append(textIn("h2", title), textIn("p", text), ...actionRow(actions));
+  return empty;
+}
+
+function textIn(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function actionRow(actions) {
+  if (actions.length === 0) return [];
+  const row = document.createElement("div");
+  row.className = "secondary-actions";
+  row.append(...actions);
+  return [row];
+}
+
+/** Every screen, with its entry in the side bar. */
 function getViewMap() {
   return {
+    home: { nav: ui["nav-home"], panel: ui["home-view"], label: "Home", shortLabel: "Home" },
+    board: { nav: ui["nav-board"], panel: ui["board-view"], label: "Board", shortLabel: "Board" },
+    walkaway: { nav: ui["nav-walkaway"], panel: ui["walkaway-view"], label: "Background runs", shortLabel: "Background" },
+    plugins: { nav: ui["nav-plugins"], panel: ui["plugins-view"], label: "Plugins", shortLabel: "Plugins" },
     session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Chat", shortLabel: "Chat" },
     sessions: {
       nav: ui["nav-sessions"],
@@ -181,7 +211,7 @@ function getViewMap() {
       shortLabel: "History",
     },
     swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules and tools", shortLabel: "Rules" },
-    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena and automations", shortLabel: "Arena" },
+    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Labs", shortLabel: "Labs" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
     field: { nav: ui["nav-field"], panel: ui["field-view"], label: "Browser", shortLabel: "Browser" },
@@ -193,6 +223,10 @@ function getViewMap() {
 }
 
 function ensureViewLoaded(view) {
+  if (view === "home") void globalThis.RecodeRebotHome?.refresh();
+  if (view === "board") void globalThis.RecodeCoordinator?.open();
+  if (view === "walkaway") void globalThis.RecodeWalkAway?.load();
+  if (view === "plugins") openPlugins();
   if (view === "bots") {
     void globalThis.RecodeBots?.open();
   }
@@ -200,10 +234,7 @@ function ensureViewLoaded(view) {
     openSwarms();
   }
   if (view === "pressings") openPressings();
-  if (view === "sessions") {
-    loadSavedTakes();
-    void loadThreads();
-  }
+  if (view === "sessions") loadSavedTakes();
   if (view === "swarm") {
     void loadToolbox();
     void loadOrchestratorConfig();
@@ -492,9 +523,6 @@ function switchView(view) {
   }
   if (layoutState.splitView === view && previousView !== view) {
     layoutState.splitView = previousView;
-  }
-  if (view === "labs") {
-    setLabsExpanded(true);
   }
   currentView = view;
   markScreen(view);

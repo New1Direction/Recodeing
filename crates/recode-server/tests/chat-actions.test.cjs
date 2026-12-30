@@ -628,7 +628,7 @@ test("the card of a team stands in the chat that sent for it", async () => {
   const later = held();
   const swarm = { id: "sw-1", title: "Build the page", goal: "build the page", status: "running", members: [], tasks: [], posts: [] };
   const { page } = await atRest({ "POST /api/swarms": later.answer, "GET /api/swarms": () => ({ swarms: [], active_id: null }) });
-  page.load("swarms.js");
+  page.page.loadPart = async (name) => page.load(`${name}.js`);
   page.load("project-tools.js");
   await say(page, "/swarm build the page");
   await openAnother(page);

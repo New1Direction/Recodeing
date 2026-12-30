@@ -397,23 +397,9 @@ ui["other-answer"].addEventListener("submit", (event) => {
     answer(value);
 });
 
-ui["nav-session"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("session") : switchView("session")));
-ui["nav-sessions"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sessions") : switchView("sessions")));
-ui["nav-swarm"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarm") : switchView("swarm")));
-ui["rail-labs-toggle"]?.addEventListener("click", () => {
-  const expanded = ui["rail-labs-toggle"]?.getAttribute("aria-expanded") === "true";
-  setLabsExpanded(!expanded);
-});
-ui["nav-labs"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("labs") : switchView("labs")));
-ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
-ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
-ui["nav-field"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("field") : switchView("field")));
-ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
-ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
-ui["nav-swarms"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarms") : switchView("swarms")));
-ui["nav-pressings"]?.addEventListener("click", (e) =>
-  e.shiftKey ? setSplitView("pressings") : switchView("pressings"),
-);
+for (const [view, { nav }] of Object.entries(getViewMap())) {
+  nav?.addEventListener("click", (event) => (event.shiftKey ? setSplitView(view) : switchView(view)));
+}
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   startNewSession();

@@ -27,7 +27,7 @@ function renderPermissionUi(data) {
     ui["perm-trigger"].classList.toggle("is-unplugged", unplugged);
   }
   if (ui["cli-perm-badge"]) {
-    ui["cli-perm-badge"].textContent = unplugged ? `${baseLabel}, unplugged` : baseLabel;
+    ui["cli-perm-badge"].textContent = `Permissions: ${baseLabel}${unplugged ? ", unplugged" : ""}`;
     ui["cli-perm-badge"].classList.toggle("is-unplugged", unplugged);
   }
   ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {

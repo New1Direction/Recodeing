@@ -485,7 +485,7 @@ function syncEscalationSelect(models, verifyCfg) {
   sel.replaceChildren();
   const noneOpt = document.createElement("option");
   noneOpt.value = "";
-  noneOpt.textContent = "None (retry same model)";
+  noneOpt.textContent = "The same model";
   sel.append(noneOpt);
 
   const seen = new Set();
@@ -496,7 +496,7 @@ function syncEscalationSelect(models, verifyCfg) {
     seen.add(key);
     const opt = document.createElement("option");
     opt.value = key;
-    opt.textContent = safe(suffix ? `${provider} / ${model} · ${suffix}` : `${provider} / ${model}`);
+    opt.textContent = safe(suffix ? `${provider} / ${model}, ${suffix}` : `${provider} / ${model}`);
     sel.append(opt);
   };
 
@@ -517,14 +517,10 @@ function syncEscalationSelect(models, verifyCfg) {
 }
 
 function formatRouteSummary(route) {
-  if (!route || !route.chosen_mode) {
-    return "Last route: Waiting for Auto mode turn.";
-  }
-  const pct =
-    typeof route.confidence === "number" ? ` · ${Math.round(route.confidence * 100)}%` : "";
-  const src = route.source ? ` (${route.source})` : "";
-  const reason = route.reason ? ` — ${route.reason}` : "";
-  return `Last route: ${String(route.chosen_mode).toUpperCase()}${pct}${src}${reason}`;
+  if (!route || !route.chosen_mode) return "Nothing was sent in Auto yet.";
+  const chosen = { rush: "Fast", deep: "Plan", smart: "Standard" }[route.chosen_mode] || route.chosen_mode.replace(/^./, (first) => first.toUpperCase());
+  const by = { "strands-decider": "by the router", "strands-decider-low-confidence": "by simple rules, as the router was not sure" }[route.source] || "by simple rules";
+  return `The last message went to ${chosen}, chosen ${by}.`;
 }
 
 function updatePipelineExtras() {
@@ -563,11 +559,13 @@ function renderOrchestratorConfig(data) {
   const pill = ui["decider-status-pill"];
   if (pill) {
     const reachable = Boolean(data.decider?.reachable);
-    pill.textContent = reachable ? "Strands Decider live" : "Heuristic fallback";
+    pill.textContent = reachable ? "Your router" : "Simple rules";
     pill.className = reachable ? "provider-badge connected" : "provider-badge";
   }
   if (ui["decider-url-input"]) {
-    ui["decider-url-input"].value = data.decider?.url || "http://127.0.0.1:8000/v1/systemone";
+    // Nobody set the usual address, so without an answer from there it is only an example.
+    const { url = "", reachable } = data.decider || {};
+    ui["decider-url-input"].value = !reachable && url === ui["decider-url-input"].placeholder ? "" : url;
   }
   const thr = Number(data.decider?.threshold ?? 0.75);
   if (ui["decider-threshold-input"]) {
@@ -592,17 +590,12 @@ function renderOrchestratorConfig(data) {
   }
   syncEscalationSelect(providersState?.models || [], v);
 
-  const cliList = ui["cli-workers-list"];
-  if (cliList) {
-    cliList.replaceChildren();
-    for (const worker of Array.isArray(data.cli_workers) ? data.cli_workers : []) {
-      const span = document.createElement("span");
-      span.className = worker.installed ? "cli-worker-pill installed" : "cli-worker-pill";
-      span.textContent = safe(
-        worker.installed ? `${worker.name} · Installed` : `${worker.name} · Not found`,
-      );
-      cliList.append(span);
-    }
+  const programs = ui["cli-worker-select"];
+  for (const { id, name, installed } of Array.isArray(data.cli_workers) ? data.cli_workers : []) {
+    const choice = Array.from(programs?.options || []).find((one) => one.value === id);
+    if (!choice) continue;
+    choice.disabled = !installed;
+    choice.textContent = safe(installed ? name : `${name}, not on this computer`);
   }
   if (ui["cli-worker-select"]) {
     ui["cli-worker-select"].value = data.external_cli_worker || "";
@@ -640,7 +633,7 @@ async function saveOrchestratorConfig() {
     external_cli_worker: ui["cli-worker-select"]?.value || null,
   };
   try {
-    setOrchConfigFeedback("Saving orchestration settings...");
+    setOrchConfigFeedback("Saving…");
     const res = await fetch("/api/orchestrator/config", {
       method: "POST",
       credentials: "same-origin",
@@ -649,13 +642,13 @@ async function saveOrchestratorConfig() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setOrchConfigFeedback(data.message || `Could not save config (${res.status}).`, "error");
+      setOrchConfigFeedback(data.message || `Not saved: the dashboard answered ${res.status}.`, "error");
       return;
     }
     renderOrchestratorConfig(data);
-    setOrchConfigFeedback("Orchestration settings saved and active.", "ok");
+    setOrchConfigFeedback("Saved.", "ok");
   } catch {
-    setOrchConfigFeedback("Network error while saving orchestration settings.", "error");
+    setOrchConfigFeedback("Not saved: the dashboard did not answer.", "error");
   } finally {
     pendingAction = null;
   }

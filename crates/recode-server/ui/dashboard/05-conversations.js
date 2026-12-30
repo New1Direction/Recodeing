@@ -176,44 +176,13 @@ function renderTakesInto(listEl, takes, compact) {
     const li = document.createElement("li");
     if (compact) {
       li.className = "saved-takes-empty";
-      li.textContent = "No saved conversations yet.";
+      li.textContent = "No chats yet.";
     } else {
-      li.className = "saved-empty-card";
-      const iconWrap = document.createElement("div");
-      iconWrap.className = "saved-empty-icon";
-      iconWrap.setAttribute("aria-hidden", "true");
-      const svgNs = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(svgNs, "svg");
-      svg.setAttribute("width", "18");
-      svg.setAttribute("height", "18");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      svg.setAttribute("fill", "none");
-      svg.setAttribute("stroke", "currentColor");
-      svg.setAttribute("stroke-width", "1.7");
-      svg.setAttribute("stroke-linecap", "round");
-      svg.setAttribute("stroke-linejoin", "round");
-      const path = document.createElementNS(svgNs, "path");
-      path.setAttribute("d", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z");
-      svg.append(path);
-      iconWrap.append(svg);
-
-      const title = document.createElement("div");
-      title.className = "saved-empty-title";
-      title.textContent = "No saved sessions yet";
-      const sub = document.createElement("div");
-      sub.className = "saved-empty-sub";
-      sub.textContent =
-        sessionMode === "live"
-          ? "Start a fresh coding conversation right from here, or type a prompt in Current thread."
-          : "Start a fresh thread from here to clear the timeline and try a new task.";
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "button saved-empty-cta";
-      btn.textContent = "+ Start new session";
-      btn.addEventListener("click", () => {
-        startNewSession();
-      });
-      li.append(iconWrap, title, sub, btn);
+      const start = textIn("button", "New chat");
+      start.type = "button";
+      start.className = "button primary";
+      start.addEventListener("click", startNewSession);
+      li.append(emptyScreen("No chats yet", "Every chat is kept here, and you can go on with it at any time.", start));
     }
     listEl.append(li);
     return;

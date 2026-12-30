@@ -284,7 +284,7 @@ function setRoleStatus(role, badgeText, running, detail) {
   }
 }
 
-function pushLiveFeed(text, meta) {
+function pushLiveFeed(text, meta = "") {
   const feed = ui["orch-live-feed"];
   if (!feed) return;
   if (!liveFeedInitialized) {
@@ -312,12 +312,12 @@ function observeOrchestrationEvent(event) {
   if (kind === "tool_started") {
     const name = String(event.name || "");
     if (name === "delegate_investigation" || name === "delegate_investigations") {
-      setRoleStatus("investigator", "Running", true, "Exploring codebase snapshot read-only...");
-      setRoleStatus("scout", "Active", true, "Inspecting tests and fixtures...");
-      pushLiveFeed(`Scouts dispatched (${name})`, "running");
+      setRoleStatus("investigator", "Working", true);
+      setRoleStatus("scout", "Working", true);
+      pushLiveFeed("Helpers look around in the project");
     } else if (name === "delegate_edit" || name === "delegate_edit_batch") {
-      setRoleStatus("builder", "Editing", true, "Implementing changes in isolated copy...");
-      pushLiveFeed(`Builder active (${name})`, "editing");
+      setRoleStatus("builder", "Working", true);
+      pushLiveFeed("A helper makes changes in a copy");
     }
   } else if (kind === "user" && Array.isArray(event.message?.content)) {
     for (const block of event.message.content) {
@@ -328,21 +328,17 @@ function observeOrchestrationEvent(event) {
             const v = parsed.verification;
             setRoleStatus(
               "reviewer",
-              v.passed ? "Verified" : "Check failed",
+              v.passed ? "Passed" : "Failed",
               false,
-              v.escalated
-                ? `${v.command} (${v.attempts} tries · escalated to ${v.model_used})`
-                : `${v.command} (${v.attempts} tries)`,
+              `${v.command}, ${v.attempts === 1 ? "1 try" : `${v.attempts} tries`}${v.escalated ? `, the last with ${v.model_used}` : ""}`,
             );
             pushLiveFeed(
-              v.passed
-                ? `Post-condition passed: ${v.command}`
-                : `Post-condition failed: ${v.command}`,
-              v.escalated ? `escalated → ${v.model_used}` : v.model_used || "done",
+              `${v.command} ${v.passed ? "passed" : "failed"}`,
+              v.model_used,
             );
           } else if (parsed?.worker_runtime && parsed.worker_runtime !== "native") {
             pushLiveFeed(
-              `External CLI worker finished (${parsed.changed_path_count || 0} files)`,
+              `A helper finished. Files changed: ${parsed.changed_path_count || 0}`,
               parsed.worker_runtime,
             );
           }
@@ -356,11 +352,11 @@ function observeOrchestrationEvent(event) {
     for (const r of ["investigator", "scout", "builder", "reviewer"]) {
       const badge = ui[`role-badge-${r}`];
       if (badge?.classList.contains("running")) {
-        setRoleStatus(r, isStopped ? "Stopped" : "Standby", false);
+        setRoleStatus(r, isStopped ? "Stopped" : "Idle", false);
       }
     }
     if (kind === "turn_finished" && !isStopped) {
-      pushLiveFeed("Turn completed cleanly", "ready");
+      pushLiveFeed("The turn is finished");
     }
   }
 }
@@ -374,6 +370,7 @@ function switchOrchSubtab(tab) {
   const labsGroup = {
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
     automations: { tab: ui["orch-tab-automations"], panel: ui["orch-panel-automations"] },
+    shared: { tab: ui["orch-tab-shared"], panel: ui["orch-panel-shared"] },
   };
   const targetGroup = Object.hasOwn(labsGroup, tab) ? labsGroup : rulesGroup;
   for (const [k, item] of Object.entries(targetGroup)) {
@@ -381,6 +378,7 @@ function switchOrchSubtab(tab) {
     if (item.tab) {
       item.tab.classList.toggle("active", activeTab);
       item.tab.setAttribute("aria-selected", activeTab ? "true" : "false");
+      if (activeTab) item.tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     if (item.panel) item.panel.hidden = !activeTab;
   }
@@ -421,7 +419,7 @@ function syncArenaMixSelects(models) {
 async function runArenaComparison() {
   const task = ui["arena-task-input"]?.value?.trim() || "";
   if (!task) {
-    setBanner(ui["arena-feedback"], "Enter a benchmark task prompt first.", "error");
+    setBanner(ui["arena-feedback"], "Write down a task first.", "error");
     return;
   }
   // The lists hold the server's models, so they are empty until it has answered.
@@ -429,11 +427,11 @@ async function runArenaComparison() {
   const [pA, mA] = (ui["arena-mix-a"]?.value || "").split("::");
   const [pB, mB] = (ui["arena-mix-b"]?.value || "").split("::");
   if (!mA || !mB) {
-    setBanner(ui["arena-feedback"], "Choose a model for Mix A and for Mix B first.", "error");
+    setBanner(ui["arena-feedback"], "Choose two models first.", "error");
     return;
   }
   try {
-    setBanner(ui["arena-feedback"], "Running side-by-side comparison...");
+    setBanner(ui["arena-feedback"], "Both are at work…");
     const res = await fetch("/api/arena/run", {
       method: "POST",
       credentials: "same-origin",
@@ -447,25 +445,25 @@ async function runArenaComparison() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["arena-feedback"], data.message || "Arena run failed.", "error");
+      setBanner(ui["arena-feedback"], data.message || "The comparison did not run.", "error");
       return;
     }
     const container = ui["arena-results"];
     if (container) {
       container.replaceChildren();
       for (const [title, arm] of [
-        ["Mix A", data.arm_a],
-        ["Mix B", data.arm_b],
+        ["First model", data.arm_a],
+        ["Second model", data.arm_b],
       ]) {
         if (!arm) continue;
         const card = document.createElement("section");
         card.className = "swarm-card";
         const head = document.createElement("div");
-        head.className = "card-label";
+        head.className = "orch-config-sub";
         head.textContent = safe(
           arm.elapsed_ms !== null && arm.elapsed_ms !== undefined
-            ? `${title} · ${arm.ok ? "PASS" : "FAIL"} (${arm.elapsed_ms}ms)`
-            : `${title} · Preview`,
+            ? `${title}, ${arm.ok ? "finished" : "failed"} after ${(arm.elapsed_ms / 1000).toFixed(1)} s`
+            : `${title}, not run`,
         );
         const h = document.createElement("h2");
         h.textContent = safe(arm.label || title);
@@ -477,11 +475,11 @@ async function runArenaComparison() {
     }
     setBanner(
       ui["arena-feedback"],
-      data.note || "Comparison completed.",
+      data.note || "Both are finished.",
       data.mode === "live" ? "ok" : "",
     );
   } catch {
-    setBanner(ui["arena-feedback"], "Network error while running Arena comparison.", "error");
+    setBanner(ui["arena-feedback"], "The dashboard did not answer.", "error");
   } finally {
     pendingAction = null;
   }
@@ -489,19 +487,15 @@ async function runArenaComparison() {
 
 function renderLearnSuggestions(data) {
   if (!data) return;
-  if (ui["learn-takes-badge"]) {
-    ui["learn-takes-badge"].textContent = safe(
-      `${Number(data.inspected_takes || 0)} sessions scanned`,
-    );
-  }
+  showCount(ui["learn-takes-badge"], data.inspected_takes, `From ${data.inspected_takes === 1 ? "1 chat" : `${data.inspected_takes} chats`}`);
   const list = ui["learn-suggestions-list"];
   if (!list) return;
   list.replaceChildren();
   const sugs = Array.isArray(data.suggestions) ? data.suggestions : [];
   if (sugs.length === 0) {
     const p = document.createElement("p");
-    p.className = "orch-config-sub";
-    p.textContent = "All recommended rules are already present in .recode/rules.md.";
+    p.className = "toolbox-empty";
+    p.textContent = "Nothing to suggest now.";
     list.append(p);
     return;
   }
@@ -546,11 +540,11 @@ async function applySelectedLearnRules() {
     .map((cb) => cb.dataset.ruleMarkdown || "")
     .filter(Boolean);
   if (selected.length === 0) {
-    setBanner(ui["learn-feedback"], "Select at least one rule to apply.", "error");
+    setBanner(ui["learn-feedback"], "Choose at least one.", "error");
     return;
   }
   try {
-    setBanner(ui["learn-feedback"], "Writing rules to .recode/rules.md...");
+    setBanner(ui["learn-feedback"], "Adding…");
     const res = await fetch("/api/learn/apply", {
       method: "POST",
       credentials: "same-origin",
@@ -559,17 +553,17 @@ async function applySelectedLearnRules() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["learn-feedback"], data.message || "Could not write rules.", "error");
+      setBanner(ui["learn-feedback"], data.message || "Nothing was added.", "error");
       return;
     }
     setBanner(
       ui["learn-feedback"],
-      `Applied ${Number(data.applied || 0)} rule(s) to ${data.rules_file || ".recode/rules.md"}.`,
+      `Added ${Number(data.applied || 0)} to ${data.rules_file || ".recode/rules.md"}.`,
       "ok",
     );
     void loadLearnSuggestions();
   } catch {
-    setBanner(ui["learn-feedback"], "Network error while saving rules.", "error");
+    setBanner(ui["learn-feedback"], "Nothing was added: the dashboard did not answer.", "error");
   } finally {
     pendingAction = null;
   }
@@ -622,6 +616,7 @@ ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routin
 ui["orch-tab-hooks"]?.addEventListener("click", () => switchOrchSubtab("hooks"));
 ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
 ui["orch-tab-automations"]?.addEventListener("click", () => switchOrchSubtab("automations"));
+ui["orch-tab-shared"]?.addEventListener("click", () => switchOrchSubtab("shared"));
 ui["orch-tab-toolbox"]?.addEventListener("click", () => switchOrchSubtab("toolbox"));
 ui["arena-run-btn"]?.addEventListener("click", () => {
   pendingAction = runArenaComparison();

@@ -6,6 +6,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
+const { SCREEN_PARTS } = require("./page_script.cjs");
 const view = require("../ui/pressings-view.js");
 
 const FILE = path.join(__dirname, "..", "ui", "pressings-view.js");
@@ -22,6 +24,7 @@ function shim(sessionBody, options = {}) {
   const element = (tag) => {
     const node = {
       tagName: tag.toUpperCase(),
+      classList: { toggle() {} },
       children: [],
       attributes: {},
       listeners: {},
@@ -48,8 +51,10 @@ function shim(sessionBody, options = {}) {
     dispatchEvent(event) { composerEvents.push(event.type); return true; },
   };
   let chatShown = 0;
+  const document = { documentElement: root, createElement: element };
   const deps = {
-    document: { documentElement: root, createElement: element },
+    document,
+    ...vm.runInNewContext(`${SCREEN_PARTS}\n({ screenHead, emptyScreen })`, { document }),
     window: { addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) },
     getComputedStyle: () => ({ getPropertyValue: (name) => ` ${colours[name] || ""}` }),
     MutationObserver: class { observe(target, init) { observed.push(init); } },

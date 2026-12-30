@@ -209,7 +209,7 @@ const SCREENS = [
   ["sandbox", "Try commands in a separate copy of your project", "⌘4", "linux vm machine"],
   ["field", "The browser that agents use", "⌘6", "web page webmcp field"],
   ["cli", "Claude Code, Codex or Pi in a terminal", "⌘5", "command line shell"],
-  ["labs", "Compare models, and jobs on a schedule", "", "arena automations cron"],
+  ["labs", "Compare two models, and commands that run at set times", "", "arena automations cron schedule shared phone pairing"],
   ["sessions", "Every chat of this folder", "⌘2", "saved sessions past conversations"],
 ];
 
@@ -226,12 +226,12 @@ function searchEntries() {
   }
 
   const views = getViewMap();
-  screen("Home", "What needs you, what is running and your last chats", "start overview dashboard", () => parts.RecodeRebotHome?.open());
-  screen("Board", "Swarms, background runs and reviews in one place", "kanban coordinator inbox", () => parts.RecodeCoordinator?.open());
+  screen("Home", "What needs you, what is running and your last chats", "start overview dashboard", () => switchView("home"));
+  screen("Board", "Tasks, swarms and background runs, and what waits for you", "kanban coordinator inbox review merge worktree", () => switchView("board"));
   screen("Changes", "What is different in your files", "diff git review undo", () => openChangesModal());
-  screen("Background runs", "Work that goes on while you do something else", "walk away parallel worktree spend", press("nav-walkaway"));
+  screen("Background runs", "Work that goes on while you do something else", "walk away parallel worktree spend", () => switchView("walkaway"));
   for (const [view, detail, keys, words] of SCREENS) screen(views[view].label, detail, words, () => switchView(view), keys);
-  screen("Plugins", "Small apps, each with only the rights you give it", "extensions apps", () => parts.RecodePlugins?.open());
+  screen("Plugins", "Small apps, each with only the rights you give it", "extensions apps", () => switchView("plugins"));
 
   action("New chat", "The others go on", "conversation fresh thread", press("rail-new-chat-btn"));
   action("Open a folder", "Any folder on this computer", "project workspace directory switch", () => parts.RecodeRebotHome?.openFolder());
@@ -260,7 +260,7 @@ function searchEntries() {
   });
   action("Voice, sharing and notifications", "Talk to it, share this session, get told when it is done", "voice orb roam share push multiplayer", () => void parts.RecodeRoamVoice?.open());
   action("Alerts on your phone", "Through ntfy, Discord or Slack", "push notifications ping iphone android", () => {
-    parts.RecodeRebotHome?.open();
+    switchView("home");
     void parts.RecodeCloudOnboard?.openPhoneAlerts();
   });
   action("Send a test alert", "To see that they reach you", "ping push notification phone verify", () => void sendTestAlert());
@@ -316,9 +316,9 @@ function searchEntries() {
 }
 
 async function askWhatNeedsMe() {
-  globalThis.RecodeRebotHome?.open();
-  const asks = { method: "POST", credentials: "same-origin", headers: apiHeaders(true), body: JSON.stringify({ text: "What needs me?" }) };
-  const res = await fetch("/api/bots/cloud/rebot", asks).catch(() => null);
+  switchView("home");
+  const body = JSON.stringify({ text: "What needs me?" });
+  const res = await fetch("/api/bots/cloud/rebot", { method: "POST", credentials: "same-origin", headers: apiHeaders(true), body }).catch(() => null);
   const data = res?.ok ? await res.json().catch(() => ({})) : {};
   if (data.reply) showMagicToast("What needs you", safe(data.reply), "ok");
 }

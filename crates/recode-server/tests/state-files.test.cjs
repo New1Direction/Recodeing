@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { dashboardScript } = require("./page_script.cjs");
+const { openPage } = require("./whole_page.cjs");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", "ui", file), "utf8");
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -235,32 +235,22 @@ test("a list of bake-offs that cannot be read is not passed over", async () => {
 });
 
 test("damaged runs do not hide the automations, and the inbox does not say that it is empty", async () => {
-  const source = dashboardScript();
-  const part = source.slice(source.indexOf("function renderAutomationsUi() {"), source.indexOf("async function createAutomation("));
-  const job = { id: "auto-1", name: "Check", schedule_label: "Hourly", command: "true", approved: true };
+  const job = { id: "auto-1", name: "Check", interval_minutes: 60, command: "true", approved: true };
   const names = ["automations-list", "automations-runs-list", "automations-unread-badge", "automations-feedback"];
   const load = async (answer) => {
-    const ui = Object.fromEntries(names.map((name) => [name, makeElement("div")]));
-    const { page } = makePage(() => [200, answer]);
-    Object.assign(page, {
-      ui,
-      automationsData: {},
-      apiHeaders: () => ({}),
-      safe: (text) => String(text ?? ""),
-      setBanner: (box, text) => { box.textContent = text; },
-    });
-    vm.runInContext(part, page);
-    await page.loadAutomations();
-    return names.map((name) => ui[name].textContent);
+    const page = openPage({ answers: { "GET /api/automations": () => answer } });
+    await page.settle();
+    await page.page.loadAutomations();
+    return names.map((name) => (page.$(name).hidden ? "" : page.$(name).textContent));
   };
   const good = await load({ automations: [job], runs: [], unread_count: 0 });
-  assert.match(good[0], /Check · Hourly/);
-  assert.match(good[1], /Inbox is empty/);
-  assert.equal(good[2], "0 unread");
+  assert.match(good[0], /Check, every hour/);
+  assert.match(good[1], /Nothing has run yet/);
+  assert.equal(good[2], "");
   assert.equal(good[3], "");
   const bad = await load({ automations: [job], runs: null, unread_count: null, runs_error: wrong });
-  assert.match(bad[0], /Check · Hourly/);
+  assert.match(bad[0], /Check, every hour/);
   assert.match(bad[1], /cannot be shown/);
-  assert.equal(bad[2], "unread unknown");
+  assert.equal(bad[2], "Unknown");
   assert.equal(bad[3], wrong.message);
 });

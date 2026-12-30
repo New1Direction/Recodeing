@@ -7,8 +7,10 @@ function renderCliToolAndModeButtons() {
     btn.classList.toggle("active", btn.dataset.cliMode === selectedCliMode);
   });
   if (ui["cli-run-btn"]) {
-    ui["cli-run-btn"].textContent =
-      cliRunning && selectedCliMode === "interactive" ? "Send" : "Run";
+    ui["cli-run-btn"].textContent = selectedCliMode !== "interactive" ? "Run" : cliRunning ? "Send" : "Start";
+  }
+  if (ui["cli-input"]) {
+    ui["cli-input"].placeholder = selectedCliMode === "interactive" ? "What to type in its terminal" : "What should it do?";
   }
 }
 
@@ -17,22 +19,22 @@ function renderCliState(data) {
   cliRunning = Boolean(data.running);
   if (ui["cli-status-pill"]) {
     ui["cli-status-pill"].textContent = cliRunning
-      ? `Running · ${safe(data.tool || selectedCliTool)}`
-      : data.exit_code !== null && data.exit_code !== undefined
-        ? `Exited (${data.exit_code})`
-        : "Idle";
+      ? "Running"
+      : data.exit_code === 0
+        ? "Finished"
+        : data.exit_code !== null && data.exit_code !== undefined
+          ? `Ended with status ${data.exit_code}`
+          : "Not running";
   }
   if (ui["cli-cwd-label"] && data.project) {
-    ui["cli-cwd-label"].textContent = `Workspace: ${safe(data.project)}`;
+    ui["cli-cwd-label"].textContent = safe(data.project);
   }
   if (ui["cli-perm-badge"] && data.gate_mode) {
-    ui["cli-perm-badge"].textContent = permissionModeLabel(data.gate_mode);
+    ui["cli-perm-badge"].textContent = `Permissions: ${permissionModeLabel(data.gate_mode)}`;
   }
   if (Array.isArray(data.tools) && ui["cli-detected-hint"]) {
-    const summary = data.tools
-      .map((t) => `${safe(t.label)}: ${t.installed ? "installed" : "missing"}`)
-      .join(" · ");
-    ui["cli-detected-hint"].textContent = summary;
+    const missing = data.tools.filter((tool) => !tool.installed).map((tool) => safe(tool.label));
+    ui["cli-detected-hint"].textContent = missing.length > 0 ? `Not on this computer: ${missing.join(", ")}` : "";
   }
   if (ui["cli-stop-btn"]) ui["cli-stop-btn"].disabled = !cliRunning;
   if (ui["cli-ctrlc-btn"]) {
@@ -84,13 +86,13 @@ async function runCliCommand(tool, mode, prompt) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["cli-feedback"], safe(data.error || "Could not start CLI."), "error");
+      setBanner(ui["cli-feedback"], safe(data.message || data.error || "It did not start."), "error");
       return;
     }
     if (ui["cli-input"]) ui["cli-input"].value = "";
     renderCliState(data);
   } catch {
-    setBanner(ui["cli-feedback"], "Could not start CLI process.", "error");
+    setBanner(ui["cli-feedback"], "The dashboard did not answer, so nothing was started.", "error");
   }
 }
 
@@ -104,13 +106,13 @@ async function sendCliInput(input, signal = null) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["cli-feedback"], safe(data.error || "Could not send input."), "error");
+      setBanner(ui["cli-feedback"], safe(data.message || data.error || "It was not sent."), "error");
       return;
     }
     if (!signal && ui["cli-input"]) ui["cli-input"].value = "";
     renderCliState(data);
   } catch {
-    setBanner(ui["cli-feedback"], "Could not send input to CLI.", "error");
+    setBanner(ui["cli-feedback"], "The dashboard did not answer, so nothing was sent.", "error");
   }
 }
 
@@ -132,7 +134,7 @@ async function stopCliProcess() {
 async function clearCliConsole() {
   cliLastOutputText = "";
   if (ui["cli-console"]) {
-    ui["cli-console"].textContent = "Console cleared.";
+    ui["cli-console"].textContent = "";
   }
   try {
     await fetch("/api/cli/clear", {
@@ -258,7 +260,7 @@ ui["cli-send-thread-btn"]?.addEventListener("click", () => {
   const snippet = (cliLastOutputText || ui["cli-console"]?.textContent || "").trim();
   if (!snippet) return;
   const bounded = snippet.length > 6000 ? snippet.slice(-6000) : snippet;
-  ui.prompt.value = `Review output from ${selectedCliTool} CLI:\n\`\`\`\n${bounded}\n\`\`\`\n`;
+  ui.prompt.value = `This is what ${{ claude: "Claude Code", codex: "Codex", pi: "Pi" }[selectedCliTool] || selectedCliTool} said:\n\`\`\`\n${bounded}\n\`\`\`\n`;
   switchView("session");
   ui.prompt.focus();
 });

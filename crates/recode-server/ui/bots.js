@@ -162,24 +162,13 @@
   }
 
 
+  const botsHead = (...actions) =>
+    screenHead("Bots", "A bot keeps working on this project while you do something else, and asks you before anything leaves this computer.", ...actions);
+
   function build() {
     s.built = true;
-    const head = make("header", "bots-head");
-    const titles = make("div");
-    const title = make("h1", null, "Bots");
-    title.id = "bots-title";
-    titles.append(
-      title,
-      make(
-        "p",
-        null,
-        "A bot keeps working on one project. It plans in one long conversation, hands bounded tasks to sandboxed workers, and asks you before anything leaves this machine.",
-      ),
-    );
-    const actions = make("div", "bots-head-actions");
-    s.els.pills = make("div", "bots-head-actions bots-pills");
-    actions.append(s.els.pills, button("+ New bot", "primary", openCreate));
-    head.append(titles, actions);
+    s.els.pills = make("div", "bots-pills");
+    const head = botsHead(s.els.pills, button("New bot", "", openCreate));
 
     s.els.strip = make("nav", "bots-strip");
     s.els.strip.setAttribute("aria-label", "Your bots");
@@ -381,13 +370,15 @@
 
   function renderPills() {
     const jail = s.status?.jail || {};
-    s.els.pills.replaceChildren(
-      jail.available
-        ? pill("Workers sandboxed", "ok")
-        : pill("Sandbox unavailable", "bad"),
-      s.status?.gh ? pill("GitHub CLI ready", "ok") : pill("GitHub CLI not found", "wait"),
-    );
-    if (!jail.available && jail.detail) s.els.pills.firstChild.title = jail.detail;
+    // Only what is in the way is said.
+    const inTheWay = [];
+    if (!jail.available) {
+      const sandbox = pill("No sandbox for its commands", "bad");
+      if (jail.detail) sandbox.title = jail.detail;
+      inTheWay.push(sandbox);
+    }
+    if (!s.status?.gh) inTheWay.push(pill("GitHub is not signed in", "wait"));
+    s.els.pills.replaceChildren(...inTheWay);
   }
 
   async function refreshList(force) {
@@ -446,7 +437,7 @@
       chip.addEventListener("click", () => select(bot.id));
       return chip;
     });
-    if (!s.bots.length) cards.push(make("div", "bots-item-meta", "No bots yet."));
+    s.els.grid.classList.toggle("has-no-bots", s.bots.length === 0);
     s.els.list.replaceChildren(...cards);
     s.els.strip.replaceChildren(...chips);
     const count = selectedBot()?.needs_you || 0;
@@ -506,17 +497,15 @@
 
   function renderEmptyFeed() {
     const empty = make("li", "bots-empty");
-    empty.append(make("h3", null, s.bots.length ? "Pick a bot" : "No bots yet"));
     empty.append(
-      make(
-        "div",
-        null,
-        s.bots.length
-          ? "Choose a bot on the left, or type below to start a new one."
-          : "Type below to start one, or set one up in detail: keep CI green, triage labelled issues, or work through a backlog.",
-      ),
+      s.bots.length
+        ? emptyScreen("No bot chosen", "Choose one on the left, or write below to start another.")
+        : emptyScreen(
+            "No bots yet",
+            "It can keep the tests passing, look through new issues, or work through a list. Write below what it should do, or set one up in detail.",
+            button("Make a bot", "primary", openCreate),
+          ),
     );
-    if (!s.bots.length) empty.append(button("+ New bot", "primary", openCreate));
     s.els.feed.replaceChildren(empty);
     s.els.statusLine.replaceChildren();
   }
@@ -695,7 +684,7 @@
     const panel = globalThis.RecodeBotsPanels?.[s.tab];
     const id = s.selectedId;
     if (!panel || (!id && !panel.global)) {
-      s.els.side.replaceChildren(make("div", "bots-empty", id ? "" : "Pick a bot to see its work."));
+      s.els.side.replaceChildren(make("div", "bots-empty", id ? "" : "Here is what a bot has done, once there is one."));
       return;
     }
     if (!force && (!panel.live || s.sideDirty || s.busy.side)) return;
@@ -781,14 +770,6 @@
   }
 
 
-  // Size the view to the screen below it. Above it the dashboard may wrap or scroll, so the
-  // offset is measured rather than assumed.
-  function fitHeight() {
-    if (!s.panel || s.panel.hidden) return;
-    const top = s.panel.getBoundingClientRect().top + window.scrollY;
-    s.panel.style.setProperty("--bots-top", `${Math.max(0, Math.round(top))}px`);
-  }
-
   function loop() {
     s.tick += 1;
     if (isVisible()) {
@@ -807,33 +788,33 @@
     if (!s.panel) return;
     if (!s.status) await refreshStatus();
     if (!s.status?.enabled) {
-      const off = make("div", "bots-empty");
+      let off;
       if (s.status?.reason === "no_project") {
-        off.append(make("h3", null, "Bots need a project"), make("div", null, s.status.message));
         const macApp = window.webkit?.messageHandlers?.recodeWindow;
-        if (macApp) {
-          off.append(button("Open a project…", "primary", () => macApp.postMessage({ action: "chooseProject" })));
-        } else {
-          off.append(make("code", null, "recode dashboard --project /path/to/project"));
-        }
+        const how = macApp
+          ? button("Open a folder…", "primary", () => macApp.postMessage({ action: "chooseProject" }))
+          : make("code", null, "recode dashboard --project /path/to/folder");
+        off = emptyScreen("Bots need a folder", s.status.message, how);
       } else {
-        off.append(make("h3", null, "Bots are off"), make("div", null, s.status?.message || "Start a live session without RECODE_BOTS=0 to use them."));
+        off = emptyScreen("Bots are off", s.status?.message || "They are turned off in the settings of Recodeing.");
       }
-      s.panel.replaceChildren(off);
+      s.panel.replaceChildren(botsHead(), off);
       s.built = false;
       return;
     }
     if (!s.built) build();
     const tab = requestedTab;
     requestedTab = null;
-    fitHeight();
     renderPills();
     await refreshList(true);
     if (!s.selectedId) {
       const saved = remembered();
       const pick = s.bots.find((bot) => bot.id === saved) || s.bots[0];
       if (pick) select(pick.id);
-      else renderChatHead();
+      else {
+        renderChatHead();
+        await refreshSide(true);
+      }
     } else {
       await pollFeed();
       await refreshSide(true);
@@ -847,7 +828,6 @@
     s.badge = options.badge;
     s.panel = options.panel;
     void refreshStatus();
-    window.addEventListener("resize", fitHeight);
     setTimeout(loop, TICK_MS);
   }
 

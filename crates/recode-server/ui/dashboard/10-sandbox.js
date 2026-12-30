@@ -84,7 +84,7 @@ function renderSandboxControls(activeInfo) {
     if (sandboxBusy) {
       pill.textContent = "Working…";
     } else if (sandboxRunning && activeInfo) {
-      pill.textContent = `Running · ${safe(activeInfo.preset_name || activeInfo.preset_id)}`;
+      pill.textContent = `Running, ${safe(activeInfo.preset_name || activeInfo.preset_id)}`;
     } else {
       pill.textContent = "Off";
     }
@@ -127,7 +127,7 @@ function renderSandboxPresets() {
     badge.className = "sandbox-preset-badge";
     const distroLabel =
       preset.distro === "debian" ? "Debian" : preset.distro === "none" ? "Base" : "Alpine";
-    badge.textContent = `${distroLabel} · ${Number(preset.mem_mb || 256)}M`;
+    badge.textContent = `${distroLabel}, ${Number(preset.mem_mb || 256)} MB`;
     head.append(title, badge);
 
     const desc = document.createElement("p");
@@ -191,7 +191,7 @@ async function startSandbox() {
   if (sandboxBusy) return false;
   sandboxBusy = true;
   setSandboxBanner(
-    "Starting clean Linux sandbox… (first run downloads and caches runtime images once)",
+    "Starting. The first time it is downloaded, which takes longer.",
     false,
   );
   renderSandboxControls(null);
@@ -221,7 +221,7 @@ async function startSandbox() {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       sandboxRunning = false;
-      setSandboxBanner(data.message || "Could not start sandbox.", true);
+      setSandboxBanner(data.message || "The sandbox did not start.", true);
       return false;
     }
     sandboxRunning = true;
@@ -229,7 +229,7 @@ async function startSandbox() {
     setSandboxBanner("", false);
     const info = activeSandboxInfo;
     appendSandboxOutput(
-      `[ready: ${safe(info.preset_name || selectedSandboxPreset)} in ${Number(info.boot_ms || 0)}ms · ${Number(info.staged_files || 0)} project files copied to /work]`,
+      `[${safe(info.preset_name || selectedSandboxPreset)} is ready. ${Number(info.staged_files || 0)} files of the project are in /work]`,
     );
     if (typeof data.notice === "string" && data.notice) {
       appendSandboxOutput(`[note: ${safe(data.notice)}]`);
@@ -238,7 +238,7 @@ async function startSandbox() {
     ui["sandbox-cmd-input"]?.focus();
     return true;
   } catch (err) {
-    setSandboxBanner(safe(err?.message || "Could not start sandbox."), true);
+    setSandboxBanner(safe(err?.message || "The sandbox did not start."), true);
     return false;
   } finally {
     sandboxBusy = false;
