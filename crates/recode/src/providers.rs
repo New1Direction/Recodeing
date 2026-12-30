@@ -183,18 +183,28 @@ pub(crate) fn make_provider_with_settings(
     }
     let dirs = Dirs::from_env().ok();
     let credential = |name: &str| recode_ext::secrets::resolve(dirs.as_ref(), name);
+    Ok(with_lookups(dirs.as_ref(), &credential, |lookups| {
+        connect(provider.choice(), settings, lookups)
+    })?)
+}
+
+/// Does `f` with where this program finds header values, the folders and, through `credential`, keys.
+pub(crate) fn with_lookups<T>(
+    dirs: Option<&Dirs>,
+    credential: &dyn Fn(&str) -> Option<String>,
+    f: impl FnOnce(&Lookups<'_>) -> T,
+) -> T {
     let expand_headers = |headers: &std::collections::BTreeMap<String, String>| {
         settings::expand_env_map(headers, &|name| std::env::var(name).ok())
             .map_err(|error| error.to_string())
     };
-    let lookups = Lookups {
-        credential: &credential,
+    f(&Lookups {
+        credential,
         expand_headers: &expand_headers,
-        dirs: dirs.as_ref(),
+        dirs,
         cwd: std::env::current_dir().ok(),
         dashboard: Feature::Dashboard.is_built(),
-    };
-    Ok(connect(provider.choice(), settings, &lookups)?)
+    })
 }
 
 pub(crate) fn resolve_credential(name: &str) -> Option<String> {

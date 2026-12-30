@@ -8,6 +8,7 @@ pub(crate) mod file_copy;
 pub mod headless;
 mod input_edit;
 mod markdown;
+mod model_list;
 mod model_picker;
 pub mod monitor;
 mod palette;
@@ -21,6 +22,7 @@ mod transcript;
 mod work_mode;
 
 pub use access::{AccessHook, AccessNow};
+pub use model_list::{ModelListHook, TuiModels};
 pub use runtime::{TuiError, leave_screen, run};
 
 /// One switchable provider + model entry shown in `/model`.
@@ -156,6 +158,8 @@ pub struct TuiConfig {
     pub unplugged: bool,
     /// Connected models offered by the interactive `/model` picker.
     pub available_models: Vec<TuiModelOption>,
+    /// Where the picker reads its rows again.
+    pub model_list: ModelListHook,
     /// Live provider factory invoked when the user switches models via `/model`.
     pub model_switcher: ModelSwitchHook,
     /// Changes what the agent may do without asking, on `/access`.

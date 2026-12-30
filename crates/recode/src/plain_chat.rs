@@ -8,6 +8,7 @@
 //!   UI. `recode undo` still takes back its files.
 
 use crate::args::Args;
+use crate::model_list::ModelLists;
 use crate::permissions::unasked_failure;
 use crate::prompt_context::{PromptContext, add_context};
 use crate::providers::Connection;
@@ -110,6 +111,7 @@ pub(crate) async fn run(
         turns,
         provider: connection.provider.connection().to_owned(),
         model: connection.model.clone(),
+        models: ModelLists::start(settings, io::stdin().is_terminal() && args.mock.is_none()),
     };
     eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
     loop {
@@ -152,6 +154,7 @@ struct Chat<'a> {
     /// The connection and the model that answer now; `/model` changes them.
     provider: String,
     model: String,
+    models: ModelLists,
 }
 
 impl Chat<'_> {
@@ -176,6 +179,7 @@ impl Chat<'_> {
                     &mut self.provider,
                     &mut self.model,
                     self.settings,
+                    &self.models,
                     self.args.mock.as_ref().map(|_| &self.connection.provider),
                 );
                 return Ok(Next::Ask);

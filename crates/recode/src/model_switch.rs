@@ -1,162 +1,15 @@
-//! Connected model discovery and live in-session `/model` switching for the TUI, plain REPL, and
-//! local Dashboard.
+//! Switching the model of a running conversation with `/model`, in the full-screen terminal and the
+//! plain chat. What they offer comes from `model_list`.
 
+use crate::model_list::ModelLists;
 use crate::optional::{Feature, NotBuilt};
-use crate::{
-    ProviderArg, make_provider_with_settings, provider_arg_name, resolve_credential, resolve_model,
-    sign_in,
-};
+use crate::{ProviderArg, make_provider_with_settings, provider_arg_name, resolve_model, sign_in};
 use recode_core::Provider;
 use recode_core::config::Settings;
 use recode_core::paths::Dirs;
 use recode_llm::connect::Choice;
-use recode_llm::offers;
 use recode_tui::{ModelSwitchHook, SwitchedModel, TuiModelOption, TuiModelSwitchOutcome};
 use std::sync::Arc;
-
-/// List every model that `recode_llm::offers` has for a connection.
-fn push_offers(push: &mut impl FnMut(&str, &str, &str), connection: Choice) {
-    for offer in offers::offers(connection) {
-        push(connection.as_str(), offer.model, offer.label);
-    }
-}
-
-/// The connections that can be used with the keys a person has, in the order the list shows them.
-fn connections_with_keys(has_key: impl Fn(&str) -> bool) -> impl Iterator<Item = Choice> {
-    let keys: [(Choice, &[&str]); 5] = [
-        (
-            Choice::Anthropic,
-            &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-        ),
-        (Choice::Openai, &["OPENAI_API_KEY"]),
-        (Choice::Gemini, &["GEMINI_API_KEY", "GOOGLE_API_KEY"]),
-        (Choice::Deepseek, &["DEEPSEEK_API_KEY"]),
-        (Choice::Openrouter, &["OPENROUTER_API_KEY"]),
-    ];
-    keys.into_iter()
-        .filter(move |(_, names)| names.iter().any(|name| has_key(name)))
-        .map(|(connection, _)| connection)
-}
-
-/// Discover every switchable provider + model currently connected on this machine (including
-/// Claude plan, Gemini plan, ChatGPT plan, API keys, custom settings models, and local servers).
-pub(crate) fn discover_tui_models(
-    active_provider: Option<&str>,
-    active_model: Option<&str>,
-    settings: Option<&Settings>,
-) -> Vec<TuiModelOption> {
-    let mut out: Vec<TuiModelOption> = Vec::new();
-    let mut push = |prov: &str, model: &str, label: &str| {
-        if !prov.is_empty()
-            && !model.is_empty()
-            && !out.iter().any(|m| m.provider == prov && m.model == model)
-        {
-            out.push(TuiModelOption {
-                provider: prov.to_owned(),
-                model: model.to_owned(),
-                label: label.to_owned(),
-            });
-        }
-    };
-
-    if let (Some(p), Some(m)) = (active_provider, active_model) {
-        push(p, m, &format!("{p} / {m}"));
-    }
-
-    if let Ok(dirs) = Dirs::from_env() {
-        if let Ok(state) =
-            recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file()).load()
-            && state.enabled
-        {
-            let mut added = 0usize;
-            for entry in &state.models {
-                if entry.value != "default" {
-                    let lbl = if entry.display_name.trim().is_empty() {
-                        entry.value.clone()
-                    } else {
-                        entry.display_name.clone()
-                    };
-                    push("claude-agent", &entry.value, &lbl);
-                    added += 1;
-                }
-            }
-            if added == 0 {
-                push_offers(&mut push, Choice::ClaudeAgent);
-            }
-        }
-
-        if let Ok(state) =
-            recode_llm::gemini_agent::StateStore::new(dirs.gemini_agent_state_file()).load()
-            && state.enabled
-        {
-            let entries = if state.models.is_empty() {
-                recode_llm::gemini_agent::default_gemini_plan_models()
-            } else {
-                state.models
-            };
-            for entry in entries {
-                let lbl = if entry.display_name.trim().is_empty() {
-                    entry.value.clone()
-                } else {
-                    entry.display_name.clone()
-                };
-                push("gemini-agent", &entry.value, &lbl);
-            }
-        }
-
-        if let Ok(record) = recode_llm::chatgpt::AuthStore::new(dirs.chatgpt_auth_file()).load()
-            && record.usable_tokens().is_ok()
-        {
-            push_offers(&mut push, Choice::Chatgpt);
-        }
-    }
-
-    for connection in connections_with_keys(|key| resolve_credential(key).is_some()) {
-        push_offers(&mut push, connection);
-    }
-
-    if let Some(cfg) = settings {
-        for entry in &cfg.ui.custom_models {
-            let lbl = entry
-                .label
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{} / {}", entry.provider, entry.model));
-            push(&entry.provider, &entry.model, &lbl);
-        }
-        if cfg
-            .routing
-            .connections
-            .get("local")
-            .and_then(|c| c.base_url.as_deref())
-            .is_some_and(|u| !u.trim().is_empty())
-            || std::env::var("RECODE_LOCAL_CHAT_URL")
-                .ok()
-                .is_some_and(|u| !u.trim().is_empty())
-        {
-            push_offers(&mut push, Choice::Local);
-        }
-    }
-
-    out
-}
-
-#[cfg(feature = "dashboard")]
-pub(crate) fn discover_server_models(
-    active_provider: &str,
-    active_model: Option<&str>,
-    settings: Option<&Settings>,
-) -> Vec<recode_server::ModelOption> {
-    discover_tui_models(Some(active_provider), active_model, settings)
-        .into_iter()
-        .map(|opt| recode_server::ModelOption {
-            provider: opt.provider,
-            model: opt.model,
-            label: opt.label,
-        })
-        .collect()
-}
 
 /// Resolve a user `/model <target>` argument into `(ProviderArg, model_id)`.
 pub(crate) fn resolve_target(
@@ -343,10 +196,11 @@ pub(crate) fn handle_repl_model_command(
     repl_provider: &mut String,
     repl_model: &mut String,
     settings: &Settings,
+    lists: &ModelLists,
     mock: Option<&Arc<dyn Provider>>,
 ) {
     use crate::terminal_safe;
-    let avail = discover_tui_models(Some(repl_provider), Some(repl_model), Some(settings));
+    let avail = lists.rows(repl_provider, repl_model);
     if target.is_empty() {
         eprintln!(
             "Active model: {} / {}",
@@ -361,6 +215,9 @@ pub(crate) fn handle_repl_model_command(
                 terminal_safe(&opt.model),
                 terminal_safe(&opt.label)
             );
+        }
+        if let Some(why) = lists.problem() {
+            eprintln!("{}", terminal_safe(&why));
         }
         eprintln!("Switch with: /model <number | model | provider/model>");
         return;
@@ -382,47 +239,5 @@ pub(crate) fn handle_repl_model_command(
         Err(err) => {
             eprintln!("[could not switch model: {}]", terminal_safe(&err));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The terminal offered no `o3` and only two of the four OpenRouter models that the dashboard has.
-    #[test]
-    fn with_a_key_the_terminal_offers_every_model_of_its_table() {
-        let listed = |key: &str| -> Vec<(String, String)> {
-            let mut out = Vec::new();
-            let mut push = |provider: &str, model: &str, _: &str| {
-                out.push((provider.to_owned(), model.to_owned()));
-            };
-            for connection in connections_with_keys(|name| name == key) {
-                push_offers(&mut push, connection);
-            }
-            out
-        };
-        for (key, first, also) in [
-            ("OPENAI_API_KEY", "openai/gpt-6-sol", "openai/gpt-6.3-astra"),
-            (
-                "OPENROUTER_API_KEY",
-                "openrouter/anthropic/claude-sonnet-5.6",
-                "openrouter/deepseek/deepseek-r1-0528",
-            ),
-            (
-                "GOOGLE_API_KEY",
-                "gemini/gemini-4-neon",
-                "gemini/gemini-4-hydrogen",
-            ),
-        ] {
-            let models: Vec<_> = listed(key)
-                .into_iter()
-                .map(|(provider, model)| format!("{provider}/{model}"))
-                .collect();
-            // The first is what `/model openai` switches to.
-            assert_eq!(models[0], first);
-            assert!(models.iter().any(|model| model == also), "{also}");
-        }
-        assert!(listed("NO_SUCH_KEY").is_empty());
     }
 }
