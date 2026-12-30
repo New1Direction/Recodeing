@@ -10,8 +10,7 @@
 //! rest of the project, and each is kept whole or not at all: nobody is helped by an undo that deletes
 //! half of `node_modules`. Of one that is not kept the names are known, and its changes are named.
 
-use super::{TurnFileDelta, sha256_hex, write_blob};
-use ignored::Ignored;
+use super::{FileSeen, TurnFileDelta, sha256_hex, write_blob};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirEntry, File, Metadata};
 use std::io::{ErrorKind, Read as _};
@@ -22,6 +21,7 @@ use std::time::{Duration, SystemTime};
 mod ignored;
 mod targeted;
 
+pub(super) use ignored::Ignored;
 pub(super) use targeted::{Named, normalize_targeted_rel};
 
 pub(super) const MAX_WORKSPACE_FILES: usize = 1500;
@@ -110,6 +110,19 @@ struct Seen {
     is_uncaptured: bool,
 }
 
+impl Seen {
+    fn file<'a>(&'a self, path: &'a str) -> Option<FileSeen<'a>> {
+        let stat = self.stat?;
+        Some(FileSeen {
+            path,
+            size: stat.size,
+            modified: stat.modified,
+            mode: stat.mode,
+            content: self.content.as_deref(),
+        })
+    }
+}
+
 /// What one look at the project found.
 #[derive(Default)]
 pub(super) struct Scan {
@@ -141,6 +154,16 @@ impl Scan {
         self.names.get(path)?.content.as_ref()
     }
 
+    /// Everything that is there, in the order of the names.
+    pub(super) fn files(&self) -> impl Iterator<Item = FileSeen<'_>> {
+        self.names.iter().filter_map(|(name, seen)| seen.file(name))
+    }
+
+    pub(super) fn file(&self, path: &str) -> Option<FileSeen<'_>> {
+        let (name, seen) = self.names.get_key_value(path)?;
+        seen.file(name)
+    }
+
     fn stat(&self, path: &str) -> Option<Stat> {
         self.names.get(path)?.stat
     }
@@ -170,7 +193,7 @@ impl Scan {
 
     /// Whether the file certainly was not there. Not having captured a file says nothing, and neither does
     /// a link in the place of its folder.
-    fn lacks(&self, path: &str) -> bool {
+    pub(super) fn lacks(&self, path: &str) -> bool {
         let mut up = Path::new(path).ancestors();
         self.content(path).is_none()
             && !self.is_unseen(path)

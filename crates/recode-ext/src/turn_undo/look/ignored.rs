@@ -23,7 +23,7 @@ const MAX_RULE_BYTES: u64 = 512 * 1024;
 /// Stands for any file in a folder whose own rules ignore everything in it.
 const ANY_NAME: &str = "any-name";
 
-pub(super) struct Ignored<'a> {
+pub(in crate::turn_undo) struct Ignored<'a> {
     project: &'a Path,
     /// The person's list for all repositories, once it was looked for.
     own_list: Option<Option<PathBuf>>,
@@ -33,7 +33,7 @@ pub(super) struct Ignored<'a> {
 }
 
 impl<'a> Ignored<'a> {
-    pub(super) fn new(project: &'a Path) -> Self {
+    pub(in crate::turn_undo) fn new(project: &'a Path) -> Self {
         Self {
             project,
             own_list: None,
@@ -54,6 +54,13 @@ impl<'a> Ignored<'a> {
         repository.is_none_or(|top| self.is_ignored(top, folder) || self.ignores_itself(folder))
     }
 
+    /// Whether Git ignores `file` by the rules from the folder `top` down, where the repository is.
+    pub(in crate::turn_undo) fn is_file_ignored(&mut self, top: &Path, file: &Path) -> bool {
+        let up = file.parent().filter(|up| up.starts_with(top));
+        up.is_some_and(|up| self.is_ignored(top, up))
+            || self.decided(top, file, false).unwrap_or(false)
+    }
+
     /// What lies in an ignored folder is ignored too, whatever other rules say.
     fn is_ignored(&mut self, top: &Path, folder: &Path) -> bool {
         if folder == top {
@@ -64,21 +71,22 @@ impl<'a> Ignored<'a> {
         }
         let up = folder.parent();
         let is_ignored = up.is_some_and(|up| self.is_ignored(top, up))
-            || self.decided(top, folder).unwrap_or(false);
+            || self.decided(top, folder, true).unwrap_or(false);
         self.known.insert(folder.to_path_buf(), is_ignored);
         is_ignored
     }
 
-    /// What the rules say about `folder`. The nearest file that names it decides. `None` when one before
-    /// that cannot be read.
-    fn decided(&mut self, top: &Path, folder: &Path) -> Option<bool> {
-        let up = folder.ancestors().skip(1);
+    /// What the rules say about the folder or file `named`. The nearest rule file that names it decides. `None` when
+    /// one before that cannot be read.
+    fn decided(&mut self, top: &Path, named: &Path, is_folder: bool) -> Option<bool> {
+        let up = named.ancestors().skip(1);
         for base in up.take_while(|up| up.starts_with(top)) {
-            if let Some(decided) = matched(self.of(base, &[".gitignore"])?, folder, true) {
+            if let Some(decided) = matched(self.of(base, &[".gitignore"])?, named, is_folder) {
                 return Some(decided);
             }
         }
-        let decided = matched(self.of(top, &[".git", "info", "exclude"])?, folder, true);
+        let rules = self.of(top, &[".git", "info", "exclude"])?;
+        let decided = matched(rules, named, is_folder);
         if decided.is_some() {
             return decided;
         }
@@ -91,7 +99,7 @@ impl<'a> Ignored<'a> {
             true => read(&own, top),
             false => Some(Gitignore::empty()),
         });
-        Some(matched(rules.as_ref()?, folder, true).unwrap_or(false))
+        Some(matched(rules.as_ref()?, named, is_folder).unwrap_or(false))
     }
 
     /// Such as `.venv`, where Python puts a `.gitignore` with only `*` in it.

@@ -43,6 +43,14 @@ impl Named {
         }
     }
 
+    /// What was in the file before a call that named it.
+    pub(in crate::turn_undo) fn content(&self, rel: &str) -> Option<&Captured> {
+        match self.files.get(rel)? {
+            PreEdit::Missing => None,
+            PreEdit::File(_, bytes) => Some(bytes),
+        }
+    }
+
     /// Files without a copy that are not as they were.
     fn changed_without_a_copy(&self, root: &Path) -> impl Iterator<Item = String> {
         let changed = |(rel, was): &(&String, &Option<Stat>)| stat_now(root, rel) != **was;

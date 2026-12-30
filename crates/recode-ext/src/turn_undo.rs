@@ -13,7 +13,7 @@
 //! [`start`] says what agents changed in a folder without a repository, against how the files were before.
 //! [`rewind`] takes back every turn since a message at once. [`late`] keeps a turn that ends while the
 //! journal cannot be changed. [`unfinished`] is for a turn whose process is killed, which has no end to
-//! be recorded at. [`opened`] is the lock that lets one program at a time change the journal and move
+//! be recorded at. [`watch`] is for somebody who wants to know what the looks see. [`opened`] is the lock that lets one program at a time change the journal and move
 //! files, and only while no turn runs.
 //!
 //! # Limits
@@ -49,6 +49,7 @@ mod rewind;
 mod spelling;
 mod start;
 mod unfinished;
+mod watch;
 mod write;
 pub use look::Look;
 use look::{Earlier, Named, Scan, normalize_targeted_rel};
@@ -61,6 +62,7 @@ pub use start::{
 };
 use std::collections::HashSet;
 pub use unfinished::{CutOff, cut_off_text};
+pub use watch::{Changes, FileSeen, View, Watch};
 use write::{Change, State};
 
 const MAX_UNDO_ENTRIES: usize = 100;
@@ -352,6 +354,7 @@ pub struct TurnUndoGuard {
     is_in_doubt: bool,
     /// What is on disk about the turn while it runs. `None` when that cannot be written.
     record: Option<unfinished::Record>,
+    watching: Option<watch::Watching>,
 }
 
 impl TurnUndoGuard {
@@ -392,6 +395,7 @@ impl TurnUndoGuard {
             names_a_file: false,
             is_in_doubt: false,
             record,
+            watching: None,
         }
     }
 
@@ -437,6 +441,9 @@ impl TurnUndoGuard {
 
     fn finalize(&mut self) {
         let record = self.record.take().map(unfinished::Record::settled);
+        if let Some(watching) = &mut self.watching {
+            watching.settled();
+        }
         // A record that stays is entered in the journal by the next one who looks there.
         if self.enter().is_ok()
             && let Some(record) = record
@@ -457,6 +464,10 @@ impl TurnUndoGuard {
             &blobs_dir,
             &blobs_dir,
         );
+        if let Some(watching) = &self.watching {
+            let looks = (&*self.project_root, &*self.before, &self.named, &after);
+            watch::tell(&*watching.who, None, (&deltas, &missed), looks);
+        }
         if deltas.is_empty() && missed.is_empty() && !self.is_in_doubt {
             return Ok(());
         }
