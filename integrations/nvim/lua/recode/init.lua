@@ -17,7 +17,7 @@ local function valid_string(value)
   return type(value) == "string" and not value:find("[%c]")
 end
 
---- Configure the executable, provider, model, and optional SOTA pair for new local sessions.
+--- Configure the executable, provider, model, and optionally two models together (`pair`) for new local sessions.
 function M.setup(options)
   options = options or {}
   for _, key in ipairs({ "executable", "provider", "model", "pair" }) do

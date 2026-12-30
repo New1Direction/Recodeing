@@ -61,6 +61,41 @@ The lockbox is `~/.local/share/recode/secrets.json`, mode `0600`. A key set in t
 wins over a stored one. The panel shows a key only in masked form. Disconnecting removes the
 stored key or sign-in.
 
+### Which models are offered
+
+The lists of models follow what your accounts offer now. You do not have to connect an account again
+to get a new model. The terminal's `/model` has the same list.
+
+| When | What is asked |
+| --- | --- |
+| The dashboard or the terminal has started | Every connected account, in the background |
+| The page reads the lists, or `/model` is opened, ten minutes or more after that | The same. What is known is shown at once, and the open list changes in place |
+| An account was connected, or a key saved | That account |
+| **Refresh** in the Models panel (`POST /api/models/refresh`) | Every connected account. The answer waits up to 35 seconds for them |
+
+Each account is asked at the address that its requests go to, with its own key or sign-in: a key for
+`GET /v1/models` or the same of its provider, a ChatGPT plan with its sign-in, and a Claude plan by
+starting `claude` for a moment, which costs no tokens. No other server is asked. The panel says when that
+was, and why it failed if it did; the list before it stays. `GET /api/providers` has the same for each
+account in `list`: `asked_at` and `answered_at` in seconds since 1970, `asking`, and `problem`.
+
+First come the models that Recodeing knows to be good, then the others that the account lists, newest
+first. A model has one row, whatever it is called. A list of twelve or more has a search box, and in the
+terminal typing searches.
+
+**Limits**
+
+- `RECODE_NO_MODEL_CHECK=1` turns the asking off, but not **Refresh**. A dashboard with `--demo` or
+  `--mock` never asks.
+- OpenAI lists models that cannot hold a conversation, such as those for speech and pictures, without
+  saying so. They are left out by their names, so a new kind can slip through until its name is known here.
+  From OpenRouter only the models that can use tools are listed.
+- Only Anthropic says when a model was shut down. A name that another provider no longer has goes from
+  Recodeing's own rows with a new version.
+- A Gemini plan's program does not name its models. Its list is the one that comes with Recodeing.
+- The lists are saved in `model-lists.json` in the cache folder, without keys. A price in it, which
+  OpenRouter gave, counts for a spend limit when Recodeing has none for that model.
+
 There is no field for a Claude subscription token. Anthropic does not allow those tokens in
 other tools, so the panel stores what you paste for Claude as an API key. A token already in
 `ANTHROPIC_AUTH_TOKEN` in your environment is still used by the agent, and disconnecting Claude

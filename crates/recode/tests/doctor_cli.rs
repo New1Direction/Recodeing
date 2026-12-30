@@ -108,7 +108,7 @@ fn without_flags_the_doctor_follows_the_run() {
         "{with_key}"
     );
     assert!(
-        with_key.contains("Model: the provider's default, claude-sonnet-5-5;"),
+        with_key.contains("Model: the provider's default, claude-sonnet-5-6;"),
         "{with_key}"
     );
 

@@ -52,7 +52,7 @@ pub(crate) struct Args {
     /// AI provider. Without it, the default chosen in `recode setup` (or found on the first run).
     #[arg(long, value_enum)]
     pub(crate) provider: Option<ProviderArg>,
-    /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`): sets lead, helper, escalation, `--verify-before-done`, and `--second-ear`.
+    /// Two models of two providers together (`opus+neon` or `neon+opus`): sets lead, helper, escalation, `--verify-before-done`, and `--second-ear`.
     #[arg(long, value_enum, conflicts_with = "mock")]
     pub(crate) pair: Option<PairPresetArg>,
     /// Enable automatic cross-model Second Ear (`pr-brief`) diff review on the partner model after file edits.

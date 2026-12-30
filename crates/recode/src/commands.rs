@@ -31,7 +31,7 @@ pub(super) enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
-        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        /// Two models of two providers together (`opus+neon` or `neon+opus`).
         #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
         pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.
@@ -62,7 +62,7 @@ pub(super) enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
-        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        /// Two models of two providers together (`opus+neon` or `neon+opus`).
         #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
         pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.

@@ -95,7 +95,7 @@ fn cli_accepts_pair_presets_and_second_ear_flag() {
     let ((l_p, l_m), (r_p, r_m)) =
         resolve_pair_preset(PairPresetArg::OpusNeon, true, true, true, true);
     assert_eq!(provider_arg_name(l_p), "anthropic");
-    assert_eq!(l_m, "claude-opus-5-5");
+    assert_eq!(l_m, "claude-opus-5-6");
     assert_eq!(provider_arg_name(r_p), "gemini");
     assert_eq!(r_m, "gemini-4-neon");
 
@@ -367,7 +367,7 @@ fn dashboard_provider_and_model_resolution_precedence() {
     )
     .unwrap();
     assert_eq!(p, ProviderArg::Anthropic);
-    assert_eq!(m.as_deref(), Some("claude-sonnet-5-5"));
+    assert_eq!(m.as_deref(), Some("claude-sonnet-5-6"));
 
     let (p, m) = resolve_dashboard_provider_and_model(
         None,
@@ -380,7 +380,7 @@ fn dashboard_provider_and_model_resolution_precedence() {
     )
     .unwrap();
     assert_eq!(p, ProviderArg::Anthropic);
-    assert_eq!(m.as_deref(), Some("claude-sonnet-5-5"));
+    assert_eq!(m.as_deref(), Some("claude-sonnet-5-6"));
 }
 
 #[test]

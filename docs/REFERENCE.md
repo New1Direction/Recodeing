@@ -22,7 +22,7 @@ cargo build -p recode
 To work in another project, change to that project directory and invoke the built `recode` binary
 by its absolute path. To start an interactive conversation, omit `-x` and its prompt; enter `/quit`
 to leave. `RECODE_MODEL` can supply the model instead of
-`--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-5` default; model
+`--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-6` default; model
 availability depends on the provider and account. To use OpenAI, set `OPENAI_API_KEY` and pass
 `--provider openai --model YOUR_OPENAI_MODEL`.
 
@@ -45,6 +45,8 @@ Enter `/help` in an interactive session to list its commands, `/help`, `/model`,
 `/mcp` (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)),
 `/undo`, `/redo` and `/rewind` (see [taking back a turn](#taking-back-a-turn)) and `/quit`, then the
 riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
+In the full-screen terminal `/model` opens a list that you search by typing; `1` to `9` pick a row while
+nothing is typed. It has [what your accounts offer now](DASHBOARD.md#which-models-are-offered).
 A line that is only a slash and letters, such as a mistyped `/hlep`, is treated as a command and
 is not sent to the model, unless it names a riff, which then runs. Lines with anything else, such
 as `/src/main.rs is the entry point`, are prompts. **Limits:** there are no other slash commands in

@@ -29,7 +29,8 @@ and saves the discovered model list (without any secrets) to `claude-agent.json`
 ## Use it
 
 In the dashboard, pick one of your Claude plan's models (for example `opus`, `sonnet`, or
-`haiku`) in the Models panel.
+`haiku`) in the Models panel. The list is what your `claude` offers now: it is asked again
+[by itself](DASHBOARD.md#which-models-are-offered), so a model that came with an update of Claude Code is there without connecting again.
 
 From the command line:
 

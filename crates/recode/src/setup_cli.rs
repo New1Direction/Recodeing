@@ -47,7 +47,10 @@ pub async fn run_interactive_key_setup(dirs: &Dirs) -> Result<Option<ProviderArg
     println!("  3) Google Gemini (GEMINI_API_KEY)");
     println!("  4) DeepSeek (DEEPSEEK_API_KEY — V4.1 Flash 1214)");
     println!("  5) OpenRouter (OPENROUTER_API_KEY)");
-    println!("  6) SOTA Dual-Model Setup: Claude + Google Gemini (Opus 5.5 + Gemini 4 Neon)");
+    println!(
+        "  6) Two models together: an Anthropic and a Gemini key ({})",
+        recode_llm::offers::LEAD_PAIR.names()
+    );
     print!("Select 1-6 to save keys (or press Enter to finish): ");
     io::stdout().flush()?;
 

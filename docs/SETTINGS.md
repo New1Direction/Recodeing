@@ -231,6 +231,7 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_APPS_DIR` | Where the dashboard puts new apps. Not set: `~/RecodeingApps` |
 | `RECODE_PROJECTS_DIR` | Where the dashboard puts repositories that it downloads. Not set: `~/projects` |
 | `RECODE_NO_UPDATE_CHECK` | `1` stops the daily look for a new version. So do `CI` and `GITHUB_ACTIONS` |
+| `RECODE_NO_MODEL_CHECK` | `1` stops the dashboard and the terminal from asking your connected accounts for their models by themselves. **Refresh** in the Models panel still asks. See [which models are offered](DASHBOARD.md#which-models-are-offered) |
 | `RECODE_PRESS_AUTOSTART` | `0` keeps the Pressings server from being started when it is needed |
 | `RECODE_BOTS` | `0` turns bots off in the dashboard. They are on in a real session and off in a demo, where `1` turns them on |
 | `RECODE_LABS` | `1` or `0` turns the features on the Labs page on or off for this run. The page cannot change it then |
