@@ -58,21 +58,7 @@
   }
 
   function detectFrontierPair(availableModels) {
-    const list = Array.isArray(availableModels) ? availableModels : [];
-    const opus =
-      list.find((m) => m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
-      list.find(
-        (m) =>
-          m.provider === "claude-agent" &&
-          (m.model === "opus" || m.model === "claude-opus-5-5"),
-      ) ||
-      list.find((m) => String(m.model || "").includes("opus-5-5")) ||
-      null;
-    const neon =
-      list.find((m) => m.provider === "gemini" && m.model === "gemini-4-neon") ||
-      list.find((m) => m.provider === "gemini-agent" && m.model === "gemini-4-neon") ||
-      list.find((m) => String(m.model || "").includes("gemini-4-neon")) ||
-      null;
+    const { opus, neon } = globalThis.frontierPairOf(availableModels);
     return opus && neon ? { opus, neon } : null;
   }
 
@@ -2152,7 +2138,7 @@
         const optOpusNeon = el(
           "option",
           "",
-          "SOTA: Opus 5.5 lead + Gemini 4 Neon workers",
+          `${pair.opus.name} lead + ${pair.neon.name} workers`,
         );
         optOpusNeon.value = encodeProviderModel(pair.opus.provider, pair.opus.model);
         selPairing.appendChild(optOpusNeon);
@@ -2160,7 +2146,7 @@
         const optNeonOpus = el(
           "option",
           "",
-          "Gemini 4 Neon lead + Opus 5.5 workers",
+          `${pair.neon.name} lead + ${pair.opus.name} workers`,
         );
         optNeonOpus.value = encodeProviderModel(pair.neon.provider, pair.neon.model);
         selPairing.appendChild(optNeonOpus);
@@ -2359,7 +2345,7 @@
     s.openSplit();
     const pair = detectFrontierPair(data.available_models || s.availableModels);
     const frontierHint = pair
-      ? `\nBoth Claude Opus 5.5 (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and Gemini 4 Neon (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair Opus 5.5 (architecture, complex edits, final synthesis) with Gemini 4 Neon (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`
+      ? `\nBoth Claude ${pair.opus.name} (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and ${pair.neon.name} (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair ${pair.opus.name} (architecture, complex edits, final synthesis) with ${pair.neon.name} (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`
       : "";
     return {
       swarmId,

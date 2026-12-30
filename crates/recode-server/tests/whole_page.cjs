@@ -79,8 +79,9 @@ class Line {
   }
 }
 
-/** `kept` is what this tab remembers over a reload: pass the one of the page before. */
-exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers = {}, token = TOKEN } = {}) => {
+/** `kept` is what this tab remembers over a reload: pass the one of the page before. `before` are scripts that run before
+ *  the page's own. */
+exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers = {}, token = TOKEN, before = [] } = {}) => {
   const document = smallDocument(ui("index.html"));
   const timers = new Map();
   const asked = [];
@@ -112,7 +113,7 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
   const observers = [];
   const measured = [];
   const page = vm.createContext({
-    document, Node, Element, HTMLElement: Element, Event, CustomEvent: Event, URL, URLSearchParams, TextEncoder, TextDecoder,
+    document, Node, Element, HTMLElement: Element, HTMLSelectElement: Element, Event, CustomEvent: Event, URL, URLSearchParams, TextEncoder, TextDecoder,
     console, structuredClone, queueMicrotask, fetch, crypto,
     WebSocket: class extends Line {
       constructor(...asks) {
@@ -147,7 +148,7 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
   });
   page.window = page.self = page;
   if (token !== TOKEN) kept.set("recode-session-token", token);
-  for (const name of BEFORE) vm.runInContext(ui(name), page, { filename: name });
+  for (const name of [...BEFORE, ...before]) vm.runInContext(ui(name), page, { filename: name });
   vm.runInContext(dashboardScript(), page, { filename: "dashboard.js" });
   document.readyState = "complete";
   vm.runInContext(ui("composer-context.js"), page, { filename: "composer-context.js" });

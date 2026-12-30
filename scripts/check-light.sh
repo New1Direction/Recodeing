@@ -26,6 +26,7 @@ node --test crates/recode-server/tests/unknown-not-zero.test.cjs
 node --test crates/recode-server/tests/page-parts.test.cjs
 node --test crates/recode-server/tests/export.test.cjs
 node --test crates/recode-server/tests/growing-reply.test.cjs
+node --test crates/recode-server/tests/model-lists.test.cjs
 node --test crates/recode-server/tests/not-saved.test.cjs
 node --test crates/recode-server/tests/dollars.test.cjs
 node --test crates/recode-server/tests/capture-and-remote.test.cjs

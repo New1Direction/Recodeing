@@ -118,7 +118,7 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     name: "pair",
     aliases: ["sota"],
     usage: "/pair [opus+neon|neon+opus]",
-    description: "Activate or inspect SOTA cross-provider pairing (Opus 5.5 + Gemini 4 Neon)",
+    description: "Let two models work together: Opus and Gemini Neon",
     category: "agents",
     argHint: "opus+neon | neon+opus",
   },

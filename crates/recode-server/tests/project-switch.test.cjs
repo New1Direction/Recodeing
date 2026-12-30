@@ -34,7 +34,8 @@ function switchPage(answer) {
      const renderProvidersModal = () => {};
      const syncModelSwitcher = (provider, model, options) => { seen.menu = options; };
      ${loads.map((name) => `const ${name} = async (...given) => { seen.loads.push(["${name}", given]); };`).join("\n")}
-     ${part("function mergeAvailableModels(", "}")}
+     ${part("function modelsAfter(", "}")}
+     ${part("function showProviders(", "}")}
      ${part("async function loadProviders(", "}")}
      ${part("async function switchWorkspacePath(", "}")}
      ${part("globalThis.recodeProjectSwitched = ", "};")}
@@ -68,10 +69,18 @@ test("a switch that was refused leaves the page alone", async () => {
   assert.deepEqual([seen.loads, seen.menu, seen.cleared], [[], null, 0]);
 });
 
-test("without a switch, models the menu already had stay in it", async () => {
-  const { loadProviders, seen, known, own } = switchPage({ ok: true });
+// The dashboard's list is complete. A model that it no longer has, or calls by another name now, stayed in the menu.
+test("also without a switch, the menu has what the dashboard lists now and nothing it had before", async () => {
+  const { loadProviders, seen, own } = switchPage({ ok: true });
+  assert.equal(await loadProviders(true), true);
+  assert.deepEqual(seen.menu, own);
+});
+
+test("an answer without a list of models leaves the menu as it is", async () => {
+  const { loadProviders, seen, own } = switchPage({ ok: true });
+  own.length = 0;
   await loadProviders(true);
-  assert.deepEqual(seen.menu, [...known, ...own]);
+  assert.deepEqual(seen.menu, [{ provider: "anthropic", model: "the-first-projects" }]);
 });
 
 test("a switch to a cloud project loads the pages too", () => {

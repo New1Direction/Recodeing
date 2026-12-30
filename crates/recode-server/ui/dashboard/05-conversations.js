@@ -1,20 +1,4 @@
 
-function mergeAvailableModels(existing, incoming) {
-  const merged = [];
-  const seen = new Set();
-  for (const list of [existing, incoming]) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (!item || !item.provider || !item.model) continue;
-      const key = `${item.provider}::${item.model}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(item);
-    }
-  }
-  return merged;
-}
-
 // Group headings say who pays for a model: a plan, or an API key.
 const PROVIDER_NAMES = {
   anthropic: "Claude API key",
@@ -28,12 +12,9 @@ const PROVIDER_NAMES = {
   local: "Local server",
 };
 
-/** The model we would pick ourselves; marked in the picker. */
-const RECOMMENDED_MODEL = /(^|\/)claude-opus-5-5$|^opus$/;
-
 const WORD_SPELLINGS = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", qwen: "Qwen" };
 
-/** A model ID as people say it: `claude-opus-5-5` → `Claude Opus 5.5`. */
+/** A model ID as people say it: `gemini-4-neon` → `Gemini 4 Neon`. */
 function friendlyModelName(id) {
   const raw = String(id || "");
   if (raw === "opus") return "Claude Opus";
@@ -54,18 +35,6 @@ function friendlyModelName(id) {
   return words.join(" ");
 }
 
-// The two models that work as a pair. The picker is filled from the session's first event, which lists
-// models and not what they are to each other, so the page names them itself. `offered_models.rs` in
-// recode-llm checks every model named in this file against the list that the server reads.
-const isPairOpus = (provider, model) =>
-  (provider === "claude-agent" && model === "opus") || String(model || "").includes("opus-5-5");
-const isPairNeon = (model) => model === "gemini-4-neon";
-
-function optionsSupportFrontierPair(options) {
-  const list = Array.isArray(options) ? options : [];
-  return list.some((m) => isPairOpus(m.provider, m.model)) && list.some((m) => isPairNeon(m.model));
-}
-
 function syncModelSwitcher(provider, model, options) {
   modelInUse = { provider, model };
   if (isAway() || !ui["model-switcher"] || !ui["model-select"]) return;
@@ -73,7 +42,11 @@ function syncModelSwitcher(provider, model, options) {
     ui["model-switcher"].hidden = true;
     return;
   }
+  const isInUse = (opt) => opt.provider === provider && opt.model === model;
+  // A list that was read for another chat may not have this chat's model, or have it by another name.
+  if (provider && model && !options.some(isInUse)) options = [{ provider, model, label: "" }, ...options];
   availableModels = options;
+  const recommended = recommendedModels(options);
   ui["model-select"].replaceChildren();
   let matchedIndex = 0;
   const groups = new Map();
@@ -86,9 +59,9 @@ function syncModelSwitcher(provider, model, options) {
     const name = hasOwnLabel
       ? opt.label.replace(` (${groupName})`, "")
       : friendlyModelName(opt.model);
-    el.textContent = safe(RECOMMENDED_MODEL.test(opt.model) ? `${name} · Recommended` : name);
+    el.textContent = safe(recommended.has(`${opt.provider}::${opt.model}`) ? `${name} · Recommended` : name);
     el.dataset.note = safe(opt.model);
-    if (opt.provider === provider && opt.model === model) matchedIndex = idx;
+    if (isInUse(opt)) matchedIndex = idx;
     if (!groups.has(opt.provider)) {
       const group = document.createElement("optgroup");
       group.label = safe(groupName);
@@ -98,12 +71,13 @@ function syncModelSwitcher(provider, model, options) {
     groups.get(opt.provider).append(el);
   });
   // Two models working together come last: one model is the usual choice.
-  if (optionsSupportFrontierPair(options)) {
+  const { opus, neon } = frontierPairOf(options);
+  if (opus && neon) {
     const pairGroup = document.createElement("optgroup");
     pairGroup.label = "Two models together";
     for (const [val, label] of [
-      ["pair::opus-neon", "Claude Opus 5.5 leads, Gemini 4 Neon helps"],
-      ["pair::neon-opus", "Gemini 4 Neon leads, Claude Opus 5.5 helps"],
+      ["pair::opus-neon", `Claude ${opus.name} leads, ${neon.name} helps`],
+      ["pair::neon-opus", `${neon.name} leads, Claude ${opus.name} helps`],
     ]) {
       const opt = document.createElement("option");
       opt.value = val;
@@ -113,7 +87,7 @@ function syncModelSwitcher(provider, model, options) {
     ui["model-select"].append(pairGroup);
   }
   // Grouping reorders the options, so select by value, not by position.
-  if (activeFrontierPair && optionsSupportFrontierPair(options)) {
+  if (activeFrontierPair && opus && neon) {
     ui["model-select"].value = `pair::${activeFrontierPair}`;
   } else {
     ui["model-select"].value = String(matchedIndex);
@@ -503,8 +477,7 @@ function showReady(event) {
     typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
   void loadRunChoices();
-  // The event has the models that were known when the dashboard started.
-  syncModelSwitcher(provider, model, mergeAvailableModels(availableModels, event.available_models));
+  syncModelSwitcher(provider, model, modelsForChat(event));
   helperInUse = { provider: event.subagent_provider, model: event.subagent_model };
   drawModelMix();
   if (!isProjectShown) showProject(event);

@@ -266,7 +266,7 @@ test("a plan that was just connected starts with the model the server prefers, e
       window: {},
       providersState: { models: models.map((model) => ({ provider, model, connected: true })), pick_first },
       switchModel: async (...args) => calls.push(args.join("/")),
-      mergeAvailableModels: () => [],
+      modelsAfter: () => [],
     });
     await vm.runInContext(`${body}; activateConnectedProviderIfInterrupted(${JSON.stringify(provider)})`, page);
     return calls;

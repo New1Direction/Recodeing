@@ -169,7 +169,7 @@ globalThis.recodeProjectSwitched = () => {
   globalThis.recodeForgetOtherChats?.();
   if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
   setSandboxBanner("", false);
-  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true, [])]) void load();
+  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true)]) void load();
 };
 globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
 

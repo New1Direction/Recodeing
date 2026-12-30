@@ -489,9 +489,8 @@ globalThis.RecodeModelsPanel?.init({
   apiHeaders,
   feedback: setModelsFeedback,
   reload: () => loadProviders(true),
-  connect: (payload) => {
-    pendingAction = connectProvider(payload);
-  },
+  refresh: refreshModelLists,
+  connect: (payload) => (pendingAction = connectProvider(payload)),
   onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();

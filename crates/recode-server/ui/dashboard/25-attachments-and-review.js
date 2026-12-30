@@ -281,7 +281,7 @@ function resolvePlanExecutionPartner() {
       partnerModel: subM,
     };
   }
-  const { opus, neon } = findFrontierPairingChoices(providersState?.models);
+  const { opus, neon } = frontierPairOf(usableModels(providersState));
   if (opus && neon) {
     const isCurrentlyOpus =
       leadProvider === opus.provider &&
@@ -352,16 +352,12 @@ function maybeAppendPlanApproveBar() {
         if (res.ok) {
           const data = await res.json();
           here(() => {
-            renderProvidersModal(data);
+            showProviders({
+              ...data,
+              orchestrator_provider: partnerInfo.partnerProvider,
+              orchestrator_model: partnerInfo.partnerModel,
+            });
             showNotSaved(data);
-            const merged = mergeAvailableModels(availableModels, data.available_models);
-            if (merged.length > 0) {
-              syncModelSwitcher(
-                partnerInfo.partnerProvider,
-                partnerInfo.partnerModel,
-                merged,
-              );
-            }
             if (ui.model) {
               ui.model.textContent = safe(
                 `${partnerInfo.partnerProvider} / ${partnerInfo.partnerModel}`,
