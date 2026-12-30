@@ -9,7 +9,8 @@ use recode_llm::connect::Choice;
 use recode_llm::worst_case::worst_case_cost_micro_usd;
 use recode_llm::{caps, offers};
 
-/// Who serves the models, and which of theirs answer no more. Read on 2026-12-26:
+/// Who serves the models, and which of theirs answer no more. Read on 2026-12-26, and
+/// OpenRouter's list again on 2026-12-30:
 /// developers.openai.com/api/docs/deprecations, learn.chatgpt.com/docs/models,
 /// platform.claude.com/docs/en/about-claude/model-deprecations, aistudio.google.com/docs/deprecations and
 /// openrouter.ai/api/v1/models.
@@ -131,4 +132,52 @@ fn every_model_offered_for_a_key_has_a_price() {
         without, expected,
         "a model without a price is refused under a spend ceiling: give it a row in the price table"
     );
+}
+
+/// The words of a model's name without its version, and the version: `claude-opus` and `[5, 6]`.
+fn line_and_version(model: &str) -> (String, Vec<u32>) {
+    let parts = || model.split(['-', '.']);
+    let line: Vec<&str> = parts()
+        .filter(|part| part.parse::<u32>().is_err())
+        .collect();
+    let version = parts().filter_map(|part| part.parse().ok()).collect();
+    (line.join("-"), version)
+}
+
+/// What nobody chose is the newest of its line that the same list offers, so a list that gets a new
+/// Opus moves the default and the pair with it.
+#[test]
+fn what_nobody_chose_is_the_newest_of_its_line() {
+    let unchosen = [
+        (Choice::Anthropic, offers::default_model(Choice::Anthropic)),
+        (Choice::Anthropic, Some(offers::LEAD_PAIR.claude)),
+        (Choice::Gemini, Some(offers::LEAD_PAIR.gemini)),
+        (Choice::Anthropic, offers::claude_plan_name("opus")),
+        (Choice::Anthropic, offers::claude_plan_name("sonnet")),
+        (Choice::Anthropic, offers::claude_plan_name("haiku")),
+        (Choice::Anthropic, offers::claude_plan_name("fable")),
+    ];
+    for (connection, model) in unchosen {
+        let model = model.unwrap();
+        let (line, version) = line_and_version(model);
+        let newest = offers::offers(connection)
+            .map(|offer| line_and_version(offer.model))
+            .filter(|(of, _)| *of == line)
+            .map(|(_, version)| version)
+            .max();
+        assert_eq!(Some(version), newest, "{model}");
+    }
+}
+
+/// A plan whose program named no models is offered one row for every line that a key has.
+#[test]
+fn a_silent_claude_plan_is_offered_every_line() {
+    let plan: Vec<_> = offers::offers(Choice::ClaudeAgent)
+        .map(|offer| offers::claude_plan_name(offer.model).unwrap())
+        .collect();
+    for offer in offers::offers(Choice::Anthropic) {
+        let (line, _) = line_and_version(offer.model);
+        let covered = plan.iter().any(|model| line_and_version(model).0 == line);
+        assert!(covered, "the plan has no row for {}", offer.model);
+    }
 }

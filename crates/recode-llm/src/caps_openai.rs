@@ -234,10 +234,19 @@ pub const MODELS: &[ModelInfo] = &[
         "anthropic/claude-sonnet-5.6",
         price(2_000_000, 10_000_000, 100_000, 2_500_000),
     ),
+    claude_through_openrouter(
+        "anthropic/claude-opus-5.6",
+        price(4_000_000, 20_000_000, 200_000, 5_000_000),
+    ),
     without_fast(long(
         "openai/gpt-6.2-sol",
         UNLISTED,
         price(2_000_000, 10_000_000, 100_000, 2_500_000),
+    )),
+    without_fast(long(
+        "openai/gpt-6.3-astra",
+        UNLISTED,
+        price(8_000_000, 40_000_000, 400_000, 10_000_000),
     )),
     // OpenRouter lists it until 2027-02-09; OpenAI itself shut it down on 2026-12-11.
     without_fast(short(

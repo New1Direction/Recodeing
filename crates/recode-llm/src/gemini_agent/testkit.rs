@@ -52,6 +52,9 @@ pub struct FakeScenario {
     /// reply has streamed, `"quota_after_text"` (a 429 error event) and `"eof_quota_after_text"`
     /// (the process exits with a 429 on stderr).
     pub error_mode: Option<String>,
+    /// A file removed before the program says its version: what a person does who disconnects the
+    /// plan while its program is being asked.
+    pub removes: Option<PathBuf>,
 }
 
 impl Default for FakeScenario {
@@ -66,6 +69,7 @@ impl Default for FakeScenario {
             reply_text: "COPPER-OTTER".to_string(),
             tool_calls: Vec::new(),
             error_mode: None,
+            removes: None,
         }
     }
 }
@@ -115,6 +119,8 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as f:
     cfg = json.load(f)
 
 if "--version" in sys.argv[1:] or "-v" in sys.argv[1:]:
+    if cfg.get("removes"):
+        os.remove(cfg["removes"])
     sys.stdout.write(cfg["version"] + "\n")
     sys.stdout.flush()
     sys.exit(0)

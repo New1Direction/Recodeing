@@ -159,7 +159,7 @@ pub fn connect(choice: Choice, settings: &Settings, lookups: &Lookups<'_>) -> Bu
     let http = HttpOptions::from_settings(settings);
     match choice {
         Choice::Anthropic => anthropic(settings, lookups, &http),
-        Choice::ClaudeAgent => Ok(Arc::new(claude_agent(lookups.cwd.clone())?)),
+        Choice::ClaudeAgent => Ok(Arc::new(claude_agent(lookups)?)),
         Choice::GeminiAgent => Ok(Arc::new(gemini_agent(lookups)?)),
         Choice::Chatgpt => Ok(Arc::new(chatgpt(settings, lookups, &http)?)),
         Choice::Openai => openai(settings, lookups, &http),
@@ -387,18 +387,19 @@ fn chatgpt(
 
 /// The `claude-agent` connection: runs the person's local `claude` CLI (`claude auth login`)
 /// without ever reading or using `ANTHROPIC_API_KEY`.
-fn claude_agent(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider, ConnectError> {
+fn claude_agent(lookups: &Lookups<'_>) -> Result<ClaudeAgentProvider, ConnectError> {
     crate::claude_agent::resolve_executable(None).map_err(|_| {
         ConnectError::NotInstalled(format!(
             "Claude Code CLI (`claude`) was not found on PATH. Install Claude Code and run `claude auth login`, or set {}. `--provider claude-agent` never uses ANTHROPIC_API_KEY",
             crate::claude_agent::EXECUTABLE_ENV
         ))
     })?;
-    Ok(ClaudeAgentProvider::new(ClaudeAgentConfig {
+    let provider = ClaudeAgentProvider::new(ClaudeAgentConfig {
         executable: None,
-        cwd,
+        cwd: lookups.cwd.clone(),
         ..ClaudeAgentConfig::default()
-    }))
+    });
+    Ok(provider.with_models(crate::claude_agent::saved_models(lookups.dirs)))
 }
 
 /// The `gemini-agent` connection: runs the person's local `gemini` CLI without ever reading or

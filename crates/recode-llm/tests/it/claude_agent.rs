@@ -100,7 +100,8 @@ async fn text_and_thinking_stream_and_alias_does_not_trigger_served_by() {
         reported_model: "claude-sonnet-5-5".into(),
         ..FakeScenario::default()
     });
-    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let said = probe(&config_for(&fake)).await.unwrap().models;
+    let provider = ClaudeAgentProvider::new(config_for(&fake)).with_models(said);
     assert_eq!(provider.family(), "claude-agent");
     assert_eq!(provider.connection(), "claude-agent");
     assert_eq!(provider.caps("sonnet").price, None);
