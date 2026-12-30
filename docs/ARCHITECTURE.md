@@ -72,7 +72,7 @@ flowchart TD
 | `recode-tools` | The built-in tools (`docs/TOOLS.md`), and the browser that opens a project's pages | core, ext, ffi, gate, tape |
 | `recode-press` | Pressings: pages agents publish, kept with every version and served sandboxed | core, tape |
 | `recode-bots` | Persistent coding agents: one lasting conversation, a lead agent and a controller | core, ffi, tape |
-| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
+| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, debugger, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | agent, core, ext, mcp, tape, tools |
 | `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |

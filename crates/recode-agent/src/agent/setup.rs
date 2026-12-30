@@ -42,6 +42,8 @@ impl Agent {
             messages: Vec::new(),
             checked: crate::checked_history::CheckedHistory::default(),
             failed: false,
+            is_recording: false,
+            recorder: None,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),
             limits: super::TurnLimits::default(),
@@ -160,9 +162,11 @@ impl Agent {
             return Ok(());
         }
         on_update(Update::Notice("Agent paused; waiting for resume."));
+        self.record(|recorder| recorder.paused(true));
         loop {
             if !*rx.borrow() {
                 on_update(Update::Notice("Agent resumed."));
+                self.record(|recorder| recorder.paused(false));
                 return Ok(());
             }
             tokio::select! {
@@ -468,9 +472,11 @@ impl Agent {
         &self,
         helper: needle::HelperModel,
         root: &Path,
+        (call, kind, task): (&ToolCall, &str, &str),
     ) -> Result<Agent, AgentError> {
         let mut agent = Agent::new_helper(helper, root, &self.home, self.spend_target())?;
         agent.tool_choice = self.tool_choice.clone();
+        agent.record_as_helper(self.recorded_caller(&call.id).as_ref(), kind, task);
         Ok(agent)
     }
 

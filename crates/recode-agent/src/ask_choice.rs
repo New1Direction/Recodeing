@@ -1,5 +1,6 @@
 //! A bounded interactive question from the agent to the person running it.
 
+use crate::recorder::Recorder;
 use crate::{AgentError, ChoiceRequest, clean_text};
 use recode_core::{
     Answer, CancellationToken, Effect, Question, QuestionKind, ToolCall, ToolOutput, ToolSpec,
@@ -123,6 +124,7 @@ pub(crate) async fn call(
     ask: &mut impl FnMut(&Question) -> Answer,
     choices: Option<&mpsc::Sender<ChoiceRequest>>,
     cancel: Option<&CancellationToken>,
+    recorder: Option<&Recorder>,
 ) -> Result<ToolOutput, AgentError> {
     let Ok(mut input) = serde_json::from_value::<Input>(call.input.clone()) else {
         return Ok(ToolOutput::error(
@@ -153,15 +155,22 @@ pub(crate) async fn call(
         options: input.options,
         allow_other: input.allow_other,
     };
-    let answer = if let Some(choices) = choices {
-        ask_channel(choices, &question, cancel).await
-    } else if can_ask {
-        ask(&question)
-    } else {
+    if choices.is_none() && !can_ask {
         // Nobody is attached to this run at all. Stopping here would throw away a whole
         // one-shot task over a question. A person who is present and closes it ends the turn.
         return Ok(no_one_to_ask(&question));
+    }
+    if let Some(recorder) = recorder {
+        recorder.asked(&call.id, &question.title);
+    }
+    let answer = match choices {
+        Some(choices) => ask_channel(choices, &question, cancel).await,
+        None => ask(&question),
     };
+    if let Some(recorder) = recorder {
+        let has_chosen = matches!(answer, Answer::Chose { .. });
+        recorder.answered(&call.id, has_chosen, Some(&answer));
+    }
     match answer {
         Answer::Chose { value } => {
             let answer = value.trim();

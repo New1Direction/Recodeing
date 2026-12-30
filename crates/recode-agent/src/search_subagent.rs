@@ -156,7 +156,8 @@ impl Agent {
             return Ok(refused);
         }
 
-        let mut sub = self.helper_agent(self.helper_model(), &self.root)?;
+        let told = (call, "search", question);
+        let mut sub = self.helper_agent(self.helper_model(), &self.root, told)?;
         sub.profile = AgentProfile::SearchSubagent;
         sub.normal_turn_request_limit = max_steps;
         sub.guarded = self.guarded.clone();

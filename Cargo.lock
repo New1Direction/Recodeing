@@ -2929,6 +2929,7 @@ dependencies = [
  "hex",
  "ignore",
  "recode-core",
+ "recode-debugger",
  "recode-ext",
  "recode-ffi",
  "recode-gate",

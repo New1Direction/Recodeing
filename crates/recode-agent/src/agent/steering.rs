@@ -184,6 +184,7 @@ impl Agent {
             .await?;
         }
         self.messages = std::iter::once(marker).chain(rest).collect();
+        self.record(|recorder| recorder.cut("edited", None, None));
         Ok(())
     }
 
@@ -216,12 +217,13 @@ impl Agent {
         require_clean(&serde_json::to_value(message)?)?;
         if let Some(session) = &self.session {
             let take = session.take.clone();
-            let message = message.clone();
+            let saved = message.clone();
             blocking(session.store.clone(), move |db| {
-                save(db, &take, &message)?;
+                save(db, &take, &saved)?;
                 Ok(())
             })
             .await?;
+            self.record(|recorder| recorder.saved(message));
         }
         Ok(())
     }

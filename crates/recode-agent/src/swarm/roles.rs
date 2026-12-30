@@ -24,6 +24,7 @@ pub(super) async fn make_role(
     let mut agent = Agent::new(provider, &options.model, root, &options.home).map_err(failed)?;
     agent.profile = profile;
     agent.set_tools(&options.tools);
+    agent.set_recording(options.is_recording);
     agent.set_execution_options(recode_tools::ExecutionOptions {
         cancel: options.cancel.clone(),
         ..Default::default()

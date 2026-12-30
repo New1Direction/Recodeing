@@ -131,11 +131,12 @@ impl Agent {
             .collect()
     }
 
-    /// Keep what the settings say about any agent, whichever front end started it: the limits of a turn
-    /// and the tools.
+    /// Keep what the settings say about any agent, whichever front end started it: the limits of a turn,
+    /// the tools, and whether its turns are recorded for the debugger.
     pub fn keep_settings(&mut self, settings: &Settings) {
         self.set_limits(&settings.limits);
         self.set_tools(&settings.tools);
+        self.set_recording(settings.debugger.record);
     }
 
     /// Offer only the tools that these settings leave.

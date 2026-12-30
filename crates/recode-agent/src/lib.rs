@@ -44,6 +44,7 @@ mod notes;
 mod pressings;
 mod read_dedup;
 mod recall;
+mod recorder;
 pub mod recovery;
 mod riff_command;
 mod riff_engine;
@@ -367,6 +368,9 @@ pub struct Agent {
     /// The messages of the last request, already checked.
     checked: checked_history::CheckedHistory,
     failed: bool,
+    /// Whether the turns of a saved conversation are recorded for the debugger.
+    is_recording: bool,
+    recorder: Option<recorder::Recorder>,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
     /// What hooks said about calls that have no result yet, by call id.

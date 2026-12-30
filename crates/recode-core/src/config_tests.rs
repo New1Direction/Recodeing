@@ -16,6 +16,16 @@ fn empty_settings_are_valid_and_carry_defaults() {
     assert_eq!(settings.bounce.threshold_percent, 90);
     assert!(settings.tape.enabled && settings.tape.redact);
     assert_eq!(settings.limits.max_overdub_depth, 1);
+    assert!(settings.debugger.record);
+}
+
+#[test]
+fn a_person_can_turn_the_recording_off() {
+    let settings = Settings::from_value(json!({"debugger": {"record": false}})).unwrap();
+    assert!(!settings.debugger.record);
+    // Naming the group alone leaves it as it is.
+    let settings = Settings::from_value(json!({"debugger": {}})).unwrap();
+    assert!(settings.debugger.record);
 }
 
 #[test]

@@ -183,6 +183,7 @@ impl Agent {
         if let Ok(mut dedup) = self.read_dedup.lock() {
             dedup.clear();
         }
+        self.record(|recorder| recorder.cut("compacted", Some(used), Some(after)));
         Ok((used, after))
     }
 

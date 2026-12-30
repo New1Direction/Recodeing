@@ -9,6 +9,40 @@ impl Agent {
         run: Option<&RunId>,
         tools: &mcp::Snapshot,
         call: ToolCall,
+        output: ToolOutput,
+        took: Took,
+        cancel: &CancellationToken,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<Block, AgentError> {
+        let ended = self.recorder.as_ref();
+        let ended = ended.map(|recorder| (call.id.clone(), recorder.ended(&output, took.times)));
+        let ms = took.ms;
+        let answer = self
+            .answer_of_call(
+                run,
+                tools,
+                call,
+                output,
+                ms,
+                cancel,
+                on_update,
+                on_observation,
+            )
+            .await;
+        if let Some((call, ended)) = ended {
+            self.record(|recorder| recorder.tool_ended(&call, ended, answer.as_ref().ok()));
+        }
+        answer
+    }
+
+    /// What the model gets as the answer of a call, noted in the journal and shown.
+    #[allow(clippy::too_many_arguments)]
+    async fn answer_of_call(
+        &self,
+        run: Option<&RunId>,
+        tools: &mcp::Snapshot,
+        call: ToolCall,
         mut output: ToolOutput,
         duration_ms: u64,
         cancel: &CancellationToken,

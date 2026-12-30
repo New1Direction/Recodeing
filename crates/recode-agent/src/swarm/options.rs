@@ -36,6 +36,8 @@ pub struct SwarmOptions {
     /// `tools` of the settings: what they switch off no role has.
     pub tools: ToolSettings,
     pub store: Option<Arc<Store>>,
+    /// Whether the turns in `store` are recorded for the debugger.
+    pub is_recording: bool,
     /// Optional user config and initial guidance; mention expansion is disabled by the agent.
     pub dirs: Option<Dirs>,
     /// An explicitly requested check, or `None` to run no commands.
@@ -61,6 +63,7 @@ impl SwarmOptions {
             gate_mode: GateMode::Ask,
             tools: ToolSettings::default(),
             store: None,
+            is_recording: false,
             dirs: None,
             check: None,
             budget: None,

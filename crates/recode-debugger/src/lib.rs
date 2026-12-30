@@ -22,3 +22,14 @@ pub mod event;
 pub mod index;
 pub mod label;
 pub mod trace;
+
+use recode_core::TakeId;
+use recode_store::Store;
+use std::path::PathBuf;
+
+/// Where the recording of `take` is and everything that belongs to it: beside the database that has the conversation.
+/// `None` when that is only in memory.
+pub fn folder(db: &Store, take: &TakeId) -> Option<PathBuf> {
+    let beside = db.path()?.parent()?;
+    Some(beside.join("takes").join(take.as_str()))
+}

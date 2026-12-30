@@ -352,7 +352,8 @@ impl Agent {
             Err(e) => return Ok(ToolOutput::error(e)),
         };
 
-        let mut sub = self.helper_agent(self.helper_model(), &repo_root)?;
+        let told = (call, "librarian", question);
+        let mut sub = self.helper_agent(self.helper_model(), &repo_root, told)?;
         sub.profile = AgentProfile::SearchSubagent;
         sub.normal_turn_request_limit = max_steps;
         if let Some(budget) = &self.budget {

@@ -141,6 +141,12 @@ See [Riffs](RIFFS.md).
 | `bounce.threshold_percent` | `90` | How full it is then, in percent. Also `--compact-at`. `--ultraspeed` uses 65 when no settings file sets this or `bounce.enabled` |
 | `bounce.mode` | `"deterministic"` | `deterministic`: pointers into the saved conversation, without a model. `llm`: a summary by a model. Also `--compact-mode` |
 
+## Thread Debugger
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `debugger.record` | `true` | Write down when each step of a saved conversation happened, which the [Thread Debugger](DEBUGGER.md) shows. It stays on this computer. `false`: the timeline has only what the conversation itself has |
+
 ## Helpers and checks
 
 | Setting | Default | What it does |

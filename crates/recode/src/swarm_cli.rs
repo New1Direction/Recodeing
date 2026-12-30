@@ -201,6 +201,7 @@ impl Needs {
             gate_mode: permissions::mode_of(perms.gate),
             tools: settings.tools.clone(),
             store: self.store,
+            is_recording: settings.debugger.record,
             dirs: self.dirs,
             check: match args.swarm_check.clone() {
                 Some(command) => Some(SwarmCheck {

@@ -632,7 +632,7 @@ impl Agent {
                 "the turn was interrupted before the editable helpers ran".into(),
             ));
         }
-        let kit = self.helper_kit();
+        let kit = self.helper_kit(call);
         let futures = input
             .tasks
             .into_iter()
@@ -813,7 +813,7 @@ impl Agent {
             Ok(prepared) => prepared,
             Err(output) => return Ok(output),
         };
-        let kit = self.helper_kit();
+        let kit = self.helper_kit(call);
         let futures = input.tasks.into_iter().map(|item| {
             let budget = prepared.budget.clone();
             let copy = &prepared.copy;

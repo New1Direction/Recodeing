@@ -59,7 +59,7 @@ pub struct Rest<'a> {
     pub system: Option<Kept<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Kept<'a>>,
-    /// What is left of it: the model, the limits and the settings, with `null` in the place of what is told apart.
+    /// What is left of it: the model, the limits and the other settings, by the names that a request has for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
 }
