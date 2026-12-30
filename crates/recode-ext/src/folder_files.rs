@@ -8,7 +8,8 @@
 //! - At most [`MOST_FILES`] files and [`MOST_BYTES`] together. A folder with more has no list, and the error says which
 //!   limit it is: a copy of a part would pass for the whole.
 //! - A file over [`LARGEST_FILE`] is not on the list and does not count for the sum. Such files are counted.
-//! - A link is on the list as a link. What it leads to is not looked at. A repository inside the folder is passed over.
+//! - A link is on the list as a link. What it leads to is not looked at.
+//! - Of a repository inside the folder the files are on the list, as they are now. Its history is not.
 
 use ignore::WalkBuilder;
 use std::fs;
@@ -21,7 +22,7 @@ pub const LARGEST_FILE: u64 = 8 * 1024 * 1024;
 const MOST_NAMES: usize = 10 * MOST_FILES;
 
 /// Names of folders that mostly hold what a program can make again.
-const MADE_AGAIN: [&str; 22] = [
+pub const MADE_AGAIN: [&str; 22] = [
     ".cache",
     ".git",
     ".gradle",
@@ -143,8 +144,6 @@ fn is_passed_over(root: &Path, path: &Path) -> bool {
     let own = path.strip_prefix(root.join(".recode"));
     MADE_AGAIN.contains(&&*name)
         || own.is_ok_and(|own| OWN_COPIES.iter().any(|copies| own == Path::new(copies)))
-        // A repository of its own, or a copy that has one elsewhere.
-        || fs::symlink_metadata(path.join(".git")).is_ok()
 }
 
 /// The folder that could not be read, by its path in `folder`. A rule file that cannot be understood is no folder.
@@ -206,6 +205,7 @@ mod tests {
                 ".hidden",
                 ".recode/rules.md",
                 "a.txt",
+                "inner/a.txt",
                 "link",
                 "src/main.rs"
             ]

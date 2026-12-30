@@ -329,7 +329,7 @@ impl Checkout {
 /// Whether `folder` is in a repository: its own, or that of a folder around it. Reads the disk and starts no program. One
 /// that is there and cannot be read counts too, so that whoever needs it says what is wrong with it.
 pub fn is_in_repository(folder: &Path) -> bool {
-    match resolve_project_git(folder) {
+    match resolve_own_git(folder) {
         // A folder that is only called `.git` is none.
         Ok(found) => found.git_dir.open_file(Path::new("HEAD")).is_ok(),
         Err(CheckoutError::NotRepository(_)) => false,
@@ -337,9 +337,31 @@ pub fn is_in_repository(folder: &Path) -> bool {
     }
 }
 
+/// As [`resolve_own_git`], or the repository that Recodeing keeps for a folder without one ([`super::private`]).
+fn resolve_project_git(project: &Path) -> Result<ProjectGit, CheckoutError> {
+    let none = match resolve_own_git(project) {
+        Err(none @ CheckoutError::NotRepository(_)) => none,
+        found => return found,
+    };
+    let Some(dir) = super::private::of(project) else {
+        return Err(none);
+    };
+    let git_dir = PinnedDir::open(&dir)?;
+    let common_id = git_dir.identity().map_err(|why| CheckoutError::Io {
+        path: dir,
+        why: why.to_string(),
+    })?;
+    Ok(ProjectGit {
+        repo_root: Some(PinnedDir::open(project)?.real_path().to_path_buf()),
+        common_dir: git_dir.try_clone()?,
+        git_dir,
+        common_id,
+    })
+}
+
 /// Resolves `project`'s Git directory and common directory strictly from the project side without
 /// invoking `git`.
-fn resolve_project_git(project: &Path) -> Result<ProjectGit, CheckoutError> {
+fn resolve_own_git(project: &Path) -> Result<ProjectGit, CheckoutError> {
     let held_project = PinnedDir::open(project)?;
     let start_real = held_project.real_path().to_path_buf();
     for ancestor in start_real.ancestors() {

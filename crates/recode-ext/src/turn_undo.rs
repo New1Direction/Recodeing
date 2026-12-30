@@ -393,6 +393,24 @@ impl TurnUndoGuard {
         }
     }
 
+    /// How `files` are now, for somebody who writes them after making sure that no turn is at work: this is not noted as
+    /// one. Nothing is entered when the program ends before the guard is dropped.
+    pub fn of_files(
+        project_root: &Path,
+        base_undo_dir: &Path,
+        label: &str,
+        files: &[PathBuf],
+    ) -> Self {
+        let mut guard = Self::capture_by(project_root, base_undo_dir, label, Look::NamedFiles);
+        if let Some(record) = guard.record.take() {
+            record.settled().remove();
+        }
+        for file in files {
+            guard.capture_before_edit(&file.to_string_lossy());
+        }
+        guard
+    }
+
     /// Captures `path`'s pre-edit state on demand when it was not already covered by the initial
     /// workspace snapshot (for example in projects with more than 1,500 files). Only the first
     /// call for a given path during the turn records it, preserving the true pre-turn state.
