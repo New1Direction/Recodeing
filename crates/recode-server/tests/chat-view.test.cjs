@@ -59,7 +59,6 @@ test("the key that stands on an answer gives that answer", async () => {
   for (const options of [["Allow once", NETWORK, ALWAYS, "Deny"], ["Allow once", ALWAYS, "Deny"], ["Allow once", "Deny"]]) {
     for (const wanted of options) {
       const { page, a } = await atWork();
-      page.load("change-review.js");
       page.page.CSS = { escape: String };
       page.load("agent-ready.js");
       a.keep(permission(options));
@@ -76,7 +75,6 @@ test("the key that stands on an answer gives that answer", async () => {
 
 test("a question says in plain words how far each answer goes", async () => {
   const { page, a } = await atWork();
-  page.load("change-review.js");
   a.keep(permission(["Allow once", ALWAYS, "Deny"]));
   const said = page.$("question").textContent;
   assert.doesNotMatch(said, /PERMISSION|QUESTION|DECISION|complete proposed call/);
@@ -86,7 +84,6 @@ test("a question says in plain words how far each answer goes", async () => {
 
 test("why the agent asks is a list, and closing a permission question is saying no", async () => {
   const { page, a } = await atWork();
-  page.load("change-review.js");
   a.keep(permission(["Allow once", "Deny"]));
   const [why] = page.$("question").querySelectorAll(".review-item");
   assert.equal(why.textContent, "- it asks to run outside the sandbox");
@@ -99,7 +96,6 @@ test("the network can be allowed for the folder in the question itself", async (
     [[NETWORK, ALWAYS], /only this one.*in this folder.*stay in the sandbox.*every gh command in this project/],
   ]) {
     const { page, a } = await atWork();
-    page.load("change-review.js");
     a.keep(permission(["Allow once", ...between, "Deny"]));
     assert.equal(page.$("question").hidden, false);
     assert.match(page.$("question-hint").textContent, said);

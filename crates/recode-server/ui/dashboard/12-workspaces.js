@@ -24,26 +24,35 @@ function openWorkspacePopover() {
 }
 
 function closeChangesModal() {
-  if (ui["changes-modal"]) ui["changes-modal"].hidden = true;
+  const panel = ui["changes-modal"];
+  if (!panel || panel.hidden) return;
+  if (panel.contains(document.activeElement)) ui["changes-trigger"]?.focus();
+  panel.hidden = true;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "false");
 }
 
-function openChangesModal() {
+/**
+ * Opens Changes at one of its pages: "files", "steps", "problems" or "checkpoints". `at` says where to begin there: a
+ * `path` and a `line` of a file, or the `range` of the steps.
+ */
+async function openChangesModal(page = "files", at = {}) {
   closeTransientPopovers("changes-modal");
   if (!ui["changes-modal"]) return;
   ui["changes-modal"].hidden = false;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
-  setBanner(ui["changes-feedback"], "");
-  void loadChanges(true);
-  void loadChangesPrStatus();
-  renderChangesCommentsBar();
+  const isRead = loadChanges(true);
+  try {
+    await Promise.all([loadPart("diff-view", { hasStyle: true }), loadPart("changes-view", { hasStyle: true })]);
+    await globalThis.RecodeChanges.open(page, at, isRead);
+  } catch (error) {
+    closeChangesModal();
+    showMagicToast("Changes could not be opened", error.message, "error");
+  }
 }
 
 /** Opens the changes at the file `path`. */
 function showChange(path) {
-  selectedDiffPath = path;
-  diffPathPicked = true;
-  openChangesModal();
+  void openChangesModal("files", { path });
 }
 
 const cliName = (cli) => ({ claude: "Claude Code", codex: "Codex", pi: "Pi" })[cli] ?? cli;
@@ -225,75 +234,23 @@ async function toggleDoguMcp() {
   }
 }
 
-// renderChangesUi, which draws the Changes panel and the chat's changes bar, is in changes-panel.js.
-
+/** Reads what is different in the files. changes-panel.js shows it. */
 async function loadChanges(showErrors = false) {
+  const turn = (changesAsked += 1);
+  let wrong = "The dashboard did not answer, so the changes could not be read.";
   try {
-    const res = await fetch("/api/changes", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    renderChangesUi(data);
-  } catch {
-    if (showErrors) {
-      setBanner(ui["changes-feedback"], "Could not inspect workspace changes.", "error");
-    }
-  }
-}
-
-async function pushChangesUi() {
-  try {
-    setBanner(ui["changes-feedback"], "Pushing to remote...");
-    const res = await fetch("/api/changes/push", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-    });
+    const res = await fetch("/api/changes", { credentials: "same-origin", headers: apiHeaders(false) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setBanner(ui["changes-feedback"], safe(data.message || "git push failed."), "error");
+    if (res.ok) {
+      renderChangesUi(data, turn);
       return;
     }
-    setBanner(ui["changes-feedback"], safe(data.output || "Pushed to remote."), "ok");
+    wrong = data.message || "The changes could not be read.";
   } catch {
-    setBanner(ui["changes-feedback"], "Network error while pushing.", "error");
-  } finally {
-    pendingAction = null;
+    // The line is down: `wrong` says so.
   }
+  if (showErrors) sayOfChanges(wrong, "error");
 }
-
-ui["changes-commit-btn"]?.addEventListener("click", () => {
-  pendingAction = commitChangesUi();
-});
-// Asks the agent to split the uncommitted changes into a few clean commits. It runs as a
-// normal task in the chat, under the same permission mode; it never pushes.
-const TIDY_COMMITS_PROMPT = [
-  "Tidy my uncommitted changes into a few clean commits.",
-  "Group related changes into one commit each, in an order that builds up logically.",
-  "When one file mixes unrelated changes, stage only part of it (for example `git apply --cached` with a partial patch).",
-  "Write short, clear messages in this project's style (look at `git log` first).",
-  "Only commit what is already changed: do not edit any file, push, or rewrite existing commits.",
-  "When you are done, show the new commits with `git log --oneline` and say if anything was left uncommitted.",
-].join(" ");
-ui["changes-tidy-btn"]?.addEventListener("click", () => {
-  if (active) {
-    setBanner(ui["changes-feedback"], "The agent is working. Tidy the commits when it finishes.", "error");
-    return;
-  }
-  if (typeof closeChangesModal === "function") closeChangesModal();
-  void submitPromptText(TIDY_COMMITS_PROMPT);
-});
-ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    pendingAction = commitChangesUi();
-  }
-});
-ui["changes-push-btn"]?.addEventListener("click", () => {
-  pendingAction = pushChangesUi();
-});
 
 function setRoleStatus(role, badgeText, running, detail) {
   const badge = ui[`role-badge-${role}`];
@@ -623,17 +580,10 @@ ui["dogu-toggle-btn"]?.addEventListener("click", () => {
 
 ui["changes-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (ui["changes-modal"]?.hidden) openChangesModal();
+  if (ui["changes-modal"]?.hidden) void openChangesModal();
   else closeChangesModal();
 });
 ui["changes-close"]?.addEventListener("click", closeChangesModal);
-ui["changes-refresh-btn"]?.addEventListener("click", () => void loadChanges(true));
-ui["checkpoint-save-btn"]?.addEventListener("click", () => {
-  pendingAction = createCheckpoint();
-});
-ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
-  pendingAction = rewindToCheckpoint();
-});
 
 ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
 ui["orch-tab-hooks"]?.addEventListener("click", () => switchOrchSubtab("hooks"));

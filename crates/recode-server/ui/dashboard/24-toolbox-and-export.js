@@ -477,80 +477,6 @@ function showToolboxReview(scriptName, review) {
   host.scrollIntoView?.({ block: "nearest" });
 }
 
-async function runChangesReview(pathFilter = "") {
-  if (!ui["changes-review-panel"]) return;
-  ui["changes-review-panel"].hidden = false;
-  if (ui["changes-review-summary"]) {
-    ui["changes-review-summary"].textContent = "Reviewing changes…";
-  }
-  ui["changes-review-list"]?.replaceChildren();
-  try {
-    const res = await fetch("/api/changes/review", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify(pathFilter ? { path: pathFilter } : {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (ui["changes-review-summary"]) {
-        ui["changes-review-summary"].textContent = data.message || `Review failed (${res.status})`;
-      }
-      return;
-    }
-    if (ui["changes-review-summary"]) {
-      ui["changes-review-summary"].textContent = safe(data.summary || "Review complete.");
-    }
-    const findings = Array.isArray(data.findings) ? data.findings : [];
-    for (const f of findings) {
-      const li = document.createElement("li");
-      li.className = "changes-review-row";
-      const meta = document.createElement("div");
-      meta.className = "changes-review-meta";
-      const titleRow = document.createElement("div");
-      titleRow.className = "changes-review-title";
-      const sev = document.createElement("span");
-      sev.className = `review-sev-pill ${safe(f.severity || "suggestion")}`;
-      sev.textContent = safe(f.severity || "note");
-      const title = document.createElement("strong");
-      title.textContent = safe(f.title || "Finding");
-      const fileLink = document.createElement("button");
-      fileLink.type = "button";
-      fileLink.className = "button quiet tiny";
-      fileLink.textContent = `${safe(f.path)}:${Number(f.line || 1)}`;
-      fileLink.addEventListener("click", () => {
-        closeChangesModal();
-        switchView("files");
-        void openEditorFile(f.path);
-      });
-      titleRow.append(sev, title, fileLink);
-      const detail = document.createElement("span");
-      detail.className = "changes-review-detail";
-      detail.textContent = safe(f.detail || "");
-      meta.append(titleRow, detail);
-
-      const fixBtn = document.createElement("button");
-      fixBtn.type = "button";
-      fixBtn.className = "button secondary tiny";
-      fixBtn.textContent = "Fix in Chat";
-      fixBtn.addEventListener("click", () => {
-        closeChangesModal();
-        switchView("session");
-        if (ui.prompt) {
-          ui.prompt.value = safe(f.fix_prompt || `Fix issue in @${f.path}:${f.line}`);
-          ui.prompt.focus();
-        }
-      });
-      li.append(meta, fixBtn);
-      ui["changes-review-list"]?.append(li);
-    }
-  } catch {
-    if (ui["changes-review-summary"]) {
-      ui["changes-review-summary"].textContent = "Could not complete diff review.";
-    }
-  }
-}
-
 ui["sidebar-export-thread"]?.addEventListener("click", () => exportThread("md"));
 ui["handoff-close"]?.addEventListener("click", closeHandoffModal);
 ui["handoff-cancel-btn"]?.addEventListener("click", closeHandoffModal);
@@ -571,4 +497,3 @@ ui["toolbox-add-design-btn"]?.addEventListener("click", () => void createToolbox
 ui["toolbox-add-rule-btn"]?.addEventListener("click", () => void createToolboxStarter("glob_rule"));
 ui["toolbox-add-script-btn"]?.addEventListener("click", () => void createToolboxStarter("toolbox_script"));
 ui["toolbox-refresh-btn"]?.addEventListener("click", () => void loadToolbox());
-ui["changes-review-btn"]?.addEventListener("click", () => void runChangesReview());

@@ -59,9 +59,6 @@ let orchConfigState = null;
 let lastAutoRoute = null;
 let workspacesState = null;
 let changesState = null;
-let selectedDiffPath = null;
-// Until the person picks a file, the Changes view follows the top file in review order.
-let diffPathPicked = false;
 let onboardingDismissed = false;
 let autoMainChatCheckedOnce = false;
 let latestMainTakeId = null;

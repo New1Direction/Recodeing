@@ -46,8 +46,6 @@ test("a question that changed nothing gets no card, however much is not committe
 
 test("a press on a file shows its changes", async () => {
   const { $, card, load, pass } = await answered();
-  load("change-review.js");
-  load("changes-panel.js");
   card().querySelectorAll(".wr-file")[1].click();
   await pass(50);
   assert.equal($("changes-modal").hidden, false);

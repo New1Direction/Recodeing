@@ -68,12 +68,57 @@ function isMarkdownPath(path) {
   return /\.(?:md|markdown|mdx)$/i.test(String(path || ""));
 }
 
-const EDITOR_TOKEN_RE_PY =
-  /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|return|import|from|as|if|elif|else|for|while|in|try|except|finally|with|async|await|yield|pass|break|continue|raise|assert|lambda|True|False|None|and|or|not|is|export|local|then|fi|done|esac)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
-const EDITOR_TOKEN_RE_DEFAULT =
-  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][\w-]*\b[^>]*>|\b(?:fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|const|static|async|await|function|return|if|else|for|while|loop|in|of|switch|case|break|continue|class|extends|import|from|export|type|interface|true|false|null|undefined|None|self|Self)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
-const EDITOR_KEYWORD_RE =
-  /^(?:def|class|fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|function|return|if|elif|else|for|while|loop|in|of|switch|case|break|continue|import|from|export|async|await|try|except|finally|with|yield|pass|raise|assert|const|static|type|interface|True|False|None|true|false|null|undefined|and|or|not|is|local|then|fi|done|esac)$/;
+// The colours of code. Nothing is parsed: words, texts, numbers and comments are told apart by how they look.
+const CODE_WORDS = {
+  "#": "and|as|assert|async|await|break|class|continue|def|done|elif|else|esac|except|export|false|False|fi|finally|for|from|if|import|in|is|lambda|local|None|not|or|pass|raise|return|then|true|True|try|while|with|yield",
+  "//": "as|async|await|break|case|catch|class|const|continue|crate|else|enum|export|extends|false|finally|fn|for|from|func|function|if|impl|import|in|interface|let|loop|match|mod|mut|new|nil|None|null|of|pub|return|self|Self|static|struct|switch|this|throw|trait|true|try|type|undefined|use|var|where|while|yield",
+};
+const CODE_COMMENTS = {
+  "#": /#[^\n]*/, "//": /\/\/[^\n]*|\/\*[\s\S]*?\*\//, "/*": /\/\*[\s\S]*?\*\//, "--": /--[^\n]*/, "<!--": /<!--[\s\S]*?-->/,
+};
+const CODE_IS_PROSE = /\.(?:md|markdown|mdx|txt|log|csv)$/i;
+const CODE_HAS_TAGS = /\.(?:html?|xml|svg|vue|svelte|[cm]?jsx?|tsx)$/i;
+const codeReaders = new Map();
+
+/** What finds the next coloured piece in a file like `path`. The name of the group that matched is its colour. */
+function codeReader(path) {
+  const sign = getFileLang(path).comment.trim();
+  const isRust = /\.rs$/i.test(path);
+  const hasTags = CODE_HAS_TAGS.test(path);
+  const kind = `${sign}${isRust}${hasTags}`;
+  if (!codeReaders.has(kind)) {
+    const texts = [/`(?:\\.|[^`\\])*`/, /"(?:\\.|[^"\\\n])*"/, /'(?:\\.|[^'\\\n])*'/];
+    // 'a is a lifetime there, and not the beginning of a text.
+    if (isRust) texts.splice(0, 3, /"(?:\\.|[^"\\])*"/, /'(?:\\[^']+|[^'\\])'/);
+    if (sign === "#") texts.splice(0, 1, /"""[\s\S]*?"""/, /'''[\s\S]*?'''/);
+    if (sign === "<!--") texts.splice(0, 3, /"[^"\n]*"/);
+    const words = CODE_WORDS[sign];
+    const groups = {
+      com: [CODE_COMMENTS[sign]],
+      ...(hasTags ? { tag: [/<\/?[A-Za-z][\w-]*\b[^>\n]*>/] } : {}),
+      str: texts,
+      ...(words ? { kw: [new RegExp(`\\b(?:${words})\\b`)], num: [/\b\d+(?:\.\d+)?\b/], fn: [/\b[A-Za-z_]\w*(?=\s*\()/] } : {}),
+    };
+    const all = Object.entries(groups).map(([name, ways]) => `(?<${name}>${ways.map((way) => way.source).join("|")})`);
+    codeReaders.set(kind, new RegExp(all.join("|"), "g"));
+  }
+  return codeReaders.get(kind);
+}
+
+/** `text` in pieces, each with the class of its colour, or "" for the colour of text. */
+function codeParts(text, path) {
+  if (CODE_IS_PROSE.test(path)) return [["", text]];
+  const parts = [];
+  let at = 0;
+  for (const found of text.matchAll(codeReader(path))) {
+    if (found.index > at) parts.push(["", text.slice(at, found.index)]);
+    const color = Object.keys(found.groups).find((name) => found.groups[name] !== undefined);
+    parts.push([`tok-${color}`, found[0]]);
+    at = found.index + found[0].length;
+  }
+  if (at < text.length) parts.push(["", text.slice(at)]);
+  return parts;
+}
 
 function formatBytes(n) {
   const bytes = Number(n || 0);
@@ -98,37 +143,14 @@ function renderSyntaxHighlight(text, path) {
     pre.textContent = src.endsWith("\n") ? `${src} ` : src;
     return;
   }
-  const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
-  const tokenRe = ext === "py" || ext === "sh" ? EDITOR_TOKEN_RE_PY : EDITOR_TOKEN_RE_DEFAULT;
-  tokenRe.lastIndex = 0;
   const frag = document.createDocumentFragment();
-  let last = 0;
-  let m;
-  while ((m = tokenRe.exec(src)) !== null) {
-    if (m.index > last) {
-      frag.append(document.createTextNode(src.slice(last, m.index)));
+  for (const [color, piece] of codeParts(src, String(path || ""))) {
+    const part = color ? document.createElement("span") : document.createTextNode(piece);
+    if (color) {
+      part.className = color;
+      part.textContent = piece;
     }
-    const tok = m[0];
-    const span = document.createElement("span");
-    if (tok.startsWith("#") || tok.startsWith("//") || tok.startsWith("/*")) {
-      span.className = "tok-com";
-    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) {
-      span.className = "tok-str";
-    } else if (tok.startsWith("<")) {
-      span.className = "tok-tag";
-    } else if (/^\d/.test(tok)) {
-      span.className = "tok-num";
-    } else if (EDITOR_KEYWORD_RE.test(tok)) {
-      span.className = "tok-kw";
-    } else {
-      span.className = "tok-fn";
-    }
-    span.textContent = tok;
-    frag.append(span);
-    last = tokenRe.lastIndex;
-  }
-  if (last < src.length) {
-    frag.append(document.createTextNode(src.slice(last)));
+    frag.append(part);
   }
   if (src.endsWith("\n")) {
     frag.append(document.createTextNode(" "));

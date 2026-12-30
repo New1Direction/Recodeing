@@ -11,7 +11,9 @@ const assert = require("node:assert/strict");
 const { Element, Event, Node, markup, smallDocument } = require("./small_dom.cjs");
 
 const ui = (name) => fs.readFileSync(path.join(__dirname, "../ui", name), "utf8");
-const BEFORE = ["dollars.js", "receipt.js", "commands.js", "chat-activity.js", "chat-images.js", "chat-media.js", "run-choices.js"];
+const BEFORE = [
+  "dollars.js", "receipt.js", "commands.js", "change-review.js", "chat-activity.js", "chat-images.js", "chat-media.js", "changes-panel.js", "run-choices.js",
+];
 const TOKEN = "a".repeat(64);
 const nothing = () => {};
 
