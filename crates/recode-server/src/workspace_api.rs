@@ -440,3 +440,16 @@ pub(crate) async fn toggle_dogu(
 
     get_workspaces(State(state), headers).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::dir_display_name;
+    use std::path::Path;
+
+    #[test]
+    fn a_folder_goes_by_its_name_and_the_root_folder_by_its_path() {
+        assert_eq!(dir_display_name(Path::new("/Users/ada/notes")), "notes");
+        assert_eq!(dir_display_name(Path::new("/Users/ada")), "ada");
+        assert_eq!(dir_display_name(Path::new("/")), "/");
+    }
+}

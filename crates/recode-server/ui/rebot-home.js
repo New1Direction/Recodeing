@@ -615,6 +615,8 @@
       headPills.append(make("span", `rebot-status-pill${needsCount > 0 ? " is-alert" : ""}`, statusText));
     }
     header.append(orb, make("h1", "rebot-canvas-title", "What should we build?"), headPills);
+    // Such as that it is the home folder, or read-only.
+    if (ws?.notices?.length) header.append(make("p", "rebot-card-meta", ws.notices.join(" ")));
     shell.append(header);
 
     const form = make("form", "rebot-composer-card");

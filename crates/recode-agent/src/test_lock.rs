@@ -322,7 +322,7 @@ mod tests {
             std::fs::create_dir_all(top.join(folder)).unwrap();
             std::fs::write(top.join(folder).join("a.test.ts"), text).unwrap();
         }
-        let snap = TestLockSnapshot::capture(&top.join("project"));
+        let snap = TestLockSnapshot::capture(&top.join("project"), false);
         assert_eq!(snap.locked_count(), 1);
         (temp, top, snap)
     }
@@ -384,7 +384,7 @@ mod tests {
         let (_temp, top, _) = locked();
         let (root, file) = (top.join("project"), top.join("project/tests/a.test.ts"));
         std::fs::hard_link(&file, top.join("second")).unwrap();
-        let snap = TestLockSnapshot::capture(&root);
+        let snap = TestLockSnapshot::capture(&root, false);
         assert_eq!(snap.verify_and_restore(&root), None);
 
         std::fs::write(top.join("second"), "assert(true);\n").unwrap();
