@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 static CHANGE: Mutex<()> = Mutex::new(());
 
-fn alone() -> MutexGuard<'static, ()> {
+pub(super) fn alone() -> MutexGuard<'static, ()> {
     // It guards no value that a panic could have left half changed.
     CHANGE.lock().unwrap_or_else(PoisonError::into_inner)
 }

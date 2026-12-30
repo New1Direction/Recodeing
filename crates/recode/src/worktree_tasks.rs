@@ -17,7 +17,7 @@ use recode_agent::budget::RunBudget;
 use recode_agent::worktree::WorktreeResult;
 use recode_core::config::{BoothNetwork, GateSettings, Settings};
 use recode_core::{Answer, CancellationToken, Coded, Effort, Provider};
-use recode_tools::{Booth, ExecutionOptions};
+use recode_tools::{Booth, ExecutionOptions, folder_copies};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -42,6 +42,15 @@ pub(crate) async fn run(
         connection.pair.as_ref(),
         unused_models::Run::Worktrees,
     );
+    let data = recode_core::paths::Dirs::from_env()?.data;
+    let start = folder_copies::ready(&folders.cwd, Some(&data), Some(&folders.home));
+    let start = start.map_err(|why| {
+        let said = format!("nothing was started: {why}. Without `--worktree-task`, one agent works in the folder itself");
+        anyhow::Error::new(why).context(said)
+    })?;
+    if let Some(note) = start.note {
+        eprintln!("recode: {note}");
+    }
     // Before there is a worktree: a model that cannot be used stops the run.
     let helper = agent_models::helper_model(args, settings, connection, &mut Vec::new())?;
     let interrupts = install_interrupts()?;
@@ -60,6 +69,10 @@ pub(crate) async fn run(
         recode_agent::worktree::WorktreeConfig {
             auto_merge: args.worktree_merge,
             cancel,
+            folders: Some(recode_agent::worktree::Folders {
+                data,
+                home: Some(folders.home.clone()),
+            }),
             ..recode_agent::worktree::WorktreeConfig::default()
         },
         move |path, task| {

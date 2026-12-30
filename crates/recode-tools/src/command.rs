@@ -16,8 +16,10 @@ use kept::Kept;
 pub(crate) use kept::OUTPUT_OMITTED;
 pub use options::{Booth, ExecutionOptions, TestRoom};
 use recode_core::config::BoothNetwork;
+use recode_core::paths::Dirs;
 use recode_core::{Display, ToolOutput};
 use recode_ffi::{NativeError, ProcessOptions};
+use recode_gate::home_folder::BoothHome;
 use serde_json::json;
 use snapshot::{diff_snapshots, format_change_report, snapshot_workspace};
 use std::ffi::OsString;
@@ -34,6 +36,18 @@ pub const BOOTH_UNAVAILABLE: &str = "booth_unavailable";
 const JAIL_FAILURE_PREFIX: &str = "recode jail: ";
 /// The jail launcher's exit status when the sandbox could not be applied (`rcn_jail_main`).
 const JAIL_NOT_CONFINED: i32 = 126;
+
+/// What the model is told about the files a command changed when the project is the home folder.
+const CHANGES_NOT_LOOKED_FOR: &str = "\n--- files changed ---\nnot looked for: the project is the person's home folder, too large to look through after a command. Name the files you changed yourself.\n";
+
+/// What `root` or a folder of `writable` holds of the home folder that stays as it is.
+fn kept_in_home(root: &Path, writable: &[PathBuf], home: Option<&Path>) -> Option<BoothHome> {
+    let places: Vec<&Path> = std::iter::once(root)
+        .chain(writable.iter().map(PathBuf::as_path))
+        .collect();
+    let own = Dirs::from_env().map(|dirs| vec![dirs.config, dirs.data]);
+    recode_gate::home_folder::for_booth(home?, &places, &own.unwrap_or_default())
+}
 
 /// A command the booth could not confine: it did not run, and the refusal says so with a code.
 fn booth_refused(what: &str, options: &ExecutionOptions) -> ToolOutput {
@@ -77,6 +91,7 @@ pub(crate) fn run_command(
     options.env_allow.add_to(&mut env);
     let secrets = options.env_allow.secrets();
     let mut go_cache = None;
+    let home = options.home_folder();
     let confinement = match options.booth {
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
@@ -94,12 +109,15 @@ pub(crate) fn run_command(
             };
             let mut writable = options.writable_roots.clone();
             writable.extend(cache.clone());
+            let kept = kept_in_home(root, &writable, home.as_deref());
             let policy = recode_ffi::JailPolicy {
                 root,
                 writable: &writable,
                 protected: &options.protected_paths,
                 unreadable,
                 git_guard: options.git_guard,
+                home: kept.as_ref().map(|kept| kept.home.as_path()),
+                home_kept: kept.as_ref().map_or(&[], |kept| &kept.kept),
                 network: options.network,
             };
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
@@ -121,7 +139,9 @@ pub(crate) fn run_command(
         }
         Booth::Vm => return ToolOutput::error("the VM command could not be prepared"),
     };
-    let before_snapshot = if options.skip_shell_change_report {
+    // Nothing looks through a whole home folder to see what one command changed in it.
+    let wide = recode_ext::home_folder::wide(root, home.as_deref());
+    let before_snapshot = if options.skip_shell_change_report || wide.is_some() {
         None
     } else {
         Some(snapshot_workspace(
@@ -215,6 +235,7 @@ pub(crate) fn run_command(
             protected: &options.protected_paths,
             git_guard: options.git_guard,
             unreadable: unreadable_requested(&options.unreadable_paths),
+            holds_home: wide.is_some(),
             network_off: options.network != BoothNetwork::Allow,
             stdout: &result.stdout,
             stderr: &result.stderr,
@@ -222,6 +243,9 @@ pub(crate) fn run_command(
     {
         text.push_str(&hint);
         hinted = true;
+    }
+    if wide.is_some() && !options.skip_shell_change_report {
+        text.push_str(CHANGES_NOT_LOOKED_FOR);
     }
     let (shell_writes_detected, changed_files_json) = match &change_report {
         Some(report) => {
@@ -244,7 +268,8 @@ pub(crate) fn run_command(
                 "added": Vec::<String>::new(),
                 "modified": Vec::<String>::new(),
                 "deleted": Vec::<String>::new(),
-                "truncated": false,
+                // In a home folder there may be more: nothing was looked for.
+                "truncated": wide.is_some(),
             }),
         ),
     };

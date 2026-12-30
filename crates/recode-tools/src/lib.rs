@@ -16,6 +16,7 @@ mod command;
 pub mod computer_use;
 mod files;
 mod find;
+pub mod folder_copies;
 mod graph;
 mod graph_cache;
 mod held_folder;

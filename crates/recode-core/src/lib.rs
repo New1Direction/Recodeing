@@ -17,6 +17,7 @@
 //! | [`config`] | The typed settings tree. |
 //! | [`booth_platform`] | What this system's command booth can promise. |
 //! | [`paths`] | Where settings, data and cache live. |
+//! | [`home_folder`] | What differs when the project is the person's home folder. |
 //! | [`spend_ceiling`] | The spend ceiling an environment variable gives, or a person on a page. |
 //! | [`dollars`] | How an amount of dollars is written for people, and read from them. |
 //! | [`error`] | Stable error codes. |
@@ -30,6 +31,7 @@ pub mod dollars;
 pub mod error;
 pub mod event;
 pub mod gain;
+pub mod home_folder;
 pub mod host;
 pub mod ids;
 pub mod model;

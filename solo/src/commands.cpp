@@ -53,6 +53,14 @@ Result<std::vector<std::string>> booth_argv(const std::string &shell_command, co
   opts.writable_roots = writable;
   opts.unreadable_paths = unreadable.empty() ? nullptr : unreadable.data();
   opts.git_guard_root = caps.hide_reads != 0 ? booth.workspace.c_str() : nullptr;
+  // In a home folder, the settings of programs and what new shells run stay as they are.
+  std::vector<std::string> kept = kept_at_home(booth.workspace);
+  std::vector<const char *> kept_paths;
+  for (const std::string &path : kept) kept_paths.push_back(path.c_str());
+  kept_paths.push_back(nullptr);
+  std::string home = kept.empty() ? "" : real_path(env("HOME"));
+  opts.home_root = kept.empty() ? nullptr : home.c_str();
+  opts.home_kept = kept_paths.data();
   char **wrapped = nullptr;
   std::string self = self_path();
   rcn_status status = rcn_jail_wrap(self.c_str(), &opts, argv.data(), &wrapped);

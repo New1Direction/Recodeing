@@ -42,6 +42,7 @@ async function runWorkspaceSearch() {
     meta.textContent = data.truncated
       ? `${matches.length}+ matches (showing first ${matches.length})`
       : `${matches.length} ${matches.length === 1 ? "match" : "matches"}`;
+    if (data.note) meta.textContent += `. ${safe(data.note)}`;
     resultsBox.replaceChildren();
     if (matches.length === 0) {
       const li = document.createElement("li");
@@ -228,6 +229,7 @@ function readFilesList() {
     filesReadAt = performance.now();
     workspaceFilesList = Array.isArray(data.files) ? data.files : [];
     const count = workspaceFilesList.length;
+    workspaceFilesNote = safe(data.note || "");
     if (ui["files-root-label"] && data.project_name) ui["files-root-label"].textContent = safe(data.project_name);
     if (ui["files-count-pill"]) {
       ui["files-count-pill"].textContent = `${data.cut ? "First " : ""}${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;

@@ -96,6 +96,12 @@ function renderWorkspacesUi(data) {
     ui.project.textContent = shortProjectLabel(currentPath);
     ui.project.title = safe(currentPath);
   }
+  // Such as that it is the home folder, or read-only.
+  const notice = document.getElementById("folder-notice");
+  if (notice) {
+    notice.textContent = (Array.isArray(data.notices) ? data.notices : []).map(safe).join(" ");
+    notice.hidden = notice.textContent === "";
+  }
   const list = ui["workspace-recent-list"];
   if (list) {
     list.replaceChildren();

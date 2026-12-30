@@ -6,6 +6,7 @@ use crate::{
     cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api, router_api, sandbox_api,
     session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
 };
+use recode_core::home_folder::Wide;
 use recode_tools::HeldFolder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,6 +46,8 @@ pub(crate) struct Shared {
     pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
     pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
+    /// The person's home folder in a test.
+    pub(crate) home_override: Option<PathBuf>,
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) gemini_agent: Arc<gemini_agent_api::GeminiAgentManager>,
@@ -80,6 +83,19 @@ impl Shared {
         self.dirs_override
             .clone()
             .or_else(|| recode_core::paths::Dirs::from_env().ok())
+    }
+
+    /// The person's home folder, when it is known.
+    pub(crate) fn home_folder(&self) -> Option<PathBuf> {
+        let of_process = || std::env::var_os("HOME").map(PathBuf::from);
+        let home = self.home_override.clone().or_else(of_process);
+        home.filter(|home| home.is_absolute())
+    }
+
+    /// Set when the open project is the person's home folder, or holds it. Nothing looks through such a folder: it takes
+    /// long, and macOS asks the person about Photos, Contacts and other folders in it.
+    pub(crate) fn wide(&self) -> Option<Wide> {
+        recode_ext::home_folder::wide(&self.current_project(), self.home_folder().as_deref())
     }
 
     /// Where folders are made for what a program outside the sandbox runs or reads. No command can change what is in one.

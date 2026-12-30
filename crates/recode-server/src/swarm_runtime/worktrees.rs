@@ -4,11 +4,12 @@ use super::board::{append_board_post, bounded_str};
 use super::disk::save_swarm_to_disk;
 use super::{MAX_DIFF_BYTES, MERGE_CHECK_TIMEOUT, PostKind, SwarmManager, SwarmMember};
 use crate::Shared;
+use crate::folder_copies;
 use crate::worktree_commit::{
     Refused, commit_all, git, has_open_merge, look_in, lost_with, undo_merge,
 };
 use crate::worktree_list::{self, OF_MEMBER, OF_SWARMS};
-use recode_tape::checkout::git_command;
+use recode_tape::checkout::git_command_in;
 use recode_tape::redact::redact_string;
 use recode_tools::HeldFolder;
 use serde_json::{Value, json};
@@ -206,7 +207,12 @@ impl SwarmManager {
             run_pre_merge_check(cmd_str, &wt_path, MERGE_CHECK_TIMEOUT).await?;
         }
 
-        refuse_unsettled_project(&project, branch).await?;
+        let start = folder_copies::ready(state, &project).await;
+        let start =
+            start.map_err(|why| format!("Nothing was merged from @{member_name}: {why}."))?;
+        if start.kept.is_none() {
+            refuse_unsettled_project(&project, branch).await?;
+        }
 
         let message = format!("swarm({swarm_id}): apply @{member_name} changes");
         commit_all(&project, &wt_path, branch, &[], &message)
@@ -215,7 +221,12 @@ impl SwarmManager {
                 Refused::uncommitted(&format!("Nothing was merged from @{member_name}"), &why)
             })?;
 
-        let stdout = merge_branch(&project, branch).await?;
+        let before = folder_copies::before_merge(state, &project, &start, branch).await;
+        let before =
+            before.map_err(|why| format!("Nothing was merged from @{member_name}: {why}."))?;
+        let merged = merge_branch(&project, branch).await;
+        folder_copies::entered(before).await;
+        let stdout = merged?;
 
         let check_note = clean_check
             .as_deref()
@@ -294,9 +305,8 @@ async fn refuse_unsettled_project(project: &Path, branch: &str) -> Result<(), St
 async fn merge_branch(project: &Path, branch: &str) -> Result<String, String> {
     // Not `worktree_commit::git`: a merge prints what conflicts, so both of its outputs are told.
     let held = HeldFolder::open(project)?;
-    let merge = Command::from(git_command())
+    let merge = Command::from(git_command_in(held.as_ref()))
         .args(["merge", "--no-edit", branch])
-        .current_dir(&held)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

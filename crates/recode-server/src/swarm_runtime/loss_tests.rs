@@ -309,9 +309,10 @@ async fn a_member_whose_work_is_on_its_branch_ends_without_a_question() {
 }
 
 #[tokio::test]
-async fn members_share_a_folder_that_has_no_commit_and_no_other() {
+async fn members_share_a_repository_that_has_no_commit_and_no_other() {
     let swarm = Swarm::new().await;
     let folder = tempfile::tempdir().unwrap();
+    git(folder.path(), &["init", "-q"]);
     *swarm.state.project_dir.write().unwrap() = folder.path().to_path_buf();
     let add = |name: &str| json!({ "action": "add", "name": name, "brief": "Build", "workspace": "share" });
 
@@ -321,7 +322,6 @@ async fn members_share_a_folder_that_has_no_commit_and_no_other() {
     assert_eq!(one.unwrap()["workspace"], "inherit");
 
     // A repository that Git cannot read is not one without a commit.
-    fs::create_dir(folder.path().join(".git")).unwrap();
     fs::write(folder.path().join(".git/HEAD"), "damaged").unwrap();
     let refused = swarm.action(add("two")).await.unwrap_err();
     assert!(refused.contains("Nobody was added: @two"), "{refused}");

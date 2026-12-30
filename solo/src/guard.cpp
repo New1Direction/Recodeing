@@ -28,6 +28,32 @@ constexpr Place kHome[] = {
     {".zlogin", Guard::runs}, {".zlogout", Guard::runs}, {".kshrc", Guard::runs}, {".cshrc", Guard::runs},
     {".tcshrc", Guard::runs}, {".config/fish/config.fish", Guard::runs}, {".config/fish/conf.d", Guard::runs},
 };
+// The same for a project that is the home folder or holds it, from which the tools could get here. A `*` at the end
+// stands for any ending.
+constexpr Place kAtHome[] = {
+    {"Library/LaunchAgents", Guard::runs}, {".config/autostart", Guard::runs}, {".config/systemd", Guard::runs},
+    {".config/environment.d", Guard::runs}, {".local/share/systemd", Guard::runs}, {".xprofile", Guard::runs},
+    {".xsession", Guard::runs}, {".xsessionrc", Guard::runs}, {".xinitrc", Guard::runs},
+    {"Library/Application Support/Google", Guard::keys}, {"Library/Application Support/Chromium", Guard::keys},
+    {"Library/Application Support/BraveSoftware", Guard::keys}, {"Library/Application Support/Microsoft Edge", Guard::keys},
+    {"Library/Application Support/Firefox", Guard::keys}, {"Library/Application Support/Arc", Guard::keys},
+    {"Library/Application Support/Vivaldi", Guard::keys}, {"Library/Application Support/Orion", Guard::keys},
+    {"Library/Application Support/com.operasoftware.*", Guard::keys}, {"Library/Safari", Guard::keys}, {"Library/Cookies", Guard::keys},
+    {"Library/HTTPStorages", Guard::keys}, {"Library/WebKit", Guard::keys}, {"Library/Containers/com.apple.Safari*", Guard::keys},
+    {".mozilla", Guard::keys}, {".librewolf", Guard::keys}, {".zen", Guard::keys}, {".config/google-chrome*", Guard::keys},
+    {".config/chromium", Guard::keys}, {".config/BraveSoftware", Guard::keys}, {".config/microsoft-edge*", Guard::keys},
+    {".config/vivaldi*", Guard::keys}, {".config/opera*", Guard::keys}, {"snap/firefox", Guard::keys}, {"snap/chromium", Guard::keys},
+    {"snap/brave", Guard::keys}, {"snap/opera", Guard::keys}, {"snap/vivaldi", Guard::keys}, {".var/app/org.mozilla.*", Guard::keys},
+    {".var/app/com.google.*", Guard::keys}, {".var/app/org.chromium.*", Guard::keys}, {".var/app/com.brave.*", Guard::keys},
+    {".var/app/com.microsoft.*", Guard::keys}, {".var/app/com.vivaldi.*", Guard::keys}, {".var/app/com.opera.*", Guard::keys},
+    {"Library/Keychains", Guard::keys}, {"Library/Application Support/1Password", Guard::keys},
+    {"Library/Application Support/Bitwarden", Guard::keys}, {"Library/Application Support/KeePassXC", Guard::keys},
+    {"Library/Group Containers", Guard::keys}, {".password-store", Guard::keys}, {".op", Guard::keys}, {".pki", Guard::keys},
+    {".config/op", Guard::keys}, {".config/1Password", Guard::keys}, {".config/Bitwarden", Guard::keys},
+    {".config/keepassxc", Guard::keys}, {".local/share/keyrings", Guard::keys}, {".local/share/kwalletd", Guard::keys},
+};
+// Kept from commands there, as in crates/recode-core/src/home_folder.rs.
+constexpr sv kKeptAtHome[] = {"Library", "Applications", "bin", "go/bin", "snap"};
 constexpr sv kEtc[] = {"/etc/profile", "/etc/profile.d", "/etc/bashrc", "/etc/bash.bashrc", "/etc/zshrc", "/etc/zshenv", "/etc/zprofile"};
 // In Recodeing's settings folder; the last is solo's own.
 constexpr sv kSettings[] = {"settings.json", "pedals", "rack", "solo"};
@@ -144,7 +170,32 @@ Guard guard_at(const std::string &given_root, const std::string &given_path) {
   return Guard::none;
 }
 
-Guard guard_of(const std::string &root, sv path) { return guard_at(root, cat({root, "/", path})); }
+Guard guard_of(const std::string &root, sv path) {
+  std::string whole = cat({root == "/" ? sv() : sv(root), "/", path});
+  if (Guard guard = guard_at(root, whole); guard != Guard::none) return guard;
+  std::string from = lower(root), low = lower(whole);
+  for (const std::string &home : folders().homes) {
+    if (!within(home, from == "/" ? sv() : sv(from)) || !within(low, home) || low == home) continue;
+    sv below = sv(low).substr(home.size() + 1);
+    for (const Place &place : kAtHome) {
+      std::string name = lower(std::string(place.path));
+      bool is_start = name.ends_with('*');
+      if (is_start ? below.starts_with(sv(name).substr(0, name.size() - 1)) : within(below, name)) return place.guard;
+    }
+  }
+  return Guard::none;
+}
+
+std::vector<std::string> kept_at_home(const std::string &workspace) {
+  const Folders &at = folders();
+  std::string home = real_path(at.home), root = real_path(workspace);
+  if (at.home.empty() || !within(home, root == "/" ? sv() : sv(root))) return {};
+  std::vector<std::string> kept;
+  for (sv name : kKeptAtHome) kept.push_back(cat({home, "/", name}));
+  for (const std::string &own : {real_path(at.config), real_path(at.data)})
+    if (within(own, home) && own != home) kept.push_back(own);
+  return kept;
+}
 
 std::vector<std::string> key_stores(const std::string &workspace) {
   // A link's target is not hidden when one of these would go with it.

@@ -469,7 +469,7 @@
     if (Array.isArray(res.runs) && res.runs.length > 0) {
       for (const r of res.runs) state.runs.set(r.id, r);
       updateGlobalBadges();
-        showToast(res.runs.length > 1 ? `Started ${res.runs.length} runs` : "Started");
+        showToast([res.runs.length > 1 ? `Started ${res.runs.length} runs` : "Started", res.note].filter(Boolean).join(". "));
       if (res.runs.length === 1) await selectRun(res.runs[0].id, true);
       else renderFleetGrid();
     }

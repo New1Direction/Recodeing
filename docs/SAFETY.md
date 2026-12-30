@@ -130,6 +130,31 @@ Durable goals use a workspace host, containers and a different verification mode
 before using it; a container and passing checks are not guarantees of safety or correctness.
 
 
+### When the project is your home folder
+
+You can open any folder, your home folder too, or one that holds it. Agents can then reach everything in it, so a
+project folder is safer, and Recodeing says so in one line. What is out of reach from a project inside your home folder
+stays out of reach:
+
+| Place | Commands in the sandbox | File tools |
+| --- | --- | --- |
+| Names directly in your home folder that start with a dot, such as `~/.zshrc`, `~/.config` and `~/.local` | Cannot change them, nor add one | Ask first |
+| `~/Library`, `~/Applications`, `~/bin`, `~/go/bin`, `~/snap` | Cannot change them | Ask first |
+| What a link in one of these places leads to, such as `~/dotfiles/zshrc` | Cannot change it | Ask first |
+| Keys, shell startup files, `~/.gitconfig` and Recodeing's own folders | Cannot change them; on macOS they cannot read the credential stores above | Neither read nor write them |
+| What starts by itself (`~/Library/LaunchAgents`, `~/.config/autostart`, your systemd units), browser profiles, keychains and the folders of password managers | Cannot change them | Neither read nor write them |
+
+A folder below these places that you open as the project, such as `~/.config/nvim`, is a project like any other, and
+so is one that you name in `booth.writable`.
+
+**Limits:** on Linux the sandbox can only grant access, so a command there cannot add a file or folder directly in your
+home folder. It can change what is there and work in the folders in it, and the file tools can add one. At most 16,384
+entries are granted; with more, the command does not run and says why. Links are looked for directly in your home folder and in `~/.config`,
+`~/.ssh`, `~/.local/bin` and `~/.local/share`, among the first 2,048 entries of each; one that lies deeper is not
+known. A home folder inside the temporary folder is not kept on Linux, because commands may write everything there. The browsers and
+password managers are the usual ones, by the names of their folders. With Full Access or `--booth off` commands run
+with your ordinary permissions, in a home folder as anywhere.
+
 ### What `--no-push` refuses
 
 `--no-push`, `--full-auto` and `gate.block_git_push` refuse a command line that sends commits to a remote

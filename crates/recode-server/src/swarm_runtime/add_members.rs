@@ -12,6 +12,7 @@ use super::{
     WorkspaceMode, now_ms,
 };
 use crate::Shared;
+use crate::folder_copies;
 use crate::worktree_commit::has_commit;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
@@ -73,8 +74,18 @@ impl SwarmManager {
             refuse_full_or_taken(&rec, &specs)?;
         }
         let mut added_names = Vec::with_capacity(specs.len());
+        let start = match workspace.is_isolated() {
+            true => folder_copies::ready(state, &project).await,
+            false => Ok(folder_copies::Start::default()),
+        };
+        let start = start.map_err(|why| {
+            format!(
+                "Nobody was added: {why}. One agent at a time can work in the folder itself: add one with the workspace `inherit`."
+            )
+        })?;
         let (prepared_worktrees, note) =
             prepare_worktrees(&project, data_dir.as_deref(), swarm_id, &specs, workspace).await?;
+        let note = note.or(start.note);
 
         let last_seq = {
             let mut guard = self
@@ -212,7 +223,7 @@ async fn prepare_worktrees(
         .await
         .map_err(|why| refused(first, &why))?
     {
-        let note = "This project has no Git commit yet, so there are no worktrees: the workers share your project folder.";
+        let note = "The repository of this project has no commit yet to make copies from, so the workers share your project folder.";
         return Ok((without(WorkspaceMode::Inherit), Some(note.to_string())));
     }
     let data_dir = data_dir.ok_or_else(|| refused(first, "there is no data folder"))?;

@@ -30,8 +30,8 @@
 //!   before a file is written.
 
 use super::{
-    APP_DB, Earlier, Missed, Moment, Opened, TurnFileDelta, TurnUndoEntry, TurnUndoGuard,
-    TurnUndoJournal, blob_name, create_private_dir, now_ms, order, read_blob, scan_workspace_files,
+    APP_DB, Earlier, Look, Missed, Moment, Opened, TurnFileDelta, TurnUndoEntry, TurnUndoGuard,
+    TurnUndoJournal, blob_name, create_private_dir, now_ms, order, read_blob,
 };
 use crate::state_file::StateFileError;
 use serde::{Deserialize, Serialize};
@@ -286,6 +286,8 @@ impl TurnUndoGuard {
     /// `tool` is about to run and may change files. If this process is killed, the turn can be undone
     /// up to here.
     pub fn call_begins(&mut self, tool: &str) {
+        let names_a_file = std::mem::take(&mut self.names_a_file);
+        self.is_in_doubt |= self.look == Look::NamedFiles && !names_a_file;
         let turn = Turn {
             label: self.label.clone(),
             message: self.message.clone(),
@@ -304,17 +306,17 @@ impl TurnUndoGuard {
             return;
         };
         let (root, before) = (self.project_root.clone(), Arc::clone(&self.before));
-        let targeted = self.targeted.clone();
+        let (named, how, in_doubt) = (self.named.clone(), self.look, self.is_in_doubt);
         let (bucket, path) = (self.bucket_dir.clone(), record.path.clone());
         let calls = record.calls;
         let look = move || {
             let blobs = bucket.join("blobs");
             let after = path.with_extension(AFTER);
-            let mut now = scan_workspace_files(&root, Earlier::Unwritten(&before));
+            let mut now = how.at(&root, Earlier::Unwritten(&before));
             let (files, mut missed) =
-                before.diff_with_targeted(&targeted, &mut now, &root, &blobs, &after);
+                before.diff_with_targeted(&named, &mut now, &root, &blobs, &after);
             // Doubt alone is no change.
-            if !(files.is_empty() && missed.is_empty()) {
+            if in_doubt || !(files.is_empty() && missed.is_empty()) {
                 missed.extend(before.in_doubt(&now));
             }
             let seen = Seen {

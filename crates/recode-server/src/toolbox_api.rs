@@ -1,6 +1,7 @@
 //! Read-only Oracle & Librarian subagents, Toolbox script runner, and auto-discovered
 //! `AGENTS.md` / scoped glob rules / skills inventory endpoints.
 
+use crate::toolbox_files::collect_workspace_files;
 use crate::{
     Shared, api_authenticated, json_response, oracle_model, status_response, toolbox_run,
     toolbox_trust,
@@ -25,24 +26,11 @@ use std::time::Duration;
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 32 * 1024;
-const MAX_SCAN_FILES: usize = 400;
 const MAX_FILE_READ_BYTES: usize = 128 * 1024;
 const MAX_SCRIPT_OUTPUT_BYTES: usize = 16 * 1024;
 /// A starter script: runnable by its owner, readable by others, as scripts usually are.
 const STARTER_SCRIPT_MODE: u32 = 0o755;
 const STARTER_FILE_MODE: u32 = 0o644;
-
-const SKIP_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    "node_modules",
-    "dist",
-    "dist-web",
-    ".next",
-    ".venv",
-    ".cache",
-    "__pycache__",
-];
 
 #[derive(Debug, Deserialize)]
 struct OracleRequest {
@@ -152,54 +140,6 @@ fn read_text_bounded(path: &Path, max_bytes: usize) -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-fn collect_workspace_files(root: &Path, scope_prefix: Option<&str>) -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        if out.len() >= MAX_SCAN_FILES {
-            break;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut children: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        children.sort();
-        for child in children {
-            if out.len() >= MAX_SCAN_FILES {
-                break;
-            }
-            let Ok(meta) = fs::symlink_metadata(&child) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            let Some(name) = child.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if meta.is_dir() {
-                if !SKIP_DIRS.contains(&name) {
-                    stack.push(child);
-                }
-                continue;
-            }
-            if !meta.is_file() {
-                continue;
-            }
-            if let Ok(rel) = child.strip_prefix(root) {
-                let rel_str = rel.to_string_lossy().replace('\\', "/");
-                if let Some(prefix) = scope_prefix
-                    && !rel_str.starts_with(prefix)
-                {
-                    continue;
-                }
-                out.push((rel_str, child));
-            }
-        }
-    }
-    out
 }
 
 fn tokenize_query(raw: &str) -> Vec<String> {
@@ -608,8 +548,9 @@ pub(crate) async fn run_oracle(
     let context_note = req.context.unwrap_or_default();
 
     let q_for_scan = question.clone();
+    let wide = state.wide();
     let result = tokio::task::spawn_blocking(move || {
-        let files = collect_workspace_files(&project, None);
+        let files = collect_workspace_files(&project, wide, None);
         let tokens = tokenize_query(&format!("{q_for_scan} {context_note}"));
         let mut findings = Vec::new();
         let mut ranked: Vec<(usize, String, usize, String)> = Vec::new();
@@ -771,8 +712,9 @@ pub(crate) async fn run_librarian(
 
     let project = state.current_project();
     let q_for_scan = query.clone();
+    let wide = state.wide();
     let result = tokio::task::spawn_blocking(move || {
-        let files = collect_workspace_files(&project, scope.as_deref());
+        let files = collect_workspace_files(&project, wide, scope.as_deref());
         let tokens = tokenize_query(&q_for_scan);
         let mut manifests = Vec::new();
         let mut matches = Vec::new();

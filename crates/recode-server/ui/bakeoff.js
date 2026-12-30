@@ -138,6 +138,8 @@
       if (view.isStale) view.say();
       view.isStale = false;
       // A preview would begin again each time it is drawn, so only what changed is.
+      view.note.textContent = bake.note || "";
+      view.note.hidden = !bake.note;
       const now = JSON.stringify([bake.variant_a, bake.variant_b, bake.applied_winner, bake.is_of_open_project], (key, value) => (key === "log_tail" ? undefined : value));
       if (view.drawn !== now) view.grid.replaceChildren(variantCard(bake, bake.variant_a, view), variantCard(bake, bake.variant_b, view));
       view.drawn = now;
@@ -179,6 +181,8 @@
     const view = {
       id: null, drawn: "", isStale: false,
       grid: make("div", "rc-bake-grid"),
+      /** What is in neither of the two copies. */
+      note: Object.assign(make("p", "rebot-card-meta"), { hidden: true }),
       say(...what) {
         says.replaceChildren(...what);
         says.hidden = what.length === 0;
@@ -194,7 +198,7 @@
       const { bakeoff } = await api("POST", "/api/bakeoff", { prompt: what.value.trim(), variant_a: sideOf(a, moreA), variant_b: sideOf(b, moreB) });
       await refresh(bakeoff.id, view);
     });
-    openSheet("Compare two models", partOf("div", "sheet-form", form, says, view.grid), { wide: true, onClose: () => clearTimeout(poll) });
+    openSheet("Compare two models", partOf("div", "sheet-form", form, says, view.note, view.grid), { wide: true, onClose: () => clearTimeout(poll) });
 
     // The newest one of the open project, or else of any, unless one was started meanwhile.
     try {

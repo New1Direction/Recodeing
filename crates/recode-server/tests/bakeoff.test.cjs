@@ -130,6 +130,12 @@ test("other refusals offer no such button, and files that came are said to be th
   assert.match(written.says(), /^A is in your project now: 1 file written\..*checkpoint "cp-1-9".*could not be noted: It is being changed\./);
 });
 
+test("a comparison says what is not in the copies", async () => {
+  const note = "Not in the copy: 1 file over 8 MB.";
+  const { sheet } = await dialog([bakeOff("bake_1", { note })]);
+  assert.equal(sheet().querySelectorAll("p").filter((node) => !node.hidden && node.textContent === note).length, 1);
+});
+
 test("a result whose changes Git cannot tell says so", async () => {
   const bake = bakeOff("bake_1");
   Object.assign(bake.variant_a, { files_changed: [], changes_unknown: "index file corrupt" });

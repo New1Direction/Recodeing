@@ -14,13 +14,14 @@ import { Notes } from './notes.mjs';
 import { Person } from './person.mjs';
 import { browsersOwnClock, busyShare, checksTable, judge, memoryTable, memoryVerdict, tally, timesTable } from './report.mjs';
 import { createScript } from './script.mjs';
-import { freshFolder, processesBelow, startDashboard } from './setup.mjs';
+import { freshFolder, kind, processesBelow, startDashboard } from './setup.mjs';
 
 const HELP = `node bench/two-chats/run.mjs [options]
 
   --recode PATH   the program to test (target/release/recode, or RECODE_BIN)
   --rounds N      how often the story is played (6)
   --minutes N     play the story for this long instead
+  --plain-folder  play in a folder without a Git repository
   --one-chat      leave the second chat out, to see what one agent on its own feels like
   --only WHAT     "story", "cases", or words from the name of a case; without it, the story and then all cases
   --pictures      save a picture of the page whenever a check fails
@@ -31,7 +32,7 @@ const HELP = `node bench/two-chats/run.mjs [options]
 const { values: asked } = parseArgs({
   options: {
     recode: { type: 'string' }, rounds: { type: 'string', default: '6' }, minutes: { type: 'string' },
-    'one-chat': { type: 'boolean' }, only: { type: 'string' }, pictures: { type: 'boolean' },
+    'one-chat': { type: 'boolean' }, 'plain-folder': { type: 'boolean' }, only: { type: 'string' }, pictures: { type: 'boolean' },
     out: { type: 'string' }, work: { type: 'string' }, help: { type: 'boolean' },
   },
 });
@@ -39,6 +40,7 @@ if (asked.help) {
   process.stdout.write(HELP);
   process.exit(0);
 }
+kind.hasRepository = !asked['plain-folder'];
 const recode = path.resolve(asked.recode ?? process.env.RECODE_BIN ?? 'target/release/recode');
 const out = path.resolve(asked.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'recode-two-chats-result-')));
 const work = path.resolve(asked.work ?? path.join(fs.realpathSync('/tmp'), 'recode-two-chats'));

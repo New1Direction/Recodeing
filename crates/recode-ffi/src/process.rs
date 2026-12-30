@@ -91,6 +91,8 @@ struct JailOpts {
     unreadable_paths: *const *const c_char,
     git_guard_root: *const c_char,
     project_root: *const c_char,
+    home_root: *const c_char,
+    home_kept: *const *const c_char,
 }
 
 #[repr(C)]
@@ -515,6 +517,8 @@ pub fn wrap_jail_with_protected(
         protected,
         unreadable: &[],
         git_guard: false,
+        home: None,
+        home_kept: &[],
         network: BoothNetwork::Deny,
     };
     wrap_jail_with_policy(exe, &policy, argv)
@@ -538,6 +542,12 @@ pub struct JailPolicy<'a> {
     /// folder of that name. Only where a protected path can be kept (macOS): elsewhere `true`
     /// is refused.
     pub git_guard: bool,
+    /// The person's home folder, when one of the writable folders is it or holds it. An entry directly in it whose name
+    /// starts with a dot stays as it is, with all that is in it. On Linux nothing new can be made beside the entries
+    /// that are there. It must exist.
+    pub home: Option<&'a Path>,
+    /// More paths in [`JailPolicy::home`] that stay as they are. One need not exist, and a link is not followed.
+    pub home_kept: &'a [PathBuf],
     /// What the command may reach over the network.
     pub network: BoothNetwork,
 }
@@ -584,6 +594,16 @@ pub fn wrap_jail_with_policy(
         .map(|path| c_string(path.as_os_str(), "unreadable path"))
         .collect::<Result<Vec<_>, _>>()?;
     let unreadable_ptrs = pointers(&unreadable_strings);
+    let home = policy
+        .home
+        .map(|home| c_string(home.as_os_str(), "home folder"))
+        .transpose()?;
+    let kept_strings = policy
+        .home_kept
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "path in the home folder"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let kept_ptrs = pointers(&kept_strings);
     let args = c_strings(argv, "argument")?;
     let args_ptrs = pointers(&args);
     let opts = JailOpts {
@@ -607,6 +627,8 @@ pub fn wrap_jail_with_policy(
             ptr::null()
         },
         project_root: root.as_ptr(),
+        home_root: home.as_ref().map_or(ptr::null(), |home| home.as_ptr()),
+        home_kept: kept_ptrs.as_ptr(),
     };
     let mut raw = ptr::null_mut();
     checked(

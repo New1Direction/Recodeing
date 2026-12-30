@@ -5,6 +5,7 @@ use super::git::{
 };
 use super::verify::{rejected_beside, run_verify_step};
 use super::{WorktreeThread, derive_title, now_ms, resolve_server_pref_dir, update_thread_record};
+use crate::folder_copies;
 use crate::worktree_commit::{
     OWN_NAME, Refused, commit_all, current_branch, git, has_open_merge, undo_merge,
 };
@@ -13,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use recode_core::Coded;
 use recode_tape::preference::{
     CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, ReviewFinding, append_preference_pair,
     audit_diff_hygiene, count_critical_findings, make_pair_id, repo_fingerprint_for,
@@ -171,6 +173,14 @@ pub(crate) async fn merge_thread(
         );
     }
 
+    // The folder as it is now, so that nothing the person changed since is in the way.
+    let start = match folder_copies::ready(&state, &project).await {
+        Ok(start) => start,
+        Err(why) => {
+            let refused = Refused::coded(why.code(), format!("Nothing was merged: {why}."));
+            return json_response(&state, StatusCode::CONFLICT, refused.view());
+        }
+    };
     let into = match branch_to_merge_into(&project).await {
         Ok(into) => into,
         Err(refused) => return json_response(&state, StatusCode::CONFLICT, refused.view()),
@@ -186,11 +196,13 @@ pub(crate) async fn merge_thread(
         return json_response(&state, StatusCode::BAD_REQUEST, refused.view());
     }
 
-    if let Err(error) = merge_branch(&project, &thr.branch).await {
-        return json_response(&state, StatusCode::CONFLICT, json!({ "error": error }));
+    if let Err(refused) = merge_into(&state, &project, &start, &thr.branch).await {
+        return json_response(&state, StatusCode::CONFLICT, refused.view());
     }
+    let into = folder_copies::name_of_place(&project, into);
 
     cleanup_temp_worktree(&project, &wt_dir, &thr.branch).await;
+    folder_copies::tidy(&project);
 
     let candidate = thread_candidate(&thr, diff, changed_files, added, removed);
     let pairs_added = record_merge(&state, &project, &thr, candidate);
@@ -338,6 +350,30 @@ async fn branch_to_merge_into(project: &Path) -> Result<String, Refused> {
         let error = "Nothing was merged: your project is on no branch (detached HEAD), so the merge would be lost at the next checkout. Check out a branch, or make one with `git switch -c <name>`, then merge the thread.";
         Refused::coded("detached_head", error.to_owned())
     })
+}
+
+/// Merges what was committed on `branch` into the folder that `start` is of, with an entry in its list of changes when it
+/// has no repository.
+async fn merge_into(
+    state: &Shared,
+    project: &Path,
+    start: &folder_copies::Start,
+    branch: &str,
+) -> Result<(), Refused> {
+    let nothing = |why| Refused::from(format!("Nothing was merged: {why}."));
+    let before = folder_copies::before_merge(state, project, start, branch).await;
+    let before = before.map_err(nothing)?;
+    let merged = merge_branch(project, branch).await;
+    folder_copies::entered(before).await;
+    merged.map_err(Refused::from)
+}
+
+/// [`merge_into`] the folder `project` as it is now.
+#[cfg(feature = "labs")]
+pub(crate) async fn take_over(state: &Shared, project: &Path, branch: &str) -> Result<(), Refused> {
+    let start = folder_copies::ready(state, project).await;
+    let start = start.map_err(|why| Refused::from(format!("Nothing was merged: {why}.")))?;
+    merge_into(state, project, &start, branch).await
 }
 
 async fn merge_branch(project: &Path, branch: &str) -> Result<(), String> {

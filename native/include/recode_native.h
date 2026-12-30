@@ -266,6 +266,16 @@ typedef struct rcn_jail_opts {
                                           its work began. A symlink on the way to it took the place of a
                                           directory since then, and gives RCN_E_INVAL. Only one in "/" is
                                           followed, where just the system makes any */
+  const char *home_root;               /* the person's home folder, or NULL. When a writable root is this folder or
+                                          holds it, the command may not make, change or move an entry directly in
+                                          it whose name starts with a dot, nor what is below such an entry: the
+                                          settings of the person's programs, and what new shells run. A writable
+                                          root or temp folder that lies in the home folder stays writable. On Linux
+                                          a command can then add nothing directly in the home folder, only change
+                                          what is there and in its folders. It must exist */
+  const char *const *home_kept;        /* NULL-terminated absolute paths in the home folder that are kept in the same
+                                          way, for example ~/Library. The last name is not followed when it is a
+                                          link, and may not exist yet. Used only with home_root; may be NULL */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {

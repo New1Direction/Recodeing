@@ -17,6 +17,8 @@ pub(super) struct Refused<'a> {
     pub git_guard: bool,
     /// The credential stores the booth hides from the command.
     pub unreadable: &'a [PathBuf],
+    /// The project is the person's home folder, or holds it.
+    pub holds_home: bool,
     /// The booth keeps the command off the network, or lets it reach this machine only.
     pub network_off: bool,
     pub stdout: &'a str,
@@ -85,6 +87,13 @@ const REFUSED_NETWORK: [&str; 17] = [
 /// Why a write to git's own files was refused inside the project, and what to do about it.
 const GIT_GUARD_NOTE: &str = "In the booth nothing named `.git` can be made or changed, in the project or in the temp folder, and git's hooks, settings (`.git/config`), submodule and worktree folders stay as they are: git runs what they hold later. Committing, branching, stashing and tagging still work, and a folder that holds a repository can be deleted. A command that needs more (`git config`, `git init`, `git clone`, a branch's upstream, a submodule or a worktree) can be sent again with `outside_sandbox: true`.\n";
 
+/// What stays as it is when the project is the home folder.
+const HOME_NOTE: &str = if cfg!(target_os = "macos") {
+    "The project is the person's home folder. In it, names that start with a dot, `Library`, `Applications` and the folders with programs stay as they are: other programs run or read what they hold.\n"
+} else {
+    "The project is the person's home folder. In it, names that start with a dot and the folders with programs stay as they are: other programs run or read what they hold. A command cannot add a file or folder directly in the home folder either, only in the folders there; the file tools can.\n"
+};
+
 /// How a command that needs more than the booth allows can get it.
 const OUTSIDE_SANDBOX_NOTE: &str = "If the command needs the network or a path outside the project, send it again with `outside_sandbox: true`. The person is asked to approve it first, so ask only for a command the task needs.\n";
 
@@ -99,6 +108,7 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         protected,
         git_guard,
         unreadable,
+        holds_home,
         network_off,
         stdout,
         stderr,
@@ -145,6 +155,9 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
     }
     if writes_refused {
         hint.push_str(&booth_write_note(root, writable, protected));
+        if holds_home {
+            hint.push_str(HOME_NOTE);
+        }
     }
     if git_refused {
         hint.push_str(GIT_GUARD_NOTE);
@@ -196,6 +209,7 @@ mod tests {
             protected: &[],
             git_guard: false,
             unreadable: hidden,
+            holds_home: false,
             network_off,
             stdout,
             stderr,
@@ -211,6 +225,7 @@ mod tests {
                 protected: &[],
                 git_guard,
                 unreadable: &[],
+                holds_home: false,
                 network_off: true,
                 stdout: "",
                 stderr,

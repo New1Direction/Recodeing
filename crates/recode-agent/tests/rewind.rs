@@ -30,7 +30,8 @@ impl Place {
 
     async fn agent(&self, steps: Vec<MockStep>) -> (Agent, Arc<MockProvider>, TakeId) {
         let provider = Arc::new(MockProvider::with_steps("mock", steps));
-        let mut agent = Agent::new(provider.clone(), "model", &self.root, &self.root).unwrap();
+        let home = self.top.path();
+        let mut agent = Agent::new(provider.clone(), "model", &self.root, home).unwrap();
         agent.set_gate_mode(GateMode::Free).unwrap();
         agent.set_undo_folder(self.top.path().join("undo"));
         let take = agent.attach_store(self.store.clone(), None).await.unwrap();

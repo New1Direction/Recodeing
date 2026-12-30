@@ -159,6 +159,7 @@ pub(crate) async fn get_workspaces(
         }));
     }
 
+    let notices = recode_ext::home_folder::told(&current, state.home_folder().as_deref());
     let needs_setup = !has_provider_key && installed_clis.is_empty();
     let native_picker = cfg!(target_os = "macos")
         || which::which("zenity").is_ok()
@@ -170,6 +171,7 @@ pub(crate) async fn get_workspaces(
         json!({
             "current": current_str,
             "current_name": dir_display_name(&current),
+            "notices": notices,
             "native_picker": native_picker,
             "recent": recent,
             "onboarding": {
@@ -202,16 +204,12 @@ pub(crate) async fn pick_workspace(
         let mut c = Command::new("/usr/bin/osascript");
         c.args([
             "-e",
-            "POSIX path of (choose folder with prompt \"Choose a project folder to open in Recodeing:\")",
+            "POSIX path of (choose folder with prompt \"Choose a folder to open in Recodeing:\")",
         ]);
         c
     } else if which::which("zenity").is_ok() {
         let mut c = Command::new("zenity");
-        c.args([
-            "--file-selection",
-            "--directory",
-            "--title=Choose a project folder",
-        ]);
+        c.args(["--file-selection", "--directory", "--title=Choose a folder"]);
         c
     } else if which::which("kdialog").is_ok() {
         let mut c = Command::new("kdialog");
@@ -258,12 +256,6 @@ pub(crate) async fn pick_workspace(
         StatusCode::OK,
         json!({ "cancelled": false, "path": chosen }),
     )
-}
-
-/// The dashboard's file and command endpoints are rooted at the workspace, so the filesystem
-/// root, the home directory and anything that contains the home directory are refused.
-fn is_too_broad_workspace(canonical: &Path, home: Option<&Path>) -> bool {
-    canonical.parent().is_none() || home.is_some_and(|home| home.starts_with(canonical))
 }
 
 pub(crate) async fn switch_workspace(
@@ -323,20 +315,6 @@ pub(crate) async fn switch_workspace(
             &state,
             StatusCode::BAD_REQUEST,
             json!({ "error": "not_directory", "message": "Path must be a directory." }),
-        );
-    }
-
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|h| std::fs::canonicalize(h).ok());
-    if is_too_broad_workspace(&canonical, home.as_deref()) {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "too_broad",
-                "message": "Choose a project folder, not your home directory or a folder that contains it."
-            }),
         );
     }
 
@@ -465,22 +443,13 @@ pub(crate) async fn toggle_dogu(
 
 #[cfg(test)]
 mod tests {
-    use super::is_too_broad_workspace;
+    use super::dir_display_name;
     use std::path::Path;
 
     #[test]
-    fn root_home_and_folders_containing_home_are_refused_as_workspaces() {
-        let home = Some(Path::new("/Users/someone"));
-        assert!(is_too_broad_workspace(Path::new("/"), home));
-        assert!(is_too_broad_workspace(Path::new("/Users/someone"), home));
-        assert!(is_too_broad_workspace(Path::new("/Users"), home));
-        assert!(!is_too_broad_workspace(
-            Path::new("/Users/someone/code/app"),
-            home
-        ));
-        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), home));
-        // Without a known home directory, only the filesystem root is refused.
-        assert!(is_too_broad_workspace(Path::new("/"), None));
-        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), None));
+    fn a_folder_goes_by_its_name_and_the_root_folder_by_its_path() {
+        assert_eq!(dir_display_name(Path::new("/Users/ada/notes")), "notes");
+        assert_eq!(dir_display_name(Path::new("/Users/ada")), "ada");
+        assert_eq!(dir_display_name(Path::new("/")), "/");
     }
 }

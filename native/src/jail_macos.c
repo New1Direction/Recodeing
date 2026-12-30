@@ -247,6 +247,33 @@ static void emit_git_names(seatbelt *sb, const rcn_strlist *areas) {
   }
 }
 
+/* What stays as it is in the home folder when that is a place the command may write, or lies in one: the entries whose
+ * names start with a dot, with all that is in them, and the paths of `kept`. The first are found by name, so that one
+ * which is not there yet cannot be made either. The pattern tells how many folders deep the home folder is, and the
+ * filter beside it which one it is: no byte of its path is in the profile's text.
+ *
+ * A place of the command that lies in the home folder is then opened again, with git's names kept in it as elsewhere. */
+static void emit_home(seatbelt *sb, const rcn_jail_plan *plan, const char *home, const rcn_strlist *areas) {
+  sb_emit(sb, "(deny file-write* file-write-unlink (require-all");
+  sb_emit_path(sb, "subpath", home);
+  sb_emit(sb, " (regex #\"^");
+  for (const char *slash = strchr(home, '/'); slash != NULL && slash[1] != '\0'; slash = strchr(slash + 1, '/')) {
+    sb_emit(sb, "/[^/]+");
+  }
+  sb_emit(sb, "/\\.\")))\n");
+  sb_emit_rule(sb, "(deny file-write* file-write-unlink", "subpath", &plan->kept);
+
+  rcn_strlist inner = {0};
+  for (size_t i = 0; i < areas->len && !sb->failed; i++) {
+    const char *area = areas->items[i];
+    int in_home = strcmp(area, home) != 0 && rcn_jail_path_within(area, home);
+    if (in_home && rcn_strlist_add(&inner, area) != 0) sb->failed = 1;
+  }
+  sb_emit_rule(sb, "(allow file-write* file-write-unlink", "subpath", &inner);
+  if (plan->git.len > 0) emit_git_names(sb, &inner);
+  rcn_strlist_free(&inner);
+}
+
 /* Add every directory above `path`, the filesystem root excepted, to `parents`. */
 static int add_parents(rcn_strlist *parents, const char *path) {
   char *copy = strdup(path);
@@ -279,9 +306,13 @@ static int add_areas(rcn_strlist *parents, const rcn_strlist *areas) {
   return rc;
 }
 
+static int add_once(rcn_strlist *to, const char *path) {
+  return rcn_strlist_has(to, path) ? 0 : rcn_strlist_add(to, path);
+}
+
 static int add_all(rcn_strlist *to, const rcn_strlist *from) {
   for (size_t i = 0; i < from->len; i++) {
-    if (!rcn_strlist_has(to, from->items[i]) && rcn_strlist_add(to, from->items[i]) != 0) return -1;
+    if (add_once(to, from->items[i]) != 0) return -1;
   }
   return 0;
 }
@@ -298,7 +329,8 @@ static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps) {
 static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strlist *temps) {
   /* A protected path costs two filters at the least, an unreadable one three. Saying no here
    * spares a hostile list the work of having its parents collected first. */
-  if (plan->guarded.len + plan->hidden.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
+  if (plan->guarded.len + plan->hidden.len + plan->kept.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
+  const char *home = rcn_jail_home_in_a_root(plan);
   rcn_strlist areas = {0};   /* everywhere the command may write */
   rcn_strlist pinned = {0};  /* protected and unreadable paths: neither may change or move */
   rcn_strlist parents = {0}; /* every directory above one of them, and the areas: they stay where they are */
@@ -306,6 +338,9 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
             add_all(&areas, temps) != 0 || add_all(&pinned, &plan->guarded) != 0 ||
             add_all(&pinned, &plan->hidden) != 0;
   for (size_t i = 0; !bad && i < pinned.len; i++) bad = add_parents(&parents, pinned.items[i]) != 0;
+  /* What is kept in the home folder is known by its path, so the folders on the way to it stay as well. */
+  for (size_t i = 0; !bad && home != NULL && i < plan->kept.len; i++) bad = add_parents(&parents, plan->kept.items[i]) != 0;
+  if (!bad && home != NULL) bad = add_parents(&parents, home) != 0 || add_once(&parents, home) != 0;
   bad = bad || add_areas(&parents, &areas) != 0;
   if (!bad) {
     sb_emit(sb, PROFILE_BASE);
@@ -315,6 +350,7 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */
     if (plan->git.len > 0) emit_git_names(sb, &areas);
+    if (home != NULL) emit_home(sb, plan, home, &areas);
     emit_guards(sb, &pinned, &parents);
     sb_emit_rule(sb, "(deny file-read*", "subpath", &plan->hidden);
   }

@@ -23,6 +23,10 @@ Guard guard_at(const std::string &root, const std::string &path);
 // The paths a command in the sandbox may not read, where the system can hide a path.
 std::vector<std::string> key_stores(const std::string &workspace);
 
+// What a command in the sandbox may not change when the workspace is the home folder or holds it, besides every
+// entry there whose name starts with a dot. Empty for any other workspace. Links there are not followed.
+std::vector<std::string> kept_at_home(const std::string &workspace);
+
 // Whether a command line, run in `cwd`, would destroy more than something in the project (the code
 // is `catastrophic_command`), write a guarded file (`guarded`) or send commits to others
 // (`publishes`). It is read, never run; harm.cpp says what that does not catch.

@@ -37,3 +37,8 @@ which.workspace = true
 [target.'cfg(unix)'.dependencies]
 # Opens the files of a page without following links. tempfile already builds it.
 rustix = { workspace = true, features = ["fs"] }
+
+# Its own launcher of the sandbox, so it has a `main` of its own.
+[[test]]
+name = "home_folder"
+harness = false

@@ -23,6 +23,8 @@ pub struct CloudBindOptions {
     /// Keep settings, Bots and Walk Away data under this folder, as `RECODE_HOME` does, instead
     /// of the person's own folders. `None` reads the environment.
     pub recode_home: Option<PathBuf>,
+    /// The person's home folder. `None` reads the environment. For tests.
+    pub home: Option<PathBuf>,
     /// Turn the labs features on or off for this run, whatever choice is saved (`RECODE_LABS`).
     /// `None` uses the saved choice, which starts as off. See `labs.rs`.
     pub labs: Option<bool>,
@@ -54,6 +56,7 @@ impl CloudBindOptions {
             token_file,
             force_bots: false,
             recode_home: None,
+            home: None,
             labs: labs_asked_for(),
         }
     }

@@ -414,16 +414,6 @@ struct World {
     case_insensitive: bool,
 }
 
-impl World {
-    fn inside(&self, path: &NormalPath) -> bool {
-        let fold = self.case_insensitive;
-        self.roots_resolved
-            .iter()
-            .chain(&self.temps_resolved)
-            .any(|dir| is_within(&path.resolved, dir, fold))
-    }
-}
-
 struct Inner {
     mode: GateMode,
     deny_secret_reads: bool,
@@ -915,6 +905,12 @@ impl Gate {
             .to_string(),
         );
         lines.push(format!("Project roots: {}", show(&world.roots_shown)));
+        if inner.guarded.home_folder().is_some() {
+            lines.push(
+                "The project holds your home folder. The names in it that start with a dot, Library, and the folders with your programs count as outside the project."
+                    .to_string(),
+            );
+        }
         if world.roots_shown.is_empty() {
             lines.push(
                 "With no project root, every write counts as outside the project.".to_string(),

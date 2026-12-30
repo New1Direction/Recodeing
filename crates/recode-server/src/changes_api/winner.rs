@@ -17,7 +17,7 @@
 use super::checkpoints::{self, Going, WithoutATurn, carry_out, failed, refusal};
 pub(crate) use super::checkpoints::{Answer, to_the_end};
 use super::snapshot::{self, MOST_NAMES, SnapshotError, Store, is_same_file, names};
-use crate::{Shared, project_git, worktree_list};
+use crate::{Shared, folder_copies, project_git, worktree_list};
 use axum::http::StatusCode;
 use recode_tape::checkout::Checkout;
 use recode_tape::redact::redact_string;
@@ -116,7 +116,11 @@ pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Va
             failed: FAILED,
             alone: Some(KEEPING),
         };
-        copy = Some(carry_out(state, &store, &plan, going).await?);
+        let label = "What a bake-off made";
+        let before = folder_copies::before_writing(state, &project, label, paths).await;
+        let done = carry_out(state, &store, &plan, going).await;
+        folder_copies::entered(before).await;
+        copy = Some(done?);
     }
     Ok(json!({
         "files_applied": plan.written(),

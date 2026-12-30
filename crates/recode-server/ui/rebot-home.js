@@ -392,6 +392,8 @@
     const header = make("header", "home-head");
     const orb = Object.assign(make("img", "hero-orb-img"), { src: "/orb.png", alt: "", width: 48, height: 48 });
     header.append(orb, make("h1", null, document.getElementById("empty-title")?.textContent || "What are we building?"));
+    // Such as that it is the home folder, or read-only.
+    if (ws?.notices?.length) header.append(make("p", "home-note", ws.notices.join(" ")));
     shell.append(header);
 
     const connected = (data.providers?.providers || []).filter((p) => p.connected);

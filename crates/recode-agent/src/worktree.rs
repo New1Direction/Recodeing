@@ -3,6 +3,7 @@
 use recode_core::CancellationToken;
 use recode_tape::checkout::{self, Checkout, CheckoutError};
 use recode_tools::check_in_place;
+use recode_tools::folder_copies::{self, CopyError};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,17 @@ pub struct WorktreeConfig {
     pub branch_prefix: String,
     /// Once cancelled, no further task starts and nothing more is merged. The tasks at work listen to it themselves.
     pub cancel: CancellationToken,
+    /// For a project that may have no repository ([`folder_copies`]).
+    pub folders: Option<Folders>,
+}
+
+/// Where Recodeing and the person keep things.
+#[derive(Clone, Debug)]
+pub struct Folders {
+    /// Recodeing's folder for its data.
+    pub data: PathBuf,
+    /// The person's home folder.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for WorktreeConfig {
@@ -37,6 +49,7 @@ impl Default for WorktreeConfig {
             cleanup_on_drop: true,
             branch_prefix: "recode/wt".to_string(),
             cancel: CancellationToken::new(),
+            folders: None,
         }
     }
 }
@@ -44,9 +57,12 @@ impl Default for WorktreeConfig {
 /// Errors produced while managing isolated git worktrees.
 #[derive(Debug, Error)]
 pub enum WorktreeError {
-    /// Target path is not inside a git repository with a valid `HEAD` commit.
-    #[error("worktree mode requires a git repository with at least one commit: {0}")]
+    /// There is no commit to make copies from.
+    #[error("nothing was started: there is no commit yet to make copies of the project from ({0})")]
     NotAGitRepo(String),
+    /// A folder without a repository cannot be copied.
+    #[error("{0}")]
+    Copies(#[from] CopyError),
     /// A git command failed.
     #[error("git worktree command `{command}` failed: {message}")]
     Git { command: String, message: String },
@@ -67,6 +83,7 @@ impl recode_core::Coded for WorktreeError {
     fn code(&self) -> &'static str {
         match self {
             Self::NotAGitRepo(_) => "worktree_not_a_repo",
+            Self::Copies(why) => why.code(),
             Self::Git { .. } => "worktree_git_failed",
             Self::Io(_) => "worktree_io",
             Self::OpenMerge => "worktree_open_merge",
@@ -455,7 +472,7 @@ where
         if config.auto_merge && result.error.is_none() && config.cancel.is_cancelled() {
             result.error = Some("not merged: the run was interrupted".to_owned());
         } else if config.auto_merge && result.error.is_none() {
-            match lease.merge_into_root() {
+            match merge(&mut lease, config.folders.as_ref()) {
                 Ok(MergeOutcome::Merged { .. } | MergeOutcome::CleanNoChanges { .. }) => {
                     result.merged = true;
                 }
@@ -474,6 +491,21 @@ where
     }
 
     Ok(out)
+}
+
+/// Merges the work of `lease`. A folder without a repository is saved first, so that nothing the person changed since is in
+/// the way, and its list of changes gets what the merge did.
+fn merge(
+    lease: &mut WorktreeLease,
+    folders: Option<&Folders>,
+) -> Result<MergeOutcome, WorktreeError> {
+    let Some(Folders { data, home }) = folders else {
+        return lease.merge_into_root();
+    };
+    let start = folder_copies::ready(lease.root(), Some(data), home.as_deref())?;
+    let before = folder_copies::before_merge(lease.root(), Some(data), &start, lease.branch());
+    let merged = before.map(|_entered_when_dropped| lease.merge_into_root());
+    merged?
 }
 
 fn sanitize_branch_segment(raw: &str) -> String {
@@ -523,10 +555,7 @@ fn git_in_checkout(wt: &Checkout, args: &[&str]) -> Result<String, WorktreeError
 
 /// Not [`checkout::git`]: the error names the command and has all that Git said.
 fn git_output(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let output = checkout::git_command()
-        .args(args)
-        .current_dir(dir)
-        .output()?;
+    let output = checkout::git_command_in(dir).args(args).output()?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -580,8 +609,7 @@ fn git_commit_checkout(wt: &Checkout, message: &str) -> Result<(), WorktreeError
 
 /// Not [`checkout::git`]: it would cut a long list of conflicts.
 fn git_merge_no_ff(dir: &Path, branch: &str) -> Result<(), String> {
-    let mut cmd = checkout::git_command();
-    cmd.current_dir(dir);
+    let mut cmd = checkout::git_command_in(dir);
     if !has_git_identity(dir) {
         cmd.args(["-c", "user.name=Recodeing", "-c", "user.email=recode@local"]);
     }

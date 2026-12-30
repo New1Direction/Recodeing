@@ -52,13 +52,18 @@ impl World {
     }
 
     fn gate(&self, mode: &str, setting: Option<&str>) -> Gate {
+        self.gate_of("project", mode, setting)
+    }
+
+    /// The gate of a project that is the folder `root` of this world.
+    fn gate_of(&self, root: &str, mode: &str, setting: Option<&str>) -> Gate {
         let mut settings = json!({ "mode": mode });
         if let Some(name) = setting {
             settings[name] = json!(true);
         }
         let settings: GateSettings = serde_json::from_value(settings).unwrap();
         // The temporary folder that holds this world must not count as one: deleting there is routine.
-        let mut env = GateEnv::new(vec![self.base.join("project")], self.base.join("home"))
+        let mut env = GateEnv::new(vec![self.base.join(root)], self.base.join("home"))
             .with_temp_dirs(vec![self.base.join("scratch")])
             .with_case_insensitive(true);
         env.config_dir = Some(self.path("{config}"));
@@ -85,8 +90,12 @@ impl World {
 }
 
 fn cases(vectors: &str) -> Vec<Value> {
+    cases_in(vectors, "cases")
+}
+
+fn cases_in(vectors: &str, list: &str) -> Vec<Value> {
     let vectors: Value = serde_json::from_str(vectors).unwrap();
-    vectors["cases"].as_array().unwrap().clone()
+    vectors[list].as_array().unwrap().clone()
 }
 
 fn texts<'a>(case: &'a Value, member: &str) -> Vec<&'a str> {
@@ -118,10 +127,10 @@ const COMMANDS: &str = include_str!("../../recode-tape/tests/recode-command-guar
 
 #[test]
 fn a_case_where_the_engines_differ_says_why() {
-    for case in [GUARDED_FILES, KEY_STORES, COMMANDS]
+    let all = [GUARDED_FILES, KEY_STORES, COMMANDS]
         .into_iter()
-        .flat_map(cases)
-    {
+        .flat_map(cases);
+    for case in all.chain(cases_in(GUARDED_FILES, "home_cases")) {
         let differs = answers(&case["rust"]) != answers(&case["solo"]);
         let says_why = case["why"].as_str().is_some_and(|why| !why.is_empty());
         assert!(says_why || !differs, "{}", case["name"]);
@@ -132,9 +141,14 @@ fn a_case_where_the_engines_differ_says_why() {
 async fn files_are_guarded_as_the_shared_cases_say() {
     let world = World::new();
     let mut wrong = Vec::new();
-    for case in cases(GUARDED_FILES) {
+    let in_home = cases_in(GUARDED_FILES, "home_cases");
+    let in_home = in_home.into_iter().map(|case| ("home", case));
+    let all = cases(GUARDED_FILES)
+        .into_iter()
+        .map(|case| ("project", case));
+    for (root, case) in all.chain(in_home) {
         for mode in MODES {
-            let gate = world.gate(mode, None);
+            let gate = world.gate_of(root, mode, None);
             for path in texts(&case, "paths") {
                 let path = world.path(path);
                 // What the agent asks before a file tool reads (recode-agent/src/agent/tool_finish.rs).

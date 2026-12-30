@@ -54,6 +54,9 @@ pub struct ExecutionOptions {
     /// ([`recode_ffi::JailPolicy::git_guard`]). Set it only where the booth can keep a path
     /// read-only inside the project; elsewhere the booth refuses the command.
     pub git_guard: bool,
+    /// The person's home folder, whose settings a confined command may not change when the project is that folder or
+    /// holds it. `None` stands for the one of the process.
+    pub home: Option<PathBuf>,
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
     pub vm: Option<Arc<dyn TestRoom>>,
@@ -76,4 +79,13 @@ pub struct ExecutionOptions {
     /// The person approved this one command to run outside the booth. Set for a single call,
     /// after the gate allowed it; it has no effect on a command that did not ask.
     pub outside_sandbox_approved: bool,
+}
+
+impl ExecutionOptions {
+    /// The person's home folder, when it is known.
+    pub(super) fn home_folder(&self) -> Option<PathBuf> {
+        let of_process = || std::env::var_os("HOME").map(PathBuf::from);
+        let home = self.home.clone().or_else(of_process);
+        home.filter(|home| home.is_absolute())
+    }
 }

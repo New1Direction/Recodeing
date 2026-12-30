@@ -56,6 +56,14 @@
   text-align: center;
 }
 
+.home-note {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
 :root[data-mat-protect="on"] :is(.home-head h1, .home-sec-head h2) {
   text-shadow:
     0 1px 3px color-mix(in srgb, var(--bg) 88%, transparent),

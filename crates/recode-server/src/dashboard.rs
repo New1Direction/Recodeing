@@ -59,6 +59,9 @@ impl Dashboard {
             Some(dirs) => Some(dirs.data.clone()),
             None => recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
         };
+        if let Some(data) = &data_dir {
+            crate::folder_copies::begin(data);
+        }
         let live_manager = (config.intro.mode == "live").then(|| {
             Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
@@ -120,6 +123,7 @@ impl Dashboard {
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
             dirs_override,
+            home_override: cloud_opts.home.clone(),
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),

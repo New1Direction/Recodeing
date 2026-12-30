@@ -49,11 +49,10 @@ function threadActions(t) {
   const hasOwnBranch = Boolean(t.isolated_worktree && String(t.branch || "").startsWith("recode/"));
   const actions = [];
   if (hasOwnBranch && !isWorking && !isDecided) {
-    actions.push(
-      threadAction("Merge", () => void mergeWorktreeThread(t.id, t.branch), "primary"),
-      threadAction("Open a pull request", () => void openThreadPr(t)),
-      threadAction("Turn down", () => void rejectWorktreeThread(t.id)),
-    );
+    actions.push(threadAction(t.in_folder ? "Bring into the folder" : "Merge", () => void mergeWorktreeThread(t), "primary"));
+    // A folder without a repository has nothing to open one from.
+    if (!t.in_folder) actions.push(threadAction("Open a pull request", () => void openThreadPr(t)));
+    actions.push(threadAction("Turn down", () => void rejectWorktreeThread(t.id)));
   }
   if (!isWorking && !isDecided) actions.push(threadAction("Check again", () => void verifyWorktreeThread(t.id)));
   actions.push(threadAction("Show in the chat", () => {
@@ -91,12 +90,12 @@ function threadCard(t) {
   const head = node("div", "thread-card-head");
   const words = document.createElement("div");
   words.append(node("h2", "", safe(t.title || t.prompt)), node("p", "", threadStanding(t)));
-  if (t.branch) words.append(node("p", "", t.isolated_worktree ? `On the branch ${safe(t.branch)}` : "In your project folder"));
+  if (t.branch) words.append(node("p", "", !t.isolated_worktree ? "In your project folder" : t.in_folder ? "In a copy of its own" : `On the branch ${safe(t.branch)}`));
   const actions = node("div", "secondary-actions");
   actions.append(...threadActions(t));
   head.append(words, actions);
   card.append(head);
-  if (t.access_note) card.append(node("p", "thread-note", safe(t.access_note)));
+  for (const note of [t.copy_note, t.access_note]) if (note) card.append(node("p", "thread-note", safe(note)));
   card.append(node("pre", "thread-output", safe(t.error || t.output_tail || (t.status === "running" ? "Working…" : "It said nothing."))));
   const tries = Array.isArray(t.attempts) ? t.attempts : [];
   if (tries.length > 1) card.append(list("What was tried", tries.map(tryLine)));
@@ -237,11 +236,13 @@ function verifyWorktreeThread(id) {
   });
 }
 
-function mergeWorktreeThread(id, branch) {
-  const asks = () => askThread("POST", `/api/threads/${encodeURIComponent(id)}/merge`, {});
-  return changeThread(asks, `Merging ${safe(branch)}…`, (data) => (
-    data.merged ? [`Merged ${safe(branch)} into ${safe(data.into)}.`] : [reasonIn(data, "Nothing was merged."), "error"]
-  ));
+function mergeWorktreeThread(t) {
+  const asks = () => askThread("POST", `/api/threads/${encodeURIComponent(t.id)}/merge`, {});
+  const what = t.in_folder ? "its work" : safe(t.branch);
+  return changeThread(asks, `Bringing in ${what}…`, (data) => {
+    if (!data.merged) return [reasonIn(data, "Nothing was merged."), "error"];
+    return [t.in_folder ? `Its work is in the folder ${safe(data.into)} now.` : `Merged ${what} into ${safe(data.into)}.`];
+  });
 }
 
 function openThreadPr(t) {

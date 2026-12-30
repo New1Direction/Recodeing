@@ -3781,14 +3781,17 @@
         "crates/recode-gate/src/error.rs",
         "crates/recode-gate/src/approvals.rs",
         "crates/recode/src/permissions.rs",
-        "crates/recode/src/agent_setup.rs"
+        "crates/recode/src/agent_setup.rs",
+        "crates/recode-gate/src/home_folder.rs"
       ],
       "tests": [
         "crates/recode-gate/tests/pipeline.rs",
         "crates/recode-gate/tests/review.rs",
         "crates/recode/tests/safe_default.rs",
         "crates/recode/src/permissions_tests.rs",
-        "crates/recode/tests/gate_dev_cli.rs"
+        "crates/recode/tests/gate_dev_cli.rs",
+        "crates/recode-gate/tests/home_folder.rs",
+        "crates/recode-tools/tests/home_folder.rs"
       ],
       "depends_on": [
         "settings-layers"
@@ -8254,12 +8257,17 @@
         "crates/recode-server/src/changes_api/view.rs",
         "crates/recode-server/src/chat_visuals_assets.rs",
         "crates/recode-server/ui/changes-panel.js",
-        "crates/recode-server/src/project_git.rs"
+        "crates/recode-server/src/project_git.rs",
+        "crates/recode-ext/src/folder_files.rs",
+        "crates/recode-ext/src/turn_undo/start.rs",
+        "crates/recode-server/src/changes_api/plain.rs"
       ],
       "tests": [
         "crates/recode-server/src/changes_api/view.rs",
         "crates/recode-server/tests/change-review.test.cjs",
-        "crates/recode-server/src/tests/files.rs"
+        "crates/recode-server/src/tests/files.rs",
+        "crates/recode-server/tests/any_folder_http.rs",
+        "crates/recode-server/tests/changes-without-git.test.cjs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -8277,7 +8285,8 @@
         ],
         "http_routes_dashboard": [
           "GET /api/changes",
-          "GET /changes-panel.js"
+          "GET /changes-panel.js",
+          "POST /api/changes/keep"
         ],
         "page_slash_commands": [
           "/changes"
@@ -8863,10 +8872,12 @@
         "crates/recode-server/ui/project-tools.js",
         "crates/recode-server/ui/rebot-home.js",
         "crates/recode-server/ui/rebot-home.css",
-        "crates/recode-server/ui/bots-cloud.js"
+        "crates/recode-server/ui/bots-cloud.js",
+        "crates/recode-server/ui/cloud-sheets.js"
       ],
       "tests": [
         "crates/recode-server/src/puck_api.rs",
+        "crates/recode-server/tests/cloud-sheets.test.cjs",
         "crates/recode-server/tests/bots-cloud.test.cjs",
         "crates/recode-server/tests/project-tools.test.cjs",
         "crates/recode-server/tests/project-browser.cjs",
@@ -8882,6 +8893,7 @@
       "maintenance": "medium",
       "claims": {
         "http_routes_dashboard": [
+          "GET /cloud-sheets.js",
           "GET /project-tools.js",
           "GET /rebot-home.js",
           "GET /rebot-home.css",
@@ -9240,12 +9252,17 @@
         "crates/recode-server/ui/dashboard/12-workspaces.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/workspace_api.rs",
-        "crates/recode-server/src/project_switch.rs"
+        "crates/recode-server/src/project_switch.rs",
+        "crates/recode-core/src/home_folder.rs",
+        "crates/recode-ext/src/home_folder.rs",
+        "crates/recode-server/src/home_reach.rs",
+        "crates/recode-server/src/toolbox_files.rs"
       ],
       "tests": [
         "crates/recode-server/src/workspace_api.rs",
         "crates/recode-server/tests/mobile-ui.test.cjs",
-        "crates/recode-server/src/tests/workspaces.rs"
+        "crates/recode-server/src/tests/workspaces.rs",
+        "crates/recode-server/tests/any_folder_http.rs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -9618,7 +9635,10 @@
         "crates/recode-server/src/worktree_api/remove.rs",
         "crates/recode-ext/src/watch_lock.rs",
         "crates/recode-tape/src/checkout/worktrees.rs",
-        "crates/recode-tools/src/held_folder.rs"
+        "crates/recode-tools/src/held_folder.rs",
+        "crates/recode-server/src/folder_copies.rs",
+        "crates/recode-tools/src/folder_copies.rs",
+        "crates/recode-tape/src/checkout/private.rs"
       ],
       "tests": [
         "crates/recode-server/src/worktree_api/tests.rs",
@@ -9632,7 +9652,9 @@
         "crates/recode-server/src/tests/parity.rs",
         "crates/recode-tape/tests/checkout.rs",
         "crates/recode-tools/tests/held_folder.rs",
-        "crates/recode-server/src/worktree_api/swapped_tests.rs"
+        "crates/recode-server/src/worktree_api/swapped_tests.rs",
+        "crates/recode-server/tests/any_folder_http.rs",
+        "crates/recode-tape/tests/private_repository.rs"
       ],
       "depends_on": [
         "permission-modes",

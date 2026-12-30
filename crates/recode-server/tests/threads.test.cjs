@@ -57,6 +57,18 @@ test("a merge names the branch that it went to", async () => {
   assert.equal(said(page), "Merged recode/a into topic.");
 });
 
+test("a task in a folder without a repository brings its work into the folder, and speaks of no branch", async () => {
+  const page = await openTask({ in_folder: true }, { "POST /api/threads/thr-1/merge": () => ({ ok: true, merged: true, into: "notes" }) });
+  assert.doesNotMatch(words(page.$("threads-list")), /pull request|branch|Merge/);
+  await press(page, "Bring into the folder");
+  assert.equal(said(page), "Its work is in the folder notes now.");
+});
+
+test("a task says what is not in its copy, beside what its workers may do", async () => {
+  const page = await openTask({ copy_note: "Not in the copy: 1 file over 8 MB.", access_note: "It asks first now." });
+  assert.match(words(page.$("threads-list")), /Not in the copy: 1 file over 8 MB\. ?It asks first now\./);
+});
+
 test("a merge that was refused says why", async () => {
   const error = "Nothing was merged: your project is on no branch.";
   const page = await openTask({}, { "POST /api/threads/thr-1/merge": () => ({ code: 409, error }) });

@@ -26,7 +26,9 @@ mod dashboard_config;
 mod default_model;
 mod field_api;
 mod files_api;
+mod folder_copies;
 mod gemini_agent_api;
+mod home_reach;
 mod labs;
 pub mod live_ui;
 mod live_ui_css;
@@ -75,6 +77,7 @@ mod tests;
 #[path = "../tests/theirs/mod.rs"]
 mod theirs;
 mod toolbox_api;
+mod toolbox_files;
 mod toolbox_run;
 mod toolbox_trust;
 mod trace_vault_api;

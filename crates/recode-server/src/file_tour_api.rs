@@ -23,6 +23,8 @@ const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_TOUR_STEPS: usize = 36;
 const MAX_STEP_DIFF_BYTES: usize = 14 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(12);
+/// What a tour in a folder without a repository is of.
+const WITHOUT_REPOSITORY: &str = "What agents changed in this folder";
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
     Router::new()
@@ -116,10 +118,11 @@ async fn list_tour_ranges(State(state): State<Arc<Shared>>, headers: HeaderMap) 
         .await
         .map(|s| s.trim().to_owned())
         .unwrap_or_else(|| "HEAD".into());
-    let mut presets = vec![json!({
-        "id": "working",
-        "label": "Not committed yet"
-    })];
+    let label = match recode_tape::checkout::is_in_repository(&project) {
+        true => "Not committed yet",
+        false => WITHOUT_REPOSITORY,
+    };
+    let mut presets = vec![json!({ "id": "working", "label": label })];
     if let Some(last) = git_out(&project, &["log", "-n", "1", "--oneline"]).await {
         let subj = redact_string(last.trim()).0;
         if !subj.is_empty() {
@@ -227,13 +230,17 @@ pub(crate) async fn generate_tour_for_project(
         .map(|s| s.trim().to_owned())
         .unwrap_or_else(|| "HEAD".into());
 
-    let (raw_diff, commits, range_label) = if range == "working" {
+    let plain = crate::changes_api::diff_without_repository(state, &project).await;
+    let plain = plain.map_err(|why| why.to_string())?;
+    let (raw_diff, commits, range_label) = if let Some(diff) = plain {
+        (diff, Vec::new(), WITHOUT_REPOSITORY.to_owned())
+    } else if range == "working" {
         let tracked = git_out(&project, &["diff", "--unified=3", "HEAD"]).await;
         let diff_txt = match tracked {
             Some(t) => t,
             None => git_out(&project, &["diff", "--unified=3"])
                 .await
-                .ok_or_else(|| "Git cannot read the changes in this folder.".to_string())?,
+                .ok_or_else(|| "Git cannot tell what changed in this folder.".to_string())?,
         };
         (
             diff_txt,

@@ -14,7 +14,7 @@ use recode_core::dollars::{Digits, dollars};
 use recode_core::paths::Dirs;
 use recode_ext::settings;
 use recode_store::monitor_snapshot;
-use recode_tape::checkout::{command_with_git, git_command};
+use recode_tape::checkout::{command_with_git, git_command, is_in_repository};
 use recode_tape::outgoing::{check_texts, credentials, text_of};
 use recode_tape::redact::redact_string;
 use serde::Serialize;
@@ -418,6 +418,12 @@ pub(crate) fn build_receipt(dirs: &Dirs, args: &ProofArgs) -> Result<ProofReceip
         None => std::env::current_dir().context("cannot determine current directory")?,
     };
     let project = std::fs::canonicalize(&raw_project).unwrap_or(raw_project);
+    if !is_in_repository(&project) {
+        bail!(
+            "a receipt is of the commits for a pull request, and {} has none",
+            project.display()
+        );
+    }
     let branch = git_stdout(&project, &["rev-parse", "--abbrev-ref", "HEAD"])
         .unwrap_or_else(|_| "detached".into());
     let head_sha = git_stdout(&project, &["rev-parse", "--short", "HEAD"])
@@ -640,6 +646,16 @@ mod tests {
             json: false,
         };
         build_receipt(&dirs, &args)
+    }
+
+    #[test]
+    fn a_folder_without_commits_gets_a_plain_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let said = receipt(&folder, "main").unwrap_err().to_string();
+        assert!(said.contains("notes has none"), "{said}");
+        assert!(!said.to_lowercase().contains("git"), "{said}");
     }
 
     #[test]

@@ -2,8 +2,9 @@
 //!
 //! It has the files as they are now, also those that are not committed: what the winner changed is compared with
 //! them, and comes into the project (`changes_api/winner.rs`). So when Git cannot take all of them, there is no
-//! bake-off. There is none in a folder of a larger repository either: the variants would be of the whole repository, and
-//! the folder cannot get a repository of its own without taking its files out of that one.
+//! bake-off. There is none in a folder of a larger repository either: the variants would be of the whole repository.
+//!
+//! This is for a project with a repository of its own. Any other folder starts from what `folder_copies.rs` keeps.
 
 use super::{finish, run_git};
 use crate::project_fs::create_project_dir;
@@ -35,27 +36,14 @@ pub(super) async fn ensure_git_base_sha(
         (Err(err), _) => return Err(format!("Cannot inspect project .git: {err}")),
     };
     if is_new {
-        let has_above = held
-            .path()
-            .ancestors()
-            .skip(1)
-            .any(|folder| folder.join(".git").exists());
-        if has_above
-            && !finish(look(&project_path, &["ls-files"]).await)
-                .await?
-                .is_empty()
-        {
-            let top = finish(look(&project_path, &["rev-parse", "--show-toplevel"]).await).await?;
-            return Err(format!(
-                "Nothing was started: this project is a part of the Git repository in {top}. Open that folder for a bake-off."
-            ));
-        }
-        run_git(&project_path, &["init"]).await?;
+        let top = finish(look(&project_path, &["rev-parse", "--show-toplevel"]).await).await?;
+        return Err(format!(
+            "Nothing was started: this project is a part of the Git repository in {top}. Open that folder for a bake-off."
+        ));
     }
-    if is_new
-        || run_git(&project_path, &["rev-parse", "HEAD"])
-            .await
-            .is_err()
+    if run_git(&project_path, &["rev-parse", "HEAD"])
+        .await
+        .is_err()
     {
         run_git(&project_path, &["add", "-A"]).await?;
         let message = "Initial workspace snapshot";
@@ -226,6 +214,7 @@ mod tests {
         let work = tempfile::tempdir().unwrap();
         let folder = project.path();
         std::fs::write(folder.join("app.js"), "one\n").unwrap();
+        run_git(folder, &["init"]).await.unwrap();
         let id = format!("test-{}", std::process::id());
         let first = ensure_git_base_sha(folder, work.path(), &id).await.unwrap();
         assert_eq!(
@@ -252,6 +241,7 @@ mod tests {
 
         let fresh = tempfile::tempdir().unwrap();
         std::fs::write(fresh.path().join("app.js"), "one\n").unwrap();
+        run_git(fresh.path(), &["init"]).await.unwrap();
         let inner = fresh.path().join("inner");
         std::fs::create_dir(&inner).unwrap();
         run_git(&inner, &["init"]).await.unwrap();

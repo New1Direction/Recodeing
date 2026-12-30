@@ -215,7 +215,8 @@ export function createScript({ project, lengths = { answer: 26_000, second: 18_0
       () => ({ say: 'Now the change.', call: [patch()] }),
       () => ({ say: 'And the tests.', call: [run('node --test')] }),
       () => ({ say: 'The server still has to load it.', call: [run('node --check src/server.mjs')] }),
-      () => ({ say: 'What changed in all:', call: [run('git diff --stat')] }),
+      // Without a repository, Git prints 130 lines of help there. The thread follows them, and what `run` prints is above.
+      () => ({ say: 'What changed in all:', call: [run('git diff --stat 2>/dev/null')] }),
       () => ({ say: `${CORRECTED}, and the tests pass (${LIMITER}:${(citation += 1)}).` }),
     ][Math.min(steps, 5)](),
     // The second chat: one look, and a long answer.

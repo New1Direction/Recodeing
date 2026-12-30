@@ -193,3 +193,19 @@ test("an unknown cost is not replaced by an earlier number", () => {
   assert.deepEqual([later.spent_micro_usd, later.spend_ticks_micro_usd], [900000, [1, 2]]);
   assert.equal(laterFuse(null, fuse(5, [])).spent_micro_usd, 5);
 });
+
+test("a run in a folder without a repository offers no push, but to bring its changes into the folder", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const finish = (run) => {
+    const part = { addEventListener() {}, setAttribute() {}, getAttribute: () => "" };
+    const container = { innerHTML: "", querySelector: () => part, querySelectorAll: () => [] };
+    const card = { tests_status: "not tested", tests_passed: 0, tests_failed: 0, branch: "recode/x" };
+    proof.renderProofCardPanel(container, { id: "wa-0", proof_card: card, ...run }, {}, {});
+    return container.innerHTML.slice(container.innerHTML.indexOf("wa-finish-bar"));
+  };
+  const inFolder = finish({ in_folder: true });
+  assert.match(inFolder, />Bring the changes into the folder</);
+  assert.doesNotMatch(inFolder, /push|pull request|commit|branch/i);
+  assert.match(finish({}), />Commit, push and open a pull request</);
+});

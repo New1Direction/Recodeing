@@ -3,6 +3,8 @@
 let workspaceFilesList = [];
 /** The folder that the list, the tabs and what is typed in them are of. Null until the server has named it. */
 let filesFolder = null;
+/** What the server said when the list has not all files, or "". */
+let workspaceFilesNote = "";
 const openEditorTabs = new Map(); // path -> { saved: string, draft: string }
 /** What was open in other folders, for the way back. */
 const leftInFolder = new Map();
@@ -373,6 +375,12 @@ function renderFilesTree() {
   }
 
   list.replaceChildren();
+  if (workspaceFilesNote) {
+    const note = document.createElement("li");
+    note.className = "saved-takes-empty";
+    note.textContent = workspaceFilesNote;
+    list.append(note);
+  }
   if (filtered.length === 0) {
     const li = document.createElement("li");
     li.className = "saved-takes-empty";

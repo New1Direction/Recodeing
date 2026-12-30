@@ -42,7 +42,8 @@ pub(super) async fn first_state(agent: &mut Agent, config: &TuiConfig, root: &Pa
     state.models.hook = config.model_list.clone();
     state.has_dashboard = config.has_dashboard;
     state.current_effort = agent.current_effort();
-    state.set_workspace_files(collect_workspace_files(root, SHOWN_FILES));
+    let is_wide = recode_ext::home_folder::wide(root, home.as_deref()).is_some();
+    state.set_workspace_files(collect_workspace_files(root, SHOWN_FILES, is_wide));
     refresh_riffs(agent, &mut state).await;
     say_what_a_crash_left(agent, &mut state);
     if let Some(path) = &config.checklist_path {

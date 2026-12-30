@@ -15,18 +15,19 @@ use recode_core::Coded;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 pub mod everything;
 mod inside;
 pub(crate) mod pin;
+pub mod private;
 mod resolved;
 mod start;
 mod worktrees;
 
 pub use inside::{clean_submodules, refuse_inner_work};
-pub use resolved::{Checkout, CheckoutError};
-pub use start::{command_with_git, curl_command, git_command};
+pub use resolved::{Checkout, CheckoutError, is_in_repository};
+pub use start::{command_with_git, curl_command, git_command, is_git_there};
 pub use worktrees::{add_worktree, change_worktrees, drop_unused_worktree, remove_worktree};
 
 const MAX_REASON_BYTES: usize = 2048;
@@ -351,7 +352,20 @@ pub(crate) fn path_in(answer: &str) -> &str {
     answer.trim_matches(['\r', '\n'])
 }
 
+/// [`git_command`] in `folder`, with its repository: the [private one](private) where it has no other and there is one.
+/// Arguments that go before the name of a Git command can still be added.
+pub fn git_command_in(folder: &Path) -> Command {
+    let mut command = git_command();
+    if let Some(dir) = private::of(folder) {
+        command.args(private::arguments(&dir));
+    }
+    command.current_dir(folder);
+    command
+}
+
 /// Runs Git in `folder`, without an input and without a time limit. What it printed, with the end of the last line.
+///
+/// In a folder without a repository that is the [private one](private), when there is one.
 ///
 /// This is the one to use. Whoever starts Git in another way says beside it why, and begins with [`git_command`].
 ///
@@ -360,13 +374,17 @@ pub(crate) fn path_in(answer: &str) -> &str {
 /// Why it failed, in Git's words, without credentials. At most 2048 bytes of them. When the first of `args` is [`AT_TOP`]
 /// and the `.git` is gone, that is why.
 pub fn git<Argument: AsRef<OsStr>>(folder: &Path, args: &[Argument]) -> Result<String, String> {
-    let output = git_command()
+    let is_at_top = args.first().is_some_and(|first| first.as_ref() == AT_TOP);
+    let mut command = match is_at_top {
+        true => git_command(),
+        false => git_command_in(folder),
+    };
+    let output = command
         .args(args)
         .current_dir(folder)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("git could not be started: {error}"))?;
-    let is_at_top = args.first().is_some_and(|first| first.as_ref() == AT_TOP);
     printed_by(&output).map_err(|why| match is_at_top {
         true => why_at_top(folder, why),
         false => why,

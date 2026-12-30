@@ -10,9 +10,10 @@
 //! - Git shows a file as it would store it. Where it converts line ends, two files that only differ in
 //!   those have the same name.
 
+use super::git::is_git_repo;
 use super::git::{look, look_raw};
+use super::safe_rel_path;
 use super::snapshot::MAX_NEW_FILE_BYTES;
-use super::{is_git_repo, safe_rel_path};
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-const MAX_FILES: usize = 40;
+pub(super) const MAX_FILES: usize = 40;
 /// So many files outside the project are named; the others are counted.
 const MAX_OUTSIDE_NAMES: usize = 3;
 const MAX_FILE_DIFF_BYTES: usize = 16 * 1024;
@@ -309,8 +310,42 @@ struct Seen {
     since: Since,
 }
 
+/// What there is to say of a changed file.
+pub(super) struct Text {
+    pub path: String,
+    pub code: String,
+    pub untracked: bool,
+    pub shown: Result<String, &'static str>,
+    pub raw: Vec<u8>,
+    pub diff: String,
+    pub since: Since,
+}
+
+/// The file as the page shows it, without credentials and within the limits.
+pub(super) fn view_of(file: Text) -> ChangedFileView {
+    let (redacted, _) = redact_string(&file.diff);
+    let (diff, truncated) = bounded_utf8(&redacted, MAX_FILE_DIFF_BYTES);
+    let (added, removed) = count_diff_lines(&diff);
+    let hunks = parse_diff_hunks(&file.diff).into_iter();
+    ChangedFileView {
+        path: file.path,
+        status: file.code.trim().to_owned(),
+        untracked: file.untracked,
+        added,
+        removed,
+        diff,
+        truncated,
+        hunks: hunks.map(DiffHunkView::without_keys).collect(),
+        not_whole: file.shown.as_ref().err().copied().unwrap_or_default(),
+        shown: file.shown.ok(),
+        raw: file.raw,
+        since: file.since,
+        code: file.code,
+    }
+}
+
 /// The name of what is shown of a file. `all` is the whole file, or all that Git says changed in it.
-fn name_of(code: &str, mut all: impl Read) -> std::io::Result<String> {
+pub(super) fn name_of(code: &str, mut all: impl Read) -> std::io::Result<String> {
     let mut name = Sha256::new();
     name.update(code);
     name.update([0]);
@@ -593,27 +628,15 @@ pub(super) async fn collect_changes_fast(project: &Path) -> Result<Option<Change
         let new = untracked.next_if(|_| entry.untracked);
         let seen = new.unwrap_or_else(|| see_tracked(&entry.code, diffs.remove(&entry.path_arg)));
 
-        let (redacted, _) = redact_string(&seen.diff);
-        let (diff, truncated) = bounded_utf8(&redacted, MAX_FILE_DIFF_BYTES);
-        let (added, removed) = count_diff_lines(&diff);
-        let hunks = parse_diff_hunks(&seen.diff).into_iter();
-        let hunks = hunks.map(DiffHunkView::without_keys).collect();
-
-        files.push(ChangedFileView {
+        files.push(view_of(Text {
             path: entry.path_arg,
-            status: entry.code.trim().to_string(),
-            untracked: entry.untracked,
-            added,
-            removed,
-            diff,
-            truncated,
-            hunks,
-            not_whole: seen.shown.as_ref().err().copied().unwrap_or_default(),
-            shown: seen.shown.ok(),
-            raw: seen.raw,
-            since: seen.since,
             code: entry.code,
-        });
+            untracked: entry.untracked,
+            shown: seen.shown,
+            raw: seen.raw,
+            diff: seen.diff,
+            since: seen.since,
+        }));
     }
 
     Ok(Some(Changes {
