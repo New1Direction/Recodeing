@@ -4,7 +4,8 @@
 //! can open it. The project is its work tree, so the project's own repository is read and never written.
 //! Files are kept byte for byte: `info/attributes` outranks every other attributes file and turns off
 //! line endings, filters, `ident` and encodings, and neither the person's Git settings nor hooks apply.
-//! What the project's last commit has is not stored again but read from the project's objects.
+//! What the project's last commit has is not stored again but read from the project's objects. A folder without a
+//! repository has a store of the same kind, with all of its files ([`Store::open_plain`]).
 //!
 //! Its index lasts, so files that did not change are not read again. A few files, also those of another
 //! folder, are saved with a second one ([`Store::aside`]). One process at a time works here, held by a lock
@@ -61,10 +62,20 @@ enum Objects {
     AndTheProjects,
 }
 
+/// Who says which files belong to the project.
+#[derive(Clone, Debug)]
+pub(super) enum Belonging {
+    /// Its Git.
+    Git,
+    /// Their names, in a folder without a repository ([`recode_ext::folder_files`]).
+    Names { home: Option<PathBuf> },
+}
+
 #[derive(Debug)]
 pub(in crate::changes_api) struct Store {
     project: PathBuf,
     dir: PathBuf,
+    belonging: Belonging,
     /// The project's objects, as Git takes them in its environment.
     borrowed: OsString,
     index: &'static str,
@@ -75,6 +86,26 @@ pub(in crate::changes_api) struct Store {
 impl Store {
     /// The repository for `project`, made when it is not there yet, for this process alone.
     pub async fn open(data: &Path, project: &Path) -> Result<Self, SnapshotError> {
+        Self::open_as(data, project, Belonging::Git).await
+    }
+
+    /// The same for a folder that has no repository. `home` is the person's home folder, of which no copy is made.
+    pub async fn open_plain(
+        data: &Path,
+        project: &Path,
+        home: Option<PathBuf>,
+    ) -> Result<Self, SnapshotError> {
+        if !recode_tape::checkout::is_git_there() {
+            return Err(SnapshotError::NoProgram);
+        }
+        Self::open_as(data, project, Belonging::Names { home }).await
+    }
+
+    async fn open_as(
+        data: &Path,
+        project: &Path,
+        belonging: Belonging,
+    ) -> Result<Self, SnapshotError> {
         let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         private_folder(&dir).map_err(files)?;
@@ -82,9 +113,13 @@ impl Store {
         let dir = dir.canonicalize().map_err(files)?;
         let lock = lock(&dir).await?;
         let store = Self {
-            borrowed: quoted(&git_path(&project, "objects").await?),
+            borrowed: match belonging {
+                Belonging::Git => quoted(&git_path(&project, "objects").await?),
+                Belonging::Names { .. } => OsString::new(),
+            },
             project,
             dir,
+            belonging,
             index: INDEX,
             _lock: Some(Arc::new(lock)),
         };
@@ -110,6 +145,7 @@ impl Store {
         Ok(dir.join(ATTRIBUTES).exists().then(|| Self {
             project,
             dir,
+            belonging: Belonging::Git,
             borrowed: OsString::new(),
             index: INDEX,
             _lock: None,
@@ -122,6 +158,7 @@ impl Store {
         let aside = Self {
             project: in_place(folder)?,
             dir: self.dir.clone(),
+            belonging: self.belonging.clone(),
             borrowed: self.borrowed.clone(),
             index: INDEX_ASIDE,
             _lock: self._lock.clone(),
@@ -132,8 +169,15 @@ impl Store {
 
     async fn make(&self) -> Result<(), SnapshotError> {
         // The project's objects can only be used in the same format. Older Git knows one format.
-        let format = in_project(&self.project, &["rev-parse", "--show-object-format"]).await;
-        let format = format.map_or_else(|_| "sha1".to_owned(), |out| first_line(&out.stdout));
+        let format = match self.belonging {
+            Belonging::Git => {
+                let asked = ["rev-parse", "--show-object-format"];
+                let said = in_project(&self.project, &asked).await.ok();
+                said.map(|out| first_line(&out.stdout))
+            }
+            Belonging::Names { .. } => None,
+        };
+        let format = format.unwrap_or_else(|| "sha1".to_owned());
         let mut command = alone(Command::from(git_command()));
         command.args(["init", "--quiet", "--bare", "--template="]);
         if format != "sha1" {
@@ -148,6 +192,10 @@ impl Store {
 
     pub fn project(&self) -> &Path {
         &self.project
+    }
+
+    pub(super) fn belonging(&self) -> &Belonging {
+        &self.belonging
     }
 
     /// The folder with the checkpoints of every project.
@@ -218,6 +266,10 @@ impl Store {
     /// Copy what `tree` borrows from the project into this repository, unless the project's last commit
     /// has it: Git deletes what was only staged or stashed there sooner or later.
     pub async fn keep(&self, tree: &str) -> Result<(), SnapshotError> {
+        if matches!(self.belonging, Belonging::Names { .. }) {
+            // Nothing is borrowed.
+            return Ok(());
+        }
         let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
         let last = in_project(&self.project, &last).await;
         let not_last = last.map(|out| format!("^{}", first_line(&out.stdout)));

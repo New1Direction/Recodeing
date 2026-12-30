@@ -215,3 +215,61 @@ async fn a_folder_without_commits_has_none_to_make() {
     );
     place.get("/api/changes/pr-status").await;
 }
+
+#[tokio::test]
+async fn a_checkpoint_is_made_and_gone_back_to() {
+    let (place, folder) = notes().await;
+    fs::create_dir(folder.join("deep")).unwrap();
+    fs::write(folder.join("deep/plan.md"), "plan\n").unwrap();
+    fs::write(folder.join(".env"), "KEY=1\n").unwrap();
+    let saved = place
+        .post("/api/changes/checkpoint", json!({ "label": "good" }))
+        .await;
+    let checkpoint = &saved["checkpoints"][0];
+    assert_eq!(
+        (&checkpoint["label"], &checkpoint["left_out"]),
+        (&json!("good"), &json!(1)),
+        "{saved}"
+    );
+
+    fs::write(folder.join("deep/plan.md"), "worse\n").unwrap();
+    fs::remove_file(folder.join("old.txt")).unwrap();
+    fs::write(folder.join("node_modules/x/index.js"), "made again\n").unwrap();
+    let back = json!({ "checkpoint_id": checkpoint["id"] });
+    let went = place.post("/api/changes/rewind", back).await;
+    assert_eq!(went["rewind"]["restored"], 2, "{went}");
+    assert_eq!(
+        fs::read_to_string(folder.join("deep/plan.md")).unwrap(),
+        "plan\n"
+    );
+    assert_eq!(fs::read_to_string(folder.join("old.txt")).unwrap(), "old\n");
+    let made = fs::read_to_string(folder.join("node_modules/x/index.js")).unwrap();
+    assert_eq!(made, "made again\n");
+
+    // The copy that was made first brings the later state back.
+    let copy = json!({ "checkpoint_id": went["rewind"]["safety_checkpoint"] });
+    place.post("/api/changes/rewind", copy).await;
+    assert_eq!(
+        fs::read_to_string(folder.join("deep/plan.md")).unwrap(),
+        "worse\n"
+    );
+    assert_eq!(
+        in_folder(&folder),
+        [".env", "deep", "list.txt", "node_modules"]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_that_is_too_large_for_a_checkpoint_says_so() {
+    let place = Place::open("").await;
+    let (status, refused) = place.try_post("/api/changes/checkpoint", json!({})).await;
+    assert_eq!(
+        (status, &refused["error"]),
+        (StatusCode::CONFLICT, &json!("folder_too_large"))
+    );
+    let said = refused["message"].as_str().unwrap();
+    assert!(
+        said.contains("too large for a checkpoint") && said.contains("home folder"),
+        "{said}"
+    );
+}

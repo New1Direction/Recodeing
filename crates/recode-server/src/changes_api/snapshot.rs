@@ -14,6 +14,9 @@
 //! - New files are held only while they are plain, not private by name ([`sensitive_project_path`]), at
 //!   most 8 MiB each and 64 MiB together. The others are counted. New means that the project's Git does
 //!   not track them.
+//! - In a folder without a repository every file is new, and all of them are held within the limits of
+//!   [`recode_ext::folder_files`]: at most 10,000 files with 256 MiB together. A larger folder has no
+//!   checkpoints. Folders such as `node_modules` are passed over.
 //! - Files the project ignores are held only when going back would write over them. Repositories inside
 //!   the project, submodules too, are not held.
 //! - What cannot be read is not held, and named. Going back leaves it as it is, also when the snapshot
@@ -49,10 +52,12 @@ pub(super) use modes::Modes;
 #[cfg(test)]
 pub(super) use moments::{Moment, act};
 use recode_core::Coded;
+use recode_core::paths::sensitive_project_path;
+use recode_ext::folder_files::{self, FolderError};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::in_project;
+use store::{Belonging, in_project};
 pub(super) use store::{Store, first_line, joined, paths};
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +75,14 @@ pub(super) enum SnapshotError {
     Index(String),
     #[error("Recodeing has no data folder to keep checkpoints in.")]
     NoDataFolder,
+    #[error(
+        "This folder is too large for a checkpoint: {0}. Undo and the list of changes work here all the same."
+    )]
+    NoList(#[from] FolderError),
+    #[error(
+        "This computer has no program that saves checkpoints (`git`). Undo and the list of changes work without it."
+    )]
+    NoProgram,
     #[error(
         "Another Recodeing is saving or putting back this project's files. Try again in a moment."
     )]
@@ -115,6 +128,8 @@ impl Coded for SnapshotError {
             Self::TimedOut => "snapshot_timed_out",
             Self::Failed(_) | Self::Index(_) => "snapshot_failed",
             Self::NoDataFolder => "no_data_folder",
+            Self::NoList(why) => why.code(),
+            Self::NoProgram => "no_program",
             Self::Busy => "checkpoints_busy",
             Self::Unsaved(_) => "file_not_saved",
             Self::Incomplete => "checkpoint_incomplete",
@@ -305,7 +320,54 @@ pub(super) async fn save_only(
     }
 }
 
+/// The files of a folder without a repository, by their names. `home` is the person's home folder.
+async fn list_by_name(
+    store: &Store,
+    home: Option<PathBuf>,
+    also: &[PathBuf],
+) -> Result<Listed, SnapshotError> {
+    let project = store.project().to_path_buf();
+    let listing = move || folder_files::list(&project, home.as_deref());
+    let found = tokio::task::spawn_blocking(listing).await;
+    let found = found.map_err(|error| SnapshotError::Files(error.to_string()))??;
+    let mut disk = Disk::new(store.project());
+    let mut held = BTreeMap::new();
+    let mut left_out = found.too_large;
+    // Written with a `/` at its end, a folder stands for everything in it.
+    let closed = found.closed.iter().map(|folder| folder.join(""));
+    let mut unreadable: BTreeSet<PathBuf> = closed.collect();
+    for path in found.files.into_iter().chain(also.iter().cloned()) {
+        let is_own = store
+            .project()
+            .join(&path)
+            .starts_with(store.all_checkpoints());
+        if is_own || (sensitive_project_path(&path) && !also.contains(&path)) {
+            left_out += usize::from(!is_own);
+            continue;
+        }
+        match disk.file(&path) {
+            Found::File(file) => {
+                held.insert(path, file);
+            }
+            Found::Unreadable => {
+                unreadable.insert(path);
+            }
+            Found::Nothing => {}
+        }
+    }
+    Ok(Listed {
+        new: held.keys().cloned().collect(),
+        held,
+        left_out,
+        unreadable,
+        folders: disk.into_folders().collect(),
+    })
+}
+
 async fn list(store: &Store, also: &[PathBuf]) -> Result<Listed, SnapshotError> {
+    if let Belonging::Names { home } = store.belonging() {
+        return list_by_name(store, home.clone(), also).await;
+    }
     let project = store.project();
     let mut disk = Disk::new(project);
     let tracked = in_project(project, &["ls-files", "-z", "--cached", "--", "."]).await?;
