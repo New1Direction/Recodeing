@@ -97,3 +97,47 @@ test("the apps to start from speak plainly, too", async () => {
   }
   assert.deepEqual(oddWords(part), []);
 });
+
+// ---- the connection to a model -----------------------------------------------------------------------
+
+/** The rows of the accounts, as the panel for models draws them. */
+async function accounts(answers) {
+  const page = await openWith([], answers);
+  const list = page.$("providers-list");
+  for (const id of ["claude-agent", "gemini-agent", "local"]) {
+    const [row, body] = [page.document.createElement("details"), page.document.createElement("div")];
+    Object.assign(row, { open: true });
+    row.dataset.provider = id;
+    row.setAttribute("data-provider", id);
+    body.className = "mp-row-body";
+    row.append(body);
+    list.append(row);
+  }
+  page.load("provider-connect.js");
+  await page.settle();
+  return { ...page, list };
+}
+
+test("the helpers for a model's connection speak plainly, and say what they found", async () => {
+  const { page, list, $ } = await accounts({
+    "GET /api/providers/readiness": () => ({ ollama_running: true, ollama_models: ["llama"], recommended_ollama_models: ["qwen"] }),
+    "POST /api/providers/ping": () => ({ ok: true, latency_ms: 230, detail: "Connected" }),
+  });
+  await page.RecodeProviderConnect.refresh();
+  assert.match(words(list), /Ollama runs, with 1 model/);
+  await page.RecodeProviderConnect.ping();
+  assert.equal(words($("rc-conn-ping-status")), "Connected, 230 ms");
+  assert.deepEqual(oddWords(list), []);
+  assert.deepEqual(oddWords($("orch-lead-label").parentElement), []);
+  // Each stands in the part of the panel that it belongs to, once.
+  assert.equal($("orch-lead-label").parentElement.className, "rc-lead-head-row");
+  assert.ok($("rc-conn-ping-btn").closest(".rc-lead-head-row"));
+  assert.ok($("rc-ollama-pull-btn").closest('[data-provider="local"]'));
+  assert.deepEqual(list.querySelectorAll("[data-rc-cli-launch]").map((one) => one.closest("details").dataset.provider), ["claude-agent", "gemini-agent"]);
+});
+
+test("an Ollama that could not be asked is not shown as if nothing was wrong", async () => {
+  const { page, list } = await accounts({ "GET /api/providers/readiness": () => ({ code: 500, message: "No answer." }) });
+  await page.RecodeProviderConnect.refresh();
+  assert.match(words(list), /Ollama could not be asked\. No answer\./);
+});
