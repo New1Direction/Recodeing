@@ -193,7 +193,7 @@ pub(crate) fn confine(
     let options = ExecutionOptions {
         booth: perms.booth.into(),
         launcher: Some(std::env::current_exe()?),
-        network: perms.network,
+        network: perms.run_network,
         writable_roots: allowed.booth_writable.clone(),
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,
@@ -206,6 +206,7 @@ pub(crate) fn confine(
         ..booth_git::guarded(cwd, settings)
     };
     agent.set_execution_options(options.clone());
+    allowed.folder_network.give_to(agent);
     Ok(Confined {
         gate: gate_settings,
         options,

@@ -1,21 +1,15 @@
 //! Plain translations between Recodeing's turn and ACP messages. Nothing here does I/O.
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, Diff, PermissionOption, PermissionOptionKind,
-    RequestPermissionOutcome, RequestPermissionResponse, SessionUpdate, StopReason,
-    ToolCall as AcpToolCall, ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
-    ToolCallUpdateFields, ToolKind,
+    ContentBlock, ContentChunk, Diff, SessionUpdate, StopReason, ToolCall as AcpToolCall,
+    ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind,
 };
 use recode_agent::{AgentError, TurnObservation};
-use recode_core::{Answer, Coded, ToolCall, ToolOutput};
+use recode_core::{Coded, ToolCall, ToolOutput};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-
-/// The option id the client selects to let one call run.
-pub(crate) const ALLOW_ONCE: &str = "allow_once";
-/// The option id the client selects to refuse one call.
-pub(crate) const REJECT_ONCE: &str = "reject_once";
 
 /// Tool output past this many bytes is shortened before it is sent to the client.
 pub(crate) const MAX_TOOL_OUTPUT_BYTES: usize = 16 * 1024;
@@ -308,34 +302,6 @@ impl ToolCalls {
     }
 }
 
-/// The two answers offered for every permission request. Recodeing's asynchronous approvals
-/// only allow once or deny, so there are no "always" options.
-pub(crate) fn permission_options() -> Vec<PermissionOption> {
-    vec![
-        PermissionOption::new(ALLOW_ONCE, "Allow", PermissionOptionKind::AllowOnce),
-        PermissionOption::new(REJECT_ONCE, "Deny", PermissionOptionKind::RejectOnce),
-    ]
-}
-
-/// Recodeing's answer for the client's reply to a permission request. Only a selected
-/// `allow_once` allows. A cancelled request counts as closed without an answer; an unknown
-/// option or a failed request counts as nobody being able to answer. Each of those denies.
-pub(crate) fn permission_answer<E>(reply: Result<RequestPermissionResponse, E>) -> Answer {
-    match reply.map(|response| response.outcome) {
-        Ok(RequestPermissionOutcome::Selected(selected)) => match &*selected.option_id.0 {
-            ALLOW_ONCE => Answer::Chose {
-                value: recode_gate::OPTION_ALLOW_ONCE.into(),
-            },
-            REJECT_ONCE => Answer::Chose {
-                value: recode_gate::OPTION_DENY.into(),
-            },
-            _ => Answer::Unavailable,
-        },
-        Ok(RequestPermissionOutcome::Cancelled) => Answer::Dismissed,
-        Ok(_) | Err(_) => Answer::Unavailable,
-    }
-}
-
 /// A turn that did not end with a stop reason: the client gets a JSON-RPC error carrying
 /// Recodeing's error code.
 #[derive(Debug, PartialEq, Eq)]
@@ -378,7 +344,6 @@ pub(crate) fn stop_reason(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::v1::schema::SelectedPermissionOutcome;
     use recode_core::Effect;
     use serde_json::json;
 
@@ -388,12 +353,6 @@ mod tests {
             name: name.into(),
             input,
         }
-    }
-
-    fn selected(option: &str) -> Result<RequestPermissionResponse, ()> {
-        Ok(RequestPermissionResponse::new(
-            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option.to_owned())),
-        ))
     }
 
     #[test]
@@ -694,53 +653,6 @@ mod tests {
             finished_diffs(&mut calls, &newest, &ToolOutput::ok("Applied")).len(),
             1
         );
-    }
-
-    #[test]
-    fn only_a_selected_allow_once_allows() {
-        assert_eq!(
-            permission_answer(selected(ALLOW_ONCE)),
-            Answer::Chose {
-                value: recode_gate::OPTION_ALLOW_ONCE.into()
-            }
-        );
-        assert_eq!(
-            permission_answer(selected(REJECT_ONCE)),
-            Answer::Chose {
-                value: recode_gate::OPTION_DENY.into()
-            }
-        );
-    }
-
-    #[test]
-    fn unknown_cancelled_and_failed_permission_answers_deny() {
-        assert_eq!(
-            permission_answer(selected("allow_always")),
-            Answer::Unavailable
-        );
-        assert_eq!(
-            permission_answer(selected("Allow once")),
-            Answer::Unavailable
-        );
-        assert_eq!(
-            permission_answer::<()>(Ok(RequestPermissionResponse::new(
-                RequestPermissionOutcome::Cancelled
-            ))),
-            Answer::Dismissed
-        );
-        assert_eq!(
-            permission_answer::<&str>(Err("connection closed")),
-            Answer::Unavailable
-        );
-    }
-
-    #[test]
-    fn the_options_are_allow_once_and_deny_only() {
-        let options = permission_options();
-        let ids: Vec<_> = options.iter().map(|o| o.option_id.0.to_string()).collect();
-        assert_eq!(ids, [ALLOW_ONCE, REJECT_ONCE]);
-        assert_eq!(options[0].kind, PermissionOptionKind::AllowOnce);
-        assert_eq!(options[1].kind, PermissionOptionKind::RejectOnce);
     }
 
     #[test]

@@ -21,6 +21,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 const ALWAYS_LEAVE: &str = "Always allow leave outside the sandbox";
+const ALWAYS_REACH: &str = "Always allow reach outside the sandbox";
+const NETWORK: &str = "Allow the network in this folder";
 
 fn booth_works_here() -> bool {
     let works = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
@@ -28,6 +30,21 @@ fn booth_works_here() -> bool {
         eprintln!("skipped: this host cannot confine commands");
     }
     works
+}
+
+/// A command that connects to a server on this machine, and what says that it got there.
+fn listens() -> (String, Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (reached, connections) = mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in listener.incoming() {
+            if reached.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    (format!("reach {port}"), connections)
 }
 
 /// A home, a project, a folder outside the booth, and `leave` on the PATH.
@@ -115,8 +132,14 @@ impl Fixture {
 
     /// Start a chat the way the dashboard does.
     fn chat(&self, script: &Path) -> Chat {
+        self.chat_with(script, &[], &self.project())
+    }
+
+    fn chat_with(&self, script: &Path, flags: &[&str], folder: &Path) -> Chat {
         let mut child = self
             .command(script)
+            .current_dir(folder)
+            .args(flags)
             .args(["--live-input", "--stream-json"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -136,6 +159,48 @@ impl Fixture {
         let mut chat = Chat { child, lines };
         chat.send(&json!({"type": "user", "message": {"content": "Run them"}}));
         chat
+    }
+}
+
+impl Fixture {
+    /// `recode access` in the project. Returns what it said, errors too, and whether it worked.
+    fn access(&self, args: &[&str]) -> (String, bool) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+        let command = command.current_dir(self.project()).env_clear();
+        let home = self.temp.path();
+        let command = command
+            .env("HOME", home)
+            .env("RECODE_HOME", home.join("recode-home"));
+        let done = command.arg("access").args(args).output().unwrap();
+        let text = [done.stdout, done.stderr].concat();
+        (String::from_utf8(text).unwrap(), done.status.success())
+    }
+
+    fn networks(&self) -> PathBuf {
+        self.temp
+            .path()
+            .join("recode-home/data/sandbox-network.json")
+    }
+
+    /// Runs `commands` in a new chat that is to ask nothing.
+    fn runs_unasked(&self, commands: &[(&str, bool)], flags: &[&str]) -> String {
+        let mut chat = self.chat_with(&self.script(commands), flags, &self.project());
+        let lines = chat.until_ask_or_idle();
+        assert!(asks(&lines).is_empty(), "{lines:?}");
+        chat.end();
+        tool_results(&lines)
+    }
+
+    /// The answers offered to a command that asks to leave, in a new chat in `folder`.
+    fn offers(&self, command: &str, flags: &[&str], folder: &Path) -> Value {
+        let mut chat = self.chat_with(&self.script(&[(command, true)]), flags, folder);
+        let lines = chat.until_ask_or_idle();
+        let ask = lines.last().unwrap();
+        let options = ask["question"]["options"].clone();
+        chat.answer(ask, "Deny");
+        chat.until_ask_or_idle();
+        chat.end();
+        options
     }
 }
 
@@ -226,7 +291,7 @@ fn a_chat_asks_before_a_command_leaves_the_sandbox_and_always_is_kept_for_the_pr
     );
     assert_eq!(
         ask["question"]["options"],
-        json!(["Allow once", ALWAYS_LEAVE, "Deny"])
+        json!(["Allow once", NETWORK, ALWAYS_LEAVE, "Deny"])
     );
     assert!(!fx.left("second"), "nothing runs before the answer");
     chat.answer(ask, ALWAYS_LEAVE);
@@ -295,18 +360,8 @@ fn a_command_reaches_the_network_only_after_the_person_lets_it_out() {
     if !booth_works_here() {
         return;
     }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (reached, connections) = mpsc::channel();
-    std::thread::spawn(move || {
-        for _ in listener.incoming() {
-            if reached.send(()).is_err() {
-                return;
-            }
-        }
-    });
+    let (reach, connections) = listens();
     let fx = Fixture::new();
-    let reach = format!("reach {port}");
     let script = fx.script(&[(&reach, false), (&reach, true)]);
     let mut chat = fx.chat(&script);
 
@@ -323,11 +378,7 @@ fn a_command_reaches_the_network_only_after_the_person_lets_it_out() {
     assert_eq!(ask["subtype"], "ask", "{lines:?}");
     assert_eq!(
         ask["question"]["options"],
-        json!([
-            "Allow once",
-            "Always allow reach outside the sandbox",
-            "Deny"
-        ])
+        json!(["Allow once", NETWORK, ALWAYS_REACH, "Deny"])
     );
     assert!(
         connections.try_recv().is_err(),
@@ -359,4 +410,146 @@ fn a_run_with_nobody_to_ask_keeps_the_command_in_and_says_how_to_go_on() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!fx.left("first"));
     assert!(stdout.contains("without `outside_sandbox`"), "{stdout}");
+}
+
+#[test]
+fn one_answer_lets_the_commands_of_a_folder_reach_the_network_and_nothing_else() {
+    if !booth_works_here() {
+        return;
+    }
+    let (reach, connections) = listens();
+    let connected = || connections.recv_timeout(Duration::from_secs(5)).is_ok();
+    let fx = Fixture::new();
+    let script = fx.script(&[(&reach, true), (&reach, false), ("leave out", false)]);
+    let mut chat = fx.chat(&script);
+    let lines = chat.until_ask_or_idle();
+    chat.answer(lines.last().unwrap(), NETWORK);
+
+    let rest = chat.until_ask_or_idle();
+
+    assert!(asks(&rest).is_empty(), "{rest:?}");
+    assert!(connected() && connected(), "{}", tool_results(&rest));
+    assert!(tool_results(&rest).contains("ran in the sandbox, with the network on"));
+    assert!(!fx.left("out"), "it may still write in the project only");
+    chat.end();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(fx.networks()).unwrap()).unwrap();
+    let project = fx.project().canonicalize().unwrap().display().to_string();
+    assert_eq!(saved, json!({"version": 1, "projects": {project: "allow"}}));
+
+    // Later: a chat in this folder, and a run that nobody watches.
+    fx.runs_unasked(&[(&reach, true), (&reach, false)], &[]);
+    assert!(connected() && connected());
+    let done = fx
+        .command(&fx.script(&[(&reach, false)]))
+        .args(["-x", "go"])
+        .output();
+    let told = String::from_utf8(done.unwrap().stderr).unwrap();
+    assert!(connected(), "{told}");
+    assert!(
+        told.contains("network allow (your answer for this folder)"),
+        "{told}"
+    );
+
+    // Another folder has no such answer, and here it can be taken back.
+    let other = fx.temp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    let all = json!(["Allow once", NETWORK, ALWAYS_REACH, "Deny"]);
+    assert_eq!(fx.offers(&reach, &[], &other), all);
+    let (said, _) = fx.access(&["network", "off"]);
+    assert!(
+        said.contains("Commands in this folder have no network now."),
+        "{said}"
+    );
+    assert_eq!(fx.offers(&reach, &[], &fx.project()), all);
+    assert!(connections.try_recv().is_err());
+}
+
+#[test]
+fn a_command_that_needs_a_file_elsewhere_is_asked_about_as_before() {
+    if !booth_works_here() {
+        return;
+    }
+    let fx = Fixture::new();
+    let mut chat = fx.chat(&fx.script(&[("leave one", true), ("leave one", true)]));
+    let lines = chat.until_ask_or_idle();
+    chat.answer(lines.last().unwrap(), NETWORK);
+
+    let lines = chat.until_ask_or_idle();
+
+    assert!(!fx.left("one"), "it stayed in the sandbox");
+    assert!(tool_results(&lines).contains("send it again as it was"));
+    let ask = lines.last().unwrap();
+    let options = &ask["question"]["options"];
+    assert_eq!(options, &json!(["Allow once", ALWAYS_LEAVE, "Deny"]));
+    chat.answer(ask, "Allow once");
+    chat.until_ask_or_idle();
+    assert!(fx.left("one"));
+    chat.end();
+}
+
+#[test]
+fn a_flag_and_the_projects_own_limit_stand_above_the_answer() {
+    if !booth_works_here() {
+        return;
+    }
+    let (reach, connections) = listens();
+    let fx = Fixture::new();
+    let without = json!(["Allow once", ALWAYS_REACH, "Deny"]);
+    let deny = ["--booth-network", "deny"];
+    assert_eq!(fx.offers(&reach, &deny, &fx.project()), without);
+
+    let (said, worked) = fx.access(&["network", "on"]);
+    assert!(worked && said.contains("may use the network now"), "{said}");
+    assert!(said.contains("stay in the sandbox"), "{said}");
+    let said = fx.runs_unasked(&[(&reach, false)], &deny);
+    assert!(said.contains("off the network"), "{said}");
+
+    let settings = fx.project().join(".recode");
+    fs::create_dir(&settings).unwrap();
+    fs::write(
+        settings.join("settings.json"),
+        r#"{"booth": {"network": "deny"}}"#,
+    )
+    .unwrap();
+    assert_eq!(fx.offers(&reach, &[], &fx.project()), without);
+    let said = fx.runs_unasked(&[(&reach, false)], &[]);
+    assert!(said.contains("off the network"), "{said}");
+    for args in [&["network", "on"][..], &[], &["network"]] {
+        let (said, worked) = fx.access(args);
+        assert!(
+            worked && said.contains("this project's settings file says `deny`"),
+            "{said}"
+        );
+    }
+    assert!(connections.try_recv().is_err());
+}
+
+#[test]
+fn access_says_who_decides_about_the_network_and_leaves_a_damaged_file_alone() {
+    let fx = Fixture::new();
+    let shows = |expected: &str| {
+        let (said, worked) = fx.access(&[]);
+        assert!(worked && said.contains(expected), "{said}");
+    };
+    shows("Network for commands in this folder: off (nobody turned it on).");
+    shows("recode access network on");
+    let settings = fx.temp.path().join("recode-home/config/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"booth": {"network": "allow"}}"#).unwrap();
+    shows("Network for commands in this folder: on (`booth.network` in your settings).");
+    let (said, _) = fx.access(&["network", "off"]);
+    assert!(said.contains("`booth.network` in your settings"), "{said}");
+    fs::write(&settings, "{}").unwrap();
+    fx.access(&["network", "on"]);
+    shows("Network for commands in this folder: on (you allowed it here).");
+
+    let (said, worked) = fx.access(&["full", "on"]);
+    assert!(!worked && said.contains("recode access network"), "{said}");
+    fs::write(fx.networks(), "{ not json").unwrap();
+    for args in [["network", "on"], ["network", "off"]] {
+        let (said, worked) = fx.access(&args);
+        assert!(!worked && said.contains("sandbox-network.json"), "{said}");
+        assert_eq!(fs::read_to_string(fx.networks()).unwrap(), "{ not json");
+    }
+    shows("None of them may until the file is fixed or removed");
 }

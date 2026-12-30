@@ -19,7 +19,12 @@ pub(super) enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
     /// Show or choose how much the agent may do without asking, for the terminal and the dashboard.
-    Access { level: Option<access::Level> },
+    Access {
+        /// A level, or `network` for the commands of the folder you are in.
+        what: Option<access::What>,
+        /// With `network`: whether they may use it. They stay in the sandbox.
+        switch: Option<crate::folder_network::Switch>,
+    },
     /// Open a local, single-session browser dashboard for a normal conversation.
     Dashboard {
         /// Project to work in (defaults to the current directory).

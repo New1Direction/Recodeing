@@ -401,8 +401,9 @@ fn a_new_level_does_not_hide_that_plan_asks() {
         };
         let mut state = AppState::new(status, Vec::new());
         let now = crate::AccessNow {
-            gate: "free".into(),
-            booth: "off".into(),
+            gate: Some("free".into()),
+            booth: Some("off".into()),
+            network: None,
             notice: "Full access.".into(),
         };
         now.show(&mut state);

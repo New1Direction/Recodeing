@@ -128,7 +128,7 @@ impl Worker {
             booth: perms.booth.into(),
             booth_hint: perms.booth_unavailable_hint(),
             booth_writable: allowed.booth_writable.clone(),
-            network: perms.network,
+            network: perms.run_network,
             launcher: std::env::current_exe().ok(),
             output: resolve_output_options(&settings.tools, args.max_output_bytes),
             ultraspeed: args.ultraspeed,

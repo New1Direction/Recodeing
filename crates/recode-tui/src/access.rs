@@ -1,4 +1,5 @@
-//! `/access`: how much the agent may do without asking, changed while the session runs.
+//! `/access`, also called `/perm`: how much the agent may do without asking, and whether this folder's commands
+//! may use the network, changed while the session runs.
 
 use crate::state::{AppState, UiAction};
 use recode_agent::Agent;
@@ -7,15 +8,23 @@ use std::sync::Arc;
 /// What is in force after a change, for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessNow {
-    pub gate: String,
-    pub booth: String,
+    /// `None` where it stayed as it was.
+    pub gate: Option<String>,
+    pub booth: Option<String>,
+    /// What commands in the sandbox may reach: `allow`, `loopback`, or `None` for nothing.
+    pub network: Option<String>,
     pub notice: String,
 }
 
 impl AccessNow {
     pub(crate) fn show(self, state: &mut AppState) {
-        state.status.gate_mode = self.gate;
-        state.status.booth = Some(self.booth);
+        if let Some(gate) = self.gate {
+            state.status.gate_mode = gate;
+        }
+        state.status.booth = self.booth.or(state.status.booth.take());
+        // Outside the sandbox commands have the whole network anyway.
+        let is_off = state.status.booth.as_deref() == Some("off");
+        state.status.network = self.network.filter(|_| !is_off);
         state.push_notice(&self.notice, false);
         if state.status.asks_first() {
             state.push_notice(
@@ -64,8 +73,14 @@ impl AppState {
         let level = level.trim();
         if level.is_empty() {
             let booth = self.status.booth.as_deref().unwrap_or("not known");
+            let network = match self.status.network.as_deref() {
+                None if booth == "off" => "yours",
+                None => "off",
+                Some("allow") => "on",
+                Some(_) => "this machine only",
+            };
             let now = format!(
-                "Permissions: {}; sandbox: {booth}. /access ask: asks before every change. /access project: free in the project, commands in the sandbox. /access full: no questions and no sandbox.",
+                "Permissions: {}; sandbox: {booth}; network for commands: {network}. /access ask: asks before every change. /access project: free in the project, commands in the sandbox. /access full: no questions and no sandbox. /access network on|off: whether commands in this folder may use the network, in the sandbox.",
                 self.status.gate_in_force()
             );
             self.push_notice(&now, false);

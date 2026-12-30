@@ -30,6 +30,7 @@
 mod commands;
 mod error;
 mod mapping;
+mod permission;
 mod prompt;
 mod replay;
 mod server;
