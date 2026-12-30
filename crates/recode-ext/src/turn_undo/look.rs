@@ -22,9 +22,7 @@ use std::time::{Duration, SystemTime};
 mod ignored;
 mod targeted;
 
-pub(super) use targeted::{
-    MAX_TARGETED_BYTES, MAX_TARGETED_FILES, PreEdit, capture_pre_edit, normalize_targeted_rel,
-};
+pub(super) use targeted::{Named, normalize_targeted_rel};
 
 pub(super) const MAX_WORKSPACE_FILES: usize = 1500;
 const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024;
@@ -82,7 +80,7 @@ pub(super) struct Stat {
 }
 
 impl Stat {
-    fn of(meta: &fs::Metadata) -> Self {
+    pub(super) fn of(meta: &fs::Metadata) -> Self {
         #[cfg(unix)]
         let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
         #[cfg(not(unix))]
@@ -92,6 +90,10 @@ impl Stat {
             modified: meta.modified().ok(),
             mode,
         }
+    }
+
+    pub(super) fn mode(self) -> Option<u32> {
+        self.mode
     }
 }
 
@@ -127,6 +129,14 @@ pub(super) struct Scan {
 }
 
 impl Scan {
+    /// A look that saw nothing of the project, so that every file in it is in doubt.
+    fn of_nothing() -> Self {
+        Self {
+            unseen: BTreeSet::from([String::new()]),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn content(&self, path: &str) -> Option<&Captured> {
         self.names.get(path)?.content.as_ref()
     }
@@ -347,8 +357,22 @@ fn content(
     Some(Arc::from(bytes))
 }
 
-pub(super) fn scan_workspace_files(root: &Path, earlier: Earlier<'_>) -> Scan {
-    look(root, earlier, LIMITS)
+/// How much of a folder a turn's undo looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The whole project, up to the limits.
+    Project,
+    /// Only the files that a call names. For a folder that nobody should look through, such as a home folder.
+    NamedFiles,
+}
+
+impl Look {
+    pub(super) fn at(self, root: &Path, earlier: Earlier<'_>) -> Scan {
+        match self {
+            Self::Project => look(root, earlier, LIMITS),
+            Self::NamedFiles => Scan::of_nothing(),
+        }
+    }
 }
 
 fn look(root: &Path, earlier: Earlier<'_>, limits: Limits) -> Scan {

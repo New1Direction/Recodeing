@@ -166,7 +166,7 @@ pub fn missed_text(files: &[String]) -> Option<String> {
     let folders = first_ones(&folders).map(|folders| {
         format!(
             "Whether something in these folders was changed too is not known, because they could not \
-             be read or hold too many files: {folders}."
+             be read, hold too many files or are a home folder: {folders}."
         )
     });
     let said: Vec<String> = files.into_iter().chain(folders).collect();
