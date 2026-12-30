@@ -23,6 +23,7 @@ All notable changes to **Recodeing** are documented in this file.
 - What an agent has written of a reply is still there when you come back to its chat or load the page again before the reply ends.
 - Words you mark in a reply stay marked while the agent writes on.
 - A question from an agent stays in that agent's chat, and is there again after a reload.
+- A correction that a [hook](docs/REFERENCE.md#hooks) refuses is back in the message box.
 - With the dashboard open in two tabs, a message goes to the agent of the chat in its own tab.
 - The end of a command's output is in sight as soon as the output is there.
 - A line in a reply that is only a heading mark and a space no longer freezes the page.
