@@ -2984,6 +2984,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "recode-debugger"
+version = "1.36.0"
+dependencies = [
+ "hex",
+ "recode-core",
+ "recode-ffi",
+ "recode-store",
+ "recode-tape",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "recode-decider"
 version = "1.36.0"
 dependencies = [

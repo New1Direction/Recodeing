@@ -1,0 +1,269 @@
+use super::*;
+use recode_core::TakeId;
+use std::path::PathBuf;
+
+struct Place {
+    _dir: tempfile::TempDir,
+    folder: PathBuf,
+    take: TakeId,
+}
+
+fn place() -> Place {
+    let dir = tempfile::tempdir().unwrap();
+    Place {
+        folder: dir.path().join("takes").join("one"),
+        take: TakeId::new(),
+        _dir: dir,
+    }
+}
+
+impl Place {
+    fn open(&self) -> Result<Trace, TraceError> {
+        Trace::open(&self.folder, &self.take, Path::new("/work"))
+    }
+
+    fn file(&self) -> PathBuf {
+        self.folder.join(FILE)
+    }
+
+    fn read(&self) -> Reading {
+        read(&self.file(), 0).unwrap()
+    }
+
+    fn kinds(&self) -> Vec<String> {
+        let lines = self.read().lines;
+        lines.iter().map(|line| kind(&line.2)).collect()
+    }
+}
+
+/// The name a kind of event has in the file.
+fn kind(what: &What<'_>) -> String {
+    let value = serde_json::to_value(what).unwrap();
+    match value {
+        serde_json::Value::String(name) => name,
+        other => other.as_object().unwrap().keys().next().unwrap().clone(),
+    }
+}
+
+fn token(id: &str) -> What<'_> {
+    What::FirstToken { id: id.into() }
+}
+
+#[test]
+fn what_is_noted_is_there_at_once_and_in_order() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.note(token("a.1"));
+    trace.note(What::ToolEnd {
+        id: "a/call".into(),
+        state: End::Failed,
+        bytes: Some(12),
+    });
+    // Nothing was closed or flushed: this is what a killed process leaves.
+    let read = place.read();
+    assert_eq!(read.take.as_deref(), Some(place.take.as_str()));
+    assert_eq!(place.kinds(), ["open", "first_token", "tool_end"]);
+    assert!(read.lines.windows(2).all(|two| two[0].0 <= two[1].0));
+    assert_eq!(read.damaged, 0);
+    assert_eq!(
+        read.lines[2].2,
+        What::ToolEnd {
+            id: "a/call".into(),
+            state: End::Failed,
+            bytes: Some(12)
+        }
+    );
+}
+
+fn helper(trace: &Trace) -> Trace {
+    trace.helper("a/call", "review", "mock/m", "look at it")
+}
+
+#[test]
+fn a_helper_has_a_number_of_its_own() {
+    let place = place();
+    let trace = place.open().unwrap();
+    let (one, two) = (helper(&trace), helper(&trace));
+    two.note(token("2"));
+    one.note(token("1"));
+    trace.note(token("0"));
+    let by = || -> Vec<u32> { place.read().lines.iter().map(|line| line.1).collect() };
+    assert_eq!(by(), [0, 1, 2, 2, 1, 0]);
+    // A second process does not use a number again, or two helpers would be one.
+    drop((trace, one, two));
+    let earlier = by();
+    let later = helper(&place.open().unwrap());
+    assert!(!earlier.contains(&later.by()));
+    assert!(helper(&later).by() > later.by());
+}
+
+#[test]
+fn reading_goes_on_where_it_stopped() {
+    let place = place();
+    let trace = place.open().unwrap();
+    let first = place.read();
+    trace.note(token("a.1"));
+    trace.note(token("a.2"));
+    let next = read(&place.file(), first.end).unwrap();
+    assert_eq!(next.lines.len(), 2);
+    assert_eq!(read(&place.file(), next.end).unwrap().lines.len(), 0);
+}
+
+#[test]
+fn a_line_that_is_being_written_is_read_when_it_is_whole() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.note(token("a.1"));
+    let whole = place.read();
+    let mut raw = std::fs::File::options()
+        .append(true)
+        .open(place.file())
+        .unwrap();
+    raw.write_all(br#"[5,0,{"first_"#).unwrap();
+    let half = read(&place.file(), whole.end).unwrap();
+    assert_eq!((half.lines.len(), half.damaged, half.end), (0, 0, whole.end));
+    raw.write_all(b"token\":{\"id\":\"x\"}}]\n").unwrap();
+    assert_eq!(read(&place.file(), whole.end).unwrap().lines.len(), 1);
+}
+
+#[test]
+fn a_line_a_crash_cut_off_is_counted_and_costs_nothing_else() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.note(token("a.1"));
+    drop(trace);
+    let mut raw = std::fs::File::options()
+        .append(true)
+        .open(place.file())
+        .unwrap();
+    raw.write_all(br#"[5,0,{"tool":{"id":"#).unwrap();
+    drop(raw);
+    let trace = place.open().unwrap();
+    trace.note(token("a.2"));
+    let read = place.read();
+    assert_eq!(read.damaged, 1);
+    assert_eq!(
+        place.kinds(),
+        ["open", "first_token", "close", "open", "first_token"]
+    );
+}
+
+#[test]
+fn a_kind_of_event_from_a_later_version_is_counted_apart() {
+    let place = place();
+    let trace = place.open().unwrap();
+    let mut raw = std::fs::File::options()
+        .append(true)
+        .open(place.file())
+        .unwrap();
+    raw.write_all(b"[5,0,{\"teleported\":{\"to\":\"mars\"}}]\n")
+        .unwrap();
+    trace.note(token("a.1"));
+    let read = place.read();
+    assert_eq!((read.damaged, read.unknown), (0, 1));
+    assert_eq!(read.lines.len(), 2);
+}
+
+#[test]
+fn two_processes_do_not_record_one_conversation() {
+    let place = place();
+    let trace = place.open().unwrap();
+    assert!(matches!(place.open(), Err(TraceError::Busy)));
+    assert!(is_being_written(&place.file()));
+    let of_it = helper(&trace);
+    drop(trace);
+    assert!(is_being_written(&place.file()), "a helper still writes");
+    drop(of_it);
+    assert!(!is_being_written(&place.file()));
+    assert!(place.open().is_ok());
+}
+
+#[test]
+fn a_file_of_another_version_is_left_alone() {
+    let place = place();
+    std::fs::create_dir_all(&place.folder).unwrap();
+    std::fs::write(place.file(), "{\"v\":\"recode-trace@v9\",\"take\":\"x\"}\n").unwrap();
+    assert!(matches!(place.open(), Err(TraceError::Version(_))));
+    assert!(matches!(
+        read(&place.file(), 0),
+        Err(TraceError::Version(_))
+    ));
+    let kept = std::fs::read_to_string(place.file()).unwrap();
+    assert!(kept.ends_with("\"x\"}\n"), "{kept}");
+}
+
+#[test]
+fn a_file_that_a_crash_left_empty_is_begun_again() {
+    let place = place();
+    std::fs::create_dir_all(&place.folder).unwrap();
+    std::fs::write(place.file(), "").unwrap();
+    drop(place.open().unwrap());
+    assert_eq!(place.read().take.as_deref(), Some(place.take.as_str()));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_owner_can_read_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = place();
+    let _trace = place.open().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&place.folder), 0o700);
+    assert_eq!(mode(&place.file()), 0o600);
+}
+
+/// A writer that fails as often as it is told to, after half of the bytes.
+struct Flaky {
+    fails: usize,
+    got: Vec<u8>,
+}
+
+impl std::io::Write for Flaky {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.fails == 0 {
+            self.got.extend_from_slice(bytes);
+            return Ok(bytes.len());
+        }
+        self.fails -= 1;
+        if self.got.last().is_none_or(|last| *last == b'\n') {
+            self.got.extend_from_slice(&bytes[..bytes.len() / 2]);
+            return Ok(bytes.len() / 2);
+        }
+        Err(std::io::ErrorKind::StorageFull.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn what_a_full_disk_swallowed_is_said_when_there_is_room_again() {
+    let flaky = Flaky {
+        fails: 2,
+        got: Vec::new(),
+    };
+    let mut out = Out::new(flaky, 0);
+    out.put(1, 0, &token("lost"));
+    out.put(2, 0, &token("kept"));
+    out.put(3, 0, &token("kept too"));
+    let text = String::from_utf8(out.file.got).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(serde_json::from_str::<serde_json::Value>(lines[0]).is_err());
+    assert_eq!(lines[1], r#"[2,0,{"lost":{"count":1}}]"#);
+    assert_eq!(lines[2], r#"[2,0,{"first_token":{"id":"kept"}}]"#);
+    assert_eq!(lines[3], r#"[3,0,{"first_token":{"id":"kept too"}}]"#);
+}
+
+#[test]
+fn a_file_that_is_full_says_so_once_and_grows_no_more() {
+    let mut out = Out::new(Vec::new(), MOST_BYTES - 10);
+    out.put(1, 0, &token("a"));
+    out.put(2, 0, &token("b"));
+    assert_eq!(
+        String::from_utf8(out.file).unwrap(),
+        "[1,0,\"full\"]\n",
+        "one line, and nothing after it"
+    );
+}

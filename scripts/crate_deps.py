@@ -30,8 +30,8 @@ CONTRACTS, PARTS, RUNTIME, INTERFACES, PROGRAM = range(5)
 NAMES = ("contract", "part", "runtime", "interface", "program")
 LEVELS = {
     "recode-core": CONTRACTS, "recode-kernel": CONTRACTS,
-    "recode-bots": PARTS, "recode-decider": PARTS, "recode-ext": PARTS, "recode-ffi": PARTS,
-    "recode-gate": PARTS, "recode-line": PARTS, "recode-llm": PARTS, "recode-mcp": PARTS,
+    "recode-bots": PARTS, "recode-debugger": PARTS, "recode-decider": PARTS, "recode-ext": PARTS,
+    "recode-ffi": PARTS, "recode-gate": PARTS, "recode-line": PARTS, "recode-llm": PARTS, "recode-mcp": PARTS,
     "recode-press": PARTS, "recode-store": PARTS, "recode-studio": PARTS, "recode-tape": PARTS,
     "recode-tools": PARTS, "orbd-runner": PARTS,
     "recode-agent": RUNTIME,

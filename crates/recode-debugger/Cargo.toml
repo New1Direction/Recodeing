@@ -1,0 +1,26 @@
+[package]
+name = "recode-debugger"
+description = "The Thread Debugger: what a conversation did, written down as it happens, and read back."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-ffi.workspace = true
+recode-store.workspace = true
+recode-tape.workspace = true
+hex.workspace = true
+rusqlite = { workspace = true, features = ["fallible_uint"] }
+serde.workspace = true
+# float_roundtrip: a request put together again must have the bytes, and so the hash, of the one that was sent.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
