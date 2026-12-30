@@ -21,6 +21,17 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
 const MAX_PAGES: usize = 10;
 
+/// Set to `1` to have nothing asked in the background. Asking by hand still works.
+pub const OFF_ENV: &str = "RECODE_NO_MODEL_CHECK";
+
+/// Whether the person turned off asking in the background, with [`OFF_ENV`].
+pub fn background_is_off() -> bool {
+    std::env::var(OFF_ENV).is_ok_and(|raw| {
+        let raw = raw.trim();
+        !raw.is_empty() && raw != "0" && !raw.eq_ignore_ascii_case("false")
+    })
+}
+
 /// Why a connection did not say which models it has.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
@@ -149,8 +160,7 @@ impl Question {
         Self { within, ..self }
     }
 
-    /// The question put to another `claude` or `gemini`, for tests.
-    #[cfg(any(test, feature = "testkit"))]
+    /// The question put to the `claude` or `gemini` at another place. No other connection runs one.
     pub fn to_program(mut self, program: &std::path::Path) -> Self {
         match &mut self.how {
             How::Claude(config) => config.executable = Some(program.to_path_buf()),

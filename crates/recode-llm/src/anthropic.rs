@@ -567,8 +567,6 @@ impl AnthropicProvider {
         }
     }
 
-    /// The headers of every request: the key or token, the version of the API, and `betas` beside the
-    /// ones the person set.
     pub(crate) fn headers(&self, mut betas: Vec<String>) -> Result<HeaderMap, LlmError> {
         self.spec.ready()?;
         let mut headers = HeaderMap::new();

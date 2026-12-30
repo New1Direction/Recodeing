@@ -21,6 +21,8 @@
 //! requests with, so a gateway is asked for its own list and no other host ever is. Nothing about the
 //! person or the project is sent.
 //!
+//! [`OFF_ENV`] turns off what is asked in the background.
+//!
 //! # Limits
 //!
 //! - An answer of more than 8 MB, 2,000 models or 10 pages is cut or refused, and one that takes
@@ -41,7 +43,7 @@ mod price;
 mod rows;
 mod saved;
 
-pub use ask::{ASK_TIMEOUT, AskError, Question, questions};
+pub use ask::{ASK_TIMEOUT, AskError, OFF_ENV, Question, background_is_off, questions};
 pub use listed::ListedModel;
 pub use rows::{Menus, Row};
 pub use saved::{FORMAT, listed_models, save_chatgpt_plan};

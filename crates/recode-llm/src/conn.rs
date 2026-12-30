@@ -10,10 +10,12 @@
 //! program runs is not refreshed. The ChatGPT plan's token is the exception and does not pass
 //! through a spec at all: see [`crate::chatgpt`].
 
+use crate::http::{set_extra_headers, set_header};
 use crate::live_models::ListedModel;
 use recode_core::LlmError;
 use recode_core::config::ConnectionKind;
 use recode_core::model::{ModelCaps, Price};
+use reqwest::header::HeaderMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -144,6 +146,21 @@ impl ConnectionSpec {
                     .iter()
                     .any(|known| name.eq_ignore_ascii_case(known))
             })
+    }
+
+    /// The headers of every request to a server that speaks OpenAI's formats: the key when there is
+    /// one, and the ones the person set.
+    pub(crate) fn bearer_headers(&self) -> Result<HeaderMap, LlmError> {
+        self.ready()?;
+        let mut headers = HeaderMap::new();
+        if self.auth_header().is_none()
+            && let Some(key) = &self.key
+        {
+            let value = format!("Bearer {}", key.expose());
+            set_header(&mut headers, "authorization", &value, true)?;
+        }
+        set_extra_headers(&mut headers, &self.headers, &[])?;
+        Ok(headers)
     }
 
     /// Whether the connection can be used: nothing its headers need is unset, and it has a key if

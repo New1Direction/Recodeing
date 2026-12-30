@@ -69,6 +69,12 @@ impl Menus {
         one == other || named(one) == named(other)
     }
 
+    /// When the provider of `connection` last answered, in seconds since 1970. `None` when it never
+    /// did, and for a plan's program, which keeps no time.
+    pub fn answered_at(&self, connection: Choice) -> Option<u64> {
+        self.list(connection).map(|list| list.asked_at)
+    }
+
     fn list(&self, connection: Choice) -> Option<&ProviderList> {
         let (_, address) = self.addresses.iter().find(|(of, _)| *of == connection)?;
         self.lists.of(connection, address)

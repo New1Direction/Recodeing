@@ -26,6 +26,7 @@ pub mod testkit;
 pub use probe::{probe, resolve_executable};
 pub use provider::ClaudeAgentProvider;
 
+use crate::offers;
 use crate::owner_file;
 use crate::plan_list::Refreshed;
 use recode_core::paths::Dirs;
@@ -275,6 +276,25 @@ pub fn model_behind<'a>(name: &'a str, said: &'a [ClaudeModelInfo]) -> &'a str {
         .and_then(|model| model.resolved_model.as_deref())
         .filter(|resolved| !resolved.trim().is_empty())
         .unwrap_or(name)
+}
+
+/// `name` without its variant: `opus` for `opus[1m]`.
+fn without_variant(name: &str) -> &str {
+    name.split('[').next().unwrap_or(name).trim()
+}
+
+/// The full name of the model that `model` means to the program: what the program itself said, and
+/// only when it said nothing the newest one known here.
+pub(crate) fn full_name<'a>(model: &'a str, said: &'a [ClaudeModelInfo]) -> &'a str {
+    let base = without_variant(model);
+    let told = said
+        .iter()
+        .find(|entry| without_variant(&entry.value).eq_ignore_ascii_case(base))
+        .and_then(|entry| entry.resolved_model.as_deref())
+        .map(without_variant)
+        .filter(|name| !name.is_empty());
+    told.or_else(|| offers::claude_plan_name(base))
+        .unwrap_or(base)
 }
 
 /// Errors from probing, launching, or communicating with the local `claude` CLI.

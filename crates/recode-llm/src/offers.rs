@@ -221,6 +221,18 @@ pub struct LeadPair {
     pub gemini: &'static str,
 }
 
+impl LeadPair {
+    /// Both names for people: `Claude Opus 5.6 and Gemini 4 Neon`.
+    pub fn names(&self) -> String {
+        let name = |connection, model| {
+            let row = offers(connection).find(|offer| offer.model == model);
+            row.map_or(model, |offer| offer.label)
+        };
+        let claude = name(Choice::Anthropic, self.claude);
+        format!("{claude} and {}", name(Choice::Gemini, self.gemini))
+    }
+}
+
 /// Another company's agent that a walk-away run can start, with the models offered for it. These
 /// are names for that program and not for a connection of Recodeing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,6 +328,7 @@ mod tests {
 
     #[test]
     fn the_pair_is_offered_with_a_key_and_with_a_plan() {
+        assert_eq!(LEAD_PAIR.names(), "Claude Opus 5.6 and Gemini 4 Neon");
         assert!(models(Choice::Anthropic).contains(&LEAD_PAIR.claude));
         assert!(models(Choice::ClaudeAgent).contains(&LEAD_PAIR.claude_plan));
         assert!(models(Choice::Gemini).contains(&LEAD_PAIR.gemini));

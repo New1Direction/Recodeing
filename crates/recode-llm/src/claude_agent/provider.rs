@@ -7,9 +7,8 @@ use super::protocol::{
     SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
     model_matches_requested, original_tool_name, tool_input_from_cli, tool_result_to_mcp,
 };
-use super::{CONNECTION, ClaudeAgentConfig, ClaudeModelInfo, FAMILY};
+use super::{CONNECTION, ClaudeAgentConfig, ClaudeModelInfo, FAMILY, full_name};
 use crate::caps::{self, Vendor};
-use crate::offers;
 use crate::sent_history::SentHistory;
 use async_trait::async_trait;
 use futures_util::stream;
@@ -104,25 +103,6 @@ impl ClaudeAgentProvider {
     pub fn config(&self) -> &ClaudeAgentConfig {
         &self.config
     }
-}
-
-/// `name` without its variant: `opus` for `opus[1m]`.
-fn without_variant(name: &str) -> &str {
-    name.split('[').next().unwrap_or(name).trim()
-}
-
-/// The full name of the model that `model` means to the program: what the program itself said, and
-/// only when it said nothing the newest one known here.
-fn full_name<'a>(model: &'a str, said: &'a [ClaudeModelInfo]) -> &'a str {
-    let base = without_variant(model);
-    let told = said
-        .iter()
-        .find(|entry| without_variant(&entry.value).eq_ignore_ascii_case(base))
-        .and_then(|entry| entry.resolved_model.as_deref())
-        .map(without_variant)
-        .filter(|name| !name.is_empty());
-    told.or_else(|| offers::claude_plan_name(base))
-        .unwrap_or(base)
 }
 
 #[async_trait]
