@@ -326,6 +326,17 @@ impl Checkout {
     }
 }
 
+/// Whether `folder` is in a repository: its own, or that of a folder around it. Reads the disk and starts no program. One
+/// that is there and cannot be read counts too, so that whoever needs it says what is wrong with it.
+pub fn is_in_repository(folder: &Path) -> bool {
+    match resolve_project_git(folder) {
+        // A folder that is only called `.git` is none.
+        Ok(found) => found.git_dir.open_file(Path::new("HEAD")).is_ok(),
+        Err(CheckoutError::NotRepository(_)) => false,
+        Err(_) => true,
+    }
+}
+
 /// Resolves `project`'s Git directory and common directory strictly from the project side without
 /// invoking `git`.
 fn resolve_project_git(project: &Path) -> Result<ProjectGit, CheckoutError> {

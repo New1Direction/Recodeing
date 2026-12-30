@@ -25,8 +25,8 @@ mod start;
 mod worktrees;
 
 pub use inside::{clean_submodules, refuse_inner_work};
-pub use resolved::{Checkout, CheckoutError};
-pub use start::{command_with_git, curl_command, git_command};
+pub use resolved::{Checkout, CheckoutError, is_in_repository};
+pub use start::{command_with_git, curl_command, git_command, is_git_there};
 pub use worktrees::{add_worktree, change_worktrees, drop_unused_worktree, remove_worktree};
 
 const MAX_REASON_BYTES: usize = 2048;

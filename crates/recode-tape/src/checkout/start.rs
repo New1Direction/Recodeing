@@ -9,6 +9,9 @@
 //! excluded project or temporary directories so a poisoned `git`, `gh`, or `curl` dropped inside a project folder
 //! (or on a relative `PATH` entry) cannot run unsandboxed.
 //!
+//! On a Mac without Apple's developer tools, `/usr/bin/git` is a program that opens a window with an offer to install
+//! them. It is never started: to Recodeing that Mac has no Git.
+//!
 //! # Limits
 //!
 //! - Git before 2.38 does not know `safe.bareRepository`, and goes on as before.
@@ -21,6 +24,8 @@ use std::process::Command;
 
 const NAME: &str = "safe.bareRepository";
 const VALUE: &str = "explicit";
+/// No program is there, so that starting it fails as it does on a computer without Git.
+const NO_GIT: &str = "/var/empty/git";
 const SANDBOX_TEMP_DIRS: [&str; 3] = ["/tmp", "/dev/shm", "/private/var/folders"];
 
 /// Git. Whatever of Recodeing starts it begins with this, which `scripts/test_git_starts.py` looks after.
@@ -28,10 +33,45 @@ pub fn git_command() -> Command {
     git_command_excluding(&[])
 }
 
+/// Whether this computer has a Git that can be started. Every Mac has a `/usr/bin/git`. Without Apple's developer tools
+/// it is none: starting it opens a window that offers to install them. So nothing is started to find out.
+pub fn is_git_there() -> bool {
+    std::env::var_os("PATH").is_some_and(|names| is_git_in(&names))
+}
+
+/// `names` as `PATH` has them.
+fn is_git_in(names: &OsStr) -> bool {
+    let Some(found) = resolve_in_dirs("git", &filter_path_dirs(names, &[]), &[]) else {
+        return false;
+    };
+    !is_an_offer(&found, &developer_tools())
+}
+
+/// Whether the program `git` is the one that only offers to install Apple's developer tools, which are in none of the
+/// folders `tools`.
+fn is_an_offer(git: &Path, tools: &[PathBuf]) -> bool {
+    let has_git = |folder: &PathBuf| is_executable_file(&folder.join("usr/bin/git"));
+    cfg!(target_os = "macos") && git == Path::new("/usr/bin/git") && !tools.iter().any(has_git)
+}
+
+/// Where Apple's developer tools can be.
+fn developer_tools() -> Vec<PathBuf> {
+    let chosen = std::env::var_os("DEVELOPER_DIR").map(PathBuf::from);
+    let usual = [
+        "/var/db/xcode_select_link",
+        "/Library/Developer/CommandLineTools",
+    ];
+    let usual = usual.map(PathBuf::from);
+    chosen.into_iter().chain(usual).collect()
+}
+
 /// Like [`git_command`], also refusing any `git` binary or `PATH` entry inside `excluded`
 /// (such as the active checkout or project directory).
 pub(crate) fn git_command_excluding(excluded: &[&Path]) -> Command {
     let mut command = safe_host_command("git", excluded);
+    if is_an_offer(Path::new(command.get_program()), &developer_tools()) {
+        command = Command::new(NO_GIT);
+    }
     command.args(["-c", &format!("{NAME}={VALUE}")]);
     command
 }
@@ -183,6 +223,26 @@ mod tests {
     fn make_exec(path: &Path, body: &str) {
         fs::write(path, body).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_git_is_there_when_a_folder_of_the_path_has_one() {
+        let top = tempfile::tempdir().unwrap();
+        assert!(!is_git_in(top.path().as_os_str()));
+        make_exec(&top.path().join("git"), "#!/bin/sh\nexit 1\n");
+        assert!(is_git_in(top.path().as_os_str()));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_git_of_a_mac_without_developer_tools_is_none() {
+        let tools = tempfile::tempdir().unwrap();
+        let folders = [tools.path().to_path_buf()];
+        assert!(is_an_offer(Path::new("/usr/bin/git"), &folders));
+        assert!(!is_an_offer(Path::new("/opt/homebrew/bin/git"), &folders));
+        fs::create_dir_all(tools.path().join("usr/bin")).unwrap();
+        make_exec(&tools.path().join("usr/bin/git"), "#!/bin/sh\n");
+        assert!(!is_an_offer(Path::new("/usr/bin/git"), &folders));
     }
 
     #[test]
