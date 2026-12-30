@@ -1,5 +1,8 @@
 //! Authenticated REST endpoints for listing/resuming saved takes and switching live models.
 
+#[cfg(test)]
+mod tests;
+
 use crate::session::chats;
 use crate::session::history::History;
 use crate::{
@@ -139,7 +142,24 @@ fn helper_report_event(stored: &recode_store::StoredMessage, take_id: &str) -> V
     })
 }
 
+/// A saved message as the page shows it, and as a chat that is opened again reads it. Both say when it was written,
+/// if that is known.
 fn message_to_replay_lines_and_view(
+    stored: &recode_store::StoredMessage,
+    take_id: &str,
+    tool_names: &mut std::collections::HashMap<String, String>,
+) -> (Option<Value>, Vec<Value>) {
+    let (mut view, mut lines) = saved_message(stored, take_id, tool_names);
+    let created_ms = stored.message.meta.created_ms;
+    if created_ms > 0 {
+        for event in view.iter_mut().chain(&mut lines) {
+            event["created_ms"] = json!(created_ms);
+        }
+    }
+    (view, lines)
+}
+
+fn saved_message(
     stored: &recode_store::StoredMessage,
     take_id: &str,
     tool_names: &mut std::collections::HashMap<String, String>,
@@ -874,46 +894,4 @@ pub(crate) async fn set_theme(
             "theme": theme,
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    fn helper_report(seq: u64) -> recode_store::StoredMessage {
-        recode_store::StoredMessage {
-            seq,
-            message: recode_core::Message::user(
-                "Background helper bg1 (code) finished. REPORT_BODY",
-            )
-            .with_kind(recode_core::MessageKind::HelperReport),
-        }
-    }
-
-    #[test]
-    fn a_helper_report_is_shown_as_a_tool_result_not_as_the_person() {
-        let (event, _) = super::message_to_replay_lines_and_view(
-            &helper_report(4),
-            "tk_1",
-            &mut std::collections::HashMap::new(),
-        );
-        let event = event.expect("a helper report is shown");
-        let block = &event["message"]["content"][0];
-        assert_eq!(block["type"], "tool_result");
-        assert!(
-            block["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("REPORT_BODY")
-        );
-        assert_eq!(event["tool"]["name"], "background helper");
-    }
-
-    #[test]
-    fn the_conversation_preview_skips_a_helper_report() {
-        let prompt = recode_store::StoredMessage {
-            seq: 2,
-            message: recode_core::Message::user("the real prompt"),
-        };
-        let preview = super::first_user_preview(&[helper_report(1), prompt]).unwrap();
-        assert!(preview.starts_with("the real prompt"), "{preview}");
-    }
 }

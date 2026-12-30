@@ -63,7 +63,7 @@ function renderOnboarding(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "button primary btn-xs";
-      const cliNames = { claude: "Claude Code", codex: "Codex CLI", pi: "Pi" };
+      const cliNames = { claude: "Claude Code", codex: "Codex", pi: "Pi" };
       btn.textContent = `Use ${cliNames[cli] || cli}`;
       btn.addEventListener("click", () => {
         if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;

@@ -106,7 +106,7 @@ fn normalize_cli_worker(raw: Option<&str>) -> Result<Option<String>, &'static st
 }
 
 fn detect_cli_workers() -> Vec<CliWorkerView> {
-    [("claude", "Claude Code CLI"), ("codex", "Codex CLI")]
+    [("claude", "Claude Code"), ("codex", "Codex")]
         .into_iter()
         .map(|(id, name)| {
             let found = which::which(id).ok();

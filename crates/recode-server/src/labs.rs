@@ -70,8 +70,8 @@ const WITHOUT_SWITCH: [Feature; 2] = [
     },
     Feature {
         key: "walk_away",
-        name: "Walk Away",
-        limit: "`codex` says what it used only when it is done, so it cannot be stopped at the spend cap.",
+        name: "Background runs",
+        limit: "Codex says what it used only when it is done, so it cannot be stopped at its spend limit.",
         roots: &["/api/walkaway"],
         bot_segments: &[],
     },
@@ -82,15 +82,15 @@ pub(crate) const FEATURES: [Feature; 4] = [
     Feature {
         key: "phone_pairing",
         name: "Phone pairing",
-        limit: "The phone bridge listens on every network interface, and on the phone a \
-                previewed app shares an origin with the remote control.",
+        limit: "Every device in your network can reach the part that the phone talks to, and an app that \
+                you preview on the phone could use the remote control.",
         roots: &["/api/phone-pair"],
         bot_segments: &[],
     },
     Feature {
         key: "shared_rooms",
         name: "Shared rooms",
-        limit: "Anyone who has a room's link can read that thread and post to it.",
+        limit: "Anyone who has the link of a room can read that chat and write in it.",
         roots: &["/api/multiplayer", "/shared"],
         bot_segments: &[],
     },
@@ -98,16 +98,16 @@ pub(crate) const FEATURES: [Feature; 4] = [
         key: "jam_links",
         name: "Jam links",
         limit: "Anyone who has a jam link can watch that canvas, and draw on it if you allowed \
-                that. A link for another machine opens a port on every network interface, over \
-                plain HTTP.",
+                that. A link for another computer can be reached by every device in your network, and what \
+                is sent is not encrypted.",
         roots: &["/api/jam", "/jam"],
         bot_segments: &[],
     },
     Feature {
         key: "portals",
         name: "Preview links",
-        limit: "A preview link's page is served on the dashboard's own origin, and its session \
-                value is sent to every server on 127.0.0.1.",
+        limit: "The page behind a preview link could do what this dashboard can do, and your browser sends \
+                its session value to every program on this computer that serves pages.",
         roots: &["/portal", "/box", "/api/bots/cloud/ports"],
         bot_segments: &["portals", "portal-feedback"],
     },

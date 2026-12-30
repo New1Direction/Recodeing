@@ -97,10 +97,7 @@ pub(crate) fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
             "Full access",
             "Never asks. Commands can change whatever you can change, and use the internet.",
         ),
-        _ => (
-            "Ask first",
-            "Asks before every change and every command.",
-        ),
+        _ => ("Ask first", "Asks before every change and every command."),
     }
 }
 

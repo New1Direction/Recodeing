@@ -28,10 +28,10 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// Shown while the file is trusted, so a trusted state is never silent.
-const TRUSTED_NOTICE: &str = "This project's .recode/settings.json is trusted as it is now: its hooks run on your computer outside the sandbox, and its allow rules skip the question. Any change to the file needs trust again; `recode mcp project-trust revoke` removes it.";
+const TRUSTED_NOTICE: &str = "You trust .recode/settings.json of this project as it is now: its hooks run on your computer outside the sandbox, and what its rules allow is done without asking you. When the file changes, it waits for you again. `recode mcp project-trust revoke` takes your trust back.";
 /// Shown once, when a save records trust.
-const NOW_TRUSTED_NOTICE: &str = "This project's settings are now trusted: its hooks run on your computer outside the sandbox, and its allow rules skip the question. Any change to the file needs trust again; `recode mcp project-trust revoke` removes it.";
-const CHANGED_NOTICE: &str = "The settings file changed since the editor read it, so nothing was saved. Open the editor again and review it.";
+const NOW_TRUSTED_NOTICE: &str = "Saved, and now trusted: the hooks of this project run on your computer outside the sandbox, and what its rules allow is done without asking you. When the file changes, it waits for you again.";
+const CHANGED_NOTICE: &str = "The file changed since this page read it, so nothing was saved. Open this page again and look at what is new.";
 
 /// Load settings for `project` and apply the person's trust in its settings file. `None` when
 /// settings do not load; the caller treats that as no settings, as before.
@@ -73,7 +73,7 @@ impl TrustReport {
             state: "unknown",
             held_back: Vec::new(),
             notice: Some(
-                "Settings could not be loaded, so trust in this project's settings file was not checked."
+                "The settings could not be read, so it is not known whether you trust those of this project."
                     .into(),
             ),
             digest,
@@ -210,7 +210,7 @@ pub(crate) fn save_gate(
     }
     if project_layer(&loaded) != Some(&expected) {
         report.notice = Some(
-            "Saved, but the file changed again before trust could be recorded. Open the editor again."
+            "Saved, but the file changed again before your trust was noted. Open this page again."
                 .into(),
         );
         return Ok(SaveOutcome::Saved(report));
@@ -224,7 +224,7 @@ pub(crate) fn save_gate(
     };
     if let Err(code) = granted {
         report.notice = Some(format!(
-            "Saved, but trust could not be recorded ({code}). The saved hooks and allow rules are not applied until the file is trusted."
+            "Saved, but your trust could not be noted ({code}). Until the file is trusted, its hooks do not run and what it allows is still asked about."
         ));
         return Ok(SaveOutcome::Saved(report));
     }

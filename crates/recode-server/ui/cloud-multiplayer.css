@@ -669,56 +669,6 @@ body.rc-mode-builder .app-live-url-pill {
 .rc-live-term-line.is-stderr {
   color: #fbbf24;
 }
-.rc-live-steer-bar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.rc-steer-mode-btn,
-.rc-steer-send-btn {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 5px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid rgba(74, 222, 128, 0.34);
-  background: rgba(74, 222, 128, 0.12);
-  color: #4ade80;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.rc-steer-mode-btn.is-queue {
-  border-color: rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.12);
-  color: #fbbf24;
-}
-.rc-steer-input {
-  flex: 1;
-  min-width: 140px;
-  padding: 5px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font-size: 12px;
-}
-.rc-steer-chips {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.rc-steer-chip {
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-  cursor: pointer;
-}
-.rc-steer-chip:hover {
-  color: var(--text);
-  border-color: var(--mint-border);
-}
 
 /* Closed-Loop Runtime Error Telemetry Drawer */
 .rc-rt-pill {

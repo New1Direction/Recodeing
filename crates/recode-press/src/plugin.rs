@@ -33,51 +33,33 @@ const MAX_SCHEDULES: usize = 16;
 
 /// Known static capability tokens and human-readable descriptions shown on grant cards.
 pub const KNOWN_CAPABILITIES: &[(&str, &str)] = &[
-    (
-        "storage",
-        "private per-plugin SQLite key-value & document database with live SSE updates",
-    ),
+    ("storage", "keep its own notes and data"),
     (
         "reads:agents",
-        "read active & recent conversations (title, project, model, state, tokens, cost)",
+        "read your chats: their title, project, model and cost",
     ),
-    (
-        "reads:costs",
-        "read aggregate token & USD spend totals by model and channel",
-    ),
+    ("reads:costs", "read what you spent, by model"),
     (
         "reads:tools",
-        "read recent tool runs, durations, and failure hotspots",
+        "read which commands and tools ran, and which failed",
     ),
     (
         "reads:corrections",
-        "read user-reported corrections in the current project",
+        "read what you corrected in this project",
     ),
     (
         "reads:worktrees",
-        "read isolated worktree threads, diffs, and verification states",
+        "read the tasks on the Board and what they changed",
     ),
-    (
-        "reads:inbox",
-        "read pending human approvals, reviews, and alerts",
-    ),
+    ("reads:inbox", "read what waits for you"),
     (
         "sessions:read",
-        "read current session metadata and workspace state",
+        "read which chat and which project are open",
     ),
-    (
-        "sessions:message",
-        "send prompts or annotations into an active session",
-    ),
-    (
-        "sessions:spawn",
-        "dispatch new isolated worktree agent threads",
-    ),
-    (
-        "tools",
-        "register agent-callable tools (gated by recode-gate approvals)",
-    ),
-    ("schedules", "register recurring scheduled automation tasks"),
+    ("sessions:message", "write into an open chat"),
+    ("sessions:spawn", "start tasks of its own"),
+    ("tools", "give the agent new tools"),
+    ("schedules", "run at set times"),
 ];
 
 /// Errors produced when validating, installing, loading, or enforcing plugins.
@@ -300,15 +282,15 @@ pub fn validate_capability(raw: &str) -> Result<String, PluginError> {
     Err(PluginError::InvalidCapability(raw.to_owned()))
 }
 
-/// Human-readable description of a validated capability token.
+/// What `cap` lets a plugin do, to go after "may" or "wants to".
 pub fn describe_capability(cap: &str) -> String {
     if let Some((_, desc)) = KNOWN_CAPABILITIES.iter().find(|(name, _)| *name == cap) {
         return (*desc).to_owned();
     }
     if let Some(host) = cap.strip_prefix("network:") {
-        return format!("outbound HTTPS requests to `{host}`");
+        return format!("reach {host} on the internet");
     }
-    format!("capability `{cap}`")
+    format!("use `{cap}`")
 }
 
 fn is_valid_network_host(host: &str) -> bool {
