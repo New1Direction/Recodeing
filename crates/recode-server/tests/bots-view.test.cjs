@@ -327,7 +327,35 @@ test("a new bot is made once, and is the open one then", async () => {
   assert.match(words(page.$("bots-view").querySelector(".bots-chat-head")), /Release keeper/);
 });
 
+test("a new bot stays the open one when an older look at the list is answered late", async () => {
+  const late = wait();
+  let isHeld = false;
+  const bots = [BOT];
+  const page = await open("work", {
+    "GET /api/bots": async () => {
+      const then = [...bots];
+      if (isHeld) { isHeld = false; await late.done; }
+      return then;
+    },
+    "POST /api/bots": () => { bots.push({ ...BOT, id: "bot_9", name: "Release keeper" }); return bots.at(-1); },
+    "GET /api/bots/bot_9/events?limit=300": () => ({ events: [], cursor: 0, state: "active" }),
+  });
+  isHeld = true;
+  while (isHeld) await page.pass(500);
+  await press(page, "New bot", page.$("bots-view"));
+  const form = sheets(page)[0].querySelector("form");
+  fieldOf(form, "Name").value = "Release keeper";
+  fieldOf(form, "What it looks after").value = "Releases.";
+  form.requestSubmit();
+  await quiet(page);
+  late.go();
+  await quiet(page);
+  assert.match(words(page.$("bots-view").querySelector(".bots-chat-head")), /Release keeper/);
+  assert.match(words(page.$("bots-view").querySelector(".bots-list")), /Release keeper/);
+});
+
 // ---- a press does one thing, and says when it did not -----------------------------------------------------------------
+
 
 for (const [name, text, what] of [
   ["Publish", "has a new version", "/api/bots/bot_1/releases/rel_1/promote"],

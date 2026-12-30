@@ -43,7 +43,7 @@
     pane: "chat",
     sideKey: "",
     sideDirty: false,
-    busy: { feed: false, side: false, list: false, send: false },
+    busy: { feed: false, side: false, list: null, send: false },
     acting: 0,
     els: {},
     tick: 0,
@@ -378,11 +378,13 @@
     s.els.pills.replaceChildren(...inTheWay);
   }
 
+  // After a change it is read again at once, and what an older look still brings does not count.
   async function refreshList(force) {
-    if (s.busy.list) return;
-    s.busy.list = true;
+    if (s.busy.list && !force) return;
+    const look = (s.busy.list = {});
     try {
       const bots = await api("GET", "/api/bots");
+      if (s.busy.list !== look) return;
       const key = JSON.stringify(bots);
       if (!force && key === s.listKey) return;
       s.listKey = key;
@@ -391,9 +393,9 @@
       renderList();
       renderChatHead();
     } catch (error) {
-      showStatus(error.message, true);
+      if (s.busy.list === look) showStatus(error.message, true);
     } finally {
-      s.busy.list = false;
+      if (s.busy.list === look) s.busy.list = null;
     }
   }
 
@@ -477,15 +479,12 @@
     const actions = make("div", "bots-actions");
     if (bot.state !== "archived") {
       const next = bot.state === "active" ? "paused" : "active";
-      const toggle = button(next === "paused" ? "Pause" : "Resume", "quiet");
-      toggle.addEventListener("click", () =>
-        act(toggle, async () => {
-          await api("POST", `/api/bots/${enc(bot.id)}`, { state: next });
-          await refreshList(true);
-          await pollFeed();
-        }, s.els.headWrong),
-      );
-      actions.append(toggle);
+      const change = async () => {
+        await api("POST", `/api/bots/${enc(bot.id)}`, { state: next });
+        await refreshList(true);
+        await pollFeed();
+      };
+      actions.append(button(next === "paused" ? "Pause" : "Resume", "quiet", (toggle) => act(toggle, change, s.els.headWrong)));
     }
     s.els.chatHead.replaceChildren(title, actions);
     s.els.input.placeholder = `Message ${bot.name}`;
@@ -614,8 +613,7 @@
 
   function showStatus(message, isError) {
     if (!s.built) return;
-    const node = make("span", isError ? "bots-error" : "bots-waiting", message);
-    s.els.statusLine.replaceChildren(node);
+    s.els.statusLine.replaceChildren(make("span", isError ? "bots-error" : "bots-waiting", message));
   }
 
   function nearBottom() {
