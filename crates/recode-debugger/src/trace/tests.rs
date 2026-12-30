@@ -57,7 +57,10 @@ fn what_is_noted_is_there_at_once_and_in_order() {
     trace.note(What::ToolEnd {
         id: "a/call".into(),
         state: End::Failed,
+        code: None,
         bytes: Some(12),
+        since: None,
+        at: None,
     });
     // Nothing was closed or flushed: this is what a killed process leaves.
     let read = place.read();
@@ -70,7 +73,10 @@ fn what_is_noted_is_there_at_once_and_in_order() {
         What::ToolEnd {
             id: "a/call".into(),
             state: End::Failed,
-            bytes: Some(12)
+            code: None,
+            bytes: Some(12),
+            since: None,
+            at: None,
         }
     );
 }
@@ -147,7 +153,7 @@ fn a_line_a_crash_cut_off_is_counted_and_costs_nothing_else() {
     assert_eq!(read.damaged, 1);
     assert_eq!(
         place.kinds(),
-        ["open", "first_token", "close", "open", "first_token"]
+        ["open", "first_token", "open", "first_token"]
     );
 }
 
@@ -179,6 +185,46 @@ fn two_processes_do_not_record_one_conversation() {
     drop(of_it);
     assert!(!is_being_written(&place.file()));
     assert!(place.open().is_ok());
+}
+
+#[test]
+fn between_two_turns_another_process_can_record() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.note(token("a.1"));
+    trace.let_go();
+    assert!(!is_being_written(&place.file()), "nothing goes on");
+    trace.note(token("too late"));
+    // Nobody came in between, so this one just goes on.
+    assert!(trace.take_back());
+    assert!(is_being_written(&place.file()));
+    assert!(trace.take_back(), "it still has it");
+    trace.note(token("b.1"));
+    trace.let_go();
+
+    let other = place.open().unwrap();
+    assert!(!trace.take_back(), "another process records");
+    other.note(token("c.1"));
+    other.let_go();
+    assert!(!trace.take_back(), "another process has recorded");
+    trace.note(token("lost"));
+    assert!(other.take_back());
+    let kinds = place.kinds();
+    assert_eq!(
+        kinds,
+        ["open", "first_token", "first_token", "open", "first_token"]
+    );
+}
+
+#[test]
+fn a_recording_that_was_deleted_is_not_gone_on_with() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.let_go();
+    std::fs::remove_dir_all(&place.folder).unwrap();
+    assert!(!trace.take_back());
+    place.open().unwrap().note(token("a.1"));
+    assert_eq!(place.kinds(), ["open", "first_token"]);
 }
 
 #[test]

@@ -31,22 +31,35 @@ pub enum Cause {
     Person,
 }
 
-/// A message that a request carries and the one before it did not: its digest, its id, and how long its JSON is.
+/// A message that a request carries and the one before it did not: its digest, its id, how long its JSON is, and where
+/// that begins among the [`crate::bodies`]. The last is left out for a message that the conversation itself has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Added<'a>(pub Text<'a>, pub Text<'a>, pub u64);
+pub struct Added<'a>(
+    pub Text<'a>,
+    pub Text<'a>,
+    pub u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<u64>,
+);
+
+/// A text among the [`crate::bodies`]: its digest, how long it is, and where it begins, when it could be kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept<'a>(
+    pub Text<'a>,
+    pub u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<u64>,
+);
 
 /// A request without its messages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rest<'a> {
     /// The digest of its JSON, as it goes into the hash of the request.
     pub digest: Text<'a>,
-    /// The digests of the instructions and of the tool list, whose text is kept beside this file. All three are left
-    /// out when this actor's last request had the same.
+    /// The instructions and the tool list. All three are left out when this actor's last request had the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system: Option<Text<'a>>,
+    pub system: Option<Kept<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tools: Option<Text<'a>>,
-    /// What is left of it: the model, the limits and the settings.
+    pub tools: Option<Kept<'a>>,
+    /// What is left of it: the model, the limits and the settings, with `null` in the place of what is told apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
 }
@@ -74,8 +87,6 @@ pub enum What<'a> {
         app: Text<'a>,
         root: Text<'a>,
     },
-    /// It ended by itself. Without this line it was killed.
-    Close,
 
     Turn {
         run: Text<'a>,
@@ -141,7 +152,7 @@ pub enum What<'a> {
         request: Text<'a>,
         name: Text<'a>,
         label: Text<'a>,
-        /// `read_only`, `idempotent` or `effectful`.
+        /// `read_only`, `idempotent_effect` or `non_idempotent_effect`, as in the journal.
         effect: Text<'a>,
         /// The digest of its input, the same for the same call.
         input: Text<'a>,
@@ -174,9 +185,18 @@ pub enum What<'a> {
     ToolEnd {
         id: Text<'a>,
         state: End,
+        /// Why, for one that did not end well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<Text<'a>>,
         /// How much the model is shown of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bytes: Option<u64>,
+        /// When it began to run, for one that waited until others were done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        /// When it ended, if that was before this line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
     },
 
     /// A helper begins. The line is by the helper.

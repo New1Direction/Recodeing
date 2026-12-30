@@ -1,4 +1,5 @@
 mod asked;
+mod detail;
 
 use super::*;
 use crate::event::{Crowd, Event, Kind, Lane, State};
@@ -147,7 +148,7 @@ fn request<'a>(id: &'a str, run: &'a str, step: u32, same: u32, added: &[&'a str
         same,
         added: added
             .iter()
-            .map(|id| Added(format!("digest of {id}").into(), (*id).into(), 10))
+            .map(|id| Added(format!("digest of {id}").into(), (*id).into(), 10, None))
             .collect(),
         window: Some(1000),
     }
@@ -168,7 +169,10 @@ fn ended(id: &str, state: End) -> What<'_> {
     What::ToolEnd {
         id: id.into(),
         state,
+        code: None,
         bytes: None,
+        since: None,
+        at: None,
     }
 }
 
@@ -261,7 +265,7 @@ fn a_turn(chat: &mut Chat) {
         state: End::Done,
         code: None,
     };
-    chat.at(5.1, 0, end).at(5.2, 0, What::Close);
+    chat.at(5.1, 0, end);
 }
 
 fn all(index: &Index) -> Vec<Event> {

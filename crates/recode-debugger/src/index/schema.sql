@@ -112,8 +112,13 @@ CREATE TABLE requests (
 CREATE TABLE rests (
     id       INTEGER PRIMARY KEY,
     digest   TEXT NOT NULL UNIQUE,
+    -- The instructions and the tool list: the digest, how long the text is and where it begins.
     system   TEXT,
+    system_bytes INTEGER,
+    system_at INTEGER,
     tools    TEXT,
+    tools_bytes INTEGER,
+    tools_at INTEGER,
     settings TEXT
 ) STRICT;
 
@@ -124,7 +129,9 @@ CREATE TABLE links (
     depth   INTEGER NOT NULL,
     digest  TEXT NOT NULL,
     message TEXT NOT NULL,
-    bytes   INTEGER NOT NULL
+    bytes   INTEGER NOT NULL,
+    -- Where the text begins. NULL when only the conversation has it.
+    at      INTEGER
 ) STRICT;
 
 CREATE TABLE calls (
@@ -133,7 +140,10 @@ CREATE TABLE calls (
     effect INTEGER NOT NULL,
     -- A number made from the digest of its input, the same for the same call.
     input  INTEGER NOT NULL,
-    bytes  INTEGER
+    bytes  INTEGER,
+    -- When it began to run, for one that waited until others were done.
+    since  INTEGER,
+    code   TEXT
 ) STRICT;
 
 CREATE TABLE commands (

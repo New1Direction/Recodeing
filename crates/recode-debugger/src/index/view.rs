@@ -1,7 +1,7 @@
 //! Looking at the events: a part of the timeline, a filtered list, one event, and sums.
 
 use super::write::{CROWD, LEVELS, ROWS, mark};
-use super::{Index, Result};
+use super::{Body, Index, Result};
 use crate::event::{Crowd, Event, Kind, Lane, State};
 use recode_core::Usage;
 use rusqlite::types::{ToSql, Value};
@@ -71,9 +71,8 @@ pub struct Numbers {
 pub struct Sent {
     /// The same in two requests when it is the same message in the same place.
     pub link: i64,
-    pub digest: String,
     pub message: String,
-    pub bytes: u64,
+    pub body: Body,
 }
 
 /// Sums over everything that began in a part of the timeline.
@@ -426,15 +425,18 @@ impl Index {
             .optional()?;
         let mut read = self
             .db
-            .prepare_cached("SELECT up, digest, message, bytes FROM links WHERE id = ?1")?;
+            .prepare_cached("SELECT up, message, digest, bytes, at FROM links WHERE id = ?1")?;
         let (mut sent, mut at) = (Vec::new(), tip.flatten());
         while let Some(link) = at {
             let (up, message) = read.query_row([link], |row| {
                 let message = Sent {
                     link,
-                    digest: row.get(1)?,
-                    message: row.get(2)?,
-                    bytes: row.get(3)?,
+                    message: row.get(1)?,
+                    body: Body {
+                        digest: row.get(2)?,
+                        bytes: row.get(3)?,
+                        at: row.get(4)?,
+                    },
                 };
                 Ok((row.get(0)?, message))
             })?;

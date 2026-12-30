@@ -74,10 +74,6 @@ impl Writer<'_> {
     fn take_line(&mut self, Line(at, by, what): Line) -> Result<()> {
         match what {
             What::Open { app, .. } => self.opened(at, &app)?,
-            What::Close => {
-                self.end_all(at, State::Stopped)?;
-                self.live.progress.is_closed = true;
-            }
             What::Turn {
                 run,
                 message,
@@ -85,7 +81,9 @@ impl Writer<'_> {
             } => self.turn_begins(at, &run, message.as_deref(), &label)?,
             What::TurnEnd { run, state, .. } => {
                 let turn = self.end(&turn_key(&run), at, state_of(state))?;
+                self.end_all_of(turn, at)?;
                 self.live.progress.turn = None;
+                self.live.progress.is_in_turn = false;
                 self.live.actors.retain(|by, _| *by == 0);
                 if let Some(turn) = turn {
                     self.settle_recorded(turn)?;
@@ -246,11 +244,21 @@ impl Writer<'_> {
                     )?
                     .execute(params![event, since.min(at), exit, cpu_us, peak])?;
             }
-            What::ToolEnd { id, state, bytes } => {
+            What::ToolEnd {
+                id,
+                state,
+                code,
+                bytes,
+                since,
+                at: before,
+            } => {
+                let at = before.map_or(at, |before| before.min(at));
                 if let Some(event) = self.end(&id, at, state_of(state))? {
                     self.db
-                        .prepare_cached("UPDATE calls SET bytes = ?2 WHERE event = ?1")?
-                        .execute(params![event, bytes])?;
+                        .prepare_cached(
+                            "UPDATE calls SET bytes = ?2, since = ?3, code = ?4 WHERE event = ?1",
+                        )?
+                        .execute(params![event, bytes, since, code])?;
                 }
             }
             What::Helper {
@@ -330,22 +338,18 @@ impl Writer<'_> {
     fn opened(&mut self, at: u64, app: &str) -> Result<()> {
         let progress = &mut self.live.progress;
         let has_begun = std::mem::replace(&mut progress.has_begun, true);
-        let is_closed = std::mem::replace(&mut progress.is_closed, false);
+        let was_cut_off = std::mem::replace(&mut progress.is_in_turn, false);
         if !has_begun {
             return Ok(());
         }
         // The last line before this one is the last that is known of the process that was killed.
         let before = self.live.progress.last;
         self.end_all(before, State::Unknown)?;
-        let state = if is_closed {
-            State::Done
+        let (state, label) = if was_cut_off {
+            let label = "Recodeing was started again after it was cut off";
+            (State::Unknown, label)
         } else {
-            State::Unknown
-        };
-        let label = if is_closed {
-            "Recodeing was started again"
-        } else {
-            "Recodeing was started again after it was cut off"
+            (State::Done, "Recodeing was started again")
         };
         let new = New {
             name: app,
@@ -376,6 +380,7 @@ impl Writer<'_> {
         message: Option<&str>,
         label: &str,
     ) -> Result<()> {
+        self.live.progress.is_in_turn = true;
         if self.live.open.contains_key(&turn_key(run)) {
             return Ok(());
         }
@@ -523,11 +528,22 @@ impl Writer<'_> {
             return Ok(id);
         }
         let settings = rest.settings.as_ref().map(ToString::to_string);
+        let (system, tools) = (rest.system.as_ref(), rest.tools.as_ref());
         self.db
             .prepare_cached(
-                "INSERT INTO rests (digest, system, tools, settings) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO rests (digest, system, system_bytes, system_at, tools, tools_bytes, tools_at, settings) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?
-            .execute(params![rest.digest, rest.system, rest.tools, settings])?;
+            .execute(params![
+                rest.digest,
+                system.map(|kept| &kept.0),
+                system.map(|kept| kept.1),
+                system.and_then(|kept| kept.2),
+                tools.map(|kept| &kept.0),
+                tools.map(|kept| kept.1),
+                tools.and_then(|kept| kept.2),
+                settings
+            ])?;
         Ok(self.db.last_insert_rowid())
     }
 
@@ -554,13 +570,14 @@ impl Writer<'_> {
             None => 0,
             Some(tip) => self.depth(tip)?,
         };
-        for Added(digest, message, bytes) in added {
+        for Added(digest, message, bytes, at) in added {
             depth += 1;
             self.db
                 .prepare_cached(
-                    "INSERT INTO links (up, depth, digest, message, bytes) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO links (up, depth, digest, message, bytes, at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )?
-                .execute(params![tip, depth, digest, message, bytes])?;
+                .execute(params![tip, depth, digest, message, bytes, at])?;
             tip = Some(self.db.last_insert_rowid());
         }
         Ok(tip)

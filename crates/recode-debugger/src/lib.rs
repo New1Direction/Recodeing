@@ -6,7 +6,7 @@
 //! | Part | What it does |
 //! | --- | --- |
 //! | [`trace`] | The file an agent writes while it works, one line for each event |
-//! | [`bodies`] | Texts that are saved nowhere else, each once, by its digest |
+//! | [`bodies`] | Texts that a recording needs and that are saved nowhere else |
 //! | [`event`] | One event as the timeline has it |
 //! | [`index`] | All events of a conversation, from its recording and its journal, ready to be looked at |
 //!

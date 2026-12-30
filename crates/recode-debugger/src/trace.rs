@@ -9,6 +9,9 @@
 //!
 //! The first line names the version. A file of another version is neither read nor written.
 //!
+//! A process holds the file while a turn runs, so a file that is held is one where something goes on. Between two turns
+//! another process can record a turn of the same conversation.
+//!
 //! # Limits
 //!
 //! - Nothing is forced to the disk. A power cut can take the last lines. The journal still has the calls.
@@ -19,15 +22,16 @@
 
 mod what;
 
-pub use what::{Added, Cause, Change, End, Rest, Text, What};
+pub use what::{Added, Cause, Change, End, Kept, Rest, Text, What};
 
+use crate::bodies::Bodies;
 use recode_core::{Coded, TakeId};
 use serde::Deserialize;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// The version in the first line.
@@ -88,19 +92,12 @@ pub struct Trace {
 }
 
 struct Recording {
+    bodies: Mutex<Bodies>,
     /// The clock at the start, in microseconds since the Unix epoch.
     started_us: u64,
     started: Instant,
     helpers: AtomicU32,
     out: Mutex<Out<File>>,
-}
-
-impl Drop for Recording {
-    fn drop(&mut self) {
-        let at = self.now();
-        let out = self.out.get_mut().unwrap_or_else(PoisonError::into_inner);
-        out.put(at, 0, &What::Close);
-    }
 }
 
 impl Recording {
@@ -127,23 +124,29 @@ impl Trace {
         }
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
         let started_us = u64::try_from(since.map_or(0, |since| since.as_micros())).unwrap_or(0);
-        let written = file.metadata()?.len();
+        let before = file.metadata()?.len();
+        let mut written = before;
+        // What a crash cut off must not run into the next line.
+        let mut is_torn = false;
         if written == 0 {
             let first =
                 serde_json::json!({"v": VERSION, "take": take.as_str(), "made": started_us});
-            file.write_all(format!("{first}\n").as_bytes())?;
+            let first = format!("{first}\n");
+            file.write_all(first.as_bytes())?;
+            written = first.len() as u64;
         } else {
             head(&path)?;
+            is_torn = !ends_whole(&path)?;
         }
         let mut out = Out::new(file, written);
-        // What a crash cut off must not run into the next line.
-        out.is_torn = written > 0 && !ends_whole(&path)?;
+        out.is_torn = is_torn;
         let recording = Recording {
+            bodies: Mutex::new(Bodies::of(folder)),
             started_us,
             started: Instant::now(),
             // Every helper has a line of far more than one byte, so no helper of an earlier process has a number as
             // high as the length of the file.
-            helpers: AtomicU32::new(u32::try_from(written).unwrap_or(u32::MAX / 2)),
+            helpers: AtomicU32::new(u32::try_from(before).unwrap_or(u32::MAX / 2)),
             out: Mutex::new(out),
         };
         let trace = Self {
@@ -160,11 +163,59 @@ impl Trace {
 
     /// Write down that this happened now. It never fails the work that it is about.
     pub fn note(&self, what: What<'_>) {
-        let out = self.file.out.lock();
-        let mut out = out.unwrap_or_else(PoisonError::into_inner);
+        let mut out = self.out();
         // Read under the lock, so that the lines are in the order of their times.
         let at = self.file.now();
         out.put(at, self.by, &what);
+    }
+
+    /// Let another process record. Nothing that is noted from now on is written before [`Self::take_back`].
+    pub fn let_go(&self) {
+        let mut out = self.out();
+        out.is_held = false;
+        // It is let go at the latest when the file is closed.
+        let _ = out.file.unlock();
+    }
+
+    /// Go on after [`Self::let_go`]. `false` when somebody else records now or has done so, or the file is gone. Then
+    /// it has to be opened again.
+    pub fn take_back(&self) -> bool {
+        let mut out = self.out();
+        if out.is_held {
+            return true;
+        }
+        if out.file.try_lock().is_err() {
+            return false;
+        }
+        let is_as_it_was = |about: fs::Metadata| {
+            #[cfg(unix)]
+            let is_there = std::os::unix::fs::MetadataExt::nlink(&about) > 0;
+            #[cfg(not(unix))]
+            let is_there = true;
+            is_there && about.len() == out.written
+        };
+        out.is_held = out.file.metadata().is_ok_and(is_as_it_was);
+        if !out.is_held {
+            let _ = out.file.unlock();
+        }
+        out.is_held
+    }
+
+    fn out(&self) -> MutexGuard<'_, Out<File>> {
+        self.file.out.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The time now, as the lines have it.
+    pub fn now(&self) -> u64 {
+        self.file.now()
+    }
+
+    /// Keep a text that is saved nowhere else, whose digest is `digest`. Where it begins among the
+    /// [`crate::bodies`], or `None` when it could not be kept.
+    pub fn keep(&self, digest: &str, text: &[u8]) -> Option<u64> {
+        let bodies = self.file.bodies.lock();
+        let mut bodies = bodies.unwrap_or_else(PoisonError::into_inner);
+        bodies.keep(digest, text)
     }
 
     /// The recording of a helper that begins now, with a number of its own. `call` is the id of the call that asked
@@ -220,6 +271,8 @@ struct Out<W> {
     file: W,
     line: Vec<u8>,
     written: u64,
+    /// Whether this process is the one that records now.
+    is_held: bool,
     /// The file ends in the middle of a line.
     is_torn: bool,
     is_full: bool,
@@ -233,6 +286,7 @@ impl<W: Write> Out<W> {
             file,
             line: Vec::with_capacity(512),
             written,
+            is_held: true,
             is_torn: false,
             is_full: false,
             lost: 0,
@@ -240,7 +294,7 @@ impl<W: Write> Out<W> {
     }
 
     fn put(&mut self, at: u64, by: u32, what: &What<'_>) {
-        if self.is_full {
+        if self.is_full || !self.is_held {
             return;
         }
         self.line.clear();

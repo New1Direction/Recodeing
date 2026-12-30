@@ -69,8 +69,8 @@ pub(super) struct Progress {
     /// Whether the last run that is in was recorded.
     pub was_recorded: bool,
     pub has_begun: bool,
-    /// Whether the last process that recorded said that it ended.
-    pub is_closed: bool,
+    /// Whether the last turn that was recorded has not been said to have ended.
+    pub is_in_turn: bool,
     pub is_full: bool,
     pub lost: u64,
     pub damaged: u64,
@@ -275,6 +275,23 @@ impl Writer<'_> {
         };
         self.change_end(open.id, at, state)?;
         Ok(Some(open.id))
+    }
+
+    /// End what a turn left open. It ended with the turn, whatever it was.
+    pub fn end_all_of(&mut self, turn: Option<i64>, at: u64) -> Result<()> {
+        let Some(turn) = turn else { return Ok(()) };
+        let is_of = |open: &Open| open.turn == Some(turn);
+        let open = &mut self.live.open;
+        let left: Vec<i64> = open
+            .values()
+            .filter(|open| is_of(open))
+            .map(|open| open.id)
+            .collect();
+        open.retain(|_, open| !is_of(open));
+        for id in left {
+            self.change_end(id, at, State::Stopped)?;
+        }
+        Ok(())
     }
 
     /// End everything that goes on.

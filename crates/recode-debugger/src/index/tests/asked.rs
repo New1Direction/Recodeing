@@ -181,7 +181,10 @@ fn a_request_has_the_messages_it_was_sent_with() {
     assert_eq!(sent(4), ["ms_summary", "ms_results", "ms_more"]);
     assert_eq!(sent(5), ["ms_summary", "ms_other"]);
     let first = &index.sent(requests[0]).unwrap()[0];
-    assert_eq!((first.digest.as_str(), first.bytes), ("digest of ms_1", 10));
+    assert_eq!(
+        (first.body.digest.as_str(), first.body.bytes),
+        ("digest of ms_1", 10)
+    );
 }
 
 #[test]
