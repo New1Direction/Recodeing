@@ -21,7 +21,7 @@ use super::checkpoints::{
 };
 use super::git::{look, look_raw, look_with, run_git, run_git_into};
 use super::snapshot::{self, Content, Saved, SnapshotError, Store, make_link, set_run};
-use super::view::{ChangedFileView, Since, collect_changed_files, diff_of};
+use super::view::{ChangedFileView, Since, Wanted, collect_changed_files, diff_of};
 use super::{changes_view, safe_rel_path};
 use super::{part, plain};
 use crate::{Shared, api_authenticated, json_response, project_git, status_response};
@@ -212,10 +212,9 @@ impl One {
 
     /// The file as it is, if that is what the page showed.
     async fn as_shown(&self) -> Result<ChangedFileView, Answer> {
-        let changed = collect_changed_files(&self.project).await;
-        let (files, _) = changed.map_err(|said| not_done(&said))?;
+        let of_it = collect_changed_files(&self.project, &Wanted::Only(self.name.clone())).await;
+        let of_it = of_it.map_err(|said| not_done(&said))?.into_iter();
         // One that is no longer tracked is there twice: as deleted, and as new.
-        let of_it = files.into_iter().filter(|file| file.path == self.name);
         let (same, others): (Vec<_>, Vec<_>) =
             of_it.partition(|file| file.shown.is_some() && file.shown == self.shown);
         if let Some(file) = same.into_iter().next() {

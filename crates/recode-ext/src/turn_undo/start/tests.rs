@@ -79,6 +79,9 @@ fn a_file_is_compared_with_how_it_was_before_the_first_turn_that_changed_it() {
 
     let first = changed_files(&folder.root, &folder.undo, 1).unwrap();
     assert_eq!((first.files.len(), first.more), (1, 2));
+    let one = |path| changed_file(&folder.root, &folder.undo, path).unwrap();
+    assert_eq!(one("old.txt").unwrap().before.as_deref(), Some(&b"old"[..]));
+    assert_eq!(one("untouched.txt"), None);
 
     undo_with_base(&folder.root, &folder.undo, None).unwrap();
     assert_eq!(folder.changed(), ["a.txt: one -> two"]);

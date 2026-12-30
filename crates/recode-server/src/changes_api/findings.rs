@@ -1,7 +1,7 @@
 //! What the review of the changes reports: known patterns in the lines that were added. No model is asked.
 //!
 //! Limits: it knows only these patterns, it stops at [`MAX_FINDINGS`], and of a new file it reads what the page
-//! shows, the first 200 lines. Lines with a key that follow each other are one finding.
+//! shows, the first 20,000 lines. Lines with a key that follow each other are one finding.
 
 use super::view::{ChangedFileView, DiffHunkView};
 use serde::Serialize;
@@ -59,11 +59,12 @@ pub(super) fn in_changes(files: &[ChangedFileView], only: Option<&str>) -> Vec<D
 }
 
 fn large_deletion(file: &ChangedFileView) -> Option<Found> {
-    let ChangedFileView { path, removed, .. } = file;
-    (*removed > LARGE_DELETION_LINES && file.added == 0).then(|| Found {
+    let path = &file.path;
+    let removed = file.removed?;
+    (removed > LARGE_DELETION_LINES && file.added == Some(0)).then(|| Found {
         severity: "risk",
-        title: "Large deletion without replacement",
-        detail: format!("Removed {removed} lines from {path}. Verify no callers or tests break."),
+        title: "Many lines removed",
+        detail: format!("{removed} lines are gone and none came. Does nothing else need them?"),
         fix_prompt: format!(
             "Review the large deletion in @{path} and verify nothing required was dropped."
         ),
@@ -119,39 +120,47 @@ fn in_line(path: &str, number: usize, line: &str) -> Option<Found> {
         .any(|name| lower.contains(name));
     let is_test = path.contains("test");
 
-    if !is_test && (has_secret || has(&["eval(", "innerHTML"])) {
+    if !is_test && has_secret {
         return Some(Found {
             severity: "bug",
-            title: "Unsafe sink or hardcoded secret",
-            detail: format!("Added line `{line}` violates CSP / secret safety."),
+            title: "Key or password in the code",
+            detail: format!("`{line}` looks like it has a key or a password in it."),
             fix_prompt: format!(
-                "Fix the unsafe sink or credential pattern in @{path}:{number} ({line})."
+                "Take the key or password at @{path}:{number} out of the code and read it from the environment. Do not repeat it."
+            ),
+        });
+    }
+    if !is_test && has(&["eval(", "innerHTML"]) {
+        return Some(Found {
+            severity: "bug",
+            title: "Text that is run or put in a page as code",
+            detail: format!("`{line}` does harm when the text comes from outside."),
+            fix_prompt: format!(
+                "Make @{path}:{number} safe for text from outside: no `eval` and no `innerHTML` ({line})."
             ),
         });
     }
     if !is_test && has(&[".unwrap()", ".expect(", "unsafe {", "process::exit("]) {
         return Some(Found {
             severity: "risk",
-            title: "Unchecked panic or unsafe boundary",
-            detail: format!(
-                "Avoid `.unwrap()`, `.expect()`, or `unsafe` in non-test code at {path}:{number}."
-            ),
+            title: "Can stop the whole program",
+            detail: format!("`{line}` ends the program, or does what Rust does not check."),
             fix_prompt: format!(
-                "Replace the panic-prone or unsafe expression in @{path}:{number} with explicit error handling."
+                "Replace the expression in @{path}:{number} that can stop the program with explicit error handling."
             ),
         });
     }
     has(&["TODO", "FIXME", "console.log(", "dbg!("]).then(|| Found {
         severity: "suggestion",
-        title: "Leftover debug trace or TODO",
-        detail: format!("Clean up `{line}` before committing {path}."),
+        title: "Left over from working on it",
+        detail: format!("`{line}` is a note or prints something to look at."),
         fix_prompt: format!("Clean up the debug statement or TODO at @{path}:{number}."),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::view::collect_changed_files;
+    use super::super::view::{Wanted, collect_changed_files};
     use super::*;
     use std::path::Path;
 
@@ -174,7 +183,8 @@ mod tests {
         for (name, text) in files {
             std::fs::write(repo.path().join(name), text).unwrap();
         }
-        let (changes, _) = collect_changed_files(repo.path()).await.unwrap();
+        let changes = collect_changed_files(repo.path(), &Wanted::All).await;
+        let changes = changes.unwrap();
         let all = in_changes(&changes, None);
         let shown = serde_json::to_string(&all).unwrap();
         assert!(
@@ -217,7 +227,7 @@ mod tests {
             found(&[("key.js", &text)]).await,
             [
                 ("key.js".to_owned(), 2, "Key or password in the code"),
-                ("key.js".to_owned(), 6, "Leftover debug trace or TODO"),
+                ("key.js".to_owned(), 6, "Left over from working on it"),
             ]
         );
     }
@@ -228,10 +238,14 @@ mod tests {
         assert_eq!(
             found(&[("a.js", text), ("a.test.js", text)]).await,
             [
-                ("a.js".to_owned(), 2, "Unsafe sink or hardcoded secret"),
-                ("a.js".to_owned(), 3, "Unchecked panic or unsafe boundary"),
-                ("a.js".to_owned(), 4, "Leftover debug trace or TODO"),
-                ("a.test.js".to_owned(), 4, "Leftover debug trace or TODO"),
+                (
+                    "a.js".to_owned(),
+                    2,
+                    "Text that is run or put in a page as code"
+                ),
+                ("a.js".to_owned(), 3, "Can stop the whole program"),
+                ("a.js".to_owned(), 4, "Left over from working on it"),
+                ("a.test.js".to_owned(), 4, "Left over from working on it"),
             ]
         );
     }

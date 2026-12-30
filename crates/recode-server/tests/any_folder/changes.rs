@@ -52,6 +52,15 @@ pub fn file<'a>(changes: &'a Value, name: &str) -> &'a Value {
     found.unwrap_or_else(|| panic!("{name} is not in {files:?}"))
 }
 
+/// The lines of the change of a file, each with its sign.
+pub fn lines(file: &Value) -> String {
+    let hunks = file["hunks"].as_array().unwrap().iter();
+    let lines = hunks.flat_map(|hunk| hunk["lines"].as_array().unwrap());
+    lines
+        .map(|line| format!("{}\n", line.as_str().unwrap()))
+        .collect()
+}
+
 pub fn names(changes: &Value) -> Vec<&str> {
     let files = changes["files"].as_array().unwrap().iter();
     let mut names: Vec<&str> = files.filter_map(|file| file["path"].as_str()).collect();
@@ -84,7 +93,7 @@ async fn what_an_agent_changed_is_shown_with_its_diff() {
         (&list["status"], &list["added"], &list["removed"]),
         (&json!("M"), &json!(2), &json!(2))
     );
-    let diff = list["diff"].as_str().unwrap();
+    let diff = lines(list);
     for line in ["-line 2\n", "+LINE TWO\n", "-line 30\n", "+LINE THIRTY\n"] {
         assert!(diff.contains(line), "{line:?} is in {diff}");
     }
@@ -93,6 +102,11 @@ async fn what_an_agent_changed_is_shown_with_its_diff() {
     assert_eq!(file(&changes, "old.txt")["status"], "D");
     // Whoever looks at the folder finds only what was there and what the agent made.
     assert_eq!(in_folder(&folder), ["list.txt", "new.txt", "node_modules"]);
+
+    let one = place.get("/api/changes?file=new.txt").await;
+    assert_eq!(one["files"], json!([file(&changes, "new.txt")]));
+    let other = place.ask("/api/changes?file=node_modules").await;
+    assert_eq!(other["error"], "not_changed", "{other}");
 }
 
 #[tokio::test]
@@ -155,7 +169,7 @@ async fn kept_changes_are_the_new_start() {
     });
     let changes = place.get("/api/changes").await;
     assert_eq!(names(&changes), ["list.txt"]);
-    let diff = file(&changes, "list.txt")["diff"].as_str().unwrap();
+    let diff = lines(file(&changes, "list.txt"));
     assert!(
         diff.contains("-LINE TWO\n") && !diff.contains("THIRTY\n+"),
         "{diff}"

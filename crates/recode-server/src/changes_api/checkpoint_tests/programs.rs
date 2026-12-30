@@ -34,14 +34,15 @@ impl Project {
     }
 
     pub(super) async fn get(&self, route: &str) -> Value {
-        let reply = reqwest::Client::new()
-            .get(format!("{}{route}", self.base))
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(reply.status(), StatusCode::OK, "{route}");
-        reply.json().await.unwrap()
+        let (status, answer) = self.try_get(route).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {answer}");
+        answer
+    }
+
+    pub(super) async fn try_get(&self, route: &str) -> (StatusCode, Value) {
+        let request = reqwest::Client::new().get(format!("{}{route}", self.base));
+        let reply = request.bearer_auth(&self.token).send().await.unwrap();
+        (reply.status(), reply.json().await.unwrap())
     }
 
     /// Everything the dashboard does to show the project's changes.
@@ -98,8 +99,11 @@ async fn looking_at_a_project_runs_nothing_that_its_settings_name() {
     let view = project.look().await;
     assert_eq!(project.ran(), Vec::<String>::new(), "{view}");
     assert_eq!(shown(&view).len(), names.len(), "{view}");
-    let diff = view["files"][0]["diff"].as_str().unwrap();
-    assert!(diff.contains("-1") && diff.contains("+2"), "{diff}");
+    assert_eq!(
+        view["files"][0]["hunks"][0]["lines"],
+        json!(["-1", "+2"]),
+        "{view}"
+    );
 
     let saved = project.checkpoint("good").await;
     project.write("one.f", "3\n");

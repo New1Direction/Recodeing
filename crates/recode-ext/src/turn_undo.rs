@@ -56,7 +56,9 @@ pub use opened::{FilesHeld, HoldError, hold_files, stores};
 use opened::{Opened, Plan, read_journal};
 use order::Moment;
 pub use rewind::{RewoundFiles, Since, files_since, missed_text, rewind_files};
-pub use start::{Changed, ChangedFile, Now, TakeBackError, changed_files, keep_changes, take_back};
+pub use start::{
+    Changed, ChangedFile, Now, TakeBackError, changed_file, changed_files, keep_changes, take_back,
+};
 use std::collections::HashSet;
 pub use unfinished::{CutOff, cut_off_text};
 use write::{Change, State};

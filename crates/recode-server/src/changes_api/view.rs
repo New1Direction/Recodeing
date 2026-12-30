@@ -5,6 +5,8 @@
 //!
 //! # Limits
 //!
+//! - 500 files are listed, with the number of all others. The first 40 come with the first 1,000 lines of their change, and
+//!   each of them with up to 20,000 lines when it is asked for by name.
 //! - A new file over 8 MiB has no such name, and neither has one that cannot be read: no copy of it could
 //!   be kept.
 //! - Git shows a file as it would store it. Where it converts line ends, two files that only differ in
@@ -12,25 +14,52 @@
 
 use super::git::is_git_repo;
 use super::git::{look, look_raw};
-use super::safe_rel_path;
-use super::snapshot::MAX_NEW_FILE_BYTES;
+use super::{new_files, safe_rel_path};
 use recode_tape::redact::redact_string;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-pub(super) const MAX_FILES: usize = 40;
+pub(super) const MAX_FILES: usize = 500;
+/// So many files of the list come with text, each with so many lines of it.
+const FILES_WITH_TEXT: usize = 40;
+const FIRST_LINES: usize = 1_000;
+/// Of a file whose whole text is wanted.
+pub(super) const MOST_LINES: usize = 20_000;
 /// So many files outside the project are named; the others are counted.
 const MAX_OUTSIDE_NAMES: usize = 3;
-const MAX_FILE_DIFF_BYTES: usize = 16 * 1024;
-const MAX_NEW_LINES: usize = 200;
 /// Stands for a line of a key.
 const HIDDEN: &str = "[hidden]";
 
+/// Of which files the text of the change is wanted.
+#[derive(Clone, Debug)]
+pub(super) enum Wanted {
+    /// What the page lists: [`MAX_FILES`], the first of them with the beginning of their text.
+    List,
+    All,
+    /// This file and no other, also when it is not on the list.
+    Only(String),
+}
+
+impl Wanted {
+    pub(super) fn leaves_out(&self, path: &str) -> bool {
+        matches!(self, Self::Only(name) if name != path)
+    }
+
+    /// How many lines are wanted of the file that is number `at` on the list.
+    pub(super) fn lines_of(&self, at: usize) -> usize {
+        match self {
+            Self::List if at >= FILES_WITH_TEXT => 0,
+            Self::List => FIRST_LINES,
+            Self::All | Self::Only(_) => MOST_LINES,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
-pub(super) struct DiffHunkView {
+pub(crate) struct DiffHunkView {
     pub index: usize,
     pub header: String,
     pub added: usize,
@@ -72,13 +101,16 @@ impl DiffHunkView {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(super) struct ChangedFileView {
+pub(crate) struct ChangedFileView {
     pub path: String,
     pub status: String,
     pub untracked: bool,
-    pub added: usize,
-    pub removed: usize,
+    /// `None` when nobody knows how many.
+    pub added: Option<usize>,
+    pub removed: Option<usize>,
+    /// What Git says of a change without lines, such as that of a picture, or why there are none to show.
     pub diff: String,
+    /// There are more lines than the hunks here have.
     pub truncated: bool,
     pub hunks: Vec<DiffHunkView>,
     /// Names what is shown here. `None` when that is not all of it, for the reason `not_whole`.
@@ -95,99 +127,77 @@ pub(super) struct ChangedFileView {
     pub code: String,
 }
 
+impl ChangedFileView {
+    /// Leaves no more lines than the list has of a file.
+    pub(crate) fn shorten(&mut self) {
+        self.cut_after(FIRST_LINES);
+    }
+
+    fn cut_after(&mut self, mut lines: usize) {
+        for hunk in &mut self.hunks {
+            self.truncated |= hunk.lines.len() > lines;
+            hunk.lines.truncate(lines);
+            lines -= hunk.lines.len();
+        }
+        self.hunks.retain(|hunk| !hunk.lines.is_empty());
+    }
+}
+
 /// What the file is compared with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Since {
+pub(crate) enum Since {
     LastCommit,
     /// The project has no commit yet, or the file is as in the last one and something else is staged.
     Staged,
     Nothing,
 }
 
-fn bounded_utf8(input: &str, max_bytes: usize) -> (String, bool) {
-    if input.len() <= max_bytes {
-        return (input.to_owned(), false);
-    }
-    let mut end = max_bytes;
-    while !input.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    (format!("{}\n...[truncated]", &input[..end]), true)
-}
-
-fn count_diff_lines(diff: &str) -> (usize, usize) {
-    let mut added = 0usize;
-    let mut removed = 0usize;
+/// The hunks that begin within the first `most` lines of `diff`, and whether there are others. The lines are as
+/// [`super::part`] counts them.
+fn parse_diff_hunks(diff: &str, most: usize) -> (Vec<DiffHunkView>, bool) {
+    let mut hunks: Vec<DiffHunkView> = Vec::new();
+    let (mut is_inside, mut before) = (false, 0);
     for line in diff.lines() {
-        if line.starts_with("+++") || line.starts_with("---") || line.starts_with("@@") {
+        if line.starts_with("@@") {
+            before += hunks.last().map_or(0, |hunk| hunk.lines.len());
+            if before >= most {
+                return (hunks, true);
+            }
+            is_inside = true;
+            hunks.push(DiffHunkView {
+                index: hunks.len(),
+                header: line.to_owned(),
+                added: 0,
+                removed: 0,
+                lines: Vec::new(),
+                hidden: Vec::new(),
+            });
             continue;
         }
-        if line.starts_with('+') {
-            added += 1;
-        } else if line.starts_with('-') {
-            removed += 1;
+        // A file that became a link has two diffs, and the second begins with lines of its own.
+        is_inside &= !line.starts_with("diff ");
+        if let Some(hunk) = hunks.last_mut().filter(|_| is_inside) {
+            hunk.added += usize::from(line.starts_with('+'));
+            hunk.removed += usize::from(line.starts_with('-'));
+            hunk.lines.push(line.to_owned());
+        }
+    }
+    (hunks, false)
+}
+
+/// How many lines `diff` adds and removes. A line of a file can look like one that stands above the hunks.
+pub(super) fn counts_of(diff: &str) -> (usize, usize) {
+    let (mut added, mut removed, mut is_inside) = (0, 0, false);
+    for line in diff.lines() {
+        match line.as_bytes().first() {
+            Some(b'@') => is_inside = true,
+            Some(b'd') => is_inside = false,
+            Some(b'+') if is_inside => added += 1,
+            Some(b'-') if is_inside => removed += 1,
+            _ => {}
         }
     }
     (added, removed)
-}
-
-/// The hunks of `diff`, with the lines as [`super::part`] counts them.
-fn parse_diff_hunks(diff: &str) -> Vec<DiffHunkView> {
-    let mut hunks = Vec::new();
-    let mut cur_header: Option<String> = None;
-    let mut cur_lines: Vec<String> = Vec::new();
-    let mut cur_added = 0usize;
-    let mut cur_removed = 0usize;
-
-    let flush = |hunks: &mut Vec<DiffHunkView>,
-                 hdr: &mut Option<String>,
-                 lines: &mut Vec<String>,
-                 added: &mut usize,
-                 removed: &mut usize| {
-        if let Some(header) = hdr.take() {
-            let idx = hunks.len();
-            hunks.push(DiffHunkView {
-                index: idx,
-                header,
-                added: *added,
-                removed: *removed,
-                lines: std::mem::take(lines),
-                hidden: Vec::new(),
-            });
-            *added = 0;
-            *removed = 0;
-        }
-    };
-
-    for line in diff.lines() {
-        if line.starts_with("@@") {
-            flush(
-                &mut hunks,
-                &mut cur_header,
-                &mut cur_lines,
-                &mut cur_added,
-                &mut cur_removed,
-            );
-            cur_header = Some(line.to_string());
-            continue;
-        }
-        if cur_header.is_some() {
-            if line.starts_with('+') && !line.starts_with("+++") {
-                cur_added += 1;
-            } else if line.starts_with('-') && !line.starts_with("---") {
-                cur_removed += 1;
-            }
-            cur_lines.push(line.to_string());
-        }
-    }
-    flush(
-        &mut hunks,
-        &mut cur_header,
-        &mut cur_lines,
-        &mut cur_added,
-        &mut cur_removed,
-    );
-    hunks
 }
 
 fn parse_branch_from_porcelain_header(line: &str) -> String {
@@ -297,17 +307,20 @@ fn split_batched_git_diff(diff_output: &[u8]) -> HashMap<String, Vec<u8>> {
 
 struct ParsedStatusEntry {
     path_arg: String,
-    rel_path: PathBuf,
     code: String,
     untracked: bool,
 }
 
 /// What is shown of a file, with the name of that or the reason why it has none.
-struct Seen {
-    diff: String,
-    shown: Result<String, &'static str>,
-    raw: Vec<u8>,
-    since: Since,
+pub(super) struct Seen {
+    pub diff: String,
+    /// How many lines were added and removed, when that is known.
+    pub counts: Option<(usize, usize)>,
+    /// `diff` does not have all of them.
+    pub is_cut: bool,
+    pub shown: Result<String, &'static str>,
+    pub raw: Vec<u8>,
+    pub since: Since,
 }
 
 /// What there is to say of a changed file.
@@ -315,33 +328,74 @@ pub(super) struct Text {
     pub path: String,
     pub code: String,
     pub untracked: bool,
-    pub shown: Result<String, &'static str>,
-    pub raw: Vec<u8>,
-    pub diff: String,
-    pub since: Since,
+    pub seen: Seen,
 }
 
-/// The file as the page shows it, without credentials and within the limits.
-pub(super) fn view_of(file: Text) -> ChangedFileView {
-    let (redacted, _) = redact_string(&file.diff);
-    let (diff, truncated) = bounded_utf8(&redacted, MAX_FILE_DIFF_BYTES);
-    let (added, removed) = count_diff_lines(&diff);
-    let hunks = parse_diff_hunks(&file.diff).into_iter();
-    ChangedFileView {
-        path: file.path,
-        status: file.code.trim().to_owned(),
-        untracked: file.untracked,
-        added,
-        removed,
-        diff,
-        truncated,
-        hunks: hunks.map(DiffHunkView::without_keys).collect(),
-        not_whole: file.shown.as_ref().err().copied().unwrap_or_default(),
-        shown: file.shown.ok(),
-        raw: file.raw,
-        since: file.since,
-        code: file.code,
-    }
+/// The file as the page shows it: without credentials, and with the first `lines` of its change.
+pub(super) fn view_of(file: Text, lines: usize) -> ChangedFileView {
+    let Text {
+        path,
+        code,
+        untracked,
+        seen,
+    } = file;
+    let (hunks, has_others) = parse_diff_hunks(&seen.diff, lines);
+    let said = match hunks.is_empty() && !has_others {
+        true => redact_string(&seen.diff).0,
+        false => String::new(),
+    };
+    // A key can be longer than what is shown of it, so it is hidden before the lines are cut.
+    let hunks = hunks.into_iter().map(DiffHunkView::without_keys);
+    let mut file = ChangedFileView {
+        path,
+        status: code.trim().to_owned(),
+        untracked,
+        added: seen.counts.map(|(added, _)| added),
+        removed: seen.counts.map(|(_, removed)| removed),
+        diff: said,
+        truncated: seen.is_cut || has_others,
+        hunks: hunks.collect(),
+        not_whole: seen.shown.as_ref().err().copied().unwrap_or_default(),
+        shown: seen.shown.ok(),
+        raw: seen.raw,
+        since: seen.since,
+        code,
+    };
+    file.cut_after(lines);
+    file
+}
+
+/// The files of a `diff` that is not of the files as they are. Nothing of it can be taken back.
+pub(super) fn files_in(diff: &[u8], wanted: &Wanted) -> Vec<ChangedFileView> {
+    let mut files: Vec<_> = split_batched_git_diff(diff).into_iter().collect();
+    files.sort_unstable();
+    let files = files.into_iter().enumerate();
+    let view = |(at, (path, raw)): (usize, (String, Vec<u8>))| {
+        let diff = String::from_utf8_lossy(&raw).into_owned();
+        let says = |what| diff.lines().any(|line| line.starts_with(what));
+        let code = match (says("new file mode"), says("deleted file mode")) {
+            (true, false) => "A",
+            (false, true) => "D",
+            _ if says("rename to") => "R",
+            _ => "M",
+        };
+        let seen = Seen {
+            counts: Some(counts_of(&diff)),
+            diff,
+            is_cut: false,
+            shown: Err("is not compared with how it is now"),
+            raw,
+            since: Since::Nothing,
+        };
+        let file = Text {
+            path,
+            code: code.to_owned(),
+            untracked: false,
+            seen,
+        };
+        view_of(file, wanted.lines_of(at))
+    };
+    files.map(view).collect()
 }
 
 /// The name of what is shown of a file. `all` is the whole file, or all that Git says changed in it.
@@ -360,67 +414,17 @@ pub(super) fn name_of(code: &str, mut all: impl Read) -> std::io::Result<String>
     }
 }
 
-/// The first bytes of a new file, or where it leads when it is a link.
-fn read_new(file: &Path) -> std::io::Result<(Vec<u8>, Result<String, &'static str>)> {
-    let meta = file.symlink_metadata()?;
-    if meta.is_symlink() {
-        let to = std::fs::read_link(file)?;
-        let to = to.as_os_str().as_encoded_bytes();
-        return Ok((to.to_vec(), Ok(name_of("-> ", to)?)));
-    }
-    if meta.is_dir() {
-        return Ok((Vec::new(), Err("is a folder with a repository of its own")));
-    }
-    let mut file = std::fs::File::open(file)?;
-    let mut first = Vec::new();
-    let most = MAX_FILE_DIFF_BYTES as u64 + 1024;
-    file.by_ref().take(most).read_to_end(&mut first)?;
-    if meta.len() > MAX_NEW_FILE_BYTES {
-        let why = "is larger than 8 MiB, and no copy is kept of a new file that large";
-        return Ok((first, Err(why)));
-    }
-    let name = name_of("??", first.chain(file.take(MAX_NEW_FILE_BYTES)))?;
-    Ok((first, Ok(name)))
-}
-
-/// The first lines of a new file, as Git would show them. The review of the changes reads its lines by
-/// the header that says where they are.
-fn diff_of_new(path: &str, text: &str) -> String {
-    let lines: Vec<&str> = text.lines().take(MAX_NEW_LINES).collect();
-    let header = match lines.len() {
-        0 => String::new(),
-        count => format!("@@ -0,0 +1,{count} @@\n"),
-    };
-    let added: String = lines.iter().map(|line| format!("+{line}\n")).collect();
-    format!("--- /dev/null\n+++ b/{path}\n{header}{added}")
-}
-
-async fn see_untracked(abs: PathBuf, path_arg: String) -> Seen {
-    let read = tokio::task::spawn_blocking(move || read_new(&abs)).await;
-    let Ok(Ok((first, shown))) = read else {
-        return Seen {
-            diff: format!("(untracked file: {path_arg})"),
-            shown: Err("cannot be read, so no copy of it can be kept"),
-            raw: Vec::new(),
-            since: Since::Nothing,
-        };
-    };
-    Seen {
-        diff: diff_of_new(&path_arg, &String::from_utf8_lossy(&first)),
-        shown,
-        raw: Vec::new(),
-        since: Since::Nothing,
-    }
-}
-
 fn see_tracked(code: &str, found: Option<(Vec<u8>, Since)>) -> Seen {
     let is_found = found.is_some();
     let (raw, since) = found.unwrap_or((Vec::new(), Since::Nothing));
     // What is staged is not all when there are edits after it.
     let is_all = is_found && (since != Since::Nothing || code.ends_with(' '));
     let name = name_of(code, &raw[..]).ok().filter(|_| is_all);
+    let diff = String::from_utf8_lossy(&raw).into_owned();
     Seen {
-        diff: String::from_utf8_lossy(&raw).into_owned(),
+        counts: is_found.then(|| counts_of(&diff)),
+        diff,
+        is_cut: false,
         shown: name.ok_or("cannot be compared with what Git has"),
         raw,
         since,
@@ -515,8 +519,8 @@ async fn tracked_diffs(
 pub(super) struct Changes {
     pub(super) branch: String,
     pub(super) files: Vec<ChangedFileView>,
-    /// There are more than [`MAX_FILES`].
-    pub(super) more_omitted: bool,
+    /// So many more were changed than `files` has.
+    pub(super) more: usize,
     pub(super) outside: Outside,
 }
 
@@ -538,7 +542,10 @@ impl Outside {
     }
 }
 
-pub(super) async fn collect_changes_fast(project: &Path) -> Result<Option<Changes>, String> {
+pub(super) async fn collect_changes_fast(
+    project: &Path,
+    wanted: &Wanted,
+) -> Result<Option<Changes>, String> {
     let (ok, porcelain, err) = look(
         project,
         &[
@@ -571,7 +578,7 @@ pub(super) async fn collect_changes_fast(project: &Path) -> Result<Option<Change
 
     let mut branch = "HEAD".to_string();
     let mut parsed_entries = Vec::new();
-    let mut more_omitted = false;
+    let mut more = 0;
     for line in porcelain.lines() {
         if line.starts_with("## ") {
             branch = parse_branch_from_porcelain_header(line);
@@ -592,18 +599,20 @@ pub(super) async fn collect_changes_fast(project: &Path) -> Result<Option<Change
             outside.add(path_str);
             continue;
         };
-        if parsed_entries.len() >= MAX_FILES {
-            more_omitted = true;
-            continue;
-        }
         let Some(rel_path) = safe_rel_path(path_str) else {
             continue;
         };
         let path_arg = rel_path.to_string_lossy().into_owned();
+        if wanted.leaves_out(&path_arg) {
+            continue;
+        }
+        if parsed_entries.len() >= MAX_FILES {
+            more += 1;
+            continue;
+        }
         let untracked = code == "??";
         parsed_entries.push(ParsedStatusEntry {
             path_arg,
-            rel_path,
             code: code.to_string(),
             untracked,
         });
@@ -616,44 +625,42 @@ pub(super) async fn collect_changes_fast(project: &Path) -> Result<Option<Change
         .collect();
 
     let mut diffs = tracked_diffs(project, &tracked_paths).await?;
-    let untracked = parsed_entries
-        .iter()
-        .filter(|e| e.untracked)
-        .map(|e| see_untracked(project.join(&e.rel_path), e.path_arg.clone()));
-    let untracked = futures_util::future::join_all(untracked).await;
-    let mut untracked = untracked.into_iter().peekable();
+    let new = parsed_entries.iter().filter(|e| e.untracked);
+    let new = new.map(|e| e.path_arg.clone()).collect();
+    let mut untracked = new_files::see(project, new).await.into_iter();
 
     let mut files = Vec::with_capacity(parsed_entries.len());
     for entry in parsed_entries {
-        let new = untracked.next_if(|_| entry.untracked);
+        let new = if entry.untracked {
+            untracked.next()
+        } else {
+            None
+        };
         let seen = new.unwrap_or_else(|| see_tracked(&entry.code, diffs.remove(&entry.path_arg)));
-
-        files.push(view_of(Text {
+        let lines = wanted.lines_of(files.len());
+        let file = Text {
             path: entry.path_arg,
             code: entry.code,
             untracked: entry.untracked,
-            shown: seen.shown,
-            raw: seen.raw,
-            diff: seen.diff,
-            since: seen.since,
-        }));
+            seen,
+        };
+        files.push(view_of(file, lines));
     }
 
     Ok(Some(Changes {
         branch,
         files,
-        more_omitted,
+        more,
         outside,
     }))
 }
 
 pub(super) async fn collect_changed_files(
     project: &Path,
-) -> Result<(Vec<ChangedFileView>, bool), String> {
-    match collect_changes_fast(project).await? {
-        Some(found) => Ok((found.files, found.more_omitted)),
-        None => Ok((Vec::new(), false)),
-    }
+    wanted: &Wanted,
+) -> Result<Vec<ChangedFileView>, String> {
+    let found = collect_changes_fast(project, wanted).await?;
+    Ok(found.map(|found| found.files).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -679,24 +686,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_file_is_one_hunk_and_an_empty_one_has_none() {
-        let hunks = parse_diff_hunks(&diff_of_new("a.txt", "one\ntwo\n"));
-        assert_eq!(hunks.len(), 1);
-        assert_eq!(hunks[0].header, "@@ -0,0 +1,2 @@");
-        assert_eq!(hunks[0].lines, ["+one", "+two"]);
-        assert_eq!(
-            diff_of_new("empty.txt", ""),
-            "--- /dev/null\n+++ b/empty.txt\n"
-        );
-    }
-
-    #[test]
     fn a_key_in_a_hunk_is_hidden_and_every_line_keeps_its_place() {
         let key = format!("ghp_{}", "a1B2".repeat(9));
         let diff = format!(
             "--- a/app.js\n+++ b/app.js\n@@ -1,2 +1,2 @@ use(\"{key}\")\n const a = 1;\n-old(\"{key}\");\n+new();\n"
         );
-        let hunk = parse_diff_hunks(&diff).remove(0).without_keys();
+        let hunk = parse_diff_hunks(&diff, 9).0.remove(0).without_keys();
         assert!(!hunk.header.contains(&key), "{}", hunk.header);
         assert_eq!(hunk.lines.len(), 3);
         assert_eq!(
@@ -709,7 +704,7 @@ mod tests {
         let [begin, end] = ["BEGIN", "END"].map(|word| format!("-----{word} PRIVATE KEY-----"));
         let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(2);
         let diff = format!("@@ -0,0 +1,5 @@\n+first\n+{begin}\n+{body}\n+{end}\n+last\n");
-        let hunk = parse_diff_hunks(&diff).remove(0).without_keys();
+        let hunk = parse_diff_hunks(&diff, 9).0.remove(0).without_keys();
         assert_eq!(hunk.lines.len(), 5, "{:?}", hunk.lines);
         assert_eq!([&hunk.lines[0], &hunk.lines[4]], ["+first", "+last"]);
         assert!(!hunk.lines.concat().contains(&body), "{:?}", hunk.lines);
@@ -721,7 +716,12 @@ mod tests {
         let repo = tmp.path();
 
         // Non-git dir returns Ok(None) cleanly
-        assert!(collect_changes_fast(repo).await.unwrap().is_none());
+        assert!(
+            collect_changes_fast(repo, &Wanted::List)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         run_git_sync(repo, &["init", "-b", "main"]);
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -746,10 +746,13 @@ mod tests {
         std::fs::write(repo.join("staged_new.py"), "x = 42\n").unwrap();
         run_git_sync(repo, &["add", "staged_new.py"]);
 
-        let found = collect_changes_fast(repo).await.unwrap().unwrap();
+        let found = collect_changes_fast(repo, &Wanted::List)
+            .await
+            .unwrap()
+            .unwrap();
         let files = found.files;
         assert_eq!(found.branch, "main");
-        assert!(!found.more_omitted);
+        assert_eq!(found.more, 0);
         assert_eq!(found.outside.count, 0);
         assert_eq!(files.len(), 8);
 
@@ -759,13 +762,13 @@ mod tests {
             let p = format!("src/mod_{i}.py");
             let v = by_path[p.as_str()];
             assert!(!v.untracked);
-            assert_eq!(v.added, 1);
+            assert_eq!(v.added, Some(1));
             assert!(!v.hunks.is_empty());
         }
-        assert_eq!(by_path["keep_deleted.txt"].removed, 1);
-        assert_eq!(by_path["staged_new.py"].added, 1);
+        assert_eq!(by_path["keep_deleted.txt"].removed, Some(1));
+        assert_eq!(by_path["staged_new.py"].added, Some(1));
         let untracked = by_path["untracked_note.md"];
         assert!(untracked.untracked);
-        assert_eq!(untracked.added, 2);
+        assert_eq!(untracked.added, Some(2));
     }
 }

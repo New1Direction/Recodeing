@@ -86,7 +86,7 @@ async fn in_a_folder_of_a_repository_the_files_of_that_folder_are_meant() {
     assert_eq!(shown, ["a.txt", "new.txt"], "{view}");
     assert_eq!(view["outside"]["names"][0], "a.txt", "{view}");
     let seen = project.seen("a.txt").await;
-    assert!(seen["diff"].as_str().unwrap().contains("+mine"), "{seen}");
+    assert_eq!(seen["hunks"][0]["lines"][1], "+mine", "{seen}");
 
     let part = json!({ "hunk_index": 0 });
     let (status, answer) = project.change("stage-hunk", &seen, part).await;

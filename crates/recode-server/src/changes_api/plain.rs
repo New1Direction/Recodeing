@@ -8,19 +8,22 @@
 //!
 //! - What a turn changed without a copy is named, not shown: a file over 512 KiB, one beyond the 16 MiB of a turn, a
 //!   link, and in a home folder whatever a command changed.
-//! - A file over 8 MiB now, one that is not text, and a diff over 16 KiB are named, not shown whole. They can be taken
-//!   back whole as long as the file is at most 8 MiB.
+//! - A file over 8 MiB now, and one that is not text, are named and not shown. They can be taken back whole as long as
+//!   the file is at most 8 MiB.
 //! - The person's own edits of such a file are part of what is shown.
 
 use super::checkpoints::{Answer, refusal};
 use super::git::is_git_repo;
 use super::part;
-use super::view::{ChangedFileView, MAX_FILES, Since, Text, name_of, view_of};
+use super::view::{
+    ChangedFileView, MAX_FILES, MOST_LINES, Seen, Since, Text, Wanted, counts_of, name_of, view_of,
+};
 use super::{Shared, changes_view, to_the_end};
 use crate::{api_authenticated, json_response, status_response};
 use axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response};
 use recode_core::Coded;
-use recode_ext::turn_undo::{self, ChangedFile, Now, TakeBackError};
+use recode_ext::state_file::StateFileError;
+use recode_ext::turn_undo::{self, Changed, ChangedFile, Now, TakeBackError};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,14 +46,15 @@ impl Coded for ChangesUnknown {
 #[derive(Default)]
 pub(super) struct Plain {
     pub files: Vec<ChangedFileView>,
-    pub more_omitted: bool,
+    /// So many more were changed than `files` has.
+    pub more: usize,
     /// What else the person should know, in words.
     pub notes: Vec<String>,
 }
 
 /// Whether the panel compares `project` with a repository. Asks the disk and starts no program: on a Mac without
 /// developer tools, starting `git` opens a window that offers to install them.
-pub(super) fn has_repository(state: &Shared, project: &Path) -> bool {
+pub(crate) fn has_repository(state: &Shared, project: &Path) -> bool {
     recode_ext::home_folder::wide(project, state.home_folder().as_deref()).is_none()
         && recode_tape::checkout::is_in_repository(project)
 }
@@ -79,10 +83,34 @@ fn undo_folder(state: &Shared) -> Option<PathBuf> {
     state.resolve_dirs().map(|dirs| dirs.data.join("undo"))
 }
 
-pub(super) async fn changes(state: &Shared, project: &Path) -> Result<Plain, ChangesUnknown> {
-    let found = changed_files(state, project)
-        .await
-        .map_err(ChangesUnknown)?;
+/// What agents changed in `project` since the person last kept the changes.
+pub(super) async fn changes(
+    state: &Shared,
+    project: &Path,
+    wanted: Wanted,
+) -> Result<Plain, ChangesUnknown> {
+    let look = move |project: &Path, undo: &Path| {
+        if let Wanted::Only(name) = &wanted {
+            let file = turn_undo::changed_file(project, undo, name)?;
+            return Ok(Plain {
+                files: file.iter().map(|file| shown(file, MOST_LINES)).collect(),
+                ..Plain::default()
+            });
+        }
+        let found = turn_undo::changed_files(project, undo, MAX_FILES)?;
+        let files = found.files.iter().enumerate();
+        Ok(Plain {
+            files: files
+                .map(|(at, file)| shown(file, wanted.lines_of(at)))
+                .collect(),
+            more: found.more,
+            notes: notes(&found),
+        })
+    };
+    read(state, project, look).await.map_err(ChangesUnknown)
+}
+
+fn notes(found: &Changed) -> Vec<String> {
     let mut notes = Vec::new();
     if !found.without_a_copy.is_empty() {
         notes.push(without_a_copy(&found.without_a_copy));
@@ -93,20 +121,20 @@ pub(super) async fn changes(state: &Shared, project: &Path) -> Result<Plain, Cha
                 .to_owned(),
         );
     }
-    Ok(Plain {
-        files: found.files.iter().map(shown).collect(),
-        more_omitted: found.more > 0,
-        notes,
-    })
+    notes
 }
 
-async fn changed_files(state: &Shared, project: &Path) -> Result<turn_undo::Changed, String> {
+/// Looks at `project` and at what Recodeing keeps of it, away from the threads that answer.
+async fn read<T: Send + 'static>(
+    state: &Shared,
+    project: &Path,
+    look: impl FnOnce(&Path, &Path) -> Result<T, StateFileError> + Send + 'static,
+) -> Result<T, String> {
     let Some(undo) = undo_folder(state) else {
         return Err("Recodeing has no data folder, so it does not know what changed.".to_owned());
     };
     let project = project.to_path_buf();
-    let read = move || turn_undo::changed_files(&project, &undo, MAX_FILES);
-    match tokio::task::spawn_blocking(read).await {
+    match tokio::task::spawn_blocking(move || look(&project, &undo)).await {
         Ok(found) => found.map_err(|error| error.to_string()),
         Err(error) => Err(format!("Recodeing stopped in the middle: {error}.")),
     }
@@ -158,7 +186,8 @@ fn as_text(bytes: &[u8]) -> Option<&str> {
         .filter(|text| !text.contains('\0'))
 }
 
-fn shown(file: &ChangedFile) -> ChangedFileView {
+/// As the page shows it, with the first `lines` of its change.
+fn shown(file: &ChangedFile, lines: usize) -> ChangedFileView {
     let path = &file.path;
     let before = file.before.as_deref();
     let (code, now, instead) = match &file.now {
@@ -194,17 +223,23 @@ fn shown(file: &ChangedFile) -> ChangedFileView {
         )
         .ok()
     });
-    view_of(Text {
-        path: path.clone(),
-        code: code.to_owned(),
-        untracked: code == "??",
+    let seen = Seen {
+        counts: diff.as_ref().ok().map(|diff| counts_of(diff)),
+        is_cut: false,
         shown: name.ok_or("is not a file that can be put back as it was"),
         raw: diff
             .as_ref()
             .map_or_else(|_| Vec::new(), |diff| diff.clone().into_bytes()),
         diff: diff.unwrap_or_else(|instead| instead),
         since: Since::Nothing,
-    })
+    };
+    let file = Text {
+        path: path.clone(),
+        code: code.to_owned(),
+        untracked: code == "??",
+        seen,
+    };
+    view_of(file, lines)
 }
 
 /// As Git writes it, which is what the rest of the panel reads.
@@ -232,13 +267,13 @@ pub(super) async fn take_back(
         refusal(StatusCode::CONFLICT, error, &message)
     };
     let failed = |said: &str| refusal(StatusCode::INTERNAL_SERVER_ERROR, "revert_failed", said);
-    let found = changed_files(state, project)
-        .await
-        .map_err(|said| failed(&said))?;
-    let file = found.files.into_iter().find(|file| file.path == name);
+    let of_it = name.to_owned();
+    let look = move |project: &Path, undo: &Path| turn_undo::changed_file(project, undo, &of_it);
+    let file = read(state, project, look).await;
+    let file = file.map_err(|said| failed(&said))?;
     let file =
         file.ok_or_else(|| conflict("changed_since_shown", "is not on the list any more."))?;
-    let view = shown(&file);
+    let view = shown(&file, MOST_LINES);
     if view.shown.is_none() {
         return Err(conflict("no_copy", &format!("{}.", view.not_whole)));
     }

@@ -3,6 +3,7 @@
 //! main code, how it is called, what people see, tests and documents). Each step names what it changes and
 //! what to look at twice. The model of the open chat can sum it up; when it cannot, `summary_error` says why.
 
+use crate::changes_api::{ChangedFileView, files_changed_in, has_repository};
 use crate::oracle_model::{self, Ask};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
@@ -21,7 +22,6 @@ use std::time::Duration;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const MAX_TOUR_STEPS: usize = 36;
-const MAX_STEP_DIFF_BYTES: usize = 14 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(12);
 /// What a tour in a folder without a repository is of.
 const WITHOUT_REPOSITORY: &str = "What agents changed in this folder";
@@ -45,17 +45,14 @@ pub(crate) struct TourStep {
     pub step: usize,
     pub chapter_order: u8,
     pub chapter: &'static str,
-    pub path: String,
-    pub status: String,
-    pub added: usize,
-    pub removed: usize,
+    /// As the list of changes shows it.
+    #[serde(flatten)]
+    pub file: ChangedFileView,
     pub anchor_line: usize,
     pub headline: String,
     pub narrative: &'static str,
     pub symbols: Vec<String>,
     pub risks: Vec<&'static str>,
-    pub diff: String,
-    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,7 +115,7 @@ async fn list_tour_ranges(State(state): State<Arc<Shared>>, headers: HeaderMap) 
         .await
         .map(|s| s.trim().to_owned())
         .unwrap_or_else(|| "HEAD".into());
-    let label = match recode_tape::checkout::is_in_repository(&project) {
+    let label = match has_repository(&state, &project) {
         true => "Not committed yet",
         false => WITHOUT_REPOSITORY,
     };
@@ -230,47 +227,31 @@ pub(crate) async fn generate_tour_for_project(
         .map(|s| s.trim().to_owned())
         .unwrap_or_else(|| "HEAD".into());
 
-    let plain = crate::changes_api::diff_without_repository(state, &project).await;
-    let plain = plain.map_err(|why| why.to_string())?;
-    let (raw_diff, commits, range_label) = if let Some(diff) = plain {
-        (diff, Vec::new(), WITHOUT_REPOSITORY.to_owned())
-    } else if range == "working" {
-        let tracked = git_out(&project, &["diff", "--unified=3", "HEAD"]).await;
-        let diff_txt = match tracked {
-            Some(t) => t,
-            None => git_out(&project, &["diff", "--unified=3"])
-                .await
-                .ok_or_else(|| "Git cannot tell what changed in this folder.".to_string())?,
-        };
-        (
-            diff_txt,
-            Vec::new(),
-            format!("Not committed yet, on {branch}"),
-        )
-    } else {
-        let diff_txt = git_out(&project, &["diff", "--unified=3", range])
-            .await
-            .ok_or_else(|| format!("Git cannot read {range} in this folder."))?;
-        let log_lines: Vec<String> = git_out(&project, &["log", "--oneline", "-n", "12", range])
-            .await
-            .unwrap_or_default()
-            .lines()
-            .map(|l| redact_string(l.trim()).0)
-            .filter(|l| !l.is_empty())
-            .collect();
-        (diff_txt, log_lines, range.to_owned())
+    let commits = (range != "working").then_some(range);
+    let files = files_changed_in(state, &project, commits).await?;
+    let (commits, range_label) = match commits {
+        _ if !has_repository(state, &project) => (Vec::new(), WITHOUT_REPOSITORY.to_owned()),
+        None => (Vec::new(), format!("Not committed yet, on {branch}")),
+        Some(range) => {
+            let log = git_out(&project, &["log", "--oneline", "-n", "12", range]).await;
+            let log = log.unwrap_or_default();
+            let lines = log.lines().map(|line| redact_string(line.trim()).0);
+            let commits = lines.filter(|line| !line.is_empty()).collect();
+            (commits, range.to_owned())
+        }
     };
 
-    let mut steps = parse_diff_into_steps(&raw_diff);
+    let mut steps: Vec<TourStep> = files.into_iter().map(step_of).collect();
     steps.sort_by(|a, b| {
+        let size = |step: &TourStep| step.file.added.max(Some(0)).zip(step.file.removed);
         a.chapter_order
             .cmp(&b.chapter_order)
-            .then_with(|| (b.added + b.removed).cmp(&(a.added + a.removed)))
-            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| size(b).cmp(&size(a)))
+            .then_with(|| a.file.path.cmp(&b.file.path))
     });
     let total_files = steps.len();
-    let total_added: usize = steps.iter().map(|s| s.added).sum();
-    let total_removed: usize = steps.iter().map(|s| s.removed).sum();
+    let total_added: usize = steps.iter().filter_map(|step| step.file.added).sum();
+    let total_removed: usize = steps.iter().filter_map(|step| step.file.removed).sum();
     steps.truncate(MAX_TOUR_STEPS);
     for (idx, step) in steps.iter_mut().enumerate() {
         step.step = idx + 1;
@@ -295,9 +276,11 @@ pub(crate) async fn generate_tour_for_project(
             .iter()
             .take(14)
             .map(|s| {
+                let [added, removed] =
+                    [s.file.added, s.file.removed].map(Option::unwrap_or_default);
                 format!(
-                    "{}. [{}] {} (+{}/-{}) symbols={:?}",
-                    s.step, s.chapter, s.path, s.added, s.removed, s.symbols
+                    "{}. [{}] {} (+{added}/-{removed}) symbols={:?}",
+                    s.step, s.chapter, s.file.path, s.symbols
                 )
             })
             .collect::<Vec<_>>()
@@ -395,129 +378,51 @@ pub(crate) fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     (2, "The main code", "What the change does.")
 }
 
-fn parse_diff_into_steps(raw_diff: &str) -> Vec<TourStep> {
-    let mut steps = Vec::new();
-    let mut cur_path: Option<String> = None;
-    let mut status = String::from("M");
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    let mut anchor_line = 1usize;
-    let mut anchor_set = false;
-    let mut symbols: Vec<String> = Vec::new();
-    let mut diff_buf = String::new();
-
-    let flush = |steps: &mut Vec<TourStep>,
-                 path: Option<String>,
-                 status: &str,
-                 added: usize,
-                 removed: usize,
-                 anchor_line: usize,
-                 symbols: Vec<String>,
-                 diff_buf: String| {
-        let Some(p) = path else {
-            return;
-        };
-        let (chapter_order, chapter, why) = classify_chapter(&p);
-        let risks = detect_risks(&p, &diff_buf);
-        let clean_diff = redact_string(&diff_buf).0;
-        let (clipped, truncated) = clip_utf8(&clean_diff, MAX_STEP_DIFF_BYTES);
-        let headline = match symbols.iter().take(2).cloned().collect::<Vec<_>>() {
-            named if named.is_empty() => short_basename(&p).to_owned(),
-            named => format!("{}: {}", short_basename(&p), named.join(", ")),
-        };
-        steps.push(TourStep {
-            step: 0,
-            chapter_order,
-            chapter,
-            path: p,
-            status: status.to_owned(),
-            added,
-            removed,
-            anchor_line,
-            headline,
-            narrative: why,
-            symbols,
-            risks,
-            diff: clipped,
-            truncated,
-        });
-    };
-
-    for line in raw_diff.lines() {
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            flush(
-                &mut steps,
-                cur_path.take(),
-                &status,
-                added,
-                removed,
-                anchor_line,
-                std::mem::take(&mut symbols),
-                std::mem::take(&mut diff_buf),
-            );
-            status = "M".into();
-            added = 0;
-            removed = 0;
-            anchor_line = 1;
-            anchor_set = false;
-            let picked = rest
-                .split_whitespace()
-                .last()
-                .unwrap_or("")
-                .trim_start_matches("b/")
-                .to_owned();
-            if !picked.is_empty() {
-                cur_path = Some(picked);
-            }
-            continue;
+fn step_of(mut file: ChangedFileView) -> TourStep {
+    let (chapter_order, chapter, narrative) = classify_chapter(&file.path);
+    let mut symbols = Vec::new();
+    for hunk in &file.hunks {
+        // Behind its numbers, Git names what the hunk is in.
+        let around = hunk.header.splitn(3, "@@").nth(2);
+        push_symbol(&mut symbols, around.unwrap_or_default());
+        let added = hunk.lines.iter().filter_map(|line| line.strip_prefix('+'));
+        for name in added.filter_map(|line| extract_symbol_from_line(line.trim())) {
+            push_symbol(&mut symbols, &name);
         }
-        if cur_path.is_none() {
-            continue;
-        }
-        if line.starts_with("new file mode") {
-            status = "A".into();
-        } else if line.starts_with("deleted file mode") {
-            status = "D".into();
-        } else if let Some(hunk) = line.strip_prefix("@@ ") {
-            if !anchor_set && let Some(plus_idx) = hunk.find('+') {
-                let digits: String = hunk[plus_idx + 1..]
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect();
-                if let Ok(n) = digits.parse::<usize>() {
-                    anchor_line = n.max(1);
-                    anchor_set = true;
-                }
-            }
-            if let Some(ctx) = hunk.split("@@").nth(1).map(str::trim)
-                && !ctx.is_empty()
-            {
-                push_symbol(&mut symbols, ctx);
-            }
-        } else if let Some(added_line) = line.strip_prefix('+') {
-            if !line.starts_with("+++") {
-                added += 1;
-                if let Some(sym) = extract_symbol_from_line(added_line.trim()) {
-                    push_symbol(&mut symbols, &sym);
-                }
-            }
-        } else if line.starts_with('-') && !line.starts_with("---") {
-            removed += 1;
-        }
-        diff_buf.push_str(line);
-        diff_buf.push('\n');
     }
-    flush(
-        &mut steps,
-        cur_path,
-        &status,
-        added,
-        removed,
-        anchor_line,
+    let first = file.hunks.first().map(|hunk| new_line_of(&hunk.header));
+    let name = short_basename(&file.path);
+    let headline = match &symbols[..] {
+        [] => name.to_owned(),
+        [first, others @ ..] => {
+            let second = others.first().map(|second| format!(", {second}"));
+            format!("{name}: {first}{}", second.unwrap_or_default())
+        }
+    };
+    let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+    let risks = detect_risks(&file.path, lines);
+    file.shorten();
+    TourStep {
+        step: 0,
+        chapter_order,
+        chapter,
+        file,
+        anchor_line: first.unwrap_or(1),
+        headline,
+        narrative,
         symbols,
-        diff_buf,
-    );
-    steps
+        risks,
+    }
+}
+
+/// Where a hunk with this `header` begins in the new file.
+fn new_line_of(header: &str) -> usize {
+    let new = header
+        .split_once('+')
+        .map_or("", |(_, new)| new)
+        .split([',', ' '])
+        .next();
+    new.and_then(|line| line.parse().ok()).unwrap_or(1).max(1)
 }
 
 pub(crate) fn counted(how_many: usize, what: &str) -> String {
@@ -565,35 +470,38 @@ fn extract_symbol_from_line(line: &str) -> Option<String> {
     None
 }
 
-fn detect_risks(path: &str, diff: &str) -> Vec<&'static str> {
+fn detect_risks<'a>(path: &str, lines: impl Iterator<Item = &'a String>) -> Vec<&'static str> {
     let low_p = path.to_ascii_lowercase();
-    let low_d = diff.to_ascii_lowercase();
     let mut out = Vec::new();
-    if low_p.contains("auth") || low_p.contains("gate") || low_d.contains("api_authenticated") {
-        out.push("Access");
+    let mut found = |what| {
+        if !out.contains(&what) {
+            out.push(what);
+        }
+    };
+    if low_p.contains("auth") || low_p.contains("gate") {
+        found("Access");
     }
-    if low_p.contains("sandbox") || low_d.contains("seatbelt") || low_d.contains("command::new") {
-        out.push("Starts programs");
+    if low_p.contains("sandbox") {
+        found("Starts programs");
     }
     if low_p.ends_with("cargo.toml") || low_p.ends_with("package.json") {
-        out.push("Dependencies");
+        found("Dependencies");
     }
-    if low_p.contains("migration")
-        || low_d.contains("create table")
-        || low_d.contains("alter table")
-    {
-        out.push("Database");
+    if low_p.contains("migration") {
+        found("Database");
+    }
+    for line in lines.map(|line| line.to_ascii_lowercase()) {
+        for (word, what) in [
+            ("api_authenticated", "Access"),
+            ("seatbelt", "Starts programs"),
+            ("command::new", "Starts programs"),
+            ("create table", "Database"),
+            ("alter table", "Database"),
+        ] {
+            if line.contains(word) {
+                found(what);
+            }
+        }
     }
     out
-}
-
-fn clip_utf8(s: &str, max_bytes: usize) -> (String, bool) {
-    if s.len() <= max_bytes {
-        return (s.to_owned(), false);
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    (s[..end].to_owned(), true)
 }

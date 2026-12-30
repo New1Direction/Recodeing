@@ -3,7 +3,7 @@
 use crate::Place;
 #[cfg(feature = "labs")]
 use crate::changes::fill;
-use crate::changes::{file, in_folder, names, notes, swap};
+use crate::changes::{file, in_folder, lines, names, notes, swap};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::fs;
@@ -59,7 +59,7 @@ async fn both_are_there(place: &Place, folder: &Path) {
     );
     let changes = place.get("/api/changes").await;
     assert_eq!(names(&changes), ["list.txt", "new.txt", "old.txt"]);
-    let diff = file(&changes, "list.txt")["diff"].as_str().unwrap();
+    let diff = lines(file(&changes, "list.txt"));
     assert!(
         diff.contains("+LINE TWO") && !diff.contains("+MINE"),
         "{diff}"
@@ -68,6 +68,34 @@ async fn both_are_there(place: &Place, folder: &Path) {
         !in_folder(folder).contains(&".git".to_owned()),
         "no repository in the folder"
     );
+}
+
+#[tokio::test]
+async fn what_an_agent_committed_in_its_copy_is_part_of_its_work() {
+    let (place, folder) = notes().await;
+    let asked = json!({ "prompt": "Change things", "isolated_worktree": true });
+    let thread = ended_thread(&place, asked).await;
+    let copy = path_in(&thread, "worktree_path");
+    both_work(&copy, &folder);
+    for args in [&["add", "list.txt"][..], &["commit", "-q", "-m", "one"]] {
+        let git = std::process::Command::new("git")
+            .args(["-c", "user.name=A", "-c", "user.email=a@example.com"])
+            .args(args)
+            .current_dir(&copy)
+            .status();
+        assert!(git.unwrap().success(), "{args:?}");
+    }
+    let id = thread["id"].as_str().unwrap();
+    let all = place.get(&format!("/api/changes?worktree_id={id}")).await;
+    assert_eq!(names(&all), ["list.txt", "new.txt", "old.txt"]);
+    let numbers = |name| (&file(&all, name)["added"], &file(&all, name)["removed"]);
+    assert_eq!(numbers("list.txt"), (&json!(1), &json!(1)));
+    assert_eq!(numbers("new.txt"), (&json!(1), &json!(0)));
+    assert!(
+        lines(file(&all, "list.txt")).contains("+LINE TWO\n"),
+        "{all}"
+    );
+    assert_eq!(file(&all, "old.txt")["status"], "D");
 }
 
 #[tokio::test]

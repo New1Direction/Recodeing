@@ -131,6 +131,17 @@ pub struct ChangedFile {
     pub now: Now,
 }
 
+impl ChangedFile {
+    /// How many bytes of it were read.
+    fn size(&self) -> usize {
+        let now = match &self.now {
+            Now::File(bytes) => bytes.len(),
+            Now::Gone | Now::TooLarge(_) | Now::Unreadable => 0,
+        };
+        now + self.before.as_ref().map_or(0, Vec::len)
+    }
+}
+
 /// The files that agents changed since the start.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changed {
@@ -142,6 +153,51 @@ pub struct Changed {
     pub without_a_copy: Vec<String>,
     /// Some files may have been changed before the turn that they are compared with.
     pub is_cut: bool,
+}
+
+/// The files that are read out for one list have at most so many bytes together, before and now.
+const MAX_READ_OUT: usize = 64 * 1024 * 1024;
+
+/// What became of a file since the start.
+enum Compared {
+    Same,
+    Changed(ChangedFile),
+    /// The copy is gone or damaged, so nobody can tell what changed.
+    NoCopy(String),
+}
+
+fn compared(project_root: &Path, blobs: &Path, path: String, first: &First) -> Compared {
+    let now = now(project_root, &path);
+    let hash = match &now {
+        Now::Gone => Some(None),
+        Now::File(bytes) => Some(Some(sha256_hex(bytes))),
+        Now::TooLarge(_) | Now::Unreadable => None,
+    };
+    if hash.is_some_and(|hash| hash == first.blob) {
+        return Compared::Same;
+    }
+    let before = first.blob.as_deref().map(|hash| read_blob(blobs, hash));
+    match before.transpose() {
+        Err(_) => Compared::NoCopy(path),
+        Ok(before) => Compared::Changed(ChangedFile { path, before, now }),
+    }
+}
+
+/// The file `path`, when it is not as it was at the start.
+pub fn changed_file(
+    project_root: &Path,
+    base_undo_dir: &Path,
+    path: &str,
+) -> Result<Option<ChangedFile>, StateFileError> {
+    let bucket = project_bucket_dir(base_undo_dir, project_root);
+    let Some(first) = read_journal(&bucket)?.firsts().remove(path) else {
+        return Ok(None);
+    };
+    let blobs = bucket.join("blobs");
+    match compared(project_root, &blobs, path.to_owned(), &first) {
+        Compared::Changed(file) => Ok(Some(file)),
+        Compared::Same | Compared::NoCopy(_) => Ok(None),
+    }
 }
 
 /// Compares the files with how they were at the start. `most` is how many of them to read out.
@@ -158,22 +214,22 @@ pub fn changed_files(
         is_cut: journal.start.cut,
         ..Changed::default()
     };
+    let mut left = MAX_READ_OUT;
     for (path, first) in journal.firsts() {
-        let now = now(project_root, &path);
-        let hash = match &now {
-            Now::Gone => Some(None),
-            Now::File(bytes) => Some(Some(sha256_hex(bytes))),
-            Now::TooLarge(_) | Now::Unreadable => None,
+        let file = match compared(project_root, &blobs, path, &first) {
+            Compared::Same => continue,
+            Compared::NoCopy(path) => {
+                changed.without_a_copy.push(path);
+                continue;
+            }
+            Compared::Changed(file) => file,
         };
-        if hash.is_some_and(|hash| hash == first.blob) {
-            continue;
-        }
-        let before = first.blob.as_deref().map(|hash| read_blob(&blobs, hash));
-        match before.transpose() {
-            // The copy is gone or damaged, so nobody can tell what changed.
-            Err(_) => changed.without_a_copy.push(path),
-            Ok(_) if changed.files.len() >= most => changed.more += 1,
-            Ok(before) => changed.files.push(ChangedFile { path, before, now }),
+        match left.checked_sub(file.size()) {
+            Some(after) if changed.files.len() < most => {
+                left = after;
+                changed.files.push(file);
+            }
+            _ => changed.more += 1,
         }
     }
     changed.without_a_copy.sort();
