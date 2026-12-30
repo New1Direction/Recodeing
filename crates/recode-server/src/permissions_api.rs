@@ -1,4 +1,5 @@
-//! Live session permission tier & browser safety policy API.
+//! Live session permission tier & browser safety policy API. `network` in it is the current project's own
+//! ([`crate::folder_network`]); everything else holds for the whole dashboard.
 
 use crate::{Shared, api_authenticated, status_response};
 use axum::Json;
@@ -145,6 +146,30 @@ fn available_modes_json() -> serde_json::Value {
     ])
 }
 
+fn failed(error: impl Into<String>) -> Response {
+    let body = Json(json!({ "error": error.into() }));
+    (StatusCode::INTERNAL_SERVER_ERROR, body).into_response()
+}
+
+/// The answer to both requests.
+async fn permission_answer(
+    state: &Arc<Shared>,
+    perm: &PermissionState,
+    restarted: bool,
+    kept: Option<bool>,
+) -> Response {
+    let network = match crate::folder_network::shown(state).await {
+        Ok(network) => network,
+        Err(error) => return failed(error),
+    };
+    let mut answer = permission_payload(perm, restarted);
+    answer["network"] = network.json();
+    if let Some(kept) = kept {
+        answer["kept"] = json!(kept);
+    }
+    Json(answer).into_response()
+}
+
 fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Value {
     let (label, description) = if perm.free_in_sandbox() {
         (
@@ -185,7 +210,7 @@ pub(crate) async fn get_permissions(
                 .into_response();
         }
     };
-    Json(permission_payload(&snapshot, false)).into_response()
+    permission_answer(&state, &snapshot, false, None).await
 }
 
 #[derive(Deserialize)]
@@ -197,6 +222,8 @@ pub(crate) struct UpdatePermissionRequest {
     ultraspeed: Option<bool>,
     no_push: Option<bool>,
     unplugged: Option<bool>,
+    /// `folder_on` or `folder_off`: whether commands in this project may use the network.
+    network: Option<String>,
 }
 
 pub(crate) async fn set_permissions(
@@ -244,6 +271,29 @@ pub(crate) async fn set_permissions(
             }
         },
         None => None,
+    };
+
+    let network_changed = match body.network.as_deref() {
+        None => false,
+        Some(raw) => {
+            let Some(allowed) = crate::folder_network::valid_choice(raw) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(
+                        json!({ "error": "Unsupported network (use `folder_on` or `folder_off`)." }),
+                    ),
+                )
+                    .into_response();
+            };
+            if state.config.intro.mode != "live" {
+                let error = "The demo keeps no answer about the network.";
+                return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+            }
+            match crate::folder_network::keep(&state, allowed).await {
+                Ok(changed) => changed,
+                Err(error) => return failed(error),
+            }
+        }
     };
 
     let (snapshot, session_flags_changed) = match state.permission_state.lock() {
@@ -301,7 +351,10 @@ pub(crate) async fn set_permissions(
     };
 
     let mut restarted = false;
-    if session_flags_changed && let Some(manager) = state.live_manager.as_ref() {
+    // An agent reads the folder's answer when it starts.
+    if (session_flags_changed || network_changed)
+        && let Some(manager) = state.live_manager.as_ref()
+    {
         if let Err(err) = manager
             .update_session_flags(
                 &state,
@@ -325,9 +378,7 @@ pub(crate) async fn set_permissions(
         Some(gate) => keep(&state, gate).await,
         None => false,
     };
-    let mut answer = permission_payload(&snapshot, restarted);
-    answer["kept"] = json!(kept);
-    Json(answer).into_response()
+    permission_answer(&state, &snapshot, restarted, Some(kept)).await
 }
 
 /// Keep the chosen level for the next start, here and in the terminal. `dev` and `full_auto` have no

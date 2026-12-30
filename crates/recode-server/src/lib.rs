@@ -26,6 +26,7 @@ mod dashboard_config;
 mod default_model;
 mod field_api;
 mod files_api;
+mod folder_network;
 mod gemini_agent_api;
 mod labs;
 pub mod live_ui;
