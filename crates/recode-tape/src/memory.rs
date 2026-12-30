@@ -175,8 +175,7 @@ pub fn project_take_to_memory(
     } else {
         input.updated_ms
     };
-    let date_prefix = format_date_utc(stable_ms);
-    let md_name = format!("{date_prefix}_{}.md", input.take_id);
+    let md_name = file_name(input.take_id, stable_ms);
     let md_path = proj_dir.join(&md_name);
 
     // Pre-scan tool calls & repeated large tool results so older duplicate bulky outputs collapse cleanly.
@@ -391,6 +390,50 @@ pub struct MemoryMatch {
     pub take_id: Option<String>,
     pub seq: Option<u64>,
     pub snippet: String,
+}
+
+fn file_name(take_id: &str, began_ms: u64) -> String {
+    format!("{}_{take_id}.md", format_date_utc(began_ms))
+}
+
+/// The memory file of a chat that began at `began_ms` in the folder `project_root`.
+pub fn memory_file(memory_dir: &Path, project_root: &str, take_id: &str, began_ms: u64) -> PathBuf {
+    let folder = memory_dir.join("projects").join(project_slug(project_root));
+    folder.join(file_name(take_id, began_ms))
+}
+
+/// A pattern that is looked for in the memory files of chats, one after the other.
+pub struct MemoryPattern(recode_ffi::Regex);
+
+impl MemoryPattern {
+    /// Upper and lower case are the same to it.
+    pub fn new(pattern: &str) -> Result<Self, String> {
+        let regex = recode_ffi::Regex::new(pattern, false, true, false);
+        regex.map(Self).map_err(|error| error.to_string())
+    }
+
+    /// The first line that was said in the chat in `file` and that the pattern finds, with secrets
+    /// taken out.
+    pub fn first_in(&self, file: &Path) -> Result<Option<String>, String> {
+        let unread = |error: std::io::Error| format!("{}: {error}", file.display());
+        if fs::metadata(file).map_err(unread)?.len() > MAX_SEARCH_FILE_BYTES {
+            return Ok(None);
+        }
+        let text = fs::read_to_string(file).map_err(unread)?;
+        let mut is_said = false;
+        for line in text.lines() {
+            if parse_header_pointer(line).is_some() {
+                is_said = true;
+                continue;
+            }
+            let at = self.0.find(line.as_bytes(), 0);
+            if is_said && at.map_err(|error| error.to_string())?.is_some() {
+                let clean = redact_string(line.trim()).0;
+                return Ok(Some(truncate_chars(&clean, MAX_SNIPPET_CHARS)));
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn parse_header_pointer(line: &str) -> Option<(String, u64)> {

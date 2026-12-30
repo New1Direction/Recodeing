@@ -269,9 +269,7 @@
 
   function folderRow(item) {
     return row({ title: item.name || "Project", meta: shortPath(item.path), side: "", hint: item.path }, async () => {
-      if (typeof globalThis.recodeSwitchWorkspace === "function") await globalThis.recodeSwitchWorkspace(item.path);
-      else await api("POST", "/api/workspaces/switch", { path: item.path }).catch(() => {});
-      await refreshHome();
+      if (await globalThis.recodeSwitchWorkspace(item.path)) await refreshHome();
     });
   }
 

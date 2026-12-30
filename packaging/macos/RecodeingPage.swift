@@ -10,15 +10,15 @@ extension AppDelegate {
     func addCloudButton(to controller: WKUserContentController) {
         let source = """
             (() => {
-              const anchor = document.querySelector(".rail #vault-trigger, .rail #perm-trigger, .rail .rail-footer");
+              const anchor = document.querySelector(".rail .rail-footer");
               if (!anchor || document.getElementById("open-cloud-box")) return;
               const button = document.createElement("button");
               button.type = "button";
-              button.className = "rail-guard-pill";
+              button.className = "rail-item";
               button.id = "open-cloud-box";
               button.title = "Open Cloud in a separate window (⇧⌘K)";
               button.setAttribute("aria-label", "Open Cloud");
-              button.innerHTML = '<svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6.5 18.5a5 5 0 0 1-.2-10 6.5 6.5 0 0 1 12.5 1.7 4.2 4.2 0 0 1-.5 8.3Z"/></svg><span>Open Cloud</span>';
+              button.innerHTML = '<svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6.5 18.5a5 5 0 0 1-.2-10 6.5 6.5 0 0 1 12.5 1.7 4.2 4.2 0 0 1-.5 8.3Z"/></svg><span>Open Cloud</span>';
               button.addEventListener("click", event => {
                 if (event.isTrusted) window.webkit.messageHandlers.openCloud.postMessage("open");
               });

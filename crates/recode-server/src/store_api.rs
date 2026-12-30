@@ -28,11 +28,10 @@ pub(crate) use fork_api::fork_take;
 
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
-const MAX_LISTED_TAKES: usize = 50;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct TakeSummary {
-    id: String,
+    pub(crate) id: String,
     title: String,
     preview: String,
     model: String,
@@ -43,7 +42,13 @@ pub(crate) struct TakeSummary {
     verified_pass: bool,
     files_modified_count: usize,
     /// The open chat it is in, and what the agent there does.
-    open: Option<Value>,
+    pub(crate) open: Option<Value>,
+    /// The place in it where a search found something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) excerpt: Option<String>,
+    /// Its folder, when that is not the open one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) folder: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,7 +93,7 @@ fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String
     None
 }
 
-fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
+pub(crate) fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
     let recent = store
         .recent_messages_bounded(&take.id, 32, 64 * 1024)
         .map(|(msgs, _)| msgs)
@@ -115,6 +120,8 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         verified_pass: receipt.verified_pass,
         files_modified_count: receipt.files_modified.len(),
         open: None,
+        excerpt: None,
+        folder: None,
     }
 }
 
@@ -377,43 +384,6 @@ fn load_take_sync(
         start_missing,
         history: History::new(replay_lines, start_missing),
     })
-}
-
-pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    if !api_authenticated(&headers, &state, false) {
-        return status_response(&state, StatusCode::FORBIDDEN);
-    }
-    let Some(db_path) = state.config.db_path.clone() else {
-        return json_response(&state, StatusCode::OK, json!({ "takes": [] }));
-    };
-    if !db_path.exists() {
-        return json_response(&state, StatusCode::OK, json!({ "takes": [] }));
-    }
-    let project = state.current_project();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Vec<TakeSummary>, StoreError> {
-        let store = Store::open(&db_path)?;
-        let target = std::fs::canonicalize(&project).unwrap_or(project);
-        let takes = crate::project_fs::takes_of_project(&store, &target, MAX_LISTED_TAKES)?;
-        Ok(takes
-            .iter()
-            .map(|take| take_to_summary(&store, take))
-            .collect())
-    })
-    .await;
-
-    match loaded {
-        Ok(Ok(mut takes)) => {
-            let mut open = chats::saved_ones(&state).await;
-            let takes_open = takes.iter_mut();
-            takes_open.for_each(|take| take.open = open.remove(&take.id));
-            json_response(&state, StatusCode::OK, json!({ "takes": takes }))
-        }
-        _ => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "store_unavailable", "message": "Could not list saved sessions." }),
-        ),
-    }
 }
 
 pub(crate) async fn get_take(

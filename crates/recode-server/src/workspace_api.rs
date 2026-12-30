@@ -258,6 +258,17 @@ pub(crate) async fn pick_workspace(
     )
 }
 
+/// The folder that a person means by `path`, also when it begins with `~` for their home folder.
+fn named_folder(path: &str, dirs: Option<&Dirs>) -> PathBuf {
+    let in_home = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match (in_home, dirs) {
+        (Some(rest), Some(dirs)) => dirs.home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
+}
+
 pub(crate) async fn switch_workspace(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -291,7 +302,7 @@ pub(crate) async fn switch_workspace(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Missing workspace path." }),
+            json!({ "error": "bad_request", "message": "Name a folder." }),
         );
     };
     let raw = req.path.trim();
@@ -299,22 +310,22 @@ pub(crate) async fn switch_workspace(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Invalid workspace directory path." }),
+            json!({ "error": "bad_request", "message": "This is not the path of a folder." }),
         );
     }
-    let candidate = PathBuf::from(raw);
+    let candidate = named_folder(raw, state.resolve_dirs().as_ref());
     let Ok(canonical) = std::fs::canonicalize(&candidate) else {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "not_found", "message": "Directory does not exist." }),
+            json!({ "error": "not_found", "message": "There is no such folder." }),
         );
     };
     if !canonical.is_dir() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "not_directory", "message": "Path must be a directory." }),
+            json!({ "error": "not_directory", "message": "This is a file, not a folder." }),
         );
     }
 
@@ -443,13 +454,25 @@ pub(crate) async fn toggle_dogu(
 
 #[cfg(test)]
 mod tests {
-    use super::dir_display_name;
-    use std::path::Path;
+    use super::{dir_display_name, named_folder};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn a_folder_goes_by_its_name_and_the_root_folder_by_its_path() {
         assert_eq!(dir_display_name(Path::new("/Users/ada/notes")), "notes");
         assert_eq!(dir_display_name(Path::new("/Users/ada")), "ada");
         assert_eq!(dir_display_name(Path::new("/")), "/");
+    }
+
+    #[test]
+    fn a_folder_can_be_named_from_the_home_folder() {
+        let dirs = crate::tests::temp_dirs(Path::new("/Users/ada"));
+        let named = |path| named_folder(path, Some(&dirs));
+        assert_eq!(named("~/code/shop"), PathBuf::from("/Users/ada/code/shop"));
+        assert_eq!(named("~"), PathBuf::from("/Users/ada"));
+        assert_eq!(named("~//code"), PathBuf::from("/Users/ada/code"));
+        assert_eq!(named("/work/~/shop"), PathBuf::from("/work/~/shop"));
+        assert_eq!(named("~bo/shop"), PathBuf::from("~bo/shop"));
+        assert_eq!(named_folder("~/code", None), PathBuf::from("~/code"));
     }
 }

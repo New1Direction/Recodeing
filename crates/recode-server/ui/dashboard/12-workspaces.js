@@ -15,6 +15,8 @@ function openWorkspacePopover() {
     ui["workspace-native-picker"].hidden =
       standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || workspacesState?.native_picker);
   }
+  // Without the Recodeing program the files are in this browser only.
+  document.getElementById("export-zip-section").hidden = !standaloneBrowserOs;
   ui["workspace-popover"].hidden = false;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
   setBanner(ui["workspace-feedback"], "");
@@ -44,6 +46,8 @@ function showChange(path) {
   openChangesModal();
 }
 
+const cliName = (cli) => ({ claude: "Claude Code", codex: "Codex", pi: "Pi" })[cli] ?? cli;
+
 function renderOnboarding(data) {
   const card = ui["onboarding-card"];
   const actions = ui["onboarding-actions"];
@@ -63,15 +67,14 @@ function renderOnboarding(data) {
   if (hasCli) {
     if (ui["onboarding-desc"]) {
       ui["onboarding-desc"].textContent = safe(
-        `Detected ${ob.installed_clis.join(" / ")} on this machine — start immediately using your existing subscription or connect an API key.`,
+        `${ob.installed_clis.map(cliName).join(" and ")} ${ob.installed_clis.length === 1 ? "is" : "are"} on this computer. Start with the plan you have there, or connect a model.`,
       );
     }
     for (const cli of ob.installed_clis) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "button primary btn-xs";
-      const cliNames = { claude: "Claude Code", codex: "Codex", pi: "Pi" };
-      btn.textContent = `Use ${cliNames[cli] || cli}`;
+      btn.textContent = `Use ${cliName(cli)}`;
       btn.addEventListener("click", () => {
         if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;
         pendingAction = saveOrchestratorConfig();
@@ -86,7 +89,7 @@ function renderWorkspacesUi(data) {
   if (!data) return;
   workspacesState = data;
   if (ui["workspace-name"]) ui["workspace-name"].textContent = safe(data.current_name || "Project");
-  if (data.current_name) document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (data.current_name) document.title = `${safe(data.current_name)}, Recodeing`;
   if (ui["workspace-native-picker"]) {
     ui["workspace-native-picker"].hidden =
       standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || data.native_picker);
@@ -117,7 +120,7 @@ function renderWorkspacesUi(data) {
       const pathSpan = document.createElement("span");
       pathSpan.className = "saved-take-meta";
       pathSpan.textContent = safe(
-        item.current ? `Active · ${item.path}` : missing ? `Missing · ${item.path}` : item.path,
+        item.current ? `Open now, ${item.path}` : missing ? `Not there any more, ${item.path}` : item.path,
       );
       btn.append(nameSpan, pathSpan);
       btn.addEventListener("click", () => {
@@ -130,14 +133,14 @@ function renderWorkspacesUi(data) {
 
   const dogu = data.dogu || {};
   if (ui["dogu-status-badge"]) {
-    ui["dogu-status-badge"].textContent = dogu.enabled ? "Enabled" : dogu.installed ? "Installed" : "Not installed";
+    ui["dogu-status-badge"].textContent = dogu.enabled ? "On" : dogu.installed ? "Off" : "Not installed";
     ui["dogu-status-badge"].className = dogu.enabled ? "provider-badge connected" : "provider-badge";
   }
-  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
+  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Turn off" : "Turn on";
   if (ui["dogu-hint"]) {
     ui["dogu-hint"].textContent = dogu.installed
-      ? "Run MCP servers as TypeScript code-mode tools via dogu serve (74% cheaper)."
-      : `Not found in PATH. Install: ${dogu.install_cmd || "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh"}`;
+      ? "With dogu, agents call your MCP servers as code, so the tools take less room in a chat."
+      : `dogu is not on this computer yet. Install it with ${dogu.install_cmd || "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh"}`;
   }
   renderOnboarding(data);
 }
@@ -149,10 +152,19 @@ async function loadWorkspaces() {
   } catch {}
 }
 
+/** Opens the folder at `path`, and says whether it is open now. Why not stands in the panel, or in a note when that is closed. */
 async function switchWorkspacePath(path) {
+  // The dashboard ends the chats of the folder that is left.
+  if (openChats.some((chat) => stateOf(chat).active)
+    && !confirm(`An agent is still working in ${safe(workspacesState?.current_name || "this folder")}. It stops when you open another folder.\n\nOpen the other folder?`)) return false;
   const go = globalThis.holdMessages?.();
+  const wrong = (why) => {
+    if (ui["workspace-popover"]?.hidden === false) setBanner(ui["workspace-feedback"], safe(why), "error");
+    else showMagicToast("The folder did not open", why, "error");
+    return false;
+  };
   try {
-    setBanner(ui["workspace-feedback"], "Switching workspace...");
+    setBanner(ui["workspace-feedback"], "Opening…");
     const res = await fetch("/api/workspaces/switch", {
       method: "POST",
       credentials: "same-origin",
@@ -160,18 +172,16 @@ async function switchWorkspacePath(path) {
       body: JSON.stringify({ path }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setBanner(ui["workspace-feedback"], data.message || "Could not open directory.", "error");
-      return;
-    }
+    if (!res.ok) return wrong(data.message || `It could not be opened (HTTP ${res.status}).`);
     renderWorkspacesUi(data);
     clearTimelineEntries();
     if (ui["workspace-path-input"]) ui["workspace-path-input"].value = "";
-    setBanner(ui["workspace-feedback"], `Switched to ${data.current_name}.`, "ok");
+    setBanner(ui["workspace-feedback"], `${data.current_name} is open.`, "ok");
     postMacShellMessage({ action: "syncWorkspace", path: data.current });
     globalThis.recodeProjectSwitched();
+    return true;
   } catch {
-    setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
+    return wrong("The dashboard did not answer.");
   } finally {
     pendingAction = null;
     go?.();
@@ -185,7 +195,7 @@ globalThis.recodeProjectSwitched = () => {
   setSandboxBanner("", false);
   for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, loadFilesList, () => loadProviders(true)]) void load();
 };
-globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
+globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : Promise.resolve(false));
 
 async function toggleDoguMcp() {
   const currentlyEnabled = Boolean(workspacesState?.dogu?.enabled);
@@ -198,18 +208,18 @@ async function toggleDoguMcp() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setModelsFeedback(data.message || "Could not update dogu MCP setting.", "error");
+      setModelsFeedback(data.message || "dogu was not changed.", "error");
       return;
     }
     renderWorkspacesUi(data);
     setModelsFeedback(
       !currentlyEnabled
-        ? "Enabled dogu MCP Code Mode (`dogu serve`) in settings.json."
-        : "Disabled dogu MCP Code Mode.",
+        ? "dogu is on, from the next chat on."
+        : "dogu is off, from the next chat on.",
       "ok",
     );
   } catch {
-    setModelsFeedback("Network error while toggling dogu MCP.", "error");
+    setModelsFeedback("The dashboard did not answer, so dogu was not changed.", "error");
   } finally {
     pendingAction = null;
   }

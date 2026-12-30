@@ -545,6 +545,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             isDir.boolValue
         else { return }
         showLocalMac(nil)
+        // The page changes the folder itself, and asks before that ends the work of an agent. It then
+        // says which folder is open with "syncWorkspace".
+        guard server?.isRunning == true, !webView.isHidden else { return startServer(in: directory) }
+        webView.callAsyncJavaScript(
+            "return await globalThis.recodeSwitchWorkspace(path)",
+            arguments: ["path": directory.path], in: nil, in: .page
+        ) { [weak self] result in
+            // A page that cannot do it: the server starts again there.
+            if case .failure = result { self?.startServer(in: directory) }
+        }
+    }
+
+    private func startServer(in directory: URL) {
         Launch.writeProject(directory)
         recordRecentProject(directory)
         rebuildRecentMenu()

@@ -38,13 +38,13 @@
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
 933 crates/recode-server/src/providers_api.rs
-897 crates/recode-server/src/store_api.rs
+867 crates/recode-server/src/store_api.rs
 1385 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 815 crates/recode-server/ui/bots.js
-8947 crates/recode-server/ui/dashboard.css
-3983 crates/recode-server/ui/index.html
-932 crates/recode-server/ui/mobile.css
+8662 crates/recode-server/ui/dashboard.css
+3780 crates/recode-server/ui/index.html
+924 crates/recode-server/ui/mobile.css
 1348 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1041 crates/recode-server/ui/swarms.css

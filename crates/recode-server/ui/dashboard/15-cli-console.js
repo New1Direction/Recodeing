@@ -183,42 +183,7 @@ ui["perm-no-push"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });
 });
 
-ui["vault-trigger"]?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  if (ui["vault-popover"]?.hidden) openVaultPopover();
-  else closeVaultPopover();
-});
-ui["vault-close"]?.addEventListener("click", closeVaultPopover);
-[
-  "vault-enabled",
-  "vault-cadence",
-  "vault-license",
-  "vault-anon-paths",
-  "vault-scrub-pii",
-  "vault-only-new",
-].forEach((id) => {
-  ui[id]?.addEventListener("change", () => {
-    void saveTraceVaultConfig();
-  });
-});
-ui["vault-export-now"]?.addEventListener("click", () => {
-  void exportTraceVault(null);
-});
-ui["vault-export-all"]?.addEventListener("click", () => {
-  void exportTraceVault(false);
-});
-ui["vault-sync-memory"]?.addEventListener("click", () => {
-  void syncMemoryIndex();
-});
-ui["vault-open-memory"]?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  openMemoryPopover("");
-});
-ui["memory-close"]?.addEventListener("click", closeMemoryPopover);
-ui["memory-search-form"]?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  void runMemorySearch();
-});
+ui["history-export"]?.addEventListener("click", () => void withHistory((history) => history.openExport()));
 ui["main-chat-resume-btn"]?.addEventListener("click", () => {
   if (latestMainTakeId) {
     void resumeTake(latestMainTakeId);

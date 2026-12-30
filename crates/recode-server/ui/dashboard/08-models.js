@@ -113,6 +113,16 @@ function openPressings() {
     .catch((error) => showMagicToast("Pressings did not open", error.message, "error"));
 }
 
+/** Loads History the first time it is needed, and does `work` with it. */
+async function withHistory(work) {
+  try {
+    await loadPart("history", { hasStyle: true });
+    return await work(globalThis.RecodeHistory);
+  } catch (error) {
+    showMagicToast("That did not work", error.message, "error");
+  }
+}
+
 function openPlugins() {
   loadPart("plugins", { hasStyle: true })
     .then(() => globalThis.RecodePlugins?.open())
@@ -144,8 +154,6 @@ function closeTransientPopovers(except = "") {
   if (except !== "workspace-popover") closeWorkspacePopover();
   if (except !== "changes-modal") closeChangesModal();
   if (except !== "perm-popover") closePermPopover();
-  if (except !== "vault-popover") closeVaultPopover();
-  if (except !== "memory-popover") closeMemoryPopover();
   if (except !== "handoff-modal") closeHandoffModal();
   if (except !== "shortcuts-modal") closeShortcutsModal();
   if (except !== "cmdk-modal") closeCmdk();

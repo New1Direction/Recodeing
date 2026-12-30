@@ -50,8 +50,8 @@ test("what the agent may do is chosen where the message is written", () => {
   assert.equal(html.split('id="perm-trigger"').length, 2, "there is one such button");
 });
 
-test("saving chats is switched on where the saved chats are", () => {
-  assert.ok(ids(inside('id="saved-sessions-view"')).includes("vault-trigger"));
+test("chats are exported where the past chats are", () => {
+  assert.ok(ids(inside('id="saved-sessions-view"')).includes("history-export"));
 });
 
 test("what a message seldom needs is behind one plus", () => {

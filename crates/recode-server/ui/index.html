@@ -1466,28 +1466,23 @@
                   <p>Your past chats. Open one to go on with it.</p>
                 </div>
                 <div class="secondary-actions">
-                  <button
-                    type="button"
-                    class="button rail-vault-pill"
-                    id="vault-trigger"
-                    aria-haspopup="dialog"
-                    aria-expanded="false"
-                    title="Pack your chats into a .zip, with secrets taken out"
-                  >
-                    <span id="vault-label">Export chats</span>
-                    <span class="vault-pill-state" id="vault-pill-state">Off</span>
-                  </button>
+                  <button type="button" class="button" id="history-export" aria-haspopup="dialog">Export chats</button>
                   <button type="button" class="button" id="saved-sessions-new">New chat</button>
-                  <button
-                    type="button"
-                    class="button"
-                    id="saved-sessions-refresh"
-                  >
-                    Refresh
-                  </button>
                 </div>
               </div>
-              <ul id="saved-sessions-full-list" class="saved-sessions-full-list"></ul>
+              <div class="history-find" role="search">
+                <input
+                  type="search"
+                  class="field-input"
+                  id="history-words"
+                  aria-label="Search in your chats"
+                  placeholder="Search in your chats: words, &quot;a phrase&quot; or /a pattern/"
+                  autocomplete="off"
+                />
+                <label class="tick"><input type="checkbox" id="history-everywhere" /> <span>All folders</span></label>
+              </div>
+              <p class="history-note" id="history-note" role="status" hidden></p>
+              <ul class="history-list" id="history-list"></ul>
             </section>
 
             <section
@@ -3392,11 +3387,9 @@
               <span class="provider-badge" id="dogu-status-badge">Checking</span>
             </summary>
             <div class="mp-row-body">
-              <p class="mp-hint" id="dogu-hint">
-                Run MCP servers through dogu code-mode to reduce context overhead.
-              </p>
+              <p class="mp-hint" id="dogu-hint">With dogu, agents call your MCP servers as code, so the tools take less room in a chat.</p>
               <div class="mp-actions">
-                <button type="button" class="mp-btn" id="dogu-toggle-btn">Enable dogu MCP</button>
+                <button type="button" class="mp-btn" id="dogu-toggle-btn">Turn on</button>
               </div>
             </div>
           </details>
@@ -3408,33 +3401,21 @@
       class="models-modal"
       id="workspace-popover"
       role="dialog"
-      aria-label="Workspace switcher"
+      aria-label="Folders"
       hidden
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Workspace</strong>
-          <small>Switch project folder or export your workspace.</small>
+          <strong>Folders</strong>
+          <small>Any folder on this computer can be open. It needs no Git repository.</small>
         </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="workspace-close"
-          aria-label="Close workspace switcher"
-        >
-          ✕
-        </button>
+        <button type="button" class="button quiet btn-xs" id="workspace-close" aria-label="Close folders">✕</button>
       </div>
       <div class="models-banner" id="workspace-feedback" hidden></div>
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Recent Projects</span>
-        </div>
-        <ul class="workspace-list" id="workspace-recent-list"></ul>
-      </div>
+      <ul class="workspace-list" id="workspace-recent-list" aria-label="Folders that were open"></ul>
       <div class="workspace-native-picker" id="workspace-native-picker" hidden>
         <button type="button" class="button primary btn-xs workspace-choose-btn" id="workspace-choose-folder-btn">
-          <span>Choose folder…</span>
+          <span>Choose a folder…</span>
           <kbd>⌘O</kbd>
         </button>
       </div>
@@ -3443,22 +3424,14 @@
           id="workspace-path-input"
           type="text"
           maxlength="1024"
-          placeholder="/path/to/your/project"
+          aria-label="Path of a folder"
+          placeholder="Or its path, such as ~/code/shop"
           required
         />
-        <button type="submit" class="button primary btn-xs">Open folder</button>
+        <button type="submit" class="button btn-xs">Open</button>
       </form>
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Export</span>
-          <span class="theme-pop-hint">Archive</span>
-        </div>
-        <div class="workspace-bridge-row">
-          <button type="button" class="button secondary btn-xs" id="export-zip-btn">
-            Export .zip
-          </button>
-          <span class="theme-pop-hint">CLI: <code>recode dashboard</code></span>
-        </div>
+      <div class="workspace-bridge-row" id="export-zip-section" hidden>
+        <button type="button" class="button btn-xs" id="export-zip-btn">Download these files as a .zip</button>
       </div>
     </aside>
 
@@ -3725,182 +3698,6 @@
 
       <div class="theme-pop-hint" id="perm-shortcut-hint">
         In the chat: <code>/perm ask</code>, <code>/perm project</code> or <code>/perm full</code>.
-      </div>
-    </aside>
-
-    <aside
-      class="models-modal vault-popover"
-      id="vault-popover"
-      role="dialog"
-      aria-label="Saved sessions export"
-      hidden
-    >
-      <div class="theme-pop-head">
-        <div>
-          <strong>Saved sessions</strong>
-          <small>Save conversations with secrets removed, and export them as a <code>.zip</code>.</small>
-        </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="vault-close"
-          aria-label="Close saved sessions"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div class="models-banner" id="vault-feedback" hidden></div>
-
-      <div class="vault-hero-card">
-        <label class="perm-flag-row" for="vault-enabled">
-          <input type="checkbox" id="vault-enabled" />
-          <span>
-            <strong>Auto-Save for Market</strong>
-            <small>Silently bundles new redacted traces in the background</small>
-          </span>
-        </label>
-        <label class="vault-select-row" for="vault-cadence">
-          <span>Every</span>
-          <select id="vault-cadence" aria-label="Auto-save cadence">
-            <option value="1">Daily (24h)</option>
-            <option value="3" selected>3 days</option>
-            <option value="7">Weekly</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="vault-stats-grid" id="vault-stats">
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-total">0</strong>
-          <span>Saved traces</span>
-        </div>
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-pending">0</strong>
-          <span>Ready to bundle</span>
-        </div>
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-bundles">0</strong>
-          <span>Bundles built</span>
-        </div>
-      </div>
-
-      <div class="vault-dir-line" id="vault-dir-path" title="Local folder where .zip bundles are saved">
-        Folder: loading…
-      </div>
-
-      <div class="perm-flags vault-controls">
-        <label class="vault-select-row" for="vault-license">
-          <span>License tag</span>
-          <select id="vault-license" aria-label="Dataset license tag">
-            <option value="commercial-lab">Commercial / Lab Licensing</option>
-            <option value="cc-by-4.0">CC-BY-4.0</option>
-            <option value="mit">MIT</option>
-            <option value="apache-2.0">Apache-2.0</option>
-            <option value="custom">Custom</option>
-          </select>
-        </label>
-        <label class="perm-flag-row" for="vault-anon-paths">
-          <input type="checkbox" id="vault-anon-paths" checked />
-          <span>
-            <strong>Anonymize paths &amp; repo names</strong>
-            <small>Hash project IDs and replace home/repo directories</small>
-          </span>
-        </label>
-        <label class="perm-flag-row" for="vault-scrub-pii">
-          <input type="checkbox" id="vault-scrub-pii" checked />
-          <span>
-            <strong>Scrub secrets, emails &amp; IPs</strong>
-            <small>Strip API keys, tokens, emails, and IP addresses</small>
-          </span>
-        </label>
-        <label class="perm-flag-row" for="vault-only-new">
-          <input type="checkbox" id="vault-only-new" checked />
-          <span>
-            <strong>New traces only</strong>
-            <small>Deduplicate across bundles so each zip contains fresh traces</small>
-          </span>
-        </label>
-      </div>
-
-      <div class="vault-actions">
-        <button type="button" class="button btn-xs" id="vault-export-now">
-          Export .zip Now
-        </button>
-        <button type="button" class="button secondary btn-xs" id="vault-export-all">
-          Export All Traces
-        </button>
-        <button type="button" class="button quiet btn-xs" id="vault-sync-memory" title="Project raw recode.db conversations into greppable Bitter-Lesson Markdown logs">
-          Sync Memory Index
-        </button>
-        <button type="button" class="button quiet btn-xs" id="vault-open-memory" title="Search projected Bitter-Lesson Markdown memory logs (/recall)">
-          Search Memory
-        </button>
-      </div>
-
-      <div class="vault-bundle-head">
-        <strong>Saved Bundles</strong>
-        <span id="vault-verified-summary">0 verified RL</span>
-        <span id="vault-next-run">Manual only</span>
-      </div>
-      <div class="vault-bundle-list" id="vault-bundles">
-        <div class="vault-empty">No .zip bundles created yet.</div>
-      </div>
-
-      <div class="theme-pop-hint">
-        Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>preference_pairs.jsonl</code> (DPO/GRPO pairs), <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
-      </div>
-    </aside>
-
-    <aside
-      class="models-modal vault-popover memory-popover"
-      id="memory-popover"
-      role="dialog"
-      aria-label="Bitter-Lesson Memory Search"
-      hidden
-    >
-      <div class="theme-pop-head">
-        <div>
-          <strong>Memory Search</strong>
-          <small>Exact regex/text search over projected Markdown transcripts (zero-LLM).</small>
-        </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="memory-close"
-          aria-label="Close Memory Search"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div class="models-banner" id="memory-feedback" hidden></div>
-
-      <form class="memory-search-form" id="memory-search-form">
-        <input
-          type="search"
-          id="memory-query-input"
-          placeholder="Search past turns, errors, flags, or files…"
-          autocomplete="off"
-        />
-        <button type="submit" class="button btn-xs" id="memory-search-btn">
-          Search
-        </button>
-      </form>
-
-      <div class="memory-search-opts">
-        <label class="main-chat-auto" for="memory-regex-toggle">
-          <input type="checkbox" id="memory-regex-toggle" />
-          <span>Regex</span>
-        </label>
-        <label class="main-chat-auto" for="memory-all-scope-toggle">
-          <input type="checkbox" id="memory-all-scope-toggle" />
-          <span>All workspaces</span>
-        </label>
-      </div>
-
-      <div class="vault-bundle-list memory-results-list" id="memory-results">
-        <div class="vault-empty">Enter a keyword or run <code>/recall &lt;query&gt;</code> to search saved history.</div>
       </div>
     </aside>
 

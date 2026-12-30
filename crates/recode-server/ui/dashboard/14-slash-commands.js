@@ -101,38 +101,18 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "vault": {
-      const arg = args.toLowerCase();
-      if (!arg) {
-        openVaultPopover();
+      const how = args.toLowerCase();
+      if (how === "on" || how === "off") {
+        const isKept = await withHistory((history) => history.byItself(how === "on"));
+        if (isKept) here(() => entry("status", "Export", "", how === "on" ? "Your chats are exported by themselves from now on." : "Your chats are no longer exported by themselves."));
         return;
       }
-      if (arg === "now" || arg === "export") {
-        openVaultPopover();
-        await exportTraceVault(null);
-        return;
-      }
-      if (arg === "all") {
-        openVaultPopover();
-        await exportTraceVault(false);
-        return;
-      }
-      if (arg === "on" || arg === "off") {
-        const res = await saveTraceVaultConfig({ enabled: arg === "on" });
-        if (res) {
-          here(() => entry(
-            "status",
-            "Saved sessions",
-            arg === "on" ? "Auto-save on" : "Auto-save paused",
-            safe(res.vault_dir || ""),
-          ));
-        }
-        return;
-      }
-      openVaultPopover();
+      const now = { now: "new", export: "new", all: "all" }[how] ?? null;
+      await withHistory((history) => history.openExport({ now }));
       return;
     }
     case "recall": {
-      openMemoryPopover(args);
+      await withHistory((history) => history.find(args));
       return;
     }
     case "claude":

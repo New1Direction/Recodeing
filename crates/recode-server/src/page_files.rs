@@ -41,6 +41,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/dashboard.css", get(page_file!("dashboard.css", CSS)))
         .route("/dashboard.js", get(script))
         .route("/dollars.js", get(page_file!("dollars.js", JS)))
+        .route("/history.js", get(page_file!("history.js", JS)))
+        .route("/history.css", get(page_file!("history.css", CSS)))
         .route("/backdrop.js", get(page_file!("backdrop.js", JS)))
         .route("/wallpaper.js", get(page_file!("wallpaper.js", JS)))
         .route("/material.css", get(page_file!("material.css", CSS)))

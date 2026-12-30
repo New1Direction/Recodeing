@@ -135,8 +135,6 @@
       ["workspace-popover", "workspace-close"],
       ["theme-popover", "theme-close"],
       ["perm-popover", "perm-close"],
-      ["vault-popover", "vault-close"],
-      ["memory-popover", "memory-close"],
     ];
     for (const [modalId, closeBtnId] of closers) {
       const m = document.getElementById(modalId);

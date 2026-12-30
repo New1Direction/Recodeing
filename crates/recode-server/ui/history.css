@@ -1,0 +1,105 @@
+/* History: the search, the past chats and the export. */
+
+.history-find {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 0 12px;
+}
+
+.history-find .field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.history-find .tick {
+  flex: 0 0 auto;
+}
+
+.history-list,
+.history-exports {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-open {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.history-open:hover {
+  background: var(--surface-hover);
+}
+
+.history-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.history-name strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-about,
+.history-export small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.history-excerpt {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.history-excerpt mark {
+  border-radius: 3px;
+  background: var(--mint-soft);
+  color: var(--text);
+}
+
+.history-export {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.history-export span {
+  display: grid;
+  min-width: 0;
+}
+
+.history-export strong {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 780px) {
+  .history-name strong {
+    white-space: normal;
+  }
+}

@@ -97,7 +97,6 @@ function syncModelSwitcher(provider, model, options) {
 
 async function loadSavedTakes() {
   if (sessionMode !== "live") {
-    renderTakesInto(ui["saved-sessions-full-list"], [], false);
     renderRailConversations([]);
     return;
   }
@@ -109,9 +108,9 @@ async function loadSavedTakes() {
     if (!res.ok) return;
     const data = await res.json();
     const takes = Array.isArray(data.takes) ? data.takes : [];
-    renderTakesInto(ui["saved-sessions-full-list"], takes, false);
     renderRailConversations(takes);
     updateMainChatCard(takes);
+    if (!ui["saved-sessions-view"].hidden) void globalThis.RecodeHistory?.load();
   } catch {
     // Non-fatal UI refresh failure.
   }
@@ -141,53 +140,6 @@ function updateMainChatCard(takes) {
   const name = safe(latest.title || latest.preview || "Your last chat");
   if (ui["main-chat-meta"]) ui["main-chat-meta"].textContent = age ? `${name}, ${age} ago` : name;
   if (isFirstLook && opensLastChat() && !active) void resumeTake(latest.id);
-}
-
-function renderTakesInto(listEl, takes, compact) {
-  if (!listEl) return;
-  listEl.replaceChildren();
-  if (takes.length === 0) {
-    const li = document.createElement("li");
-    if (compact) {
-      li.className = "saved-takes-empty";
-      li.textContent = "No chats yet.";
-    } else {
-      const start = textIn("button", "New chat");
-      start.type = "button";
-      start.className = "button primary";
-      start.addEventListener("click", startNewSession);
-      li.append(emptyScreen("No chats yet", "Every chat is kept here, and you can go on with it at any time.", start));
-    }
-    listEl.append(li);
-    return;
-  }
-  for (const take of takes) {
-    const li = document.createElement("li");
-    li.className = "saved-take-item";
-    li.dataset.takeId = take.id;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "saved-take-btn";
-    const titleSpan = document.createElement("span");
-    titleSpan.className = "saved-take-title";
-    titleSpan.textContent = safe(take.title || take.preview || "Saved conversation");
-    const metaSpan = document.createElement("span");
-    metaSpan.className = "saved-take-meta";
-    metaSpan.textContent = compact
-      ? `Resume · ${safe(take.model || "")}`
-      : `Resume · ${safe(take.model || "")} · ${Number(take.message_count || 0)} messages`;
-    if (take.verified_pass || take.rl_grade === "verified_fail") {
-      const badge = document.createElement("span");
-      badge.className = take.verified_pass ? "take-rl-badge pass" : "take-rl-badge fail";
-      badge.textContent = take.verified_pass ? "✓ Verified" : "✗ Check failed";
-      metaSpan.append(badge);
-    }
-    btn.append(titleSpan, metaSpan);
-    btn.addEventListener("click", () => void resumeTake(take.id));
-    li.append(btn);
-    listEl.append(li);
-  }
 }
 
 /** A new chat with an agent of its own. Where there is one agent only, its session starts again in place. */
@@ -452,7 +404,6 @@ function showProject(event) {
   }
   loadThemes();
   void loadPermissions();
-  void loadTraceVault();
   void loadProviders(true);
   scheduleIdle(() => {
     void loadCliStatus();

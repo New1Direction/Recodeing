@@ -400,7 +400,6 @@ ui["other-answer"].addEventListener("submit", (event) => {
 for (const [view, { nav }] of Object.entries(getViewMap())) {
   nav?.addEventListener("click", (event) => (event.shiftKey ? setSplitView(view) : switchView(view)));
 }
-ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   startNewSession();
 });
@@ -647,20 +646,6 @@ document.addEventListener("click", (event) => {
   const pBtn = ui["perm-trigger"];
   if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
     closePermPopover();
-  }
-  const vPop = ui["vault-popover"];
-  const vBtn = ui["vault-trigger"];
-  if (vPop && !vPop.hidden && !vPop.contains(event.target) && !vBtn?.contains(event.target)) {
-    closeVaultPopover();
-  }
-  const mPop = ui["memory-popover"];
-  if (
-    mPop &&
-    !mPop.hidden &&
-    !mPop.contains(event.target) &&
-    !ui["vault-open-memory"]?.contains(event.target)
-  ) {
-    closeMemoryPopover();
   }
   const hMod = ui["handoff-modal"];
   const hBtn = ui["sidebar-handoff-session"];

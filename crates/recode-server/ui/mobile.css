@@ -379,14 +379,6 @@
     color: var(--mint);
   }
 
-  button.rail-guard-pill {
-    display: flex !important;
-    min-height: 40px;
-    border-radius: 12px;
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-
   .rail-footer {
     display: flex !important;
     padding-top: 6px;

@@ -219,14 +219,6 @@ test("all screens write their buttons and headings the same way", async () => {
   assert.deepEqual(odd, []);
 });
 
-test("a History without chats begins like every other empty screen", async () => {
-  const page = await open();
-  page.page.renderTakesInto(page.$("saved-sessions-full-list"), [], false);
-  const empty = page.$("saved-sessions-full-list").querySelector(".screen-empty");
-  assert.equal(empty.querySelector("h2").textContent, "No chats yet");
-  assert.equal(empty.querySelector("button").textContent, "New chat");
-});
-
 test("what is on or off looks the same on every screen", async () => {
   const page = await open();
   const odd = [];

@@ -234,7 +234,7 @@ function ensureViewLoaded(view) {
     openSwarms();
   }
   if (view === "pressings") openPressings();
-  if (view === "sessions") loadSavedTakes();
+  if (view === "sessions") void withHistory((history) => history.load());
   if (view === "swarm") {
     void loadToolbox();
     void loadOrchestratorConfig();
@@ -453,7 +453,6 @@ const PANEL_BUTTONS = {
   "models-modal": "models-trigger",
   "theme-popover": "theme-trigger",
   "perm-popover": "perm-trigger",
-  "vault-popover": "vault-trigger",
   "workspace-popover": "workspace-trigger",
   "changes-modal": "changes-trigger",
 };

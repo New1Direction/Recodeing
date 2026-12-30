@@ -107,6 +107,8 @@ const CORE_ASSETS = [
   "./business-starters.js",
   "./experience-mode.js",
   "./studio-hub.js",
+  "./history.js",
+  "./history.css",
   "./plugins.js",
   "./plugins.css",
   "./coop-browser.js",

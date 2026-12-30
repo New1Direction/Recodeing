@@ -11537,10 +11537,14 @@
       "files": [
         "crates/recode-server/ui/dashboard/13-permissions-and-memory.js",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/src/memory_api.rs"
+        "crates/recode-server/src/memory_api.rs",
+        "crates/recode-server/src/history_api.rs",
+        "crates/recode-server/ui/history.js"
       ],
       "tests": [
-        "crates/recode-server/src/memory_api.rs"
+        "crates/recode-server/src/memory_api.rs",
+        "crates/recode-server/src/history_api/tests.rs",
+        "crates/recode-server/tests/history.test.cjs"
       ],
       "depends_on": [
         "chat-history"
@@ -11549,10 +11553,9 @@
       "duplicated_in": [],
       "maintenance": "low",
       "claims": {
-        "dialogs": [
-          "memory-popover"
-        ],
         "http_routes_dashboard": [
+          "GET /history.js",
+          "GET /history.css",
           "GET /api/memory/status",
           "POST /api/memory/backfill",
           "POST /api/memory/search"
@@ -11614,7 +11617,7 @@
       ],
       "default_state": "opt_in",
       "files": [
-        "crates/recode-server/ui/dashboard/13-permissions-and-memory.js",
+        "crates/recode-server/ui/history.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/trace_vault_api.rs"
       ],
@@ -11628,9 +11631,6 @@
       "duplicated_in": [],
       "maintenance": "high",
       "claims": {
-        "dialogs": [
-          "vault-popover"
-        ],
         "environment_variables": [
           "HOME",
           "LOGNAME",

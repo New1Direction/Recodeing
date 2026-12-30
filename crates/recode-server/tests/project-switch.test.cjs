@@ -27,6 +27,7 @@ function switchPage(answer) {
     "seen", "fetch", "availableModels",
     `const globalThis = {}, ui = {}, safe = String, apiHeaders = () => ({});
      let pendingAction = null;
+     const openChats = [], showMagicToast = () => {};
      const setBanner = () => {}, renderWorkspacesUi = () => {}, postMacShellMessage = () => {};
      const sandboxRunning = true, appendSandboxOutput = (text) => { seen.output = text; };
      const setSandboxBanner = (text) => { seen.banner = text; };

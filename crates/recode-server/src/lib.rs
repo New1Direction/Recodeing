@@ -29,6 +29,7 @@ mod files_api;
 mod folder_copies;
 mod folder_network;
 mod gemini_agent_api;
+mod history_api;
 mod home_reach;
 mod labs;
 pub mod live_ui;
