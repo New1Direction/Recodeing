@@ -2,15 +2,7 @@
    Layout follows the view's own width (container queries), so it works beside the rail, in a
    split pane and on a phone. */
 
-#bots-view {
-  --bots-amber: #fbbf24;
-  --bots-amber-soft: rgba(251, 191, 36, 0.12);
-  --bots-amber-border: rgba(251, 191, 36, 0.36);
-  --bots-violet-border: rgba(165, 180, 252, 0.34);
-  --bots-coral-border: rgba(248, 113, 113, 0.36);
-  --bots-gap: 12px;
-  container: bots / inline-size;
-}
+#bots-view { container: bots / inline-size; }
 
 /* Its columns fill the window and scroll inside. */
 #bots-view:not([hidden]) {
@@ -44,7 +36,6 @@
   opacity: 0.85;
 }
 
-.bots-pill.plain::before { display: none; }
 
 /* Bot chips: the picker when the list column is hidden. */
 .bots-strip {
@@ -78,7 +69,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr) minmax(300px, 360px);
-  gap: var(--bots-gap);
+  gap: 12px;
 }
 
 /* Without a bot there is nothing to choose from. */
@@ -175,7 +166,7 @@
   font-size: 10px;
   font-weight: 700;
   color: var(--bg);
-  background: var(--bots-amber);
+  background: var(--amber);
 }
 
 /* Chat */
@@ -253,7 +244,7 @@
 .bots-note.tone-ok .bots-note-dot { background: var(--mint); }
 .bots-note.tone-bad .bots-note-dot { background: var(--coral); }
 .bots-note.tone-bad { color: var(--text); }
-.bots-note.tone-wait .bots-note-dot { background: var(--bots-amber); }
+.bots-note.tone-wait .bots-note-dot { background: var(--amber); }
 .bots-note.tone-run .bots-note-dot { background: var(--violet); }
 .bots-note-text { overflow-wrap: anywhere; }
 .bots-note details summary { cursor: pointer; color: var(--text); }
@@ -362,8 +353,8 @@
   line-height: 1.5;
 }
 
-.bots-item.tone-wait { border-color: var(--bots-amber-border); }
-.bots-item.tone-bad { border-color: var(--bots-coral-border); }
+.bots-item.tone-wait { border-color: var(--amber-border); }
+.bots-item.tone-bad { border-color: var(--coral-border); }
 .bots-item.is-muted { opacity: 0.62; }
 .bots-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .bots-item-title { font-weight: 650; font-size: 13px; overflow-wrap: anywhere; }
@@ -393,28 +384,48 @@
 .bots-flag a { color: inherit; }
 
 .bots-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bots-actions a.button { text-decoration: none; }
+.bots-item-top > .bots-actions { flex: 0 0 auto; }
 
 .bots-meter { height: 6px; border-radius: 999px; background: var(--code-bg); overflow: hidden; }
 .bots-meter span { display: block; height: 100%; border-radius: inherit; background: var(--mint); transition: width 0.3s ease; }
-.bots-meter.tone-wait span { background: var(--bots-amber); }
+.bots-meter.tone-wait span { background: var(--amber); }
 .bots-meter.tone-bad span { background: var(--coral); }
 
 .bots-item > .bots-link { align-self: flex-start; }
 .bots-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bots-link { border: 0; padding: 0; background: none; color: var(--violet); font: inherit; font-size: 11.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
-/* Forms */
+/* Forms in the panel: the fields and the button of a sheet, in a narrow column. */
+.bots-side textarea { width: 100%; }
+.bots-side .orch-field small { color: var(--dim); font-size: 11px; line-height: 1.45; }
+.bots-side .sheet-actions { align-items: center; justify-content: flex-start; }
+.bots-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px; align-items: end; }
+.bots-inline { display: flex; flex-direction: column; gap: 6px; }
+.bots-mono { font-family: var(--font-mono); }
+.bots-error,
+.bots-side .sheet-wrong { margin: 0; color: var(--coral); font-size: 12px; overflow-wrap: anywhere; }
+.bots-error:empty { display: none; }
+.bots-chat > .bots-error { padding: 6px 16px; }
+.bots-ok { color: var(--mint); font-size: 12px; }
+.bots-ok:empty { display: none; }
+
+/* Settings: groups, one under the other. */
+.bots-settings .orch-config-card { padding: 16px 0; }
+.bots-settings > .orch-config-card:first-child { padding-top: 0; }
+.bots-settings > form { gap: 0; border-top: 1px solid var(--border-soft); }
+.bots-settings > form > .sheet-wrong { margin-bottom: 10px; }
+.bots-settings > form > .sheet-actions { padding-bottom: 16px; }
+
+.bots-list-of { display: grid; gap: 8px; }
+.bots-list-of:empty { display: none; }
+
+/* The four sheets of the Cloud panel that Home has as well. */
 .bots-form { display: flex; flex-direction: column; gap: 10px; }
-.bots-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.bots-field > span { font-weight: 600; color: var(--text); }
-.bots-field small { color: var(--dim); font-size: 11px; }
-.bots-field input,
-.bots-field textarea,
-.bots-field select,
-.bots-form > textarea,
-.bots-inline textarea {
+.bots-form > textarea {
   width: 100%;
   box-sizing: border-box;
+  min-height: 56px;
   padding: 8px 10px;
   border-radius: var(--r-2);
   border: 1px solid var(--border);
@@ -422,23 +433,10 @@
   color: var(--text);
   font: inherit;
   font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
 }
-
-.bots-field textarea,
-.bots-form > textarea,
-.bots-inline textarea { resize: vertical; min-height: 56px; line-height: 1.45; }
-.bots-field input:focus,
-.bots-form > textarea:focus,
-.bots-field textarea:focus,
-.bots-field select:focus,
-.bots-inline textarea:focus { outline: none; border-color: var(--mint-border); }
-.bots-mono { font-family: var(--font-mono) !important; }
-.bots-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.bots-inline { display: flex; flex-direction: column; gap: 6px; }
-.bots-error { color: var(--coral); font-size: 12px; min-height: 0; }
-.bots-error:empty { display: none; }
-.bots-ok { color: var(--mint); font-size: 12px; }
-.bots-ok:empty { display: none; }
+.bots-form > textarea:focus { outline: none; border-color: var(--mint-border); }
 
 /* Empty and off states */
 .bots-empty {
@@ -450,37 +448,6 @@
   font-size: 13px;
   line-height: 1.55;
 }
-
-
-/* Sheet: new bot and artifact viewer */
-.bots-sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(5, 6, 9, 0.62);
-  backdrop-filter: blur(6px);
-}
-
-.bots-sheet-card {
-  width: min(620px, 100%);
-  max-height: min(86dvh, 900px);
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  animation: bots-rise 0.2s ease-out both;
-}
-
-.bots-sheet-card.is-wide { width: min(980px, 100%); }
-.bots-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); }
-.bots-sheet-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
-.bots-sheet-body { padding: 16px; overflow: auto; }
 
 .bots-code {
   margin: 0;
@@ -500,15 +467,16 @@
 .bots-code .d-del { color: var(--coral); }
 .bots-code .d-hunk { color: var(--violet); }
 .bots-code .d-file { color: var(--text); font-weight: 700; }
+/* What a file has in it scrolls under the name of its sheet. */
+.sheet .bots-code { max-height: 64dvh; }
 
 @keyframes bots-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes bots-rise { from { opacity: 0; transform: translateY(10px) scale(0.99); } to { opacity: 1; transform: none; } }
+
 @keyframes bots-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 @keyframes bots-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .bots-feed > li,
-  .bots-sheet-card { animation: none; }
+  .bots-feed > li { animation: none; }
   .bots-typing-dots span,
   .bots-avatar.is-thinking::after { animation: none; }
   .bots-feed { scroll-behavior: auto; }
@@ -532,30 +500,19 @@
   .bots-grid[data-pane="chat"] .bots-chat { flex: 1; }
   .bots-grid[data-pane="side"] .bots-chat { display: none; }
   .bots-grid[data-pane="side"] .bots-side { flex: 1; min-height: 0; }
-  .bots-tab { flex: 0 0 auto; gap: 4px;
-}
+  .bots-tab { flex: 0 0 auto; gap: 4px; }
   .bots-row { grid-template-columns: minmax(0, 1fr); }
   .bots-pills { display: none; }
 }
 
-@media (max-width: 780px) {
-  .bots-sheet { padding: 0; place-items: stretch; }
-  .bots-sheet-card { width: 100%; max-height: 100dvh; border-radius: 0; }
-}
+/* What was remembered before, folded away. */
+.bots-side-body > details > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.bots-side-body > details > .bots-item { margin-top: 8px; }
 
-/* Memory evidence sheet */
-.bots-evidence { display: grid; gap: 8px; margin-top: 12px; }
-
-
-/* Cloud Control Room: Rebot Home, Live Portals, Always-On Boxes, Satellites, Voice */
+/* Cloud: what waits, preview links, apps that stay on, and Macs for builds. */
 .bots-cloud-view { display: flex; flex-direction: column; gap: 14px; }
 .bots-cloud-sec { display: flex; flex-direction: column; gap: 8px; }
-.bots-puck-form { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.bots-voice-btn.is-listening {
-  background: var(--danger, #dc2626);
-  color: #fff;
-  border-color: transparent;
-}
+
 
 /* No project yet (the demo): Bots stays in the rail, greyed, and its view says how to start. */
 .rail-item.is-unavailable { opacity: 0.45; }
