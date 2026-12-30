@@ -19,33 +19,13 @@
     ["settings", "Settings"],
   ];
   // How each event kind reads in the conversation.
-  const TONES = {
-    task_failed: "bad",
-    lead_failed: "bad",
-    conflict: "bad",
-    stale: "bad",
-    refused: "bad",
-    controller_error: "bad",
-    task_rejected: "bad",
-    task_retry: "wait",
-    lead_retry: "wait",
-    budget: "wait",
-    asked: "wait",
-    publish_retry: "wait",
-    uncertain: "wait",
-    schedule_skipped: "wait",
-    task_started: "run",
-    worker_result: "run",
-    repo_event: "run",
-    schedule_fired: "run",
-    task_created: "run",
-    approved: "ok",
-    publish_result: "ok",
-    pr_merged: "ok",
-    task_accepted: "ok",
-    memory_recorded: "ok",
-    bot_created: "ok",
+  const KINDS_BY_TONE = {
+    bad: ["task_failed", "lead_failed", "conflict", "stale", "refused", "controller_error", "task_rejected"],
+    wait: ["task_retry", "lead_retry", "budget", "asked", "publish_retry", "uncertain", "schedule_skipped"],
+    run: ["task_started", "worker_result", "repo_event", "schedule_fired", "task_created"],
+    ok: ["approved", "publish_result", "pr_merged", "task_accepted", "memory_recorded", "bot_created"],
   };
+  const TONES = Object.fromEntries(Object.entries(KINDS_BY_TONE).flatMap(([tone, kinds]) => kinds.map((kind) => [kind, tone])));
 
   const s = {
     headers: () => ({}),
@@ -54,6 +34,7 @@
     panel: null,
     built: false,
     status: null,
+    statusError: "",
     bots: [],
     listKey: "",
     selectedId: null,
@@ -62,10 +43,9 @@
     pane: "chat",
     sideKey: "",
     sideDirty: false,
-    busy: { feed: false, side: false, list: false },
+    busy: { feed: false, side: false, list: null, send: false },
+    acting: 0,
     els: {},
-    sheet: null,
-    lastFocus: null,
     tick: 0,
   };
 
@@ -81,7 +61,7 @@
   function button(label, kind, onClick) {
     const node = make("button", `button ${kind || "quiet"}`, label);
     node.type = "button";
-    if (onClick) node.addEventListener("click", onClick);
+    if (onClick) node.addEventListener("click", () => onClick(node));
     return node;
   }
 
@@ -107,19 +87,34 @@
     return data;
   }
 
-  // Run `work` with `control` disabled; show a failure in `errorEl` (or the status line).
-  async function act(control, work, errorEl) {
-    if (control) control.disabled = true;
-    if (errorEl) errorEl.textContent = "";
+  /** Runs `work`. Until it is done the panel does not change on its own. */
+  async function busy(work) {
+    s.acting += 1;
     try {
       return await work();
+    } finally {
+      s.acting -= 1;
+    }
+  }
+
+  // Run `work` with `control` disabled. What went wrong stands in `errorEl` until the next press.
+  async function act(control, work, errorEl = s.els.wrong) {
+    control.disabled = true;
+    errorEl.textContent = "";
+    try {
+      return await busy(work);
     } catch (error) {
-      if (errorEl) errorEl.textContent = error.message;
-      else showStatus(error.message, true);
+      errorEl.textContent = error.message;
       return undefined;
     } finally {
-      if (control) control.disabled = false;
+      control.disabled = false;
     }
+  }
+
+  function wrongLine() {
+    const node = make("p", "bots-error");
+    node.setAttribute("role", "alert");
+    return node;
   }
 
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -161,7 +156,6 @@
     }
   }
 
-
   const botsHead = (...actions) =>
     screenHead("Bots", "A bot keeps working on this project while you do something else, and asks you before anything leaves this computer.", ...actions);
 
@@ -183,12 +177,14 @@
     const chat = make("section", "bots-col bots-chat");
     chat.setAttribute("aria-label", "Conversation");
     s.els.chatHead = make("header", "bots-chat-head");
+    s.els.headWrong = wrongLine();
+    s.els.wrong = wrongLine();
     s.els.feed = make("ol", "bots-feed");
     s.els.feed.setAttribute("aria-live", "polite");
     s.els.feed.setAttribute("aria-relevant", "additions");
     s.els.statusLine = make("div", "bots-status-line");
     s.els.statusLine.setAttribute("aria-live", "polite");
-    chat.append(s.els.chatHead, s.els.feed, s.els.statusLine, buildComposer());
+    chat.append(s.els.chatHead, s.els.headWrong, s.els.feed, s.els.statusLine, s.els.wrong, buildComposer());
 
     const side = make("aside", "bots-col bots-side");
     side.setAttribute("aria-label", "Bot details");
@@ -268,7 +264,6 @@
     return bot.id;
   }
 
-  /** Chat's send arrow. */
   // The same composer as Chat: a rounded box with the text on top and a round send button.
   function buildComposer() {
     const form = make("form", "bots-composer composer");
@@ -321,11 +316,13 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const text = input.value.trim();
-      if (!text || input.disabled) return;
+      if (!text || input.disabled || s.busy.send) return;
+      s.busy.send = true;
       const sent = await act(send, async () => {
         const id = await botFor(text);
         return api("POST", `/api/bots/${enc(id)}/events`, { text });
-      });
+      }, s.els.wrong);
+      s.busy.send = false;
       if (sent) {
         input.value = "";
         grow();
@@ -343,12 +340,12 @@
     return form;
   }
 
-
   async function refreshStatus() {
     try {
       s.status = await api("GET", "/api/bots/status");
-    } catch {
+    } catch (error) {
       // A failed status poll keeps the last known state; the next poll tries again.
+      s.statusError = error.message;
       return;
     }
     // With no project (the demo) the button stays, greyed out, so Bots can be found; it is hidden
@@ -357,7 +354,7 @@
     if (s.nav) {
       s.nav.hidden = !s.status.enabled && !noProject;
       s.nav.classList.toggle("is-unavailable", noProject);
-      if (noProject) s.nav.title = "Bots: open a project to use them";
+      if (noProject) s.nav.title = "Bots: open a folder to use them";
     }
     if (!s.status.enabled) return;
     const count = Number(s.status.needs_you) || 0;
@@ -377,15 +374,17 @@
       if (jail.detail) sandbox.title = jail.detail;
       inTheWay.push(sandbox);
     }
-    if (!s.status?.gh) inTheWay.push(pill("GitHub is not signed in", "wait"));
+    if (!s.status?.gh) inTheWay.push(pill("GitHub CLI is not installed", "wait"));
     s.els.pills.replaceChildren(...inTheWay);
   }
 
+  // After a change it is read again at once, and what an older look still brings does not count.
   async function refreshList(force) {
-    if (s.busy.list) return;
-    s.busy.list = true;
+    if (s.busy.list && !force) return;
+    const look = (s.busy.list = {});
     try {
       const bots = await api("GET", "/api/bots");
+      if (s.busy.list !== look) return;
       const key = JSON.stringify(bots);
       if (!force && key === s.listKey) return;
       s.listKey = key;
@@ -394,9 +393,9 @@
       renderList();
       renderChatHead();
     } catch (error) {
-      showStatus(error.message, true);
+      if (s.busy.list === look) showStatus(error.message, true);
     } finally {
-      s.busy.list = false;
+      if (s.busy.list === look) s.busy.list = null;
     }
   }
 
@@ -404,9 +403,7 @@
     if (bot.state === "archived") return "Archived";
     if (bot.state === "paused") return "Paused";
     if (bot.thinking) return "Thinking…";
-    if (bot.running_workers > 0) {
-      return `${bot.running_workers} worker${bot.running_workers === 1 ? "" : "s"} running`;
-    }
+    if (bot.running_workers > 0) return `Working on ${bot.running_workers} task${bot.running_workers === 1 ? "" : "s"}`;
     if (bot.open_tasks > 0) return `${bot.open_tasks} open task${bot.open_tasks === 1 ? "" : "s"}`;
     return bot.last_event?.text || bot.responsibility || "Idle";
   }
@@ -451,6 +448,7 @@
     remember(id);
     s.pane = "chat";
     s.sideKey = "";
+    s.els.headWrong.textContent = s.els.wrong.textContent = "";
     renderList();
     renderChatHead();
     syncTabs();
@@ -476,20 +474,17 @@
     const tone = bot.state === "active" ? "ok" : bot.state === "paused" ? "wait" : null;
     name.append(pill(bot.state === "active" ? "Active" : bot.state === "paused" ? "Paused" : "Archived", tone));
     // Scripted mocks stand in for the model: say so, so a fixture is never mistaken for real work.
-    if (bot.model?.lead_mock || bot.model?.worker_mock) name.append(pill("Fixture", "wait"));
+    if (bot.model?.lead_mock || bot.model?.worker_mock) name.append(pill("Scripted, not a model", "wait"));
     title.append(name, make("p", null, bot.responsibility));
     const actions = make("div", "bots-actions");
     if (bot.state !== "archived") {
       const next = bot.state === "active" ? "paused" : "active";
-      const toggle = button(next === "paused" ? "Pause" : "Resume", "quiet");
-      toggle.addEventListener("click", () =>
-        act(toggle, async () => {
-          await api("POST", `/api/bots/${enc(bot.id)}`, { state: next });
-          await refreshList(true);
-          await pollFeed();
-        }),
-      );
-      actions.append(toggle);
+      const change = async () => {
+        await api("POST", `/api/bots/${enc(bot.id)}`, { state: next });
+        await refreshList(true);
+        await pollFeed();
+      };
+      actions.append(button(next === "paused" ? "Pause" : "Resume", "quiet", (toggle) => act(toggle, change, s.els.headWrong)));
     }
     s.els.chatHead.replaceChildren(title, actions);
     s.els.input.placeholder = `Message ${bot.name}`;
@@ -509,7 +504,6 @@
     s.els.feed.replaceChildren(empty);
     s.els.statusLine.replaceChildren();
   }
-
 
   async function loadFeed() {
     const id = s.selectedId;
@@ -619,8 +613,7 @@
 
   function showStatus(message, isError) {
     if (!s.built) return;
-    const node = make("span", isError ? "bots-error" : "bots-waiting", message);
-    s.els.statusLine.replaceChildren(node);
+    s.els.statusLine.replaceChildren(make("span", isError ? "bots-error" : "bots-waiting", message));
   }
 
   function nearBottom() {
@@ -632,7 +625,6 @@
     const feed = s.els.feed;
     feed.scrollTo({ top: feed.scrollHeight, behavior: instant ? "auto" : "smooth" });
   }
-
 
   function selectTab(key) {
     if (key === "chat") {
@@ -663,8 +655,9 @@
       botId: s.selectedId,
       bot: selectedBot(),
       selectBot: select,
+      openBot,
       getToken: () => (s.headers(false)?.Authorization || "").replace(/^Bearer\s+/i, ""),
-      api, make, button, pill, act, enc, clock, when, duration, openSheet, closeSheet, showArtifact,
+      api, make, button, pill, act, busy, wrongLine, enc, clock, when, duration, showArtifact,
       refresh: () => refreshSide(true),
       refreshOthers: async () => {
         await refreshList(true);
@@ -680,6 +673,31 @@
     };
   }
 
+  /** Goes to `tab` of a bot, also when it is the open one. */
+  function openBot(id, tab) {
+    select(id);
+    selectTab(tab);
+  }
+
+  /** Whether the panel may change on its own: nothing is being written, pressed or asked in it. */
+  const isSideFree = () => !s.sideDirty && s.acting === 0 && !s.els.side.querySelector("[data-holds]");
+
+  /** Draws the panel anew. What has a `data-keep` stays as the person left it: open, written in, or read. */
+  function redrawSide(content) {
+    const marked = () => s.els.side.querySelectorAll("[data-keep]");
+    const kept = new Map([...marked()].map((node) => [node.dataset.keep, node]));
+    const at = document.activeElement?.dataset?.keep;
+    s.els.side.replaceChildren(content);
+    for (const node of marked()) {
+      const was = kept.get(node.dataset.keep);
+      if (!was) continue;
+      if (node.tagName === "DETAILS") node.open = was.open;
+      else if ("value" in was) node.value = was.value;
+      else Object.assign(node, { textContent: was.textContent, hidden: was.hidden });
+      if (at === node.dataset.keep) node.focus();
+    }
+  }
+
   async function refreshSide(force) {
     const panel = globalThis.RecodeBotsPanels?.[s.tab];
     const id = s.selectedId;
@@ -687,7 +705,7 @@
       s.els.side.replaceChildren(make("div", "bots-empty", id ? "" : "Here is what a bot has done, once there is one."));
       return;
     }
-    if (!force && (!panel.live || s.sideDirty || s.busy.side)) return;
+    if (!force && (!panel.live || s.busy.side || !isSideFree())) return;
     s.busy.side = true;
     const tab = s.tab;
     try {
@@ -695,69 +713,30 @@
       const data = await panel.load(ctx);
       if (s.selectedId !== id || s.tab !== tab) return;
       const key = JSON.stringify(data);
-      if (!force && key === s.sideKey) return;
+      if (!force && (key === s.sideKey || !isSideFree())) return;
       s.sideKey = key;
       s.sideDirty = false;
       const scroll = s.els.side.scrollTop;
-      s.els.side.replaceChildren(panel.render(ctx, data));
+      redrawSide(panel.render(ctx, data));
       if (!force) s.els.side.scrollTop = scroll;
     } catch (error) {
+      s.sideKey = "";
       s.els.side.replaceChildren(make("div", "bots-error", error.message));
     } finally {
       s.busy.side = false;
     }
   }
 
-
-  function onSheetKey(event) {
-    if (event.key === "Escape") closeSheet();
-  }
-
-  function openSheet(title, body, wide) {
-    closeSheet();
-    s.lastFocus = document.activeElement;
-    const sheet = make("div", "bots-sheet");
-    sheet.setAttribute("role", "dialog");
-    sheet.setAttribute("aria-modal", "true");
-    sheet.setAttribute("aria-label", title);
-    const card = make("div", `bots-sheet-card${wide ? " is-wide" : ""}`);
-    const head = make("div", "bots-sheet-head");
-    const close = button("Close", "quiet", closeSheet);
-    head.append(make("h3", null, title), close);
-    const content = make("div", "bots-sheet-body");
-    content.append(body);
-    card.append(head, content);
-    sheet.append(card);
-    sheet.addEventListener("click", (event) => {
-      if (event.target === sheet) closeSheet();
-    });
-    document.addEventListener("keydown", onSheetKey);
-    document.body.append(sheet);
-    s.sheet = sheet;
-    (card.querySelector("input, textarea, select") || close).focus();
-  }
-
-  function closeSheet() {
-    if (!s.sheet) return;
-    s.sheet.remove();
-    s.sheet = null;
-    document.removeEventListener("keydown", onSheetKey);
-    s.lastFocus?.focus?.();
-  }
-
-  async function showArtifact(artifact) {
-    const id = s.selectedId;
-    try {
-      const data = await api("GET", `/api/bots/${enc(id)}/artifacts/${enc(artifact.id)}`);
-      const body = make("div");
-      body.append(
-        make("div", "bots-item-meta", `${data.artifact.kind} · ${data.artifact.bytes} bytes · ${when(data.artifact.created_at_ms)}`),
-        globalThis.RecodeBotsPanels.codeBlock(make, data.text, data.artifact.kind === "patch"),
-      );
-      openSheet(artifact.label || artifact.kind, body, true);
-    } catch (error) {
-      showStatus(error.message, true);
-    }
+  /** Opens a file that a bot left. Whoever asks for it says what went wrong. */
+  async function showArtifact({ id }) {
+    const { artifact, text } = await api("GET", `/api/bots/${enc(s.selectedId)}/artifacts/${enc(id)}`);
+    const { fileName, codeBlock } = globalThis.RecodeBotsPanels;
+    const body = document.createDocumentFragment();
+    body.append(
+      make("p", null, `${Number(artifact.bytes).toLocaleString()} bytes, from ${when(artifact.created_at_ms)}`),
+      codeBlock(make, text, artifact.kind === "patch"),
+    );
+    openSheet(fileName(artifact), body, { wide: true });
   }
 
   function openCreate() {
@@ -766,9 +745,8 @@
       await refreshList(true);
       select(bot.id);
     });
-    if (form) openSheet("New bot", form, false);
+    if (form) openSheet("New bot", form);
   }
-
 
   function loop() {
     s.tick += 1;
@@ -789,14 +767,16 @@
     if (!s.status) await refreshStatus();
     if (!s.status?.enabled) {
       let off;
-      if (s.status?.reason === "no_project") {
+      if (!s.status) {
+        off = emptyScreen("Bots cannot be shown now", s.statusError, button("Try again", "primary", open));
+      } else if (s.status.reason === "no_project") {
         const macApp = window.webkit?.messageHandlers?.recodeWindow;
         const how = macApp
           ? button("Open a folder…", "primary", () => macApp.postMessage({ action: "chooseProject" }))
           : make("code", null, "recode dashboard --project /path/to/folder");
         off = emptyScreen("Bots need a folder", s.status.message, how);
       } else {
-        off = emptyScreen("Bots are off", s.status?.message || "They are turned off in the settings of Recodeing.");
+        off = emptyScreen("Bots are off", s.status.message || "They are turned off in the settings of Recodeing.");
       }
       s.panel.replaceChildren(botsHead(), off);
       s.built = false;

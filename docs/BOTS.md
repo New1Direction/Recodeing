@@ -10,7 +10,7 @@ Bots are on by default in live dashboard sessions (and off in `--demo` / `--mock
 opened, no route answers, and the sidebar button stays hidden.
 
 With no project (the demo or a mock run), the **Bots** button still shows, greyed out, so you can
-find it. Its view says Bots need a project; in the Mac app it has an **Open a project…** button,
+find it. Its view says that Bots need a folder; in the Mac app it has an **Open a folder…** button,
 and in a browser it shows the `recode dashboard --project` command. `/api/bots/status` tells the
 two cases apart with `reason`: `no_project` or `turned_off`.
 
@@ -28,22 +28,25 @@ two cases apart with `reason`: `no_project` or `turned_off`.
    Appearance settings. Your messages and its replies stay in one conversation. Planned tasks, worker
    results, checks and refusals appear in the same feed as short notes, so you can see why it did
    something.
-4. **Work** shows each task with its state, its outcomes (patch ready, checks passed, reviewed,
-   pull request opened, merged), its runs, logs and patch, and today's usage against the limits.
+4. **Work** shows each task with its state, its outcomes (changes ready, checks passed, reviewed,
+   pull request opened, merged), its runs, logs and changes, and today's usage against the limits.
    An open task can be cancelled.
-5. **Needs you** holds what the bot cannot do alone. A patch review offers *Approve and open PR*,
-   *Request changes* (with what should change) and *Reject*; other items offer a reply, the
-   recommendation, or *Snooze 1 h*. An approval is bound to the exact patch and base commit: if
-   either changes, approving is refused and the item is marked stale.
-6. **Memory** lists what the bot remembers, with its kind, its status (your instruction, a verified
-   observation, or a hunch) and where it came from; *Sources* reopens the messages, tasks or files
-   it rests on. You can add a note, correct an entry (the old one is kept as replaced), dispute it,
-   delete it, or export everything as JSON.
-7. **Settings** holds the profile, permissions, limits, schedules and triggers, and pause, resume
-   and archive. Pausing lets running workers finish but starts nothing new. Archiving cancels open
-   tasks for good.
+5. **Needs you** holds what the bot cannot do alone. A review offers *Approve and open the pull
+   request*, *Ask for changes* (with what should change) and *Reject*; other items offer a reply,
+   the recommendation, or *Ask again in an hour*. An approval is bound to the exact patch and base
+   commit: if either changes, approving is refused and the item is marked out of date.
+6. **Memory** lists what the bot remembers, with its kind, its status (*Your instruction*,
+   *Checked* or *A guess*) and where it came from; *Sources* reopens the messages, tasks or files
+   it rests on. You can add a note, correct an entry (the old one is kept as replaced), mark it as
+   doubtful, delete it, or export everything as JSON.
+7. **Settings** holds the profile, the model, what the bot may do, its limits, where its tasks run,
+   what they may spend, how a change is published, alerts, schedules, events from outside, and
+   pause, resume and archive. Pausing lets running workers finish but starts nothing new. Archiving
+   cancels open tasks for good.
+8. **Cloud** has what waits for you across every bot, preview links, always-on apps and Macs for
+   builds ([Recodeing Cloud](CLOUD.md#preview-links-what-needs-me-always-on-apps-and-build-macs)).
 
-On a narrow screen the three columns become tabs: Chat, Work, Needs you, Memory, Settings.
+On a narrow screen the three columns become tabs: Chat, Cloud, Work, Needs you, Memory, Settings.
 
 ### Permissions
 
@@ -53,6 +56,9 @@ On a narrow screen the three columns become tabs: Chat, Work, Needs you, Memory,
 | Push the branch and open a pull request | Ask | Allow, Ask, Deny |
 | Start work from an outside event (GitHub, Linear, Slack) without a message from you | Allow | Allow, Ask, Deny |
 | Merge | Deny | Fixed. You merge. |
+
+In Settings, under *What it may do*, Allow is *Without asking*, Ask is *Ask me first* and Deny is
+*Never*.
 
 The controller enforces these. The lead agent can only ask for actions; it cannot grant itself
 one, and nothing in repository text, issues or tool output changes the policy.
@@ -64,16 +70,16 @@ Approving it there is the manual override: the controller then publishes that ex
 
 ### Default limits
 
-| Limit | Default |
+| Limit, by its name in Settings | Default |
 | --- | --- |
-| Workers at once (per bot) | 2 |
+| Tasks at the same time (workers of one bot) | 2 |
 | Open tasks | 8 |
-| Model requests per worker attempt | 30 |
-| Model requests per lead wake | 12 |
-| Model requests per UTC day (lead and workers) | 300 |
-| Worker attempt time | 20 minutes |
-| Check command time | 10 minutes |
-| Attempts per task | 2 |
+| Model requests in a day (UTC, lead and workers) | 300 |
+| Model requests for a task (each attempt) | 30 |
+| Model requests to plan once (each wake of the lead) | 12 |
+| Tries for a task | 2 |
+| Minutes for a task (each attempt) | 20 |
+| Minutes for the checks | 10 |
 
 All of them can be changed per bot in Settings. An optional price per request turns request
 counts into an estimated cost; without it, cost is shown as unknown.
@@ -81,25 +87,27 @@ counts into an estimated cost; without it, cost is shown as unknown.
 ### Schedules and triggers
 
 A schedule sends the bot a prompt on a timetable: `every 30m`, `every 2h`, `daily 09:00`,
-`weekdays 09:00` or `weekly mon 09:00`, in a time zone you choose. Its catch-up setting decides
-what happens to runs missed while the dashboard was closed: `skip` or `run_once`.
+`weekdays 09:00` or `weekly mon 09:00`, in a time zone you choose. *If Recodeing was closed then*
+decides what happens to runs missed while the dashboard was closed: they are skipped, or one of
+them runs when it is open again.
 
 Triggers:
 
-- **GitHub issues** polls a repository through `gh` for open issues with a label (every five
-  minutes by default) and wakes the bot once per new issue.
-- **GitHub webhook** receives deliveries at `/api/bots/webhook/{trigger}`. The secret is read from
+- **New GitHub issues with a label** polls a repository through `gh` for open issues with a label
+  (every five minutes by default) and wakes the bot once per new issue.
+- **A GitHub webhook** receives deliveries at `/api/bots/webhook/{trigger}`. The secret is read from
   an environment variable whose name you give (the value is never stored); a delivery without a
   valid `X-Hub-Signature-256` is refused with 403, and a repeated `X-GitHub-Delivery` is ignored.
-- **Follow up on its pull requests**, **Linear issues** and **Slack messages that mention it**
-  let you hand work to the bot from where you already are. Each is described below.
+- **What happens on its pull requests**, **Linear issues with a label or given to someone** and
+  **Slack messages that mention it** let you hand work to the bot from where you already are. Each
+  is described below.
 
 Issue, comment, webhook and chat text reaches the lead agent as untrusted event data. Every trigger
-follows the *outside event* permission: Allow starts work, Ask puts the event in Needs you first,
-Deny records it and does nothing. Each event is acted on once (deduplicated by its ID), anything
-carrying the bot's own marker is ignored, and a cooldown can cap how many events a bot gets. A
-trigger that cannot reach its service shows why under *Last* in Settings and tries again at its
-next check.
+follows the permission *Act on events from GitHub, Linear and Slack*: Allow starts work, Ask puts
+the event in Needs you first, Deny records it and does nothing. Each event is acted on once
+(deduplicated by its ID), anything carrying the bot's own marker is ignored, and *Minutes between
+two events* can cap how many events a bot gets. A trigger that cannot reach its service shows why
+after *Last result* in Settings and tries again at its next check.
 
 Secrets are never stored. For Linear and Slack you give the **name** of an environment variable
 (such as `LINEAR_API_KEY`); the value is read when needed from the dashboard's environment or from
@@ -108,7 +116,7 @@ command line or written to the database.
 
 ### Follow up on its pull requests
 
-Add **Follow up on its pull requests** in Settings (the bot needs its GitHub repository set). Every
+Add **What happens on its pull requests** in Settings (the bot needs its GitHub repository set). Every
 five minutes by default it reads, through `gh`, each open pull request this bot opened: checks that
 failed on its latest commit, and review comments, line comments and conversation comments written
 since the trigger was added. New findings wake the bot with one event per pull request naming the
@@ -127,17 +135,17 @@ Pull requests opened by hand or by another bot are not followed.
 
 ### Linear issues
 
-Add **Linear issues assigned to someone or labelled** with the name of the variable holding a
+Add **Linear issues with a label or given to someone** with the name of the variable holding a
 Linear personal API key, and an assignee (`me`, meaning the key's owner, or an email address), a
 label, or both. Every five minutes by default the bot reads the 20 most recently updated open
 issues that match (not completed or cancelled) and wakes once per new issue with its title, description
-and link. With *Comment with the pull request link* on, it comments once on the issue when a pull
-request opens for the work that issue started.
+and link. With *Write the link of the pull request on the issue* chosen, it comments once on the
+issue when a pull request opens for the work that issue started.
 
 **Limits.** Polling only: Linear webhooks are not supported, so an issue is seen within one check
 interval. Each issue wakes the bot once; edits, new comments and reassignments after that are not
 read. Only the issue's description is passed on, not its comments or attachments. The comment is
-sent at most once: if Linear refuses it, the failure is recorded under *Last* and in the
+sent at most once: if Linear refuses it, the failure is recorded as the *Last result* and in the
 conversation, and it is not retried. Personal API keys only (no OAuth app).
 
 ### Slack messages that mention it
@@ -252,8 +260,8 @@ Every route lives under the dashboard and needs its private link token
 
 A bot's model settings can name `lead_mock` and `worker_mock` files in the `recode-mock@v1`
 format instead of a provider. The bot then runs the real `recode` binary with `--mock`, which
-makes the whole loop reproducible without a model or network. The UI labels such a bot as a
-fixture. `crates/recode/tests/bots_e2e.rs` uses this to drive a message to an approved pull
+makes the whole loop reproducible without a model or network. The page marks such a bot *Scripted,
+not a model*. `crates/recode/tests/bots_e2e.rs` uses this to drive a message to an approved pull
 request, once with a plain worktree and once inside the sandbox jail.
 
 ## Turning bots off and rolling back
@@ -295,8 +303,9 @@ request, once with a plain worktree and once inside the sandbox jail.
   would keep only a link to them, so the task fails and names the folder. Its worktree, with everything the worker
   did, stays in `<data>/bots/<bot>/tasks/<task>/` until you commit it there by hand or delete it. Once nothing in it
   would be lost, the next start of the dashboard removes it.
-- **Publishing needs `gh` signed in** on this machine. The status pill only checks that `gh` is
-  installed; a missing sign-in shows up as a failed publish with `gh`'s own message.
+- **Publishing needs `gh` signed in** on this machine. The page only checks that `gh` is installed,
+  and says *GitHub CLI is not installed* when it is not; a missing sign-in shows up as a failed
+  publish with `gh`'s own message.
 - **The lead agent works from a summary.** Each wake gets the recent conversation, open tasks,
   pending decisions and active memory, not the full history.
 - **A task key is used once.** When the lead reuses the key of a finished task, the controller

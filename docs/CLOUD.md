@@ -5,12 +5,12 @@ Run Recodeing's persistent **Bots** controller and **ImOrb (`orbd`)** together o
 ## Architecture
 
 1. **Single front door (phone + desktop):** `recode cloud serve` runs the responsive Bots UI and deterministic reconcile loop continuously with a persistent `0600` bearer token and an explicit Tailscale HTTPS origin allowlist (`--allow-origin https://<box>.<tailnet>.ts.net`).
-2. **Dual worker backends (selectable per bot in Settings → Cloud):**
-   - **Local jail (`local`):** Runs host `recode -x` workers inside isolated Git worktrees + sandbox jail, reusing your existing local CLIs/subscriptions (`claude`, `codex`, `opencode`).
-   - **ImOrb Docker (`orbd`):** Runs workers inside colocated Linux Docker + nftables Orbs with USD spend caps ([below](#spend-caps)), explicit HTTPS egress allowlists, independent fresh-sandbox verification, and authenticated Portal preview links. Uses deterministic `submission_key` (`root_goal_id`) reattachment so controller restarts never double-start or double-bill.
+2. **Dual worker backends (per bot, in Settings under Its tasks):**
+   - **On this computer (`local`):** Runs host `recode -x` workers inside isolated Git worktrees + sandbox jail, reusing your existing local CLIs/subscriptions (`claude`, `codex`, `opencode`).
+   - **In Docker (`orbd`):** Runs workers inside colocated Linux Docker + nftables Orbs with USD spend caps ([below](#spend-caps)), explicit HTTPS egress allowlists, independent fresh-sandbox verification, and authenticated Portal preview links. Uses deterministic `submission_key` (`root_goal_id`) reattachment so controller restarts never double-start or double-bill.
 3. **3-tier No-PR Release Controller:**
    - **`pr_only`** (default): Existing push-branch + open-PR flow.
-   - **`staged_promote`:** Serialized release queue integrates onto current base head (re-running `verify_command` if base moved), looks at the files of that commit for credentials ([how](SAFETY.md#before-anything-is-pushed); anything else in the release's folder is removed), builds an immutable staged production deploy (`vercel deploy --prod --skip-domain --yes`), verifies staged HTTP health, and pings your phone for **1-tap Promote to Prod**.
+   - **`staged_promote`:** Serialized release queue integrates onto current base head (re-running `verify_command` if base moved), looks at the files of that commit for credentials ([how](SAFETY.md#before-anything-is-pushed); anything else in the release's folder is removed), builds an immutable staged production deploy (`vercel deploy --prod --skip-domain --yes`), verifies staged HTTP health, and sends your phone an alert. One tap on **Publish** makes it live.
    - **`auto_deploy`:** Same serialized integration + staged health verification, automatically promotes to production, probes live production health, and triggers an **ownership-checked automatic rollback** to `previous_deployment_id` if live health fails (refusing to roll back if a newer deployment already owns production).
    - **Protected path globs (`protected_globs`):** Any change touching sensitive paths (for example `migrations/**`, `solana/**`, `contracts/**`, `auth/**`, `payments/**`) is deterministically downgraded to `pr_only` even when the bot is set to `auto_deploy` or `staged_promote`.
 4. **Phone push alerts:** Durable, deduplicated outbox (`bot_notifications`) sending alerts via `ntfy`, Discord, Slack, or generic JSON webhook when a staged preview is ready to promote, a release goes live, or a release fails/rolls back.
@@ -40,7 +40,7 @@ branch on this computer stays where it was; the item says so. The hooks of your 
 
 ## Spend caps
 
-Two caps in **Settings → Cloud** hold for a bot's workers on either backend. They keep their old
+Two caps in **Settings**, under **Spending**, hold for a bot's workers on either backend. They keep their old
 names, `orbd.max_micro_usd_per_task` and `orbd.max_micro_usd_per_day`. A project added with **Add Project** gets
 the cap per task you choose there, $5 if you choose none.
 
@@ -106,22 +106,23 @@ journalctl --user -u recode-cloud -n 30 --no-pager
 
 ## Recommended Safety Preset for Real-Money Apps (e.g. `repo.ing`)
 
-In **Bots → Settings → Cloud execution, no-PR delivery & phone alerts**:
+In **Bots → Settings**, from **Its tasks** down to **Alerts**:
 
-- **Worker backend:** `orbd Docker` (or `Local jail`) with per-task cap `$2.00`, daily cap `$15.00`, egress `registry.npmjs.org`.
-- **Delivery mode:** `No PR: Staged preview → 1-tap Promote` (gives zero-PR phone shipping while letting you eyeball the live staged build before promoting).
-- **Deploy adapter:** `Vercel`, deploy token env var `VERCEL_TOKEN`, health path `/api/health`, rollback policy `Auto-rollback on failed health`.
-- **Protected path globs:** `migrations/**, solana/**, contracts/**, auth/**, payments/**, scripts/**` (any diff touching these automatically falls back to a reviewed PR).
-- **Push alerts:** `ntfy`, URL env var `RECODE_NOTIFY_URL`, dashboard link `https://cloudbox.tail1234.ts.net`.
+- **Where its tasks run:** *In Docker* (or *On this computer*). **Websites its tasks may reach:** `registry.npmjs.org`.
+- **For one try of a task, at most:** $2. **For one day, at most:** $15.
+- **What happens with a finished change:** *A preview, which you publish*. No pull request is needed, and you look at the built preview before it goes live.
+- **How it is published:** *With Vercel*. **Variable with the Vercel token:** `VERCEL_TOKEN`. **Page that must answer:** `/api/health`. **If the live page does not answer:** *Go back to the version before*.
+- **Files that always need a pull request:** `migrations/**, solana/**, contracts/**, auth/**, payments/**, scripts/**`.
+- **Send alerts with:** *ntfy*. **Variable with the address to send to:** `RECODE_NOTIFY_URL`. **Address that an alert opens:** `https://cloudbox.tail1234.ts.net`.
 
 ## Preview links, What needs me, always-on apps and build Macs
 
 Open **Bots → Cloud** from your phone or desktop for one unified control room:
 
-- **What needs me & Voice:** Summarizes open approvals, staged previews ready to promote, active tasks, open preview links, running always-on apps and online build Macs across all Bots. Tap **Brief me** to hear the summary aloud, or **Voice** on Home or in any Bot composer to dictate instructions hands-free.
+- **What needs me? and voice:** Says what waits for you across all bots (questions, approvals, versions that are ready to publish) and what is running: tasks, preview links, apps and build Macs. Press **Read aloud** to hear it, or the microphone on Home or in a bot's message box to speak instead of typing.
 - **Preview links + tap to comment (`/portal/{id}/`):** Expose any listening dev server port on your cloud host over authenticated Tailscale HTTPS (strictly restricted to loopback and local Docker bridge targets). Proxied HTML pages automatically include a floating **Comment** pill — tap any element on your phone to send its CSS selector, text snippet, viewport size, and comment straight back to the owning Bot.
-- **Always-on apps (`/box/{slug}/`):** Host persistent internal tools (wikis, dashboards, APIs) on your cloud server backed by `systemd --user` (`Restart=always`, `PORT` + `HOST=127.0.0.1` injected automatically) with live HTTP health probes, log inspection, and **Edit by Chat** routed straight to the attached Bot.
-- **Build Macs (`orbd-runner`):** `recode cloud init-systemd` writes `orbd-runnerd.service` bound strictly to your private Tailscale IP (`:7700`). Mint a one-time enrollment token from **Cloud → Connect a Mac mini for builds** (or `recode cloud satellite token --name mac-mini`) and run `scripts/mac-satellite.sh` on your Mac to install a persistent macOS LaunchAgent for `swift`/`xcodebuild` jobs.
+- **Always-on apps (`/box/{slug}/`):** Host persistent internal tools (wikis, dashboards, APIs) on your cloud server backed by `systemd --user` (`Restart=always`, `PORT` + `HOST=127.0.0.1` injected automatically). **Check it** asks the app for an answer, **Logs** shows what it wrote, and **Change by chat** sends what you want changed to the bot that looks after it.
+- **Build Macs (`orbd-runner`):** `recode cloud init-systemd` writes `orbd-runnerd.service` bound strictly to your private Tailscale IP (`:7700`). Mint a one-time enrollment token with **Cloud → Connect a Mac** (or `recode cloud satellite token --name mac-mini`) and run `scripts/mac-satellite.sh` on your Mac to install a persistent macOS LaunchAgent for `swift`/`xcodebuild` jobs.
 
 ## CLI Reference
 

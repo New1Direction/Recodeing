@@ -167,16 +167,6 @@
     }, HOME_POLL_MS);
   }
 
-  /** Opens one of the sheets for links, apps and Macs. Their file is loaded when the first one is asked for. */
-  async function openCloudSheet(name, ...rest) {
-    try {
-      await loadPart("cloud-sheets");
-      await globalThis.RecodeCloudSheets[name](...rest);
-    } catch (error) {
-      openSheet("This could not be opened", make("p", null, error.message));
-    }
-  }
-
   function makePanel(id, title, headAction, full) {
     const sec = make("section", `rebot-panel${full ? " is-full" : ""}`);
     sec.id = id;
@@ -315,7 +305,7 @@
     if (!work.list.childNodes.length) work.list.append(make("div", "rebot-empty", "Nothing running. Describe a task above to start one."));
     bento.append(work.sec);
 
-    const portals = makePanel("rebot-sec-portals", "Preview links", btn("New preview link", "button quiet btn-xs", () => void openCloudSheet("previewLink", data.ports || [], refreshHome)));
+    const portals = makePanel("rebot-sec-portals", "Preview links", btn("New preview link", "button quiet btn-xs", () => void openCloudSheet("previewLink", { ports: data.ports, done: refreshHome })));
     for (const p of home.portals || []) {
       portals.list.append(makeCard(`${p.name} (:${p.target_port})`, "Live", "ok", null, [
         extLink("Open and comment", withToken(p.url), "button primary btn-xs", `Open ${p.name}`),
@@ -331,13 +321,13 @@
     if (!portals.list.childNodes.length) portals.list.append(make("div", "rebot-empty", "See a page from your dev server on your phone, and tap it to leave a comment."));
     bento.append(labsOnly(portals.sec));
 
-    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("New app", "button quiet btn-xs", () => void openCloudSheet("alwaysOnApp", refreshHome), "New always-on app"));
+    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("New app", "button quiet btn-xs", () => void openCloudSheet("alwaysOnApp", { done: refreshHome }), "New always-on app"));
     for (const b of home.boxes || []) {
       const tone = b.state === "running" ? "ok" : b.state === "failed" ? "bad" : "wait";
       const acts = [];
       if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary btn-xs"));
       acts.push(
-        btn("Change by chat", "button quiet btn-xs", () => void openCloudSheet("changeApp", b, refreshHome)),
+        btn("Change by chat", "button quiet btn-xs", () => void openCloudSheet("changeApp", { app: b, done: refreshHome })),
         btn(b.state === "running" ? "Restart" : "Start", "button quiet btn-xs", async (el) => {
           el.disabled = true;
           try {
@@ -561,9 +551,9 @@
       openNewPortal: async () => {
         openHome();
         const portsRes = await api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] }));
-        await openCloudSheet("previewLink", portsRes?.ports || [], refreshHome);
+        await openCloudSheet("previewLink", { ports: portsRes?.ports, done: refreshHome });
       },
-      openNewBox: () => { openHome(); void openCloudSheet("alwaysOnApp", refreshHome); },
+      openNewBox: () => { openHome(); void openCloudSheet("alwaysOnApp", { done: refreshHome }); },
       openEnrollMac: () => { openHome(); void openCloudSheet("buildMac"); },
     };
     if (isCloudHost() && token()) openHome();

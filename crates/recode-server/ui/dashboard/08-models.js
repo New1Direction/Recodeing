@@ -55,6 +55,16 @@ function loadPart(name, { hasStyle = false } = {}) {
   return partsAsked.get(name);
 }
 
+/** Opens a sheet of cloud-sheets.js: `previewLink`, `alwaysOnApp`, `changeApp` or `buildMac`. */
+async function openCloudSheet(name, options) {
+  try {
+    await loadPart("cloud-sheets");
+    await globalThis.RecodeCloudSheets[name](options);
+  } catch (error) {
+    openSheet("This could not be opened", textIn("p", error.message));
+  }
+}
+
 let swarmsReady = null;
 
 /** Loads Swarms the first time it opens or runs. */

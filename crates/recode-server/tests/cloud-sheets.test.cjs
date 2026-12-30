@@ -28,7 +28,7 @@ async function open(show, answers = {}) {
 test("a preview link is made for a port, and one that was found can be picked", async () => {
   const where = "POST /api/bots/bot_1/portals";
   let answer = wrong;
-  const { sheet, fill, send, sent, done } = await open((sheets, after) => sheets.previewLink([{ port: 5173 }], after), { [where]: () => answer });
+  const { sheet, fill, send, sent, done } = await open((sheets, done) => sheets.previewLink({ ports: [{ port: 5173 }], done }), { [where]: () => answer });
   sheet().querySelectorAll("button").find((one) => one.textContent.includes("5173")).click();
   assert.deepEqual(sheet().querySelectorAll("input").map((one) => one.value), ["Port 5173", "5173"]);
   await send();
@@ -44,7 +44,7 @@ test("a preview link is made for a port, and one that was found can be picked", 
 
 test("an app that stays on gets a name, an address and a command, and a folder only when one is given", async () => {
   const where = "POST /api/bots/bot_1/boxes";
-  const { fill, send, sent } = await open((sheets, after) => sheets.alwaysOnApp(after), { [where]: () => wrong });
+  const { fill, send, sent } = await open((sheets, done) => sheets.alwaysOnApp({ done }), { [where]: () => wrong });
   fill("Team page", "team", "npm start -- --port $PORT", "");
   await send();
   fill("Team page", "team", "npm start -- --port $PORT", " apps/team ");
@@ -55,7 +55,7 @@ test("an app that stays on gets a name, an address and a command, and a folder o
 
 test("a change to an app goes to its agent in the person's words", async () => {
   const where = "POST /api/bots/cloud/boxes/team/edit";
-  const { sheet, fill, send, sent, done } = await open((sheets, after) => sheets.changeApp({ name: "Team page", slug: "team" }, after), { [where]: () => ({ ok: true }) });
+  const { sheet, fill, send, sent, done } = await open((sheets, done) => sheets.changeApp({ app: { name: "Team page", slug: "team" }, done }), { [where]: () => ({ ok: true }) });
   assert.equal(sheet().querySelector("h2").textContent, "Change Team page");
   fill(" Show the birthdays ");
   await send();

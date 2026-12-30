@@ -152,23 +152,31 @@ async fn undo_and_redo_are_for_a_turn_of_the_chat_that_asks() {
     assert_eq!((status, there()), (409, [true, false]), "{refused}");
 }
 
+/// What the newest answer of `chat` changed.
+async fn newest(dash: &Dashboard, chat: &str) -> Value {
+    dash.get_in(Some(chat), "undo").await["newest"].clone()
+}
+
 #[tokio::test]
 async fn a_page_is_told_what_the_newest_answer_of_its_own_chat_changed() {
     let mut dash = Dashboard::new().await;
     let first = dash.own_chat().await;
-    let newest = async |chat: &str| dash.get_in(Some(chat), "undo").await["newest"].clone();
-    assert_eq!(newest(&first).await, Value::Null, "there is no answer yet");
+    let nothing = newest(&dash, &first).await;
+    assert_eq!(nothing, Value::Null, "there is no answer yet");
     dash.turn("write new.txt").await;
     let (second, mut page) = open_beside(&dash, &first).await;
     page.turn("m1", "please touch second.txt").await;
     let changed = |file: &str| json!({"files": [file], "missed": []});
-    assert_eq!(newest(&first).await, changed("new.txt"));
-    assert_eq!(newest(&second).await, changed("second.txt"));
+    assert_eq!(newest(&dash, &first).await, changed("new.txt"));
+    assert_eq!(newest(&dash, &second).await, changed("second.txt"));
 
     // Files that are not committed yet were changed by an earlier answer, not by this one.
     page.turn("m2", "I only ask").await;
-    assert_eq!(newest(&second).await, json!({"files": [], "missed": []}));
-    assert_eq!(newest(&first).await, changed("new.txt"));
+    assert_eq!(
+        newest(&dash, &second).await,
+        json!({"files": [], "missed": []})
+    );
+    assert_eq!(newest(&dash, &first).await, changed("new.txt"));
 }
 
 #[tokio::test]
