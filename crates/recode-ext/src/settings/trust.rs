@@ -36,7 +36,7 @@ use super::{
     drop_nulls, set_at, value_at,
 };
 use crate::fsutil::{self, ReadError};
-use recode_core::config::{Settings, merge_json};
+use recode_core::config::{BoothNetwork, Settings, merge_json};
 use recode_core::paths::project_settings_file;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -403,6 +403,22 @@ impl LoadedSettings {
             held_back,
             trust,
             merged,
+        })
+    }
+
+    /// The strictest `booth.network` that the project's own file names. It holds whatever the person chose, and
+    /// needs no trust. What cannot be read as one counts as `deny`.
+    pub(crate) fn project_network(&self) -> Option<BoothNetwork> {
+        let project = self.layers.iter();
+        let project = project.filter(|layer| layer.source == SettingsSource::Project);
+        let named = project
+            .filter_map(|layer| value_at(&layer.value, &["booth", "network"]))
+            .filter(|value| !value.is_null())
+            .map(|value| serde_json::from_value(value.clone()).unwrap_or(BoothNetwork::Deny));
+        named.min_by_key(|network| match network {
+            BoothNetwork::Deny => 0,
+            BoothNetwork::Loopback => 1,
+            BoothNetwork::Allow => 2,
         })
     }
 

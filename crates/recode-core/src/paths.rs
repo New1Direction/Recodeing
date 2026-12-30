@@ -171,6 +171,11 @@ impl Dirs {
         self.data.join("outside-sandbox.json")
     }
 
+    /// Records in which folders the person lets commands use the network, inside the sandbox.
+    pub fn sandbox_network_file(&self) -> PathBuf {
+        self.data.join("sandbox-network.json")
+    }
+
     /// Records where Recodeing's own servers listen, so that commands can be kept from them.
     pub fn own_servers_dir(&self) -> PathBuf {
         self.data.join("servers")

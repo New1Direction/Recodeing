@@ -37,6 +37,7 @@ pub mod allowed_outside;
 pub mod builtin_riffs;
 pub mod charts;
 pub mod corrections;
+pub mod folder_network;
 pub mod jsonc;
 pub mod lessons;
 pub mod mcp_catalog;
