@@ -543,6 +543,16 @@ fn access_says_who_decides_about_the_network_and_leaves_a_damaged_file_alone() {
     fx.access(&["network", "on"]);
     shows("Network for commands in this folder: on (you allowed it here).");
 
+    // Without a sandbox it says that there is nothing to stay in.
+    let no_sandbox = "no sandbox at full access";
+    assert!(!fx.access(&["network", "on"]).0.contains(no_sandbox));
+    fx.access(&["full"]);
+    for args in [&["network", "on"][..], &["network"], &[]] {
+        let (said, _) = fx.access(args);
+        assert!(said.contains(no_sandbox), "{said}");
+    }
+    fx.access(&["project"]);
+
     let (said, worked) = fx.access(&["full", "on"]);
     assert!(!worked && said.contains("recode access network"), "{said}");
     fs::write(fx.networks(), "{ not json").unwrap();

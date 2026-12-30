@@ -18,6 +18,7 @@ pub struct AccessNow {
 
 impl AccessNow {
     pub(crate) fn show(self, state: &mut AppState) {
+        let is_about_network = self.gate.is_none();
         if let Some(gate) = self.gate {
             state.status.gate_mode = gate;
         }
@@ -26,6 +27,12 @@ impl AccessNow {
         let is_off = state.status.booth.as_deref() == Some("off");
         state.status.network = self.network.filter(|_| !is_off);
         state.push_notice(&self.notice, false);
+        if is_off && is_about_network {
+            state.push_notice(
+                "There is no sandbox now, so commands have your whole network.",
+                false,
+            );
+        }
         if state.status.asks_first() {
             state.push_notice(
                 "Plan still asks before every change. /mode leaves it.",

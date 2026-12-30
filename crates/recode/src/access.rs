@@ -64,11 +64,11 @@ pub(crate) fn command(what: Option<What>, switch: Option<Switch>) -> Result<()> 
         }
         println!("{}", folder_network::switch(&dirs, &here, to)?);
         println!("It is kept for the terminal, the dashboard, single runs and editors.");
-        return Ok(());
+        return say_without_sandbox(&dirs);
     }
     if let Some(What::Network) = what {
         println!("{}", folder_network::shown(&dirs, &here)?);
-        return Ok(());
+        return say_without_sandbox(&dirs);
     }
     if let Some(access) = level {
         remember(&dirs, access)?;
@@ -85,7 +85,7 @@ pub(crate) fn command(what: Option<What>, switch: Option<Switch>) -> Result<()> 
     }
     println!("{}", folder_network::shown(&dirs, &here)?);
     println!("  recode access network on|off   for this folder; commands stay in the sandbox");
-    Ok(())
+    say_without_sandbox(&dirs)
 }
 
 /// `/access network on|off`: for the running agent, and kept for the folder unless the run saves nothing.
@@ -126,6 +126,16 @@ fn shown_network(agent: &Agent) -> Option<String> {
         BoothNetwork::Loopback => Some("loopback".to_string()),
         BoothNetwork::Allow => Some("allow".to_string()),
     }
+}
+
+/// Full access has no sandbox, so what is said about the network counts at the other levels.
+fn say_without_sandbox(dirs: &Dirs) -> Result<()> {
+    if remembered(dirs)? == Some(Access::Full) {
+        println!(
+            "There is no sandbox at full access, which holds now: commands have your whole network."
+        );
+    }
+    Ok(())
 }
 
 /// What `/access` does to the running agent. `gate` and `options` are those it started with, so that
