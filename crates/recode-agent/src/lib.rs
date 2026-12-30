@@ -385,6 +385,9 @@ pub struct Agent {
     /// so only what came since is counted when the agent goes back to it.
     takes_left: HashMap<TakeId, budget::TakeSpend>,
     cancelled_cleanly: bool,
+    /// What ends the whole session, where a turn can be stopped without that (`agent::stopped`).
+    session_cancel: Option<CancellationToken>,
+    was_stopped: bool,
     /// Replies of this turn that were not used because they looked like they held a credential.
     withheld_replies: usize,
     execution: recode_tools::ExecutionOptions,

@@ -609,6 +609,7 @@
       }
     });
     obs.observe(timeline, { childList: true });
+    document.addEventListener("recode-thread", ({ detail }) => obs.observe(detail, { childList: true }));
   }
 
   async function pickNativeWorkspace() {

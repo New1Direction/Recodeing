@@ -119,11 +119,19 @@ name = "remote_limit"
 required-features = ["labs"]
 
 [[test]]
+name = "stop_turn"
+required-features = ["dashboard"]
+
+[[test]]
 name = "swarm_worker_cli"
 required-features = ["dashboard"]
 
 [[test]]
 name = "switch_dashboard"
+required-features = ["dashboard"]
+
+[[test]]
+name = "two_chats"
 required-features = ["dashboard"]
 
 [[test]]

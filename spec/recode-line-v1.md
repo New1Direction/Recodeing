@@ -562,6 +562,30 @@ automatically resume a saved turn once it has started and been cut; earlier side
 {"type":"cut"}
 ```
 
+### `stop_turn`
+
+**ext** Request that the turn in progress stop now, and stay for the next message. Running tools are
+cancelled, an open question is closed, and messages that wait are not run. The turn then ends with
+[`turn_finished`](#turn_finished-turn_failed-and-idle) and `stop_reason` `cancelled`, not with an error. The next message
+begins another turn of the same conversation. By then the model has what it had said, a result for
+every call of its last reply, and a note that it was stopped. When no turn is running, a notice says
+so and nothing changes.
+
+```json
+{"type":"stop_turn"}
+```
+
+### `reread_memory`
+
+**ext** Read the list of the project's latest conversations again. It is a part of the system prompt, and the agent reads
+it once, when it starts, so that the prompt stays the same. With another list the next request has another prompt, and
+what the provider had cached of the conversation is of no use to it. Only between two turns: while one is running, the
+answer is an `input_error`.
+
+```json
+{"type":"reread_memory"}
+```
+
 ### `answer`
 
 Answer an `ask` line. Send `value`, or `dismissed: true` to close the question without

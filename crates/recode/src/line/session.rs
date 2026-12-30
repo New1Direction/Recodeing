@@ -1,6 +1,7 @@
 //! The turns of a session: one for each message, with what arrives in between and meanwhile.
 
 use super::emitter::Emitter;
+use super::input::parse_command;
 use super::live::{
     PendingQuestion, QuestionRequest, close_question, handle_live, offer_question,
     parse_handoff_command,
@@ -11,7 +12,8 @@ use crate::live_input::{LiveEvent, LiveInput};
 use crate::permissions::UnaskedRefusals;
 use recode_agent::{Agent, AgentError, ApprovalRequest, ChoiceRequest};
 use recode_core::{
-    AgentEvent, Answer, Block, CancellationToken, Delivery, Gain, NoticeLevel, RunId, StopReason,
+    AgentCommand, AgentEvent, Answer, Block, CancellationToken, Delivery, Gain, NoticeLevel, RunId,
+    StopReason,
 };
 use recode_tape::redact::redact_string;
 use std::cell::RefCell;
@@ -42,6 +44,8 @@ pub(super) struct Live {
     shutdown_after_turn: bool,
     is_idle: bool,
     pause: tokio::sync::watch::Sender<bool>,
+    /// Ends the turn that runs, and not the session.
+    stop: Option<CancellationToken>,
 }
 
 /// The questions of the model and of the gate, on their way from the turn.
@@ -63,6 +67,7 @@ impl Live {
             shutdown_after_turn: false,
             is_idle: false,
             pause,
+            stop: None,
         }
     }
 
@@ -73,6 +78,14 @@ impl Live {
             None => std::future::pending().await,
         }
     }
+}
+
+/// Whether what arrived is `command`.
+fn asks_for(event: Option<&LiveEvent>, command: AgentCommand) -> bool {
+    let Some(LiveEvent::Line { number, bytes }) = event else {
+        return false;
+    };
+    parse_command(bytes, *number).is_ok_and(|asked| asked == Some(command))
 }
 
 impl Session<'_> {
@@ -93,6 +106,7 @@ impl Session<'_> {
         live: &mut Live,
     ) -> (RunId, Result<(), AgentError>) {
         agent.set_pause_receiver(live.pause.subscribe());
+        agent.goes_on_after_a_stop(self.cancel.clone());
         let mut asks = Asks {
             choices: mpsc::channel(1),
             approvals: mpsc::channel(1),
@@ -104,7 +118,7 @@ impl Session<'_> {
                 if live.input.is_none() {
                     break;
                 }
-                self.wait_for_input(live).await;
+                self.wait_for_input(agent, live).await;
                 continue;
             };
             live.is_idle = false;
@@ -131,7 +145,11 @@ impl Session<'_> {
             }
             self.say(AgentEvent::TurnFinished {
                 run: run.clone(),
-                stop: StopReason::EndTurn,
+                stop: if agent.was_stopped() {
+                    StopReason::Cancelled
+                } else {
+                    StopReason::EndTurn
+                },
             });
             if live.shutdown_after_turn {
                 break;
@@ -140,18 +158,26 @@ impl Session<'_> {
         (run, Ok(()))
     }
 
-    async fn wait_for_input(&self, live: &mut Live) {
+    async fn wait_for_input(&self, agent: &mut Agent, live: &mut Live) {
         if !live.is_idle {
             self.say(AgentEvent::Idle);
             live.is_idle = true;
         }
         tokio::select! {
-            event = live.next() => self.arrived(event, live, false),
+            event = live.next() => {
+                if asks_for(event.as_ref(), AgentCommand::RereadMemory) {
+                    return agent.reread_memory();
+                }
+                self.arrived(event, live, false)
+            }
             _ = self.cancel.cancelled() => {}
         }
     }
 
     fn arrived(&self, event: Option<LiveEvent>, live: &mut Live, is_running: bool) {
+        if asks_for(event.as_ref(), AgentCommand::StopTurn) {
+            return self.stop_turn(live);
+        }
         let stays_open = handle_live(
             event,
             &mut self.emitter.borrow_mut(),
@@ -164,6 +190,18 @@ impl Session<'_> {
         if !stays_open {
             live.input = None;
         }
+    }
+
+    /// The person stops the turn that runs and stays. What waits is not run; what they write next is.
+    fn stop_turn(&self, live: &Live) {
+        let Some(stop) = &live.stop else {
+            return self.say(AgentEvent::Notice {
+                level: NoticeLevel::Info,
+                text: "No turn is running, so nothing was stopped.".into(),
+            });
+        };
+        self.drop_waiting();
+        stop.cancel();
     }
 
     async fn hand_off(&self, agent: &mut Agent, goal: Option<&str>) {
@@ -218,6 +256,8 @@ impl Session<'_> {
             run,
             delivery,
         };
+        let stop = self.cancel.child_token();
+        live.stop = Some(stop.clone());
         let turn = agent.turn_blocks_observed_with_steering(
             prompt,
             (
@@ -230,7 +270,7 @@ impl Session<'_> {
                 self.is_live.then(|| asks.approvals.0.clone()),
             ),
             || self.next_punch_in(),
-            self.cancel.clone(),
+            stop.clone(),
         );
         tokio::pin!(turn);
         let mut is_cancelled = false;
@@ -244,13 +284,14 @@ impl Session<'_> {
                     self.ask(QuestionRequest::Approval(request), run, live);
                 }
                 event = live.next() => self.arrived(event, live, true),
-                _ = self.cancel.cancelled(), if !is_cancelled => {
+                _ = stop.cancelled(), if !is_cancelled => {
                     is_cancelled = true;
                     self.close_question(live);
                 }
             }
         };
         self.close_question(live);
+        live.stop = None;
         done
     }
 

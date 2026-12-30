@@ -25,6 +25,8 @@ window.RecodeSessionControl = {
 };
 
 function postNativeAttention(kind, title = "", body = "") {
+  // What is said again to a page that joins is no news, and a chat that is done must not hide that another one waits.
+  if (catchingUp || (kind === "clear" && openChats.some((chat) => chat !== at && chat.question))) return;
   try { window.webkit?.messageHandlers?.recodeWindow?.postMessage({ action: "localAttention", kind, title, body }); } catch {}
 }
 
@@ -34,11 +36,10 @@ function answer(value, dismiss = false) {
   if (dismiss) payload.dismissed = true;
   else payload.value = value;
   if (send(payload)) {
-    postNativeAttention("clear");
     answerLine = linesSent;
-    for (const button of ui["question-options"].querySelectorAll("button")) button.disabled = true;
-    for (const input of ui["other-answer"].querySelectorAll("input, button")) input.disabled = true;
-    ui["question-hint"].textContent = "Answer sent. Waiting for the agent to confirm it closed the request.";
+    Object.assign(question, { isAnswered: true, other: ui["other-value"].value });
+    postNativeAttention("clear");
+    drawQuestion();
   }
 }
 
@@ -64,24 +65,39 @@ function showQuestion(event) {
     setStatus("Needs attention");
     return;
   }
-  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other };
+  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other, title: q.title, detail: q.detail, other: at.typed?.id === event.id ? at.typed.other : "" };
   postNativeAttention("approval", kind === "permission" ? "Approval needed" : "Question waiting", safe(q.title));
   answerLine = null;
-  ui.question.hidden = false;
+  drawQuestion();
+  setStatus(...waitingWords());
+}
+
+/** What the page says while the agent waits for an answer. */
+function waitingWords() {
+  return [question.kind === "permission" ? "Approval needed" : "Answer needed", "Waiting for your decision"];
+}
+
+/** Shows what the agent of the chat on the screen asks, if it asks something. */
+function drawQuestion() {
+  if (isAway()) return;
+  ui.question.hidden = !question;
+  if (!question) return;
+  const { kind, options, allowOther, title, detail, other, isAnswered } = question;
   ui["question-kind"].textContent =
     kind === "permission" ? "PERMISSION REQUEST" : "AGENT QUESTION";
-  ui["question-title"].textContent = safe(q.title);
-  ui["question-detail"].hidden = !q.detail;
-  ui["question-detail"].textContent = safe(q.detail || "");
-  const shownChange = showQuestionDetail(kind, q.detail);
-  ui["question-hint"].textContent =
-    kind !== "permission"
+  ui["question-title"].textContent = safe(title);
+  ui["question-detail"].hidden = !detail;
+  ui["question-detail"].textContent = safe(detail || "");
+  const shownChange = showQuestionDetail(kind, detail);
+  ui["question-hint"].textContent = isAnswered
+    ? "Answer sent. Waiting for the agent to confirm it closed the request."
+    : kind !== "permission"
       ? "Choose an option or dismiss the question."
       : shownChange
         ? "Above is exactly what would change. Approval applies once."
-        : `Read the complete proposed call before deciding. Allow once covers this call only.${q.options.length === 3 ? " Always allow covers every later command of that program in this project." : ""}`;
+        : `Read the complete proposed call before deciding. Allow once covers this call only.${options.length === 3 ? " Always allow covers every later command of that program in this project." : ""}`;
   ui["question-options"].replaceChildren();
-  q.options.forEach((option) => {
+  options.forEach((option) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `button ${kind === "permission" && option === "Allow once" ? "primary" : "secondary"}`;
@@ -95,12 +111,9 @@ function showQuestion(event) {
   dismiss.textContent = "Dismiss";
   dismiss.addEventListener("click", () => answer(null, true));
   ui["question-options"].append(dismiss);
-  ui["other-answer"].hidden = !(kind === "choice" && q.allow_other);
-  ui["other-value"].value = "";
-  setStatus(
-    kind === "permission" ? "Approval needed" : "Answer needed",
-    "Waiting for your decision",
-  );
+  ui["other-answer"].hidden = !(kind === "choice" && allowOther);
+  ui["other-value"].value = other;
+  for (const input of ui.question.querySelectorAll("button, input")) input.disabled = Boolean(isAnswered);
 }
 
 // Draws a question's detail: commands and calls in exact code boxes, never as raw markdown.
@@ -181,7 +194,8 @@ function renderStoredOrLiveMessage(event) {
         chatMediaTracker?.resetTurn();
         const shown = chatImages.splitImageRefs(block.text);
         setActiveThreadTitle(shown.text || block.text);
-        entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
+        if (!globalThis.takeWaiting?.(block.text, event.delivery))
+          entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
         firstSent = true;
         active = true;
         controls();
@@ -194,7 +208,8 @@ function renderStoredOrLiveMessage(event) {
         // A page the agent published, or media from a tool/E2E run, shows as a card in the chat.
         const openGallery = () => switchView("pressings");
         insertTimelineCard(!block.is_error && globalThis.RecodeChatVisuals?.pressingCard(event.tool, content, { openGallery }));
-        void chatMediaTracker?.handleToolResult(document, callKey, event.tool?.name, Boolean(block.is_error), content, insertTimelineCard);
+        const insertHere = globalThis.inThisChat?.(insertTimelineCard) ?? insertTimelineCard;
+        void chatMediaTracker?.handleToolResult(document, callKey, event.tool?.name, Boolean(block.is_error), content, insertHere);
       }
     }
   } else if (event.type === "assistant" && event.message && Array.isArray(event.message.content)) {
@@ -250,13 +265,19 @@ function onEvent(event) {
       showReady(event);
     } else if (event.subtype === "input_rejected") {
       entry("warning", "Input not accepted", "not sent", event.message);
+      globalThis.forgetRefused?.(event.refused);
       putBackRefused(event.refused);
-      if (sessionMode !== "live") {
+      if (sessionMode === "live") {
+        // A stop that was meant for the turn of that message has nothing to stop either.
+        if (typeof event.refused !== "string" || !active) globalThis.askAgain?.();
+      } else {
         finishing = true;
         for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
         setStatus("Needs attention", "Stop the turn or close this session");
       }
       controls();
+    } else if (sessionMode === "live" || event.subtype === "not_open" || event.chat) {
+      onChatEvent(event);
     } else if (event.subtype === "error") {
       resetStreaming();
       entry("warning", "Session interrupted", "inspect before retrying", event.message);
@@ -291,6 +312,7 @@ function onEvent(event) {
   if (event.type === "system") {
     switch (event.subtype) {
       case "init":
+        if (typeof event.session_id === "string") takeId = event.session_id;
         setStatus("Working", "The agent is processing your task");
         break;
       case "ask":
@@ -300,7 +322,7 @@ function onEvent(event) {
         if (question && event.id === question.id) {
           question = null;
           answerLine = null;
-          ui.question.hidden = true;
+          drawQuestion();
           postNativeAttention("clear");
           setStatus("Working", "The agent is processing your task");
         }
@@ -309,11 +331,12 @@ function onEvent(event) {
         resetStreaming();
         finalizeActiveToolRows();
         settleActivity();
-        active = false;
+        active = stopping = false;
+        // Nothing waits at the agent any more.
+        giveUp((message) => message.isSent, "The agent did not take it, and the chat says why.");
         setStatus("Ready", "Waiting for your next instruction");
         controls();
-        loadSavedTakes();
-        void loadChanges(false);
+        loadAfterTurn();
         maybeAppendPlanApproveBar();
         void maybeAdvanceRalphLoop();
         break;
@@ -324,7 +347,8 @@ function onEvent(event) {
         break;
       }
       case "meter":
-        showMeter(event);
+        lastMeter = event;
+        if (!isAway()) showMeter(event);
         break;
       case "tool_started": {
         // The call's id ties this row to its call and result. Keying by name let a second
@@ -356,6 +380,7 @@ function onEvent(event) {
       case "turn_failed":
         resetStreaming();
         finalizeActiveToolRows();
+        stopping = false;
         entry("warning", "Turn failed", event.error_code || "error", event.error || "The turn ended with an error.");
         setStatus("Turn failed");
         postNativeAttention("failed", "Turn failed", safe(event.error || "The turn ended with an error."));
@@ -364,13 +389,18 @@ function onEvent(event) {
         resetStreaming();
         finalizeActiveToolRows();
         settleActivity();
-        void loadChanges(false);
+        stopping = false;
+        if (!catchingUp) void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
+          giveUp((message) => message.isStopped);
+          // It was stopped on another page.
+          if (ralphState.active) stopRalphLoop("The agent was stopped.");
           entry("warning", "Turn stopped", "cancellation requested", "Earlier actions may still have had effects. Inspect the project before retrying.");
           setStatus("Stopped", "Turn cancelled");
           controls();
         } else {
+          if (statusWords[0] === "Stopping") setStatus("Working", "The agent was done before it could stop");
           postNativeAttention("completed", "Turn finished", safe(activeThreadTitle || "Ready for your review."));
         }
         break;
@@ -381,12 +411,15 @@ function onEvent(event) {
           event.error_code || "error",
           event.error || "The agent rejected an input.",
         );
-        if (question && answerLine !== null && event.line === answerLine) {
+        if (/live queue is full/.test(event.error)) globalThis.haveNoRoom?.(event.line);
+        // Lines that others sent are counted too, so the number may be another one.
+        if (question && answerLine !== null && (event.line === answerLine || /open question|accepts an answer/.test(event.error))) {
           answerLine = null;
-          for (const input of ui.question.querySelectorAll("button, input"))
-            input.disabled = false;
-          ui["question-hint"].textContent =
-            "That answer was rejected. Review the request and try again or dismiss it.";
+          question.isAnswered = false;
+          drawQuestion();
+          if (!isAway())
+            ui["question-hint"].textContent =
+              "That answer was rejected. Review the request and try again or dismiss it.";
         }
         break;
     }
@@ -394,6 +427,8 @@ function onEvent(event) {
   }
   if (event.type === "user" || event.type === "assistant") {
     renderStoredOrLiveMessage(event);
+    // A correction that waited for the end of a turn: nothing else says so before the model answers.
+    if (event.type === "user" && textBlocks(event.message?.content)) setStatus("Working", "The agent is processing your task");
   } else if (event.type === "result") {
     resetStreaming();
     finalizeActiveToolRows();
@@ -412,8 +447,9 @@ function onEvent(event) {
         event.error_code || "error",
         event.error || "Inspect the project before retrying.",
       );
-    ended = true;
-    active = false;
+    // The next message in a chat starts its agent again, unless the person ended it.
+    ended = sessionMode !== "live" || finishing;
+    active = stopping = false;
     controls();
   }
 }
@@ -422,6 +458,7 @@ function onEvent(event) {
     never goes out without an image it showed in the composer. */
 async function uploadAttachments(attachments) {
   const notes = [];
+  const headers = apiHeaders(true);
   for (const att of attachments) {
     let res;
     let data = {};
@@ -429,7 +466,7 @@ async function uploadAttachments(attachments) {
       res = await fetch("/api/attachments", {
         method: "POST",
         credentials: "same-origin",
-        headers: apiHeaders(true),
+        headers,
         body: JSON.stringify({
           name: att.name,
           mime: att.mime,
@@ -455,11 +492,19 @@ async function uploadAttachments(attachments) {
 async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
+  const isShell = cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
+  // A command or a button brings its own words, which are not in the box.
+  const keepInBox = () => { if (ui.prompt.value !== cleanText) globalThis.putBack?.({ typed: cleanText, images: [] }); };
+  if (!isShell && globalThis.joinsAgain?.() && !connected) {
+    keepInBox();
+    showMagicToast("Not sent yet", "The connection is down. Your message is in the box; send it when the page is connected again.");
+    return false;
+  }
   if (cleanText.trim()) recordPromptHistory(cleanText);
-  hideAtPalette();
+  if (!globalThis.isAway?.()) hideAtPalette();
   timelineFollowing = true;
 
-  if (cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0) {
+  if (isShell) {
     const shellCmd = cleanText.trimStart().slice(1).trim();
     if (!shellCmd) return false;
     ui.prompt.value = "";
@@ -468,6 +513,7 @@ async function submitPromptText(text) {
     return true;
   }
   if (sessionMode === "live" && providersState && window.RecodeAgentReady?.connectedAccounts?.(providersState).length === 0) {
+    keepInBox();
     openModelsModal();
     setModelsFeedback("Connect a model to send your message. It is kept in the message box.");
     return false;
@@ -527,63 +573,64 @@ async function submitPromptText(text) {
     return true;
   }
 
-  let outgoingText = cleanText.trim();
-  if (snapAttachments.length > 0) {
-    const uploaded = await uploadAttachments(snapAttachments);
-    if (!uploaded.ok) {
-      // Nothing is sent: the text and the images stay in the composer to try again.
-      showMagicToast("Message not sent", safe(uploaded.message), "");
-      return false;
-    }
-    outgoingText = outgoingText
-      ? `${outgoingText}\n\n${uploaded.notes.join("\n")}`
-      : `Inspect ${uploaded.notes.join(" and ")}`;
-    pendingAttachments = [];
-    renderComposerAttachments();
-  }
-
-  if (activeOrchestrator === "auto") {
-    await routePromptIfAuto(outgoingText);
-  }
-  if (
-    send({
-      type: "user",
-      delivery: ui.delivery.value,
-      message: { content: outgoingText },
-    })
-  ) {
-    if (ui["session-config"]) ui["session-config"].open = false;
-    rememberSent({ sent: outgoingText, typed: cleanText, images: snapAttachments, startedTurn: !active, firstSent });
-    if (!active)
-      receiptTracker.observe({
-        type: "user",
-        message: { content: [{ type: "text", text: outgoingText }] },
-        attachments: snapAttachments,
-      });
-    firstSent = true;
-    active = true;
-    ui.prompt.value = "";
-    syncBangShellState();
-    setStatus("Working", "Waiting for the agent to accept your task");
+  // The message leaves the box now and stands in the thread. It goes out after what was sent before it, once its images
+  // are in the project and the chat is connected.
+  const here = globalThis.stayHere?.() ?? ((run) => run());
+  const delivery = ui.delivery.value;
+  const message = globalThis.keepWaiting?.({ typed: cleanText, images: snapAttachments, delivery }) ?? {};
+  if (ui.prompt.value === cleanText) ui.prompt.value = "";
+  pendingAttachments = [];
+  renderComposerAttachments();
+  syncBangShellState();
+  const notSent = (why) => {
+    if (!message.isBack) giveBack([message], "Message not sent", why);
     controls();
-    return true;
-  }
-  return false;
+    return false;
+  };
+  const goOut = async () => {
+    if (message.isBack) return false;
+    // The server cannot read half an emoji.
+    let outgoingText = (cleanText.toWellFormed?.() ?? cleanText).trim();
+    if (snapAttachments.length > 0) {
+      const uploaded = await uploadAttachments(snapAttachments);
+      // Nothing is sent: the text and the images are in the composer again.
+      if (!uploaded.ok) return here(() => notSent(safe(uploaded.message)));
+      outgoingText = outgoingText
+        ? `${outgoingText}\n\n${uploaded.notes.join("\n")}`
+        : `Inspect ${uploaded.notes.join(" and ")}`;
+    }
+    if (here(() => activeOrchestrator === "auto")) await here(() => routePromptIfAuto(outgoingText));
+    return here(() => {
+      const came_back = message.cameBack || undefined;
+      if (message.isBack || !send({ type: "user", id: message.id, delivery, came_back, message: { content: outgoingText } }))
+        return notSent("It is back in the box.");
+      if (ui["session-config"]) ui["session-config"].open = false;
+      Object.assign(message, { out: outgoingText, startedTurn: !active, firstSent, after: globalThis.lastLine?.() });
+      globalThis.tagWaiting?.(message);
+      rememberSent({ sent: outgoingText, typed: cleanText, images: snapAttachments, startedTurn: !active, firstSent });
+      if (!active)
+        receiptTracker.observe({
+          type: "user",
+          message: { content: [{ type: "text", text: outgoingText }] },
+          attachments: snapAttachments,
+        });
+      firstSent = true;
+      active = true;
+      setStatus("Working", "Waiting for the agent to accept your task");
+      controls();
+      return true;
+    });
+  };
+  globalThis.reachAgent?.();
+  return globalThis.inTurn ? globalThis.inTurn(goOut) : goOut();
 }
 
 ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   closeOrchestratorMenu();
   hideSlashPalette();
+  const text = ui.prompt.value;
   try {
-    if (pendingAction) {
-      try {
-        await pendingAction;
-      } catch {
-        // Handled by caller.
-      }
-    }
-    const text = ui.prompt.value;
     if (!text.trim() && pendingAttachments.length === 0) return;
     // The send button, like Enter, steers a running turn.
     if (!deliveryChosenByKey && active && ui.delivery) ui.delivery.value = "punch_in";
@@ -591,10 +638,12 @@ ui.composer.addEventListener("submit", async (event) => {
     if (parsed && parsed.kind === "command") {
       ui.prompt.value = "";
       syncPromptRows();
-      await executeSlashCommand(parsed);
+      const run = inThisChat(() => executeSlashCommand(parsed));
+      void whatRuns().then(run);
       return;
     }
-    await submitPromptText(text);
+    // It reads at once how the message is to be delivered.
+    void submitPromptText(text);
     syncPromptRows();
   } finally {
     deliveryChosenByKey = false;

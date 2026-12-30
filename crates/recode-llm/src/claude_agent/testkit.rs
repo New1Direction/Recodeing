@@ -48,6 +48,8 @@ pub struct FakeScenario {
     pub models: Vec<Value>,
     /// Text returned on a plain text turn.
     pub reply_text: String,
+    /// How long a text turn waits after `reply_text`, before its end.
+    pub pause_secs: f64,
     /// Optional thinking text emitted before `reply_text`.
     pub thinking_text: Option<String>,
     /// Model id reported inside `message_start` / `assistant` messages.
@@ -102,6 +104,7 @@ impl Default for FakeScenario {
                 }),
             ],
             reply_text: "COPPER-OTTER".to_string(),
+            pause_secs: 0.0,
             thinking_text: None,
             reported_model: "claude-sonnet-5-5".to_string(),
             tool_calls: Vec::new(),
@@ -141,6 +144,7 @@ impl FakeClaude {
 import json
 import os
 import sys
+import time
 
 CONFIG_PATH = {config_path:?}
 RECORDS_DIR = {records_dir:?}
@@ -198,6 +202,7 @@ def send_text_turn(text, thinking, model):
         idx += 1
     emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": idx, "content_block": {{"type": "text", "text": ""}}}}}})
     emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": idx, "delta": {{"type": "text_delta", "text": text}}}}}})
+    time.sleep(cfg["pause_secs"])
     emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_stop", "index": idx}}}})
     content.append({{"type": "text", "text": text}})
     emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": msg_id, "model": model, "role": "assistant", "content": content, "usage": {{"input_tokens": 12, "output_tokens": 7}}}}}})

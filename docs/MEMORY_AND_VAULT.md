@@ -43,6 +43,8 @@ model can read it back by, `### [take:<id>#<seq> YYYY-MM-DD HH:MMZ] <role>`. Wri
 
 `INDEX.md` lists a project's latest 120 takes, each with its pointer span, `rl_grade`, a preview
 and up to 4 changed files. `global_index.md` lists the latest 200 across projects.
+The model has the first 24 lines of `INDEX.md` in its instructions. The agent reads them when it starts. In the
+dashboard it reads them again when you come back to its chat from another one and it was idle when you left.
 
 The model reads memory with two tools:
 

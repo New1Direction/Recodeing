@@ -279,10 +279,10 @@ async fn rewind(state: &Shared, body: &[u8]) -> Result<Value, Answer> {
 }
 
 impl Shared {
-    /// Refused while this server's chat is at work. `before` what it has to be done.
+    /// Refused while one of this server's chats is at work. `before` what it has to be done.
     pub(crate) async fn refuse_during_a_turn(&self, before: &str) -> Result<(), Answer> {
         if let Some(manager) = &self.live_manager
-            && manager.open_conversation().await.1
+            && manager.is_at_work().await
         {
             let message = format!("Wait for the agent to finish, or stop it, before {before}.");
             return Err(refusal(StatusCode::CONFLICT, "turn_running", &message));

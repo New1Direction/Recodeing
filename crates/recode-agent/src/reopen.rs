@@ -17,7 +17,7 @@
 
 use crate::budget::BudgetError;
 use crate::{AgentError, background};
-use recode_core::{Block, Coded, Effect, Message, RunId, TakeId};
+use recode_core::{Block, Coded, Effect, Message, RunId, StopReason, TakeId};
 use recode_store::{
     ModelCallState, RunRecord, RunState, Store, StoreError, Take, ToolCallRecord, ToolOutcome,
 };
@@ -87,12 +87,15 @@ pub(crate) fn check(db: &Store, take: &Take, root: &str) -> Result<Vec<RunRecord
     if runs.iter().any(|run| run.state == RunState::Running) {
         return Err(ReopenError::AtWork);
     }
-    let died = |id: &RunId| {
-        let mut dead = runs.iter().filter(|run| run.state == RunState::Interrupted);
-        dead.any(|run| run.id == *id)
+    // Its process died, or the person stopped it: the conversation says that nobody knows what the call did.
+    let is_told = |id: &RunId| {
+        let mut told = runs.iter().filter(|run| {
+            run.state == RunState::Interrupted || run.stop == Some(StopReason::Cancelled)
+        });
+        told.any(|run| run.id == *id)
     };
     let open = db.open_tool_calls(Some(&take.id))?;
-    if open.iter().any(|call| !died(&call.run)) {
+    if open.iter().any(|call| !is_told(&call.run)) {
         return Err(ReopenError::UnknownOutcome);
     }
     if runs.last().is_some_and(|run| !may_continue_after(run)) {

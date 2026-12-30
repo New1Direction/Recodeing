@@ -369,3 +369,43 @@
 }
 .project-annotation button { margin-inline: 4px; }
 #project-board .rebot-card-meta { overflow-wrap: anywhere; }
+
+/* ---- several chats (dashboard/11-*.js) ---- */
+
+/* These rows came in when they were new. They stay still when their chat comes back. */
+#timeline > .entry.was-here,
+#timeline > .typing-indicator.was-here {
+  animation: none;
+}
+
+/* The agent has not taken this message yet. Its tag says what it waits for. */
+#timeline > .entry.is-waiting {
+  border-style: dashed;
+}
+
+/* Which chat gets what is typed below. */
+.composer-chat {
+  margin: 0 2px 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chat[hidden] {
+  display: none;
+}
+
+.rail-conv-item[aria-current="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-conv-item.needs-you .rail-conv-age {
+  color: #fbbf24;
+}
+
+:root[data-theme-mode="light"] .rail-conv-item.needs-you .rail-conv-age {
+  color: #b45309;
+}

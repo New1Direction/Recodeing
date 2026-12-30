@@ -1,10 +1,8 @@
 //! What may pass between the page's socket and the agent.
 
 use super::test_state;
-use crate::session_socket::MAX_INPUT_TOTAL;
-use crate::{
-    CUT_LINE, EditorSelection, fits_input_budget, ready_event, session, valid_input, write_input,
-};
+use crate::session_socket::{MAX_INPUT_TOTAL, ready_event};
+use crate::{CUT_LINE, EditorSelection, fits_input_budget, session, valid_input, write_input};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -40,6 +38,8 @@ fn only_supported_bounded_text_inputs_can_reach_child() {
     assert!(valid_input(user, false));
     assert!(!valid_input(r#"{"type":"cut"}"#, false));
     assert!(valid_input(r#"{"type":"cut"}"#, true));
+    assert!(!valid_input(r#"{"type":"stop_turn"}"#, false));
+    assert!(valid_input(r#"{"type":"stop_turn"}"#, true));
     // The page's Dismiss button sends this; the child ends the turn and keeps the session.
     assert!(valid_input(
         r#"{"type":"answer","id":"ask_r_1","dismissed":true}"#,
@@ -47,6 +47,9 @@ fn only_supported_bounded_text_inputs_can_reach_child() {
     ));
     assert!(!valid_input(r#"{"type":"bounce"}"#, true));
     assert!(!valid_input(r#"{"type":"cut","type":"user"}"#, true));
+    // The agent reads line by line, so this would be more than one input.
+    let two = "{\"type\":\"user\",\"message\":{\"content\":\"hello\"},\"more\":[\n{\"type\":\"stop_turn\"}\n]}";
+    assert!(!valid_input(two, true));
     assert!(!valid_input(
         r#"{"type":"user","message":{"content":" "}}"#,
         false
@@ -60,6 +63,15 @@ fn input_budget_keeps_room_for_one_cut() {
     assert!(fits_input_budget(sent, CUT_LINE.len(), true));
     assert!(!fits_input_budget(MAX_INPUT_TOTAL, CUT_LINE.len(), true));
     assert!(!fits_input_budget(usize::MAX, 1, false));
+}
+
+#[test]
+fn input_budget_keeps_room_for_a_stop_before_the_cut() {
+    let stop = "{\"type\":\"stop_turn\"}\n".len();
+    let most = (0..MAX_INPUT_TOTAL).rfind(|sent| fits_input_budget(*sent, 1, false));
+    let sent = most.unwrap() + 1;
+    assert!(fits_input_budget(sent, stop, true));
+    assert!(fits_input_budget(sent + stop, CUT_LINE.len(), true));
 }
 
 #[tokio::test]

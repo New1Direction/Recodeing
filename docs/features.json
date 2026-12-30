@@ -939,7 +939,9 @@
       "tests": [
         "crates/recode-line/tests/decode.rs",
         "crates/recode/tests/live_cli.rs",
-        "crates/recode/tests/line_cli.rs"
+        "crates/recode/tests/line_cli.rs",
+        "crates/recode/tests/stop_turn.rs",
+        "crates/recode-agent/tests/stopped.rs"
       ],
       "depends_on": [
         "line-protocol-output",
@@ -961,6 +963,8 @@
         "line_input_types": [
           "user",
           "cut",
+          "stop_turn",
+          "reread_memory",
           "answer",
           "unsend",
           "bounce",
@@ -8445,11 +8449,13 @@
         "crates/recode-server/ui/dashboard/04-messages.js",
         "crates/recode-server/src/chat_visuals_assets.rs",
         "crates/recode-server/ui/chat-activity.js",
+        "crates/recode-server/ui/dashboard/29-growing-replies.js",
         "crates/recode-server/ui/receipt.js"
       ],
       "tests": [
         "crates/recode-server/tests/chat-activity.test.cjs",
         "crates/recode-server/tests/chat-look.test.cjs",
+        "crates/recode-server/tests/growing-reply.test.cjs",
         "crates/recode-server/tests/receipt.test.cjs"
       ],
       "depends_on": [
@@ -8514,23 +8520,38 @@
       "files": [
         "crates/recode-server/ui/dashboard/06-session.js",
         "crates/recode-server/ui/dashboard/04-messages.js",
+        "crates/recode-server/ui/dashboard/11-chats.js",
         "crates/recode-server/ui/dashboard/11-connect.js",
+        "crates/recode-server/ui/dashboard/11-open-list.js",
+        "crates/recode-server/ui/dashboard/11-waiting.js",
         "crates/recode-server/ui/index.html",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/session_socket.rs",
         "crates/recode-server/src/session.rs",
+        "crates/recode-server/src/session/attach.rs",
+        "crates/recode-server/src/session/changed.rs",
+        "crates/recode-server/src/session/chats.rs",
+        "crates/recode-server/src/session/handed.rs",
         "crates/recode-server/src/session_args.rs"
       ],
       "tests": [
         "crates/recode-server/src/session.rs",
         "crates/recode-server/src/session_args.rs",
+        "crates/recode-server/src/session/chats_tests.rs",
+        "crates/recode-server/src/session/long_chats_tests.rs",
+        "crates/recode-server/tests/chat-actions.test.cjs",
         "crates/recode-server/tests/connection.test.cjs",
+        "crates/recode-server/tests/lost-chats.test.cjs",
+        "crates/recode-server/tests/many-chats.test.cjs",
+        "crates/recode-server/tests/open-chats.test.cjs",
+        "crates/recode-server/tests/rejoin.test.cjs",
         "crates/recode-server/tests/dashboard-browser.cjs",
         "crates/recode-server/src/session_unplugged_tests.rs",
         "crates/recode-server/tests/pressings-view.test.cjs",
         "crates/recode-server/src/pressings_api.rs",
         "crates/recode/tests/dashboard_cli.rs",
         "crates/recode/tests/fork_dashboard.rs",
+        "crates/recode/tests/two_chats.rs",
         "crates/recode-press/tests/it/serve.rs"
       ],
       "depends_on": [
@@ -8595,6 +8616,12 @@
         ],
         "ws_messages_dashboard_made": [
           "ready",
+          "sent",
+          "caught_up",
+          "stopping",
+          "restarted",
+          "changed_elsewhere",
+          "not_open",
           "input_rejected",
           "error",
           "closed"
@@ -8602,6 +8629,7 @@
         "ws_messages_page_to_server": [
           "user",
           "cut",
+          "stop_turn",
           "unsend",
           "shutdown",
           "shutdown_after_turn",

@@ -143,7 +143,7 @@ impl Agent {
             let keep = reply_clean && !different_model && !switching;
             self.note_completed(call_id, &completion, (claim, cost), reply_clean, keep)
                 .await?;
-            if keep && !cancel.is_cancelled() {
+            if keep && (!cancel.is_cancelled() || self.is_stopped(cancel)) {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }
             on_observation(TurnObservation::ModelCompleted {
@@ -160,6 +160,10 @@ impl Agent {
                 ));
             }
             if cancel.is_cancelled() {
+                // The saved conversation has this reply already.
+                if keep && self.is_stopped(cancel) {
+                    self.messages.push(completion.message);
+                }
                 return Err(interrupted());
             }
             if !reply_clean {

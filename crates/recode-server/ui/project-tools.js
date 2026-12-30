@@ -100,6 +100,7 @@
   }
 
   async function launchTeam(args, ui) {
+    const here = globalThis.stayHere?.() ?? ((run) => run());
     const api = await ensureSwarmsLoaded().catch((error) => {
       showMagicToast("Swarms did not open", error.message, "error");
       return null;
@@ -108,15 +109,16 @@
       try {
         const launched = await api.launchFromChat(args);
         if (launched?.coordinatorPrompt) {
-          await submitPromptText(launched.coordinatorPrompt);
+          await here(() => submitPromptText(launched.coordinatorPrompt));
         }
       } catch (error) {
         // The server may already have created the team. Never retry a write automatically.
         showMagicToast("Check Swarms before retrying", error.message, "error");
-        if (!ui.prompt.value) {
+        here(() => {
+          if (ui.prompt.value) return;
           ui.prompt.value = "/swarm " + args;
-          ui.prompt.dispatchEvent(new Event("input", { bubbles: true }));
-        }
+          ui.prompt.dispatchEvent?.(new Event("input", { bubbles: true }));
+        });
       }
     }
   }

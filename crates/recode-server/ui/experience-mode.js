@@ -172,6 +172,7 @@
           idea: tpl.idea,
           template: tpl.id,
         });
+        globalThis.recodeProjectSwitched?.();
         if (starter) globalThis.RecodeBusinessStarters?.setCurrentBundle?.({ ...starter, slug: res.slug || starter.slug });
         const wsLabel = document.getElementById("workspace-name");
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
@@ -180,7 +181,7 @@
         globalThis.RecodeAppCreator?.openPreview?.(res.preview_url || "/app-preview/");
         const promptEl = document.getElementById("prompt");
         if (promptEl) {
-          promptEl.value = customPrompt;
+          promptEl.value = [customPrompt, promptEl.value].filter(Boolean).join("\n\n");
           promptEl.dispatchEvent(new Event("input", { bubbles: true }));
           promptEl.focus();
         }

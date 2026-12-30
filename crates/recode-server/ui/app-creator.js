@@ -259,6 +259,7 @@
           template: tplSel.value,
         });
         closeModal();
+        globalThis.recodeProjectSwitched?.();
         runtimeErrors = [];
         renderRuntimeState();
         const wsLabel = document.getElementById("workspace-name");
@@ -270,11 +271,21 @@
         const promptBox = document.getElementById("prompt");
         const composer = document.getElementById("composer");
         if (promptBox && composer && res.kickoff_prompt) {
-          promptBox.value = res.kickoff_prompt;
-          promptBox.dispatchEvent(new Event("input", { bubbles: true }));
+          // What was not sent in the chats of the other project stays in the box.
+          const unsent = promptBox.value;
+          const write = (...parts) => {
+            promptBox.value = parts.filter(Boolean).join("\n\n");
+            promptBox.dispatchEvent(new Event("input", { bubbles: true }));
+          };
+          write(res.kickoff_prompt);
           const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-          if (!busy) composer.requestSubmit();
-          else promptBox.focus();
+          if (!busy) {
+            composer.requestSubmit();
+            write(promptBox.value, unsent);
+          } else {
+            write(res.kickoff_prompt, unsent);
+            promptBox.focus();
+          }
         }
       } catch (e) {
         err.textContent = e.message;

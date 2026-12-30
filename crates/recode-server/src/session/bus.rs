@@ -6,7 +6,7 @@
 
 use crate::{
     CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, SOCKET_TIMEOUT, Shared,
-    fits_input_budget, notice, ready_event, stop_reason, valid_input, write_input,
+    fits_input_budget, notice, ready_now, stop_reason, valid_input, write_input,
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
@@ -19,7 +19,7 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 
 const SUBSCRIBER_QUEUE: usize = 256;
 const MAX_SUBSCRIBERS: usize = 32;
-const MAX_EVENTS: usize = 50_000;
+pub(super) const MAX_EVENTS: usize = 50_000;
 
 pub(super) struct StreamCheck {
     started: bool,
@@ -84,22 +84,68 @@ impl StreamCheck {
     }
 }
 
+/// A page's line to the chat, until the page is gone.
+struct Subscriber {
+    /// What the page calls it when it comes back. Nobody else knows it.
+    name: String,
+    /// `None` when the page did not keep up, or has another line now.
+    to_page: Option<mpsc::Sender<String>>,
+    /// The page connects anew when it is told that another conversation is in its chat.
+    rejoins: bool,
+    /// Nothing that the page sends on it reaches the agent any more.
+    is_refused: bool,
+}
+
 #[derive(Default)]
 pub(super) struct SessionBus {
     next_id: u64,
-    subscribers: HashMap<u64, mpsc::Sender<String>>,
+    subscribers: HashMap<u64, Subscriber>,
 }
 
 impl SessionBus {
     pub(super) fn subscribe(&mut self) -> Option<(u64, mpsc::Receiver<String>)> {
-        if self.subscribers.len() >= MAX_SUBSCRIBERS {
+        if self.subscriber_count() >= MAX_SUBSCRIBERS {
             return None;
         }
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
         let (tx, rx) = mpsc::channel(SUBSCRIBER_QUEUE);
-        self.subscribers.insert(id, tx);
+        let line = Subscriber {
+            name: recode_core::RunId::new().to_string(),
+            to_page: Some(tx),
+            rejoins: false,
+            is_refused: false,
+        };
+        self.subscribers.insert(id, line);
         Some((id, rx))
+    }
+
+    pub(super) fn name_of(&self, id: u64) -> Option<&str> {
+        self.subscribers.get(&id).map(|one| one.name.as_str())
+    }
+
+    /// The page that knows its line by `name` gets another one.
+    pub(super) fn replace(&mut self, name: &str) {
+        for one in self.subscribers.values_mut().filter(|one| one.name == name) {
+            (one.to_page, one.is_refused) = (None, true);
+        }
+    }
+
+    pub(super) fn expect_anew(&mut self, id: u64) {
+        if let Some(one) = self.subscribers.get_mut(&id) {
+            one.rejoins = true;
+        }
+    }
+
+    /// The pages that connect anew have to do so before they can send something.
+    pub(super) fn refuse_until_anew(&mut self) {
+        for one in self.subscribers.values_mut().filter(|one| one.rejoins) {
+            one.is_refused = true;
+        }
+    }
+
+    pub(super) fn is_refused(&self, id: u64) -> bool {
+        self.subscribers.get(&id).is_some_and(|one| one.is_refused)
     }
 
     pub(super) fn unsubscribe(&mut self, id: u64) {
@@ -107,19 +153,21 @@ impl SessionBus {
     }
 
     pub(super) fn subscriber_count(&self) -> usize {
-        self.subscribers.len()
+        self.senders().len()
     }
 
     pub(super) fn senders(&self) -> Vec<(u64, mpsc::Sender<String>)> {
         self.subscribers
             .iter()
-            .map(|(id, tx)| (*id, tx.clone()))
+            .filter_map(|(id, one)| Some((*id, one.to_page.clone()?)))
             .collect()
     }
 
     pub(super) fn prune(&mut self, dead: &[u64]) {
         for id in dead {
-            self.subscribers.remove(id);
+            if let Some(one) = self.subscribers.get_mut(id) {
+                one.to_page = None;
+            }
         }
     }
 }
@@ -180,8 +228,8 @@ pub(super) async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>
         return;
     };
     let mut stderr = child.take_stderr().map(stop_reason::relay);
-    let ready = ready_event(
-        &state.config,
+    let ready = ready_now(
+        &state,
         state.config.intro.provider.as_deref(),
         state.config.intro.model.as_deref(),
         None,
@@ -208,7 +256,7 @@ pub(super) async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
                     let size = line.len().saturating_add(1);
-                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut)));
+                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(recode_line::InMessage::Cut | recode_line::InMessage::StopTurn)));
                     if size > MAX_INPUT_LINE || !fits_input_budget(sent_bytes, size, is_cut)
                         || !valid_input(&line, first_sent) {
                         notice(&mut socket, "input_rejected", "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.").await;

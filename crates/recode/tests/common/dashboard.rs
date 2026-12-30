@@ -20,7 +20,8 @@ const WAIT: Duration = Duration::from_secs(20);
 type Requests = Arc<Mutex<Vec<Value>>>;
 
 /// Answers as Anthropic's API does: after a tool call when the person asks to read or write, late when they ask
-/// to wait, and with an error when they ask it to break.
+/// to wait, with a break before the end when they ask it to speak slowly, and with an error when they ask it to
+/// break.
 async fn answer(mut stream: TcpStream, requests: Requests) {
     let mut reader = BufReader::new(&mut stream);
     let mut length = 0;
@@ -58,25 +59,35 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         let _ = stream.write_all(refused).await;
         return;
     }
-    if last.contains("wait") {
+    if last.contains("wait long") {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    } else if last.contains("wait") {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
-    let (text, call) = if last.contains("tool_result") {
-        ("Reply after the tool", None)
+    let write = json!({"path": "new.txt", "content": "written by the agent"});
+    let (text, calls) = if last.contains("tool_result") {
+        ("Reply after the tool", vec![])
     } else if last.contains("read a.txt") {
-        (
-            "Let me look.",
-            Some(("read_file", json!({"path": "a.txt"}))),
-        )
+        let input = json!({"path": "a.txt"});
+        ("Let me look.", vec![("read_file", input)])
     } else if last.contains("write new.txt") {
-        let input = json!({"path": "new.txt", "content": "written by the agent"});
-        ("Writing it.", Some(("write_file", input)))
+        ("Writing it.", vec![("write_file", write)])
     } else if let Some((_, rest)) = last.split_once("please touch ") {
         let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
         let input = json!({"command": format!("touch {path}")});
-        ("Leaving.", Some(("execute_command", input)))
+        ("Leaving.", vec![("execute_command", input)])
+    } else if let Some((_, rest)) = last.split_once("please add to ") {
+        let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
+        let input = json!({"command": format!("echo more >> {path}")});
+        ("Adding a line.", vec![("execute_command", input)])
+    } else if last.contains("run something long") {
+        let input = json!({"command": long_command()});
+        (
+            "Running it.",
+            vec![("execute_command", input), ("write_file", write)],
+        )
     } else {
-        ("A plain reply", None)
+        ("A plain reply", vec![])
     };
     // $10 with `claude-sonnet-5-5`.
     let output = if last.contains("costly") {
@@ -92,19 +103,19 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
         json!({"type": "content_block_stop", "index": 0}),
     ];
-    let stop = if call.is_some() {
-        "tool_use"
-    } else {
+    let stop = if calls.is_empty() {
         "end_turn"
+    } else {
+        "tool_use"
     };
-    if let Some((name, input)) = call {
+    for (at, (name, input)) in (1..).zip(calls) {
         events.push(
-            json!({"type": "content_block_start", "index": 1, "content_block":
-            {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}}),
+            json!({"type": "content_block_start", "index": at, "content_block":
+            {"type": "tool_use", "id": format!("toolu_{at}"), "name": name, "input": {}}}),
         );
-        events.push(json!({"type": "content_block_delta", "index": 1, "delta":
+        events.push(json!({"type": "content_block_delta", "index": at, "delta":
             {"type": "input_json_delta", "partial_json": input.to_string()}}));
-        events.push(json!({"type": "content_block_stop", "index": 1}));
+        events.push(json!({"type": "content_block_stop", "index": at}));
     }
     events.push(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": output}}));
     events.push(json!({"type": "message_stop"}));
@@ -119,7 +130,35 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all((head + &body).as_bytes()).await;
+    let slowly = last.contains("speak slowly");
+    let end = slowly.then(|| body.find("event: content_block_stop"));
+    let (first, rest) = body.split_at(end.flatten().unwrap_or(body.len()));
+    let _ = stream.write_all((head + first).as_bytes()).await;
+    if !rest.is_empty() {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = stream.write_all(rest.as_bytes()).await;
+    }
+}
+
+/// A `sleep` that no other test program has.
+pub fn long_sleep() -> String {
+    format!("sleep 31.{}", std::process::id())
+}
+
+/// What the model runs when it is asked to run something long. It says when it has begun.
+pub fn long_command() -> String {
+    let sleep = long_sleep();
+    format!("echo begun | tee begun.txt; {sleep}; touch late.txt")
+}
+
+/// Whether `event` is the one that the agent or the dashboard calls `subtype`.
+pub fn is(event: &Value, subtype: &str) -> bool {
+    event["subtype"] == subtype
+}
+
+/// A message of the person's, as the page sends it.
+pub fn message(id: &str, text: &str) -> Value {
+    json!({"type": "user", "id": id, "message": {"content": text}})
 }
 
 /// What a person does after reading the settings file of a project.
@@ -139,13 +178,76 @@ pub fn trust(top: &Path, folder: &str) {
     assert_eq!(granted["settings_status"], "trusted", "{granted}");
 }
 
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect as a page does. `query` says which chat, and what of it the page has already.
+async fn connect(origin: &str, token: &str, query: &str) -> Socket {
+    let mut request = format!("{}/session{query}", origin.replace("http:", "ws:"))
+        .into_client_request()
+        .unwrap();
+    let headers = request.headers_mut();
+    headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+    let protocol = HeaderValue::from_str(&format!("recode-v1.{token}")).unwrap();
+    headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
+/// The next event, or `None` when the dashboard closed the connection.
+async fn next_event(socket: &mut Socket) -> Option<Value> {
+    loop {
+        match timeout(WAIT, socket.next()).await.unwrap() {
+            Some(Ok(Message::Text(text))) => return Some(serde_json::from_str(&text).unwrap()),
+            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return None,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+/// One more page on the dashboard, beside the one that `Dashboard` holds itself.
+pub struct Page(Socket);
+
+impl Page {
+    /// The next event, or `None` when the dashboard closed the connection.
+    pub async fn event(&mut self) -> Option<Value> {
+        next_event(&mut self.0).await
+    }
+
+    /// The events up to the first one that `last` is true for, which comes last.
+    pub async fn until(&mut self, last: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let mut events = Vec::new();
+        loop {
+            let event = self.event().await;
+            let event = event.unwrap_or_else(|| panic!("closed after {events:#?}"));
+            let is_last = last(&event);
+            events.push(event);
+            if is_last {
+                return events;
+            }
+        }
+    }
+
+    pub async fn send(&mut self, line: Value) {
+        self.send_text(&line.to_string()).await;
+    }
+
+    pub async fn send_text(&mut self, text: &str) {
+        self.0.send(Message::Text(text.into())).await.unwrap();
+    }
+
+    /// Send a message, and give what the page is told until the agent waits for the next one.
+    pub async fn turn(&mut self, id: &str, text: &str) -> Vec<Value> {
+        self.send(message(id, text)).await;
+        self.until(|event| is(event, "idle")).await
+    }
+}
+
 /// The real dashboard on a project in a folder of its own.
 pub struct Dashboard {
     pub top: tempfile::TempDir,
     pub child: Child,
     origin: String,
     token: String,
-    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: Socket,
     requests: Requests,
 }
 
@@ -205,14 +307,7 @@ impl Dashboard {
             }
         };
         let (origin, token) = link.split_once("/#").unwrap();
-        let mut request = format!("{}/session", origin.replace("http:", "ws:"))
-            .into_client_request()
-            .unwrap();
-        let headers = request.headers_mut();
-        headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
-        let protocol = HeaderValue::from_str(&format!("recode-v1.{token}")).unwrap();
-        headers.insert(header::SEC_WEBSOCKET_PROTOCOL, protocol);
-        let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let socket = connect(origin, token, "").await;
         Self {
             origin: origin.to_string(),
             token: token.to_string(),
@@ -229,16 +324,41 @@ impl Dashboard {
     }
 
     pub async fn event(&mut self) -> Value {
-        loop {
-            let message = timeout(WAIT, self.socket.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            if let Message::Text(text) = message {
-                return serde_json::from_str(&text).unwrap();
-            }
-        }
+        next_event(&mut self.socket).await.unwrap()
+    }
+
+    /// Open one more page. `query` says which chat, and what of it the page has already.
+    pub async fn page(&self, query: &str) -> Page {
+        self.page_of(&self.token, query).await
+    }
+
+    /// Like `page`, for whoever has the link with `token`.
+    pub async fn page_of(&self, token: &str, query: &str) -> Page {
+        Page(connect(&self.origin, token, query).await)
+    }
+
+    /// End the link with the id `share`.
+    pub async fn revoke(&self, share: &str) {
+        let request = reqwest::Client::new().delete(format!("{}/api/shares/{share}", self.origin));
+        let request = request
+            .bearer_auth(&self.token)
+            .header("Origin", &self.origin);
+        assert_eq!(request.send().await.unwrap().status().as_u16(), 200);
+    }
+
+    /// The name of the chat that this page itself shows. Ask before anything else.
+    pub async fn own_chat(&mut self) -> String {
+        let ready = self.event().await;
+        assert_eq!(ready["subtype"], "ready", "{ready}");
+        let name = ready["chat"].as_str();
+        name.expect("a chat has a name").to_string()
+    }
+
+    /// A page on `chat` that has been told everything there is.
+    pub async fn page_on(&self, chat: &str) -> Page {
+        let mut page = self.page(&format!("?chat={chat}")).await;
+        page.until(|event| is(event, "caught_up")).await;
+        page
     }
 
     pub async fn send(&mut self, text: &str) {
@@ -269,6 +389,17 @@ impl Dashboard {
         self.try_call(path, body).await.unwrap()
     }
 
+    /// Like `call`, from the page that shows `chat`.
+    pub async fn call_in(&self, chat: &str, path: &str, body: Value) -> (u16, Value) {
+        let request = reqwest::Client::new().post(format!("{}/api/{path}", self.origin));
+        let request = request
+            .bearer_auth(&self.token)
+            .header("Origin", &self.origin)
+            .header("x-recode-chat", chat);
+        let answer = request.json(&body).send().await.unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
     /// Like `call`, for a dashboard that may end before it answers.
     pub async fn try_call(&self, path: &str, body: Value) -> reqwest::Result<(u16, Value)> {
         let request = reqwest::Client::new().post(format!("{}/api/{path}", self.origin));
@@ -281,8 +412,17 @@ impl Dashboard {
 
     /// What the page would be told by `path`.
     pub async fn get(&self, path: &str) -> Value {
+        self.get_in(None, path).await
+    }
+
+    /// Like `get`, from the page that shows `chat`.
+    pub async fn get_in(&self, chat: Option<&str>, path: &str) -> Value {
         let request = reqwest::Client::new().get(format!("{}/api/{path}", self.origin));
-        let answer = request.bearer_auth(&self.token).send().await.unwrap();
+        let mut request = request.bearer_auth(&self.token);
+        if let Some(chat) = chat {
+            request = request.header("x-recode-chat", chat);
+        }
+        let answer = request.send().await.unwrap();
         assert_eq!(answer.status().as_u16(), 200, "{path}");
         answer.json().await.unwrap()
     }
@@ -313,6 +453,11 @@ impl Dashboard {
             (model, request["messages"].to_string())
         };
         requests.iter().map(of).collect()
+    }
+
+    /// What the model was told before the conversation, in the last request.
+    pub fn prompt(&self) -> String {
+        self.requests.lock().unwrap().last().unwrap()["system"].to_string()
     }
 
     /// What the model was sent last, as text.

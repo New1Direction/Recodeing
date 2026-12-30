@@ -25,11 +25,17 @@ node --test crates/recode-server/tests/pick-and-snow.test.cjs
 node --test crates/recode-server/tests/unknown-not-zero.test.cjs
 node --test crates/recode-server/tests/page-parts.test.cjs
 node --test crates/recode-server/tests/export.test.cjs
+node --test crates/recode-server/tests/growing-reply.test.cjs
 node --test crates/recode-server/tests/not-saved.test.cjs
 node --test crates/recode-server/tests/dollars.test.cjs
 node --test crates/recode-server/tests/capture-and-remote.test.cjs
 node --test crates/recode-server/tests/climb.test.cjs
 node --test crates/recode-server/tests/connection.test.cjs
+node --test crates/recode-server/tests/open-chats.test.cjs
+node --test crates/recode-server/tests/many-chats.test.cjs
+node --test crates/recode-server/tests/lost-chats.test.cjs
+node --test crates/recode-server/tests/rejoin.test.cjs
+node --test crates/recode-server/tests/chat-actions.test.cjs
 node --test crates/recode-server/tests/run-choices.test.cjs
 node --test crates/recode-server/tests/field.test.cjs
 node --test crates/recode-press/tests/gallery.test.cjs

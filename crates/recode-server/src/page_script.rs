@@ -36,7 +36,10 @@ parts![
     "08-models.js",
     "09-themes.js",
     "10-sandbox.js",
+    "11-chats.js",
     "11-connect.js",
+    "11-open-list.js",
+    "11-waiting.js",
     "12-workspaces.js",
     "13-permissions-and-memory.js",
     "14-slash-commands.js",
@@ -54,6 +57,7 @@ parts![
     "26-threads.js",
     "27-gate-and-automations.js",
     "28-loop-and-dictation.js",
+    "29-growing-replies.js",
 ];
 
 /// The script put together from the parts in the live UI folder.

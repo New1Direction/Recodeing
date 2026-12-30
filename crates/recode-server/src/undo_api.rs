@@ -6,13 +6,19 @@
 //! Undo and redo do not start while a turn runs in the project, wait for a rewind to a checkpoint and for
 //! each other, and run to their end when the tab that asked is closed.
 //!
+//! All open chats work in the same project. A page that says which chat it shows gets that chat's newest turn
+//! undone, not another's. What another chat changed while the turn ran stays, and the answer names it. When both
+//! changed the same file, nothing is undone.
+//!
 //! # Limits
 //!
+//! - Whose a change is, is known as far as [`crate::session::changed`] says. Otherwise it goes with the turn.
 //! - A turn of a program started with `--no-save`, or of 1.31.0 and earlier, outside this dashboard is not
 //!   seen.
 
+use crate::session::chats::{CHAT_HEADER, asked_for, chat_closed};
 use crate::state_reply::{Refusal, respond};
-use crate::{Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, status_response};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -20,14 +26,20 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use recode_core::paths::Dirs;
+use recode_core::{MessageId, TakeId};
 use recode_ext::turn_undo;
+use recode_store::{Store, StoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// How many files a refusal names.
+const NAMED: usize = 5;
+
 #[derive(Debug, Deserialize, Default)]
-struct ApplyUndoReq {
+struct WhichTurn {
     #[serde(default)]
     id: Option<String>,
 }
@@ -100,45 +112,124 @@ fn outcome(done: Result<turn_undo::TurnUndoOutcome, String>) -> Result<Value, Re
     Ok(json!({ "ok": true, "outcome": outcome }))
 }
 
+fn which_turn(body: &[u8]) -> Result<WhichTurn, Refusal> {
+    match body {
+        [] => Ok(WhichTurn::default()),
+        body if body.len() > 4096 => {
+            let status = StatusCode::PAYLOAD_TOO_LARGE;
+            Err(Refusal::new(status, "payload too large"))
+        }
+        body => serde_json::from_slice(body).map_err(|error| {
+            Refusal::new(StatusCode::BAD_REQUEST, &format!("invalid JSON: {error}"))
+        }),
+    }
+}
+
+/// Takes back the newest turn of the conversation `take`, but not what another chat changed while it ran.
+fn undo_own(
+    state: &Shared,
+    take: Option<&str>,
+    project: &Path,
+    data: Option<&Path>,
+) -> Result<Value, Refusal> {
+    let status = turn_undo::status(project, data)?;
+    let nothing = || {
+        let said = ["This chat has no turn that can be undone.".to_owned()].into_iter();
+        let said: Vec<String> = said.chain(turn_undo::missed_text(&status.missed)).collect();
+        Refusal::new(StatusCode::CONFLICT, &said.join(" "))
+    };
+    let unread = |error: StoreError| Refusal::from(format!("This chat cannot be read: {error}"));
+    let (Some(chats), Some(file)) = (&state.live_manager, &state.config.db_path) else {
+        return Err(nothing());
+    };
+    let take = take.and_then(|take| TakeId::parse(take).ok());
+    let take = take.ok_or_else(nothing)?;
+    let store = Store::open(file).map_err(unread)?;
+    for turn in status.undo_entries.iter().rev() {
+        let Some(Ok(message)) = turn.message.as_deref().map(MessageId::parse) else {
+            continue;
+        };
+        match store.message(&take, &message) {
+            Ok(_) => {}
+            Err(StoreError::NoSuchMessage { .. }) => continue,
+            Err(error) => return Err(unread(error)),
+        }
+        let whose = chats.whose(take.as_str(), &(message.unix_ms()..=turn.created_ms));
+        let of_turn = |some: &HashSet<String>| -> Vec<&str> {
+            let files = turn.files.iter().map(|file| file.path.as_str());
+            files.filter(|file| some.contains(*file)).collect()
+        };
+        let (left, both) = (of_turn(&whose.others), of_turn(&whose.both));
+        if !left.is_empty() && left.len() == turn.files.len() {
+            // This chat only asked something while others changed files.
+            continue;
+        }
+        if !both.is_empty() {
+            let more = if both.len() > NAMED {
+                " and others"
+            } else {
+                ""
+            };
+            let why = format!(
+                "Nothing was undone: another chat also changed {}{more} while this turn ran. Look under Changes, \
+                 and take back by hand what should go.",
+                both[..both.len().min(NAMED)].join(", ")
+            );
+            return Err(Refusal::new(StatusCode::CONFLICT, &why));
+        }
+        let mut undone = outcome(turn_undo::undo_latest(
+            project,
+            data,
+            Some(&turn.id),
+            &whose.others,
+        ))?;
+        undone["left"] = json!(left);
+        return Ok(undone);
+    }
+    Err(nothing())
+}
+
 async fn post_undo(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    if body.len() > 4096 {
-        return json_response(
-            &state,
-            StatusCode::PAYLOAD_TOO_LARGE,
-            json!({ "error": "payload too large" }),
-        );
-    }
-    let req: ApplyUndoReq = if body.is_empty() {
-        ApplyUndoReq::default()
-    } else {
-        match serde_json::from_slice(&body) {
-            Ok(v) => v,
-            Err(e) => {
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": format!("invalid JSON: {e}") }),
-                );
-            }
-        }
+    let wanted = match which_turn(&body) {
+        Ok(wanted) => wanted.id,
+        Err(refused) => return refused.answer(&state),
     };
+    let names_a_chat = state.live_manager.is_some() && headers.contains_key(CHAT_HEADER);
+    let of_chat = match asked_for(&state, &headers) {
+        _ if wanted.is_some() || !names_a_chat => None,
+        Some(chat) => Some(chat.open_conversation().await.0),
+        None => return chat_closed(&state),
+    };
+    let shared = state.clone();
     move_files(&state, "undoing a turn", move |project, data| {
+        if let Some(take) = of_chat {
+            return undo_own(&shared, take.as_deref(), project, data);
+        }
         turn_undo::status(project, data)?;
-        outcome(turn_undo::undo_latest(project, data, req.id.as_deref()))
+        outcome(turn_undo::undo_latest(
+            project,
+            data,
+            wanted.as_deref(),
+            &HashSet::new(),
+        ))
     })
     .await
 }
 
-async fn post_redo(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn post_redo(State(state): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    move_files(&state, "redoing a turn", |project, data| {
+    let wanted = match which_turn(&body) {
+        Ok(wanted) => wanted.id,
+        Err(refused) => return refused.answer(&state),
+    };
+    move_files(&state, "redoing a turn", move |project, data| {
         turn_undo::status(project, data)?;
-        outcome(turn_undo::redo_latest(project, data))
+        outcome(turn_undo::redo_latest(project, data, wanted.as_deref()))
     })
     .await
 }

@@ -182,7 +182,8 @@
         setIco(b, "check", `Executing ${chosen.length} step(s)...`, 13);
         const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
         if (composer && !busy) {
-          setTimeout(() => composer.requestSubmit(), 40);
+          const go = () => composer.requestSubmit();
+          setTimeout(globalThis.inThisChat?.(go) ?? go, 40);
         } else {
           promptEl.focus();
         }
@@ -212,36 +213,36 @@
     return card;
   }
 
-  function inspectLatestAssistantReply() {
-    const entries = document.querySelectorAll("#timeline .entry.assistant");
+  function inspectLatestAssistantReply(thread, isPlanMode) {
+    const entries = thread.querySelectorAll(".entry.assistant");
     const last = entries[entries.length - 1];
     if (!last || last.querySelector(".rc-plan-card")) return;
-    const text = last.innerText || last.textContent || "";
-    const steps = extractPlanSteps(text, isPlanModeActive());
+    // A thread that is not on the screen has no layout, and so no lines: what was written has them.
+    const written = thread.hidden ? globalThis.recodeWrittenText?.(last) : "";
+    const text = written || last.innerText || last.textContent || "";
+    const steps = extractPlanSteps(text, isPlanMode);
     if (steps.length < 2) return;
     last.append(buildPlanCard(steps));
   }
 
   function watchPlanCompletions() {
-    const stateEl = document.getElementById("state");
-    if (!stateEl || typeof MutationObserver === "undefined") return;
-    let wasBusy = false;
-    const obs = new MutationObserver(() => {
-      const txt = (stateEl.textContent || "").trim().toLowerCase();
+    // The threads whose agent is at work. Each open chat has a thread of its own.
+    const busy = new WeakSet();
+    document.addEventListener("recode-status", ({ detail: { label, thread, mode } }) => {
+      const txt = String(label || "").trim().toLowerCase();
       const busyNow =
         txt.includes("running") ||
         txt.includes("thinking") ||
         txt.includes("working") ||
         txt.includes("streaming");
       if (busyNow) {
-        wasBusy = true;
+        busy.add(thread);
         return;
       }
-      if (!wasBusy || !txt.includes("ready")) return;
-      wasBusy = false;
-      setTimeout(inspectLatestAssistantReply, 60);
+      if (!busy.has(thread) || !txt.includes("ready")) return;
+      busy.delete(thread);
+      setTimeout(() => inspectLatestAssistantReply(thread, mode === "plan"), 60);
     });
-    obs.observe(stateEl, { childList: true, characterData: true, subtree: true });
   }
 
   if (document.readyState === "loading") {

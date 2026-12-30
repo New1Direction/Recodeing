@@ -255,8 +255,7 @@
     return { repo: target, query: m[2].trim() };
   }
 
-  function renderExternalLibrarianCard(data) {
-    const timeline = document.getElementById("timeline");
+  function renderExternalLibrarianCard(data, timeline) {
     if (!timeline) return;
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const card = make("article", "entry assistant ft-lib-entry");
@@ -305,11 +304,13 @@
       ev.stopImmediatePropagation();
       promptBox.value = "";
       promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-      const stateEl = document.getElementById("state");
-      if (stateEl) stateEl.textContent = `Cloning ${parsed.repo}…`;
+      // The chat it is asked in, whichever is on the screen by the time the answer comes.
+      const here = globalThis.stayHere?.() ?? ((run) => run());
+      const thread = document.getElementById("timeline");
+      globalThis.setStatus?.(`Cloning ${parsed.repo}…`);
       try {
         const res = await api("POST", "/api/librarian/external", parsed);
-        renderExternalLibrarianCard(res);
+        renderExternalLibrarianCard(res, thread);
       } catch (e) {
         renderExternalLibrarianCard({
           repo: parsed.repo,
@@ -318,9 +319,9 @@
           engine: "local",
           summary: e.message,
           matches: [],
-        });
+        }, thread);
       } finally {
-        if (stateEl) stateEl.textContent = "Ready";
+        here(() => globalThis.setStatus?.(active ? "Working" : "Ready"));
       }
     }, true);
   }

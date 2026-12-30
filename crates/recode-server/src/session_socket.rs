@@ -3,7 +3,7 @@
 use crate::request_auth::authenticate_ws_with_identity;
 use crate::{DashboardConfig, Shared, session};
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use recode_line::{InBlock, InMessage};
@@ -16,11 +16,13 @@ pub(crate) const MAX_INPUT_LINE: usize = 16 * 1024;
 pub(crate) const MAX_INPUT_TOTAL: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_LINE: usize = 1024 * 1024;
 pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
+const STOP_LINE: &[u8] = b"{\"type\":\"stop_turn\"}\n";
 pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(crate) async fn upgrade(
     State(state): State<Arc<Shared>>,
+    Query(wanted): Query<session::attach::Wanted>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -54,10 +56,16 @@ pub(crate) async fn upgrade(
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
         .protocols([selected_protocol])
-        .on_upgrade(move |socket| session::handle_socket_with_identity(socket, state, ident))
+        .on_upgrade(move |socket| {
+            session::handle_socket_with_identity(socket, state, ident, wanted)
+        })
 }
 
 pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
+    // The agent reads line by line: whatever follows a line break would be another input.
+    if line.contains('\n') {
+        return false;
+    }
     let Ok(Some(input)) = recode_line::parse_in_line(line, 1) else {
         return false;
     };
@@ -67,17 +75,24 @@ pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
         }
         InMessage::Answer { .. }
         | InMessage::Cut
+        | InMessage::StopTurn
         | InMessage::Pause
         | InMessage::Resume
         | InMessage::Unsend { .. }
         | InMessage::ShutdownAfterTurn
         | InMessage::Shutdown => first_sent,
-        InMessage::Bounce => false,
+        // The dashboard itself says when: see `session::came_back`.
+        InMessage::Bounce | InMessage::RereadMemory => false,
     }
 }
 
+/// Whether `next` more bytes may be sent. Room is kept for a stop, and for a cut after that.
 pub(crate) fn fits_input_budget(sent: usize, next: usize, is_cut: bool) -> bool {
-    let reserve = if is_cut { 0 } else { CUT_LINE.len() };
+    let reserve = if is_cut {
+        0
+    } else {
+        STOP_LINE.len() + CUT_LINE.len()
+    };
     sent.checked_add(next)
         .and_then(|size| size.checked_add(reserve))
         .is_some_and(|size| size <= MAX_INPUT_TOTAL)
@@ -166,6 +181,22 @@ pub(crate) fn ready_event(
         "provider_verified": false,
         "editor_context": editor,
     })
+}
+
+/// [`ready_event`] with the project that is open now. The dashboard may have been started in another one.
+pub(crate) fn ready_now(
+    state: &Shared,
+    provider: Option<&str>,
+    model: Option<&str>,
+    orchestrator: Option<&str>,
+    take_id: Option<&str>,
+) -> Value {
+    let mut ready = ready_event(&state.config, provider, model, orchestrator, take_id);
+    let project = state.current_project();
+    let project = project.to_str().and_then(|name| display_field(name, 4096));
+    ready["project_redacted"] = project.as_ref().is_some_and(|name| name.1).into();
+    ready["project"] = project.map(|name| name.0).into();
+    ready
 }
 
 pub(crate) async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {

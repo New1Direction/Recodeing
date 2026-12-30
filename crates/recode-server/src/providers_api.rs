@@ -15,6 +15,7 @@
 //! - The built-in model list is a starting point, not what an account can use. Only the ChatGPT
 //!   plan's list is read from the provider.
 
+use crate::project_switch::RoutingSelectionState;
 use crate::state_reply::not_kept;
 use crate::{ModelOption, Shared, api_authenticated, json_response, status_response};
 use axum::{
@@ -478,12 +479,17 @@ pub(crate) async fn get_providers(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    providers_response(&state, None).await
+    providers_response(&state, &headers, None).await
 }
 
-/// The providers payload. `notice` is a sentence for the person, with the top-level name it is sent
-/// under: `chatgpt_notice` about the ChatGPT sign-in, `not_saved` about a choice that is not kept.
-async fn providers_response(state: &Arc<Shared>, notice: Option<(&str, String)>) -> Response {
+/// The providers payload, with the models of the chat that `headers` name. `notice` is a sentence for the person,
+/// with the top-level name it is sent under: `chatgpt_notice` about the ChatGPT sign-in, `not_saved` about a choice
+/// that is not kept.
+async fn providers_response(
+    state: &Arc<Shared>,
+    headers: &HeaderMap,
+    notice: Option<(&str, String)>,
+) -> Response {
     let project = state.current_project();
     let dirs_opt = state.resolve_dirs();
     let loaded =
@@ -533,30 +539,16 @@ async fn providers_response(state: &Arc<Shared>, notice: Option<(&str, String)>)
         }
     }
 
-    let (lead_provider, lead_model, mem_sub_p, mem_sub_m) = match state.routing_state.lock() {
-        Ok(guard) => (
-            guard.provider.clone(),
-            guard.model.clone(),
-            guard.subagent_provider.clone(),
-            guard.subagent_model.clone(),
-        ),
-        Err(_) => (
-            state.config.intro.provider.clone(),
-            state.config.intro.model.clone(),
-            disk_sub_p.clone(),
-            disk_sub_m.clone(),
-        ),
-    };
-
+    let mix = RoutingSelectionState::of_request(state, headers).await;
     let switchable =
-        available_models_from_roster(lead_provider.as_deref(), lead_model.as_deref(), &models);
+        available_models_from_roster(mix.provider.as_deref(), mix.model.as_deref(), &models);
 
     let mut body = json!({
         "mode": state.config.intro.mode,
-        "orchestrator_provider": lead_provider,
-        "orchestrator_model": lead_model,
-        "subagent_provider": mem_sub_p.or(disk_sub_p),
-        "subagent_model": mem_sub_m.or(disk_sub_m),
+        "orchestrator_provider": mix.provider,
+        "orchestrator_model": mix.model,
+        "subagent_provider": mix.subagent_provider.or(disk_sub_p),
+        "subagent_model": mix.subagent_model.or(disk_sub_m),
         "providers": providers,
         "models": models,
         "custom_models": custom_models,
@@ -654,10 +646,10 @@ pub(crate) async fn connect_provider(
             );
         }
         if !clear {
-            return providers_response(&state, None).await;
+            return providers_response(&state, &headers, None).await;
         }
         return match state.claude_agent.disconnect(&state) {
-            Ok(()) => providers_response(&state, None).await,
+            Ok(()) => providers_response(&state, &headers, None).await,
             Err(message) => json_response(
                 &state,
                 StatusCode::BAD_REQUEST,
@@ -681,10 +673,10 @@ pub(crate) async fn connect_provider(
             );
         }
         if !clear {
-            return providers_response(&state, None).await;
+            return providers_response(&state, &headers, None).await;
         }
         return match state.gemini_agent.disconnect(&state) {
-            Ok(()) => providers_response(&state, None).await,
+            Ok(()) => providers_response(&state, &headers, None).await,
             Err(message) => json_response(
                 &state,
                 StatusCode::BAD_REQUEST,
@@ -710,12 +702,12 @@ pub(crate) async fn connect_provider(
             );
         }
         if !clear {
-            return providers_response(&state, None).await;
+            return providers_response(&state, &headers, None).await;
         }
         return match state.chatgpt.disconnect(&state).await {
             Ok(notice) => {
                 let notice = notice.map(|text| ("chatgpt_notice", text));
-                providers_response(&state, notice).await
+                providers_response(&state, &headers, notice).await
             }
             Err(error) => json_response(
                 &state,
@@ -767,7 +759,7 @@ pub(crate) async fn connect_provider(
     .await;
 
     match result {
-        Ok(Ok(())) => providers_response(&state, None).await,
+        Ok(Ok(())) => providers_response(&state, &headers, None).await,
         Ok(Err(msg)) => json_response(
             &state,
             StatusCode::BAD_REQUEST,
@@ -971,6 +963,10 @@ pub(crate) async fn set_orchestrator_models(
         _ => (None, None),
     };
 
+    let chat = crate::session::chats::asked_for(&state, &headers);
+    if chat.is_none() && state.live_manager.is_some() {
+        return crate::session::chats::chat_closed(&state);
+    }
     let sp_save = sub_provider.clone();
     let sm_save = sub_model.clone();
     let dirs = state.resolve_dirs();
@@ -996,17 +992,13 @@ pub(crate) async fn set_orchestrator_models(
         guard.choose_helper((sub_provider.clone(), sub_model.clone()));
     }
 
-    if let Some(manager) = state.live_manager.clone()
-        && let Err(msg) = manager
+    if let Some(chat) = chat
+        && let Err(msg) = chat
             .switch_orchestrator_models(&state, lead_provider, lead_model, sub_provider, sub_model)
             .await
     {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "routing_failed", "message": msg }),
-        );
+        return crate::session::chats::chat_failed(&state, "routing_failed", msg);
     }
 
-    providers_response(&state, not_saved).await
+    providers_response(&state, &headers, not_saved).await
 }

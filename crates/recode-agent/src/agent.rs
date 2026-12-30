@@ -22,6 +22,7 @@ mod run_turn;
 mod search_room;
 mod setup;
 mod steering;
+mod stopped;
 mod tool_call;
 mod tool_choice;
 mod tool_finish;

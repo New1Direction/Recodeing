@@ -38,14 +38,13 @@
 931 crates/recode-mcp/tests/http.rs
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
-1012 crates/recode-server/src/providers_api.rs
-861 crates/recode-server/src/session.rs
+1004 crates/recode-server/src/providers_api.rs
 919 crates/recode-server/src/store_api.rs
 1443 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 855 crates/recode-server/ui/bots.js
 876 crates/recode-server/ui/cloud-multiplayer.css
-11166 crates/recode-server/ui/dashboard.css
+11164 crates/recode-server/ui/dashboard.css
 4102 crates/recode-server/ui/index.html
 1145 crates/recode-server/ui/mobile.css
 894 crates/recode-server/ui/models-panel.js
@@ -53,7 +52,7 @@
 1348 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1398 crates/recode-server/ui/swarms.css
-2420 crates/recode-server/ui/swarms.js
+2419 crates/recode-server/ui/swarms.js
 863 crates/recode-server/ui/walkaway.css
 1140 crates/recode-store/src/journal.rs
 896 crates/recode-store/src/messages.rs

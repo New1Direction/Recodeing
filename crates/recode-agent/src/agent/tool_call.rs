@@ -335,7 +335,13 @@ impl Agent {
                     }
                 })
                 .await?;
-                let mut output = require_known_tool_outcome(output, &call.name)?;
+                // After a stop the conversation goes on, with what the tool itself says is not known.
+                let is_stopped = cancel.is_some_and(|cancel| self.is_stopped(cancel));
+                let mut output = if is_stopped {
+                    output
+                } else {
+                    require_known_tool_outcome(output, &call.name)?
+                };
                 if !output.is_error && !write_paths.is_empty() {
                     self.refresh_post_write_paths(&write_paths, &changed_elsewhere);
                     if call.name == "patch" {

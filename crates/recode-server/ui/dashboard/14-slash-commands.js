@@ -67,6 +67,7 @@ function updateSlashPalette() {
 
 async function executeSlashCommand(parsed) {
   const args = safe(parsed.args || "").trim();
+  const here = stayHere();
   switch (parsed.name) {
     case "perm": {
       if (!args) {
@@ -90,12 +91,12 @@ async function executeSlashCommand(parsed) {
       }
       const ok = await setPermissionMode(norm, false);
       if (ok) {
-        entry(
+        here(() => entry(
           "status",
           "Permissions updated",
           permissionModeLabel(norm),
           "Active agent and CLI permissions updated.",
-        );
+        ));
       }
       return;
     }
@@ -118,12 +119,12 @@ async function executeSlashCommand(parsed) {
       if (arg === "on" || arg === "off") {
         const res = await saveTraceVaultConfig({ enabled: arg === "on" });
         if (res) {
-          entry(
+          here(() => entry(
             "status",
             "Saved sessions",
             arg === "on" ? "Auto-save on" : "Auto-save paused",
             safe(res.vault_dir || ""),
-          );
+          ));
         }
         return;
       }
@@ -172,7 +173,7 @@ async function executeSlashCommand(parsed) {
         return;
       }
       await switchOrchestrator(target);
-      entry("status", "Mode updated", ORCHESTRATORS[target].label, ORCHESTRATORS[target].desc);
+      here(() => entry("status", "Mode updated", ORCHESTRATORS[target].label, ORCHESTRATORS[target].desc));
       return;
     }
     case "model": {
@@ -238,7 +239,8 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "new": {
-      await startNewSession();
+      // It may have waited for something. By now the person may look at another chat, and stays there.
+      if (!isAway()) await startNewSession();
       return;
     }
     case "handoff": {
@@ -249,11 +251,11 @@ async function executeSlashCommand(parsed) {
       if (!providersState) await loadProviders(false);
       const norm = args.trim().toLowerCase().replace(/\s+/g, "");
       if (norm === "opus+neon" || norm === "opus-neon") {
-        await applyFrontierPairing("opus-neon");
+        await here(() => applyFrontierPairing("opus-neon"));
         return;
       }
       if (norm === "neon+opus" || norm === "neon-opus") {
-        await applyFrontierPairing("neon-opus");
+        await here(() => applyFrontierPairing("neon-opus"));
         return;
       }
       openModelsModal();
@@ -279,7 +281,7 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "fork": {
-      await forkThread(null, args);
+      await forkHere(null, args);
       return;
     }
     case "toolbox": {
@@ -424,14 +426,14 @@ async function executeSlashCommand(parsed) {
       if (arg === "diff") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
         const diff = os ? JSON.parse(os.ws_diff_json()) : { changed_files: [] };
-        entry("status", "Wasm Workspace Diff", `${diff.changed_files?.length || 0} changed`, JSON.stringify(diff.files || []));
+        here(() => entry("status", "Wasm Workspace Diff", `${diff.changed_files?.length || 0} changed`, JSON.stringify(diff.files || [])));
         return;
       }
       if (arg === "checkpoint") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
         if (os) {
           const cp = JSON.parse(os.ws_checkpoint("Slash checkpoint"));
-          entry("status", "Wasm Checkpoint Saved", safe(cp.id || ""), safe(cp.label || ""));
+          here(() => entry("status", "Wasm Checkpoint Saved", safe(cp.id || ""), safe(cp.label || "")));
         }
         return;
       }

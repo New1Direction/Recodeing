@@ -161,7 +161,7 @@ async function runMemorySearch() {
         jump.textContent = "Open";
         jump.addEventListener("click", () => {
           closeMemoryPopover();
-          pendingAction = resumeTake(hit.take_id);
+          void resumeTake(hit.take_id);
         });
         row.append(jump);
       }

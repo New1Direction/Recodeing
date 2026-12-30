@@ -284,6 +284,9 @@ impl Agent {
         let (mut on_update, mut on_observation, mut on_progress) = callbacks;
         let (can_ask, mut ask, choices, approvals) = interaction;
         self.model_stop = None;
+        if self.is_stopped_before_it_begins(&cancel) {
+            return Ok(());
+        }
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
                 "the turn was cancelled before it started".into(),
@@ -300,7 +303,11 @@ impl Agent {
         self.begin_hooks();
         self.begin_limits();
         self.begin_loop_breaker();
-        self.pending_hook_context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await?;
+        let context = self.prompt_hooks(&prompt, &mut on_update, &cancel).await;
+        if self.is_stopped_before_it_begins(&cancel) {
+            return Ok(());
+        }
+        self.pending_hook_context = context?;
         self.delegate_calls.store(0, Ordering::Relaxed);
         self.begin_background_turn(&mut on_update, &mut on_observation)
             .await?;
@@ -331,13 +338,18 @@ impl Agent {
         } else {
             None
         };
+        let mut unsaid = super::stopped::Unsaid::default();
+        let mut noted = |observation: TurnObservation<'_>| {
+            unsaid.note(&observation);
+            on_observation(observation);
+        };
         let result = self
             .run_turn(
                 prompt,
                 run.as_ref(),
                 (
                     &mut on_update,
-                    &mut on_observation,
+                    &mut noted,
                     &mut on_progress,
                     InteractionChannels {
                         choices: choices.as_ref(),
@@ -350,8 +362,16 @@ impl Agent {
                 &cancel,
             )
             .await;
-        // However the turn ended, no helper outlives it.
         let reason = crate::background::stop_reason(&result, &cancel);
+        let result = match result {
+            Err(error) if self.is_stop(&error, &cancel) => {
+                self.was_stopped = true;
+                let closed = self.close_stopped_turn(unsaid, &mut on_observation).await;
+                closed.map(|()| None)
+            }
+            result => result,
+        };
+        // However the turn ended, no helper outlives it.
         let stopped = self
             .stop_background_helpers(&reason, &mut on_update, &mut on_observation)
             .await;
@@ -360,6 +380,9 @@ impl Agent {
             (result, _) => result,
         };
         let outcome = match &result {
+            Ok(_) if self.was_stopped => RunOutcome::Finished {
+                stop: StopReason::Cancelled,
+            },
             Ok(_) => RunOutcome::Finished {
                 stop: StopReason::EndTurn,
             },
@@ -413,9 +436,11 @@ impl Agent {
                 }
             }
         }
-        if self.memory_dir.is_some() && self.session.is_some() {
+        if self.memory_dir.is_some() && self.session.is_some() && !self.was_stopped {
             let _ = self.project_session_to_memory().await;
         }
+        // Also when the last reply was there already: a hook may have looked at it still.
+        self.was_stopped |= self.is_stopped(&cancel);
         Ok(())
     }
 

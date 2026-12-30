@@ -253,8 +253,40 @@ function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel
   }
 }
 
+/** Says which models work in the chat on the screen. The lists of accounts and models are the same in all chats. */
+function drawModelMix() {
+  if (isAway() || !providersState || !modelInUse) return;
+  providersState = {
+    ...providersState,
+    orchestrator_provider: modelInUse.provider, orchestrator_model: modelInUse.model,
+    subagent_provider: helperInUse?.provider, subagent_model: helperInUse?.model,
+  };
+  formatModelMixSummary(providersState);
+  drawPair();
+}
+
+function drawPair() {
+  const opusNeonActive = activeFrontierPair === "opus-neon";
+  const neonOpusActive = activeFrontierPair === "neon-opus";
+  ui["pair-opus-neon"]?.classList.toggle("is-active", opusNeonActive);
+  ui["pair-neon-opus"]?.classList.toggle("is-active", neonOpusActive);
+  ui["orch-pair-opus-neon"]?.classList.toggle("active", opusNeonActive);
+  ui["orch-pair-opus-neon"]?.setAttribute("aria-checked", opusNeonActive ? "true" : "false");
+  ui["orch-pair-neon-opus"]?.classList.toggle("active", neonOpusActive);
+  ui["orch-pair-neon-opus"]?.setAttribute("aria-checked", neonOpusActive ? "true" : "false");
+}
+
+/** `data` is what the dashboard answered about the chat at hand. */
 function renderProvidersModal(data) {
   if (!data) return;
+  const opusNeonActive =
+    isPairOpus(data.orchestrator_provider, data.orchestrator_model) &&
+    isPairNeon(data.subagent_model);
+  const neonOpusActive =
+    isPairNeon(data.orchestrator_model) && isPairOpus(data.subagent_provider, data.subagent_model);
+  activeFrontierPair = opusNeonActive ? "opus-neon" : neonOpusActive ? "neon-opus" : null;
+  helperInUse = { provider: data.subagent_provider, model: data.subagent_model };
+  if (isAway()) return;
   providersState = data;
   formatModelMixSummary(data);
 
@@ -274,19 +306,7 @@ function renderProvidersModal(data) {
   );
   syncEscalationSelect(data.models, orchConfigState?.verification);
   syncArenaMixSelects(data.models);
-
-  const opusNeonActive =
-    isPairOpus(data.orchestrator_provider, data.orchestrator_model) &&
-    isPairNeon(data.subagent_model);
-  const neonOpusActive =
-    isPairNeon(data.orchestrator_model) && isPairOpus(data.subagent_provider, data.subagent_model);
-  activeFrontierPair = opusNeonActive ? "opus-neon" : neonOpusActive ? "neon-opus" : null;
-  ui["pair-opus-neon"]?.classList.toggle("is-active", opusNeonActive);
-  ui["pair-neon-opus"]?.classList.toggle("is-active", neonOpusActive);
-  ui["orch-pair-opus-neon"]?.classList.toggle("active", opusNeonActive);
-  ui["orch-pair-opus-neon"]?.setAttribute("aria-checked", opusNeonActive ? "true" : "false");
-  ui["orch-pair-neon-opus"]?.classList.toggle("active", neonOpusActive);
-  ui["orch-pair-neon-opus"]?.setAttribute("aria-checked", neonOpusActive ? "true" : "false");
+  drawPair();
 
   globalThis.RecodeModelsPanel?.render(data.providers, {
     chatgptModelsError: data.chatgpt_models_error,
@@ -320,18 +340,23 @@ function renderProvidersModal(data) {
 }
 
 async function loadProviders(syncToolbar = false, known = availableModels) {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
+  // The answer says which model the chat has. One that is only just being opened has no name to ask with yet.
+  await globalThis.whenConnected?.();
   try {
     const res = await fetch("/api/providers", {
       credentials: "same-origin",
-      headers: apiHeaders(false),
+      headers: here(() => apiHeaders(false)),
     });
     if (!res.ok) return;
     const data = await res.json();
-    renderProvidersModal(data);
-    if (syncToolbar && Array.isArray(data.available_models) && data.available_models.length > 0) {
-      const merged = mergeAvailableModels(known, data.available_models);
-      syncModelSwitcher(data.orchestrator_provider || merged[0]?.provider || "", data.orchestrator_model || merged[0]?.model || "", merged);
-    }
+    here(() => {
+      renderProvidersModal(data);
+      if (syncToolbar && Array.isArray(data.available_models) && data.available_models.length > 0) {
+        const merged = mergeAvailableModels(known, data.available_models);
+        syncModelSwitcher(data.orchestrator_provider || merged[0]?.provider || "", data.orchestrator_model || merged[0]?.model || "", merged);
+      }
+    });
   } catch {
     // Non-fatal UI refresh failure.
   }
@@ -345,6 +370,7 @@ function providerDisplayName(id) {
 }
 
 async function connectProvider(payload) {
+  const here = stayHere();
   try {
     setModelsFeedback("Saving…");
     const res = await fetch("/api/providers/connect", {
@@ -358,15 +384,17 @@ async function connectProvider(payload) {
       setModelsFeedback(data.message || `Could not save provider (${res.status}).`, "error");
       return;
     }
-    renderProvidersModal(data);
-    const merged = mergeAvailableModels(availableModels, data.available_models);
-    if (merged.length > 0) {
-      syncModelSwitcher(
-        data.orchestrator_provider || merged[0].provider,
-        data.orchestrator_model || merged[0].model,
-        merged,
-      );
-    }
+    here(() => {
+      renderProvidersModal(data);
+      const merged = mergeAvailableModels(availableModels, data.available_models);
+      if (merged.length > 0) {
+        syncModelSwitcher(
+          data.orchestrator_provider || merged[0].provider,
+          data.orchestrator_model || merged[0].model,
+          merged,
+        );
+      }
+    });
     // The first account becomes the model in use: the default model's own account is not connected.
     if (!payload.clear) await activateConnectedProviderIfInterrupted(payload.provider);
     setModelsFeedback(
@@ -388,11 +416,12 @@ async function connectProvider(payload) {
   } catch {
     setModelsFeedback("Network error while saving provider credentials.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
 async function manageCustomModel(action, provider, model) {
+  const here = stayHere();
   try {
     const res = await fetch("/api/models/custom", {
       method: "POST",
@@ -408,15 +437,17 @@ async function manageCustomModel(action, provider, model) {
     if (action === "add" && ui["custom-model-id"]) {
       ui["custom-model-id"].value = "";
     }
-    renderProvidersModal(data);
-    const merged = mergeAvailableModels(availableModels, data.available_models);
-    if (merged.length > 0) {
-      syncModelSwitcher(
-        data.orchestrator_provider || merged[0].provider,
-        data.orchestrator_model || merged[0].model,
-        merged,
-      );
-    }
+    here(() => {
+      renderProvidersModal(data);
+      const merged = mergeAvailableModels(availableModels, data.available_models);
+      if (merged.length > 0) {
+        syncModelSwitcher(
+          data.orchestrator_provider || merged[0].provider,
+          data.orchestrator_model || merged[0].model,
+          merged,
+        );
+      }
+    });
     setModelsFeedback(
       action === "add"
         ? `Added custom model ${provider} / ${model}.`
@@ -426,7 +457,7 @@ async function manageCustomModel(action, provider, model) {
   } catch {
     setModelsFeedback("Network error while updating custom models.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -437,6 +468,7 @@ function sayModelsApplied(now, { not_saved: why }) {
 }
 
 async function applyOrchestratorModels() {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   const leadRaw = ui["orch-lead-select"]?.value || "";
   const subRaw = ui["orch-sub-select"]?.value || "";
   const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
@@ -464,28 +496,28 @@ async function applyOrchestratorModels() {
       setModelsFeedback(data.message || `Could not apply model mix (${res.status}).`, "error");
       return;
     }
-    renderProvidersModal(data);
     const nextProvider = data.orchestrator_provider || provider;
     const nextModel = data.orchestrator_model || model;
-    const merged = mergeAvailableModels(availableModels, data.available_models);
-    if (merged.length > 0) {
-      syncModelSwitcher(
-        nextProvider || merged[0].provider,
-        nextModel || merged[0].model,
-        merged,
-      );
-    }
-    if (nextProvider && nextModel && ui.model) {
-      ui.model.textContent = safe(`${nextProvider} / ${nextModel}`);
-    }
-    if (body.provider && body.model && sessionMode === "live") {
-      ended = false;
-      finishing = false;
-      active = false;
-      firstSent = false;
-      setStatus("Ready", `Using ${nextModel || body.model}`);
-      controls();
-    }
+    here(() => {
+      renderProvidersModal(data);
+      const merged = mergeAvailableModels(availableModels, data.available_models);
+      if (merged.length > 0) {
+        syncModelSwitcher(
+          nextProvider || merged[0].provider,
+          nextModel || merged[0].model,
+          merged,
+        );
+      }
+      if (nextProvider && nextModel && ui.model) {
+        ui.model.textContent = safe(`${nextProvider} / ${nextModel}`);
+      }
+      if (body.provider && body.model && sessionMode === "live") {
+        // The agent starts again with it and goes on with the conversation. What it says shows the rest.
+        ended = finishing = false;
+        setStatus(active ? "Working" : "Ready", `Using ${nextModel || body.model}`);
+        controls();
+      }
+    });
     sayModelsApplied(
       subagent_model
         ? `Now using ${nextModel} to lead and ${subagent_model} for helpers.`
@@ -495,7 +527,7 @@ async function applyOrchestratorModels() {
   } catch {
     setModelsFeedback("Network error while saving model routing.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -518,6 +550,7 @@ function findFrontierPairingChoices(models) {
 }
 
 async function applyFrontierPairing(direction, opts = {}) {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   if (!providersState) {
     await loadProviders(false);
   }
@@ -533,7 +566,7 @@ async function applyFrontierPairing(direction, opts = {}) {
       `Connect ${missing.join(" and ")} below to activate Opus 5.5 + Gemini 4 Neon.`,
       "error",
     );
-    pendingAction = null;
+    here(() => { pendingAction = null; });
     return;
   }
 
@@ -547,7 +580,7 @@ async function applyFrontierPairing(direction, opts = {}) {
     const modelsRes = await fetch("/api/orchestrator/models", {
       method: "POST",
       credentials: "same-origin",
-      headers: apiHeaders(true),
+      headers: here(() => apiHeaders(true)),
       body: JSON.stringify({
         provider: lead.provider,
         model: lead.model,
@@ -587,22 +620,21 @@ async function applyFrontierPairing(direction, opts = {}) {
       if (cfgData) renderOrchestratorConfig(cfgData);
     }
 
-    renderProvidersModal(modelsData);
-    const merged = mergeAvailableModels(availableModels, modelsData.available_models);
-    if (merged.length > 0) {
-      syncModelSwitcher(lead.provider, lead.model, merged);
-    }
-    if (ui.model) {
-      ui.model.textContent = safe(pairTitle);
-    }
-    if (sessionMode === "live") {
-      ended = false;
-      finishing = false;
-      active = false;
-      firstSent = false;
-      setStatus("Ready", `Using ${pairTitle}`);
-      controls();
-    }
+    here(() => {
+      renderProvidersModal(modelsData);
+      const merged = mergeAvailableModels(availableModels, modelsData.available_models);
+      if (merged.length > 0) {
+        syncModelSwitcher(lead.provider, lead.model, merged);
+      }
+      if (ui.model) {
+        ui.model.textContent = safe(pairTitle);
+      }
+      if (sessionMode === "live") {
+        ended = finishing = false;
+        setStatus(active ? "Working" : "Ready", `Using ${pairTitle}`);
+        controls();
+      }
+    });
     sayModelsApplied(
       `SOTA pairing active: ${lead.model} (lead) + ${partner.model} (helpers & escalation).`,
       modelsData,
@@ -610,11 +642,12 @@ async function applyFrontierPairing(direction, opts = {}) {
   } catch {
     setModelsFeedback("Network error while activating SOTA pairing.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
 async function activateConnectedProviderIfInterrupted(providerId) {
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   const inUse = availableModels[Number(ui["model-select"]?.value)]?.provider;
   const first = inUse !== providerId && window.RecodeAgentReady?.connectedAccounts?.(providersState).join() === providerId;
   if (!providerId || sessionMode !== "live" || (!finishing && !ended && !first)) return;
@@ -633,6 +666,6 @@ async function activateConnectedProviderIfInterrupted(providerId) {
   await switchModel(providerId, chosen.model);
   const merged = mergeAvailableModels(availableModels, providersState?.available_models);
   if (merged.length > 0) {
-    syncModelSwitcher(providerId, chosen.model, merged);
+    here(() => syncModelSwitcher(providerId, chosen.model, merged));
   }
 }

@@ -4,7 +4,7 @@ const RALPH_DONE_MARKER = "RALPH_DONE";
 
 function renderRalphUi() {
   const pill = ui["composer-ralph-pill"];
-  if (!pill) return;
+  if (!pill || globalThis.isAway?.()) return;
   pill.hidden = !ralphState.active;
   if (ui["composer-ralph-label"]) {
     ui["composer-ralph-label"].textContent = `Ralph loop ${ralphState.iter}/${ralphState.max} · ${ralphState.goal.slice(0, 60)}`;
@@ -20,6 +20,7 @@ function ralphIterationPrompt() {
 }
 
 async function startRalphLoop(goal, max) {
+  const here = stayHere();
   ralphState.active = true;
   ralphState.goal = goal;
   ralphState.max = max;
@@ -27,7 +28,7 @@ async function startRalphLoop(goal, max) {
   ralphState.lastAssistantText = "";
   renderRalphUi();
   const ok = await submitPromptText(ralphIterationPrompt());
-  if (!ok) stopRalphLoop("Could not send the first iteration.");
+  if (!ok) here(() => stopRalphLoop("Could not send the first iteration."));
 }
 
 function stopRalphLoop(reason) {
@@ -40,6 +41,7 @@ function stopRalphLoop(reason) {
 
 async function maybeAdvanceRalphLoop() {
   if (!ralphState.active || ended || finishing) return;
+  const here = globalThis.stayHere?.() ?? ((run) => run());
   if (ralphState.lastAssistantText.includes(RALPH_DONE_MARKER)) {
     const iters = ralphState.iter;
     ralphState.active = false;
@@ -56,7 +58,7 @@ async function maybeAdvanceRalphLoop() {
   ralphState.lastAssistantText = "";
   renderRalphUi();
   const ok = await submitPromptText(ralphIterationPrompt());
-  if (!ok) stopRalphLoop("Could not send the next iteration.");
+  if (!ok) here(() => stopRalphLoop("Could not send the next iteration."));
 }
 
 ui["composer-ralph-stop-btn"]?.addEventListener("click", () => stopRalphLoop("Stopped from the composer."));
@@ -106,6 +108,8 @@ ui["composer-mic-btn"]?.addEventListener("click", () => {
     }
   });
   rec.addEventListener("end", () => {
+    // It was given up for another chat, whose box is as it was left.
+    if (dictation !== rec) return;
     dictation = null;
     setDictationUi(false);
     ui.prompt.focus();

@@ -10,6 +10,9 @@
     const headers = {};
     const tok = token();
     if (tok) headers.Authorization = `Bearer ${tok}`;
+    // The chat on the screen, which is the one that a button of a receipt is in.
+    const chat = document.getElementById("state")?.dataset?.chat;
+    if (chat) headers["x-recode-chat"] = chat;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(path, {
       method,
@@ -50,13 +53,15 @@
     return setIco(b, iconName, label, 13);
   }
 
-  // What an undo could not bring back. A name that ends with "/" is a folder nobody could look at.
-  function notPutBack(names) {
+  // What an undo could not bring back, and what it left alone. A name that ends with "/" is a folder nobody could
+  // look at.
+  function notPutBack(names, others) {
     const isFolder = (name) => name.endsWith("/");
     const said = (names, before) => (names.length ? [`${before}: ${names.join(", ")}`] : []);
     return [
       ...said(names.filter((name) => !isFolder(name)), "Not put back, because there is no copy"),
       ...said(names.filter(isFolder), "Could not be looked at, so what changed there is not known"),
+      ...said(others, "Changed by another chat, so left as it is"),
     ].join(". ");
   }
 
@@ -115,7 +120,8 @@
     const hasHtml = files.some((f) => /\.(html|htm|css|js|tsx|jsx)$/i.test(String(f?.path || "")));
     const acts = make("div", "wr-actions");
     if (files.length > 0) {
-      let undone = false;
+      // The turn that this receipt took back, while it can be redone.
+      let undone = null;
       const stays = make("p", "wr-stays");
       acts.append(
         icoBtn("compass", "Tour Changes", "button secondary btn-xs", () => {
@@ -126,12 +132,12 @@
           try {
             if (!undone) {
               const done = await api("POST", "/api/undo/apply", {});
-              undone = true;
-              stays.textContent = notPutBack(done?.outcome?.missed || []);
+              undone = { id: done?.outcome?.id };
+              stays.textContent = notPutBack(done?.outcome?.missed || [], done?.left || []);
               setIco(b, "redo", "Redo Turn", 13);
             } else {
-              await api("POST", "/api/undo/redo", {});
-              undone = false;
+              await api("POST", "/api/undo/redo", undone);
+              undone = null;
               stays.textContent = "";
               setIco(b, "undo", "Undo Turn", 13);
             }
@@ -155,11 +161,13 @@
     acts.append(
       icoBtn("eye", "Visual Check", "button quiet btn-xs", async (b) => {
         b.disabled = true;
+        // The chat it was asked in, whichever is on the screen by then.
+        const thread = b.closest(".timeline") ?? undefined;
         try {
           const audit = await api("POST", "/api/visual/audit", {});
-          appendVisualAuditEntry(audit);
+          appendVisualAuditEntry(audit, thread);
         } catch (e) {
-          appendVisualAuditEntry({ ok: false, summary: e.message, findings: [] });
+          appendVisualAuditEntry({ ok: false, summary: e.message, findings: [] }, thread);
         } finally { b.disabled = false; }
       }, "Render with headless Chrome, check DOM layout, and show screenshot inline"),
     );
@@ -202,8 +210,7 @@
     return card;
   }
 
-  function appendVisualAuditEntry(audit) {
-    const timeline = document.getElementById("timeline");
+  function appendVisualAuditEntry(audit, timeline = document.getElementById("timeline")) {
     if (!timeline) return;
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const entry = make("article", "entry assistant ft-lib-entry");
@@ -361,21 +368,20 @@
   }
 
   function watchTurnCompletions() {
-    const stateEl = document.getElementById("state");
-    if (!stateEl || typeof MutationObserver === "undefined") return;
-    let wasBusy = false;
-    const obs = new MutationObserver(async () => {
-      const txt = (stateEl.textContent || "").trim().toLowerCase();
+    // The threads whose agent is at work. Each open chat has a thread of its own.
+    const busy = new WeakSet();
+    document.addEventListener("recode-status", async ({ detail: { label, thread } }) => {
+      const txt = String(label || "").trim().toLowerCase();
       const busyNow = txt.includes("running") || txt.includes("thinking") || txt.includes("working") || txt.includes("streaming");
       if (busyNow) {
-        wasBusy = true;
+        busy.add(thread);
         return;
       }
-      if (!wasBusy || !txt.includes("ready")) return;
-      wasBusy = false;
+      if (!busy.has(thread) || !txt.includes("ready")) return;
+      busy.delete(thread);
       globalThis.RecodeAppCreator?.reloadPreview?.();
 
-      const entries = document.querySelectorAll("#timeline .entry.assistant");
+      const entries = thread.querySelectorAll(".entry.assistant");
       const last = entries[entries.length - 1];
       if (!last || last.querySelector(".wr-card")) return;
       try {
@@ -389,7 +395,6 @@
         }
       } catch {}
     });
-    obs.observe(stateEl, { childList: true, characterData: true, subtree: true });
   }
 
   function boot() {

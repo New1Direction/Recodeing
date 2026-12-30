@@ -51,6 +51,8 @@ impl Agent {
             overdubs_counted: None,
             takes_left: HashMap::new(),
             cancelled_cleanly: false,
+            session_cancel: None,
+            was_stopped: false,
             withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
             outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
@@ -342,6 +344,13 @@ impl Agent {
         let root_str = self.root.to_string_lossy().into_owned();
         self.memory_index_snippet = recode_tape::memory::recent_index_snippet(&dir, &root_str, 24);
         self.memory_dir = Some(dir);
+    }
+
+    /// Read `INDEX.md` again, as an agent that starts now would. Only between two turns: it stands in the system prompt.
+    pub fn reread_memory(&mut self) {
+        if let Some(dir) = self.memory_dir.take() {
+            self.set_memory_dir(dir);
+        }
     }
 
     /// Offer the Pressings tools, publishing into `press`. Versions the agent makes name the model

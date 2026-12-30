@@ -352,7 +352,7 @@ async fn query_external_repo(
             ),
             model: None,
         };
-        if let Ok(ans) = oracle_model::ask(&state, ask).await {
+        if let Ok(ans) = oracle_model::ask(&state, &headers, ask).await {
             engine = "llm";
             summary = redact_string(&ans.text).0;
         }

@@ -15,7 +15,8 @@ impl Agent {
         on_update: &mut impl FnMut(Update<'_>),
         on_observation: &mut impl FnMut(TurnObservation<'_>),
     ) -> Result<Block, AgentError> {
-        if cancel.is_cancelled() {
+        // What a call found or did until the person stopped the turn is part of the conversation that goes on.
+        if cancel.is_cancelled() && !self.is_stopped(cancel) {
             return Err(crate::check_run::interrupted());
         }
         for part in &mut output.parts {

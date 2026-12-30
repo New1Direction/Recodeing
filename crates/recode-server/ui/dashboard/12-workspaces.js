@@ -137,6 +137,7 @@ async function loadWorkspaces() {
 }
 
 async function switchWorkspacePath(path) {
+  const go = globalThis.holdMessages?.();
   try {
     setBanner(ui["workspace-feedback"], "Switching workspace...");
     const res = await fetch("/api/workspaces/switch", {
@@ -158,10 +159,14 @@ async function switchWorkspacePath(path) {
     globalThis.recodeProjectSwitched();
   } catch {
     setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
-  } finally { pendingAction = null; }
+  } finally {
+    pendingAction = null;
+    go?.();
+  }
 }
 // Loads again what the page shows of a project, for the one that is open now. Its models replace the other's.
 globalThis.recodeProjectSwitched = () => {
+  globalThis.recodeForgetOtherChats?.();
   if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
   setSandboxBanner("", false);
   for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true, [])]) void load();
@@ -254,7 +259,7 @@ ui["changes-tidy-btn"]?.addEventListener("click", () => {
     return;
   }
   if (typeof closeChangesModal === "function") closeChangesModal();
-  pendingAction = submitPromptText(TIDY_COMMITS_PROMPT);
+  void submitPromptText(TIDY_COMMITS_PROMPT);
 });
 ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") {

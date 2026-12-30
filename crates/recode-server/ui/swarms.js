@@ -624,6 +624,8 @@
   }
 
   async function createSwarm({ title, goal, demo, coordinatorProvider, coordinatorModel }) {
+    // Its card stands in the chat that asked for it.
+    const here = globalThis.stayHere?.() ?? ((run) => run());
     const payload = { title, goal, demo: Boolean(demo) };
     if (coordinatorProvider) payload.coordinator_provider = coordinatorProvider;
     if (coordinatorModel) payload.coordinator_model = coordinatorModel;
@@ -636,7 +638,7 @@
     s.modal = null;
     await refresh(false);
     if (data.swarm && typeof s.onSwarmUpdate === "function") {
-      s.onSwarmUpdate(data.swarm, data.metrics || {}, true);
+      here(() => s.onSwarmUpdate(data.swarm, data.metrics || {}, true));
     }
     return data;
   }
@@ -2355,9 +2357,6 @@
     const swarmId = data.swarm?.id || s.activeId || "active";
     s.tab = "overview";
     s.openSplit();
-    if (data.swarm && typeof s.onSwarmUpdate === "function") {
-      s.onSwarmUpdate(data.swarm, data.metrics || {}, true);
-    }
     const pair = detectFrontierPair(data.available_models || s.availableModels);
     const frontierHint = pair
       ? `\nBoth Claude Opus 5.5 (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and Gemini 4 Neon (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair Opus 5.5 (architecture, complex edits, final synthesis) with Gemini 4 Neon (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`

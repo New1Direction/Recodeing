@@ -1,5 +1,6 @@
 //! Authenticated REST endpoints for listing/resuming saved takes and switching live models.
 
+use crate::session::chats;
 use crate::session::history::History;
 use crate::{
     Shared, api_authenticated, default_model, display_field, json_response, status_response,
@@ -38,6 +39,8 @@ pub(crate) struct TakeSummary {
     rl_grade: String,
     verified_pass: bool,
     files_modified_count: usize,
+    /// The open chat it is in, and what the agent there does.
+    open: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +111,7 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         rl_grade: receipt.rl_grade,
         verified_pass: receipt.verified_pass,
         files_modified_count: receipt.files_modified.len(),
+        open: None,
     }
 }
 
@@ -378,7 +382,12 @@ pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: Header
     .await;
 
     match loaded {
-        Ok(Ok(takes)) => json_response(&state, StatusCode::OK, json!({ "takes": takes })),
+        Ok(Ok(mut takes)) => {
+            let mut open = chats::saved_ones(&state).await;
+            let takes_open = takes.iter_mut();
+            takes_open.for_each(|take| take.open = open.remove(&take.id));
+            json_response(&state, StatusCode::OK, json!({ "takes": takes }))
+        }
         _ => json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -469,22 +478,14 @@ pub(crate) async fn resume_take(
         }
     };
 
-    if let Err(msg) = manager
-        .resume_take(&state, loaded.take_id.clone(), loaded.history)
-        .await
-    {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "resume_failed", "message": msg }),
-        );
+    let saved = Some((loaded.take_id, loaded.history));
+    match manager.open_for(&state, &headers, saved).await {
+        Ok(chat) => {
+            let answer = json!({ "take": loaded.summary, "messages": loaded.messages, "start_missing": loaded.start_missing, "chat": chat.id });
+            json_response(&state, StatusCode::OK, answer)
+        }
+        Err(message) => chats::chat_failed(&state, "resume_failed", message),
     }
-
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({ "take": loaded.summary, "messages": loaded.messages, "start_missing": loaded.start_missing }),
-    )
 }
 
 pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -498,17 +499,13 @@ pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMa
             json!({ "status": "ready", "mode": state.config.intro.mode }),
         );
     };
-    match manager.start_fresh_take(&state).await {
-        Ok(()) => json_response(
+    match manager.open_for(&state, &headers, None).await {
+        Ok(chat) => json_response(
             &state,
             StatusCode::OK,
-            json!({ "status": "ready", "mode": "live" }),
+            json!({ "status": "ready", "mode": "live", "chat": chat.id }),
         ),
-        Err(msg) => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "new_session_failed", "message": msg }),
-        ),
+        Err(message) => chats::chat_failed(&state, "new_session_failed", message),
     }
 }
 
@@ -570,7 +567,10 @@ pub(crate) async fn switch_model(
         );
     }
 
-    match manager
+    let Some(chat) = manager.asked_for(&headers) else {
+        return chats::chat_closed(&state);
+    };
+    match chat
         .switch_model(&state, provider.clone(), model.clone())
         .await
     {

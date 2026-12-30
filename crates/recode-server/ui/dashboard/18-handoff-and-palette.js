@@ -57,7 +57,9 @@ function openHandoffPreview(goalText) {
 async function finalizeHandoffWithBrief(briefText) {
   closeHandoffModal();
   const text = String(briefText || "").trim();
-  await startNewSession();
+  const started = startNewSession();
+  // A new chat is on the screen at once. Where there is one agent only, its session starts again first.
+  if (sessionMode !== "live") await started;
   if (ui.prompt) {
     ui.prompt.value = text;
     ui.prompt.focus();
@@ -84,6 +86,7 @@ async function runOracleConsultation(questionText) {
     setStatus("Oracle ready", "Enter a question after /oracle");
     return;
   }
+  const here = stayHere();
   switchView("session");
   setStatus("Oracle consulting", "Inspecting codebase read-only");
   try {
@@ -95,19 +98,21 @@ async function runOracleConsultation(questionText) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      entry("warning", "Oracle", "error", data.message || `HTTP ${res.status}`);
-      setStatus("Ready", "Waiting for your next instruction");
+      here(() => {
+        entry("warning", "Oracle", "error", data.message || `HTTP ${res.status}`);
+        setStatus("Ready", "Waiting for your next instruction");
+      });
       return;
     }
     const engineTag = data.engine === "llm" ? "LLM" : "Local";
-    const row = entry(
+    const row = here(() => entry(
       "assistant",
       "Oracle",
       `${data.model || "Oracle"} · ${engineTag} · ${data.mode || "read-only"}`,
       data.summary || "Oracle completed read-only analysis.",
       "",
       { forkable: true },
-    );
+    ));
     const body = row.querySelector(".entry-main");
     if (body && Array.isArray(data.findings) && data.findings.length > 0) {
       const list = document.createElement("ul");
@@ -139,10 +144,12 @@ async function runOracleConsultation(questionText) {
       }
       body.append(list);
     }
-    setStatus("Ready", "Oracle read-only review complete");
+    here(() => setStatus("Ready", "Oracle read-only review complete"));
   } catch {
-    entry("warning", "Oracle", "offline", "Could not reach Oracle endpoint.");
-    setStatus("Ready", "Waiting for your next instruction");
+    here(() => {
+      entry("warning", "Oracle", "offline", "Could not reach Oracle endpoint.");
+      setStatus("Ready", "Waiting for your next instruction");
+    });
   }
 }
 

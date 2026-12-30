@@ -81,6 +81,47 @@ fn a_file_that_was_too_large_to_capture_is_not_deleted_by_undo() {
 }
 
 #[test]
+fn what_others_changed_while_a_turn_ran_can_stay() {
+    let (tmp, project, undo) = place();
+    let read = |name: &str| fs::read_to_string(project.join(name)).unwrap_or_default();
+    let write = |name: &str, text: &str| fs::write(project.join(name), text).unwrap();
+    let turn = |label: &str, changes: &[(&str, &str)]| {
+        let _guard = TurnUndoGuard::capture(&project, &undo, label);
+        changes.iter().for_each(|(name, text)| write(name, text));
+    };
+    write("own.txt", "before");
+    let large = "x".repeat(600 * 1024);
+    turn(
+        "one",
+        &[
+            ("own.txt", "after"),
+            ("theirs.txt", "theirs"),
+            ("large.bin", &large),
+        ],
+    );
+    turn("two", &[("later.txt", "of the next turn")]);
+
+    let turns = status_with_base(&project, &undo).unwrap().undo_entries;
+    let others = ["theirs.txt", "large.bin"].map(str::to_owned).into();
+    let undone = undo_latest(&project, Some(tmp.path()), Some(&turns[0].id), &others).unwrap();
+    assert_eq!(undone.files_changed, ["own.txt"]);
+    assert!(undone.missed.is_empty(), "{:?}", undone.missed);
+    assert_eq!([read("own.txt"), read("theirs.txt")], ["before", "theirs"]);
+    assert_eq!(read("later.txt"), "of the next turn");
+
+    // What stayed is not part of the turn any more.
+    write("theirs.txt", "changed since");
+    let redone = redo_latest(&project, Some(tmp.path()), Some(&undone.id)).unwrap();
+    assert_eq!(redone.files_changed, ["own.txt"]);
+    assert_eq!(
+        [read("own.txt"), read("theirs.txt")],
+        ["after", "changed since"]
+    );
+    let gone = redo_latest(&project, Some(tmp.path()), Some(&undone.id)).unwrap_err();
+    assert!(gone.contains("cannot be redone"), "{gone}");
+}
+
+#[test]
 fn a_file_that_grew_past_the_limit_is_not_deleted_by_redo() {
     let (_tmp, project, undo) = place();
     fs::write(project.join("data.csv"), "small").unwrap();

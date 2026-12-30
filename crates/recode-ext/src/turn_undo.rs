@@ -56,7 +56,7 @@ pub use opened::{FilesHeld, HoldError, hold_files, stores};
 use opened::{Opened, Plan, read_journal};
 use order::Moment;
 pub use rewind::{RewoundFiles, Since, files_since, missed_text, rewind_files};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 pub use unfinished::{CutOff, cut_off_text};
 use write::{Change, State};
 
@@ -514,14 +514,17 @@ pub fn status_with_base(
     })
 }
 
+/// Takes back the newest turn, or the turn `specific_id`. The files in `others` stay as they are: somebody else changed
+/// them while the turn ran, or after it.
 pub fn undo_latest(
     project_root: &Path,
     data_dir: Option<&Path>,
     specific_id: Option<&str>,
+    others: &HashSet<String>,
 ) -> Result<TurnUndoOutcome, String> {
     let base = default_undo_base_dir(data_dir)
         .ok_or_else(|| "cannot resolve Recodeing data dir".to_owned())?;
-    undo_with_base(project_root, &base, specific_id)
+    undo(project_root, &base, specific_id, others)
 }
 
 pub fn undo_with_base(
@@ -529,11 +532,20 @@ pub fn undo_with_base(
     base_undo_dir: &Path,
     specific_id: Option<&str>,
 ) -> Result<TurnUndoOutcome, String> {
+    undo(project_root, base_undo_dir, specific_id, &HashSet::new())
+}
+
+fn undo(
+    project_root: &Path,
+    base_undo_dir: &Path,
+    specific_id: Option<&str>,
+    others: &HashSet<String>,
+) -> Result<TurnUndoOutcome, String> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
     let opened = Opened::to_move_files(&bucket, project_root, "undoing")?;
     // The outer result says whether the journal was changed, the inner one whether files were.
     opened.move_files(project_root, "undone", |journal| {
-        let entry = match specific_id.filter(|s| !s.trim().is_empty()) {
+        let mut entry = match specific_id.filter(|s| !s.trim().is_empty()) {
             Some(wanted) => {
                 let pos = journal
                     .undo_stack
@@ -555,12 +567,15 @@ pub fn undo_with_base(
                 result: Err(unfinished::nothing_known(&entry)),
             });
         }
+        entry.files.retain(|file| !others.contains(&file.path));
+        entry.touches_app_db = entry.files.iter().any(|file| file.path == APP_DB);
         let Plan {
             changes,
             mut result,
             ..
         } = plan(&entry, true);
         result.missed = journal.missed_from(Moment::of(&entry));
+        result.missed.retain(|file| !others.contains(file));
         journal.push_redo(entry.clone());
         Ok(Plan {
             changes,
@@ -573,23 +588,38 @@ pub fn undo_with_base(
 pub fn redo_latest(
     project_root: &Path,
     data_dir: Option<&Path>,
+    specific_id: Option<&str>,
 ) -> Result<TurnUndoOutcome, String> {
     let base = default_undo_base_dir(data_dir)
         .ok_or_else(|| "cannot resolve Recodeing data dir".to_owned())?;
-    redo_with_base(project_root, &base)
+    redo(project_root, &base, specific_id)
 }
 
 pub fn redo_with_base(
     project_root: &Path,
     base_undo_dir: &Path,
 ) -> Result<TurnUndoOutcome, String> {
+    redo(project_root, base_undo_dir, None)
+}
+
+fn redo(
+    project_root: &Path,
+    base_undo_dir: &Path,
+    specific_id: Option<&str>,
+) -> Result<TurnUndoOutcome, String> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
     let opened = Opened::to_move_files(&bucket, project_root, "redoing")?;
     opened.move_files(project_root, "redone", |journal| {
-        let entry = journal
-            .redo_stack
-            .pop()
-            .ok_or_else(|| "Nothing to redo in this project.".to_owned())?;
+        let undone = &mut journal.redo_stack;
+        let entry = match specific_id {
+            Some(wanted) => {
+                let at = undone.iter().rposition(|entry| entry.id == wanted);
+                at.map(|at| undone.remove(at)).ok_or(
+                    "This turn cannot be redone any more. A turn that ran after the undo ended that.",
+                )
+            }
+            None => undone.pop().ok_or("Nothing to redo in this project."),
+        }?;
         let plan = plan(&entry, false);
         if entry.turns.is_empty() {
             journal.push_undo(entry);

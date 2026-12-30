@@ -1,7 +1,27 @@
 
 function setStatus(label, description = "One local agent session") {
+  // An agent that was told to stop goes on until it has, and one that asks waits for the answer: "Working" would not be news.
+  if ((stopping || question) && label === "Working") return;
+  const isFinished = label === "Ready" && statusWords[0] === "Working";
+  statusWords = [label, description];
+  // For the scripts that wait for the end of a turn, in whichever chat.
+  document.dispatchEvent(new CustomEvent("recode-status", { detail: { label, thread: ui.timeline, mode: activeOrchestrator } }));
+  drawStatus();
+  drawOpenChats();
+  if (isFinished && !isAway()) wallpaper?.turnFinished();
+}
+
+/** What the page says about the chat on the screen. */
+function drawStatus() {
+  if (isAway()) return;
+  const isDown = joinsAgain() && !connected && hadSessionConnection;
+  // What was said before is not there yet.
+  const isComing = connected && (!ready || catchingUp);
+  const [label, description] = isDown ? ["Disconnected", "Connecting again. Nothing is resent"]
+    : isComing ? ["Preparing", "Waiting for the local session details"] : statusWords;
   wallpaper?.setStatus(label);
-  if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
+  // The script that shows the output of a running command asks for that of this chat.
+  ui.state.dataset.chat = chatName();
   ui.state.textContent = label;
   ui.state.classList.toggle("is-idle", /^(ready|starting|preparing)$/i.test(String(label || "").trim()));
   ui["summary-state"].textContent = label;
@@ -9,10 +29,11 @@ function setStatus(label, description = "One local agent session") {
 }
 
 let pendingAttachments = [];
-const ralphState = { active: false, goal: "", iter: 0, max: 5, lastAssistantText: "" };
+const noRalphLoop = () => ({ active: false, goal: "", iter: 0, max: 5, lastAssistantText: "" });
+let ralphState = noRalphLoop();
 
 function syncComposerReadyState() {
-  if (!ui.composer) return;
+  if (!ui.composer || globalThis.isAway?.()) return;
   const hasInput = Boolean(ui.prompt?.value?.trim() || pendingAttachments.length > 0);
   ui.composer.classList.toggle("has-input", hasInput);
 }
@@ -28,6 +49,12 @@ function offlineWords(ended, hadConnection) {
       bar: "This server session ended.",
     };
   }
+  if (hadConnection && globalThis.joinsAgain?.()) {
+    return {
+      placeholder: "Disconnected — connecting again. You can go on writing",
+      bar: "Connection lost. Connecting again. What the agent did meanwhile is unknown until then, and nothing is resent.",
+    };
+  }
   if (hadConnection) {
     return {
       placeholder: "Disconnected — reload the page to rejoin the session",
@@ -41,14 +68,22 @@ function offlineWords(ended, hadConnection) {
 }
 
 function controls() {
-  const locked = !connected || !ready || finishing || ended;
-  ui.send.disabled = locked;
+  syncTypingIndicator();
+  drawOpenChats();
+  if (isAway()) return;
+  // In a chat of its own a message can be written while the agent starts or the line is down. It is sent when it can be.
+  const isChat = sessionMode === "live";
+  const canSend = connected && ready;
+  const locked = finishing || ended || !(isChat || canSend);
+  // A message to a chat that does not connect again by itself connects it. While that happens nothing is sent.
+  ui.send.disabled = locked || !(isChat ? connected || !joinsAgain() : canSend || pendingAction);
   ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
   if (ui["send-later"]) {
     ui["send-later"].hidden = !active;
     ui["send-later"].disabled = locked;
   }
-  ui.cut.disabled = !connected || !firstSent || !active || ended;
+  ui.cut.disabled = !connected || !firstSent || !active || ended || Boolean(stopping);
+  ui.cut.textContent = stopping ? "Stopping…" : "Stop";
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = locked;
   ui.prompt.disabled = locked;
@@ -56,22 +91,23 @@ function controls() {
   if (ui["composer-at-btn"]) ui["composer-at-btn"].disabled = locked;
   if (ui["composer-slash-btn"]) ui["composer-slash-btn"].disabled = locked;
   if (ui["orchestrator-btn"]) {
-    ui["orchestrator-btn"].disabled = locked || active;
+    ui["orchestrator-btn"].disabled = locked || active || !connected;
   }
   ui.composer?.classList.toggle("is-disabled", locked);
   ui.composer?.classList.toggle("is-streaming", active && connected && !ended);
-  syncTypingIndicator();
   if (ui["composer-mic-btn"]) ui["composer-mic-btn"].disabled = locked;
+  // A chat that is only just being opened is not offline.
+  const isOffline = ended || (authChecked && !connected && (hadSessionConnection || !isChat));
   if (ui.prompt) {
-    if (!locked) {
-      ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
-    } else if (ended || (authChecked && !connected)) {
+    if (isOffline && !standaloneBrowserOs) {
       ui.prompt.placeholder = offlineWords(ended, hadSessionConnection).placeholder;
+    } else if (!locked) {
+      ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
     } else {
       ui.prompt.placeholder = "Connecting to session…";
     }
   }
-  const showOfflineBar = !standaloneBrowserOs && ((authChecked && !connected) || ended);
+  const showOfflineBar = !standaloneBrowserOs && isOffline;
   if (ui["composer-offline-bar"]) {
     ui["composer-offline-bar"].hidden = !showOfflineBar;
   }
@@ -85,6 +121,7 @@ function renderOrchestratorUi(mode) {
   const normalized = mode === "fast" ? "rush" : mode === "team" ? "deep" : mode;
   const key = ORCHESTRATORS[normalized] ? normalized : "smart";
   activeOrchestrator = key;
+  if (isAway()) return;
   if (ui.composer) ui.composer.dataset.orchMode = key;
   globalThis.__recodeSessionPrefs = { mode: key, effort: activeEffort };
   const spec = ORCHESTRATORS[key];

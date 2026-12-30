@@ -358,14 +358,16 @@ ui.suggestions?.addEventListener("click", (event) => {
   ui.prompt.focus();
 });
 ui.cut.addEventListener("click", () => {
-  if (
-    confirm(
-      "Request cancellation and end this session? Actions already started may still have effects.",
-    )
-  ) {
-    if (ralphState.active) stopRalphLoop("Cancelled with Stop.");
-    send({ type: "cut" });
+  if (!confirm("Stop the agent? You can go on in this chat. Actions already started may still have effects.")) return;
+  if (ralphState.active) stopRalphLoop("Cancelled with Stop.");
+  if (!send({ type: "stop_turn" })) {
+    entry("warning", "The agent was not stopped", "not sent", "The page is not connected to it.");
+    return;
   }
+  stopping = "asked";
+  holdBack();
+  setStatus("Stopping", "Waiting for the agent to stop");
+  controls();
 });
 ui.finish.addEventListener("click", () => {
   if (
@@ -406,11 +408,11 @@ ui["nav-pressings"]?.addEventListener("click", (e) =>
 );
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
-  pendingAction = startNewSession();
+  startNewSession();
 });
 ui["rail-new-chat-btn"]?.addEventListener("click", () => {
   if (appShell) appShell.classList.remove("mobile-rail-open");
-  pendingAction = startNewSession();
+  startNewSession();
 });
 ui["chat-changes-review-btn"]?.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -493,7 +495,7 @@ globalThis.RecodeModelsPanel?.init({
   onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();
-const swarmChatCardMap = new Map();
+let swarmChatCardMap = new Map();
 
 function upsertSwarmChatCard(swarm, metrics = {}, createIfMissing = false) {
   if (!swarm?.id || !ui?.timeline) return;
@@ -508,7 +510,7 @@ function upsertSwarmChatCard(swarm, metrics = {}, createIfMissing = false) {
     const follow = timelineFollowing;
     card = document.createElement("article");
     card.className = "entry status sw-chat-card";
-    ui.timeline.insertBefore(card, typingIndicatorEl());
+    ui.timeline.insertBefore(card, endOfThread());
     entries++;
     if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
     scrollIfFollowing(follow);
