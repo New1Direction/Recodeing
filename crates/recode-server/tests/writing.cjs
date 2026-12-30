@@ -3,7 +3,7 @@
 // where a sign would. A test gives a part of the page and gets back what is written in another way.
 
 // Names keep their capitals; nothing else has them inside a label.
-const NAMES = /\b(Claude Code|Claude|Codex|ChatGPT|Gemini|Gemini Neon|Opus|Sonnet|Ollama|LM Studio|Pi|Recodeing|Linux|WebMCP|Chrome|AGENTS\.md|DESIGN\.md|JSON|Auto|Plan|Team|Fast|Run now|Ctrl-C|CLI|Mac|GitHub|Git|Linear|Fly\.io|Docker|SSH|Vercel|Netlify|Cloudflare Pages|Tailscale|Telegram|Slack|Discord|Swift|Next\.js|SQLite|URL|API|HTML|CSS|WebP|PNG|Escape|Thorough|Quick|Standard|Neon|Fable|Haiku|Wisp|Enter)\b/g;
+const NAMES = /\b(Claude Code|Claude|Codex|ChatGPT|Gemini|Gemini Neon|Opus|Sonnet|Ollama|LM Studio|Pi|Recodeing|Linux|WebMCP|Chrome|AGENTS\.md|DESIGN\.md|JSON|Auto|Plan|Team|Fast|Run now|Ctrl-C|CLI|Mac|GitHub|Git|Linear|Fly\.io|Docker|SSH|Vercel|Netlify|Cloudflare Pages|Tailscale|Telegram|Slack|Discord|Swift|Next\.js|SQLite|URL|API|HTML|CSS|WebP|PNG|Escape|Thorough|Quick|Standard|Neon|Fable|Haiku|Wisp|Enter|Cloudflare Worker|Supabase|Android|Wi-Fi)\b/g;
 const SIGNS = /[·—•→←↗↔✓✕✔✗●○▶⏸⚡]|^\+ /;
 const words = (node) => String(node.textContent).replace(/\s+/g, " ").trim();
 

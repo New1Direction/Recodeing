@@ -1,11 +1,11 @@
 "use strict";
 
-// Pick and Set: ⌥-click any part of the page (or run "Pick an Element to Style") to see the rules
+// Restyle one part of the page: ⌥-click any part of it (or use the palette) to see the rules
 // that style it, each with its file and line, and set their values exactly. Changes show at once
 // on the rule itself, so what you see is what saving will do. Save writes them:
 //   - with live UI on, into that rule in the source file (POST /api/live-ui/css);
 //   - otherwise, as your saved styles, kept with your appearance settings.
-// "Ask about this…" puts the exact rule, values and your unsaved edits in the message box, for
+// "Ask the agent" puts the exact rule, values and your unsaved edits in the message box, for
 // when a change is more than values.
 //
 // Limits: only the properties in pick-css.js's EDITABLE list get controls, and only rules in the
@@ -42,7 +42,7 @@
     return node;
   }
 
-  function button(label, onClick, className = "button quiet btn-xs") {
+  function button(label, onClick, className = "button btn-xs") {
     const node = element("button", className, label);
     node.type = "button";
     node.addEventListener("click", onClick);
@@ -231,7 +231,7 @@
       body: JSON.stringify({ file, line: rule.line, selector: rule.selector, changes }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`${data.message || `HTTP ${response.status}`}${data.error ? ` (${data.error})` : ""}`);
+    if (!response.ok) throw new Error(data.message || data.error || `HTTP ${response.status}`);
     return data;
   }
 
@@ -270,7 +270,7 @@
     try {
       await postEdit(entry.file, entry.rule, changes);
     } catch (error) {
-      say(`Not saved: ${error.message}`, "error");
+      say(`Not saved. ${error.message}`, "error");
       return;
     }
     history.push({ kind: "source", file: entry.file, rule: entry.rule, changes });
@@ -284,7 +284,7 @@
     const added = [...pending].map(([property, value]) => ({ file: entry.file, selector: entry.rule.selector, nth: entry.rule.nth, property, value }));
     dropPending();
     if (!setSavedStyles([...before, ...added])) {
-      say("Not saved: your appearance settings are not available here.", "error");
+      say("Not saved. There are no appearance settings here to keep it in.", "error");
       return;
     }
     history.push({ kind: "mine", before });
@@ -309,7 +309,7 @@
       await postEdit(last.file, current, inverse);
     } catch (error) {
       history.push(last);
-      say(`Not undone: ${error.message}`, "error");
+      say(`Not undone. ${error.message}`, "error");
       return;
     }
     await refreshAfterSave(last.file, { file: last.file, key: css.selectorKey(last.rule.selector), nth: last.rule.nth });
@@ -355,7 +355,7 @@
     prompt.dispatchEvent(new Event("input", { bubbles: true }));
     prompt.focus();
     prompt.setSelectionRange(text.length, text.length);
-    say("The rule and its values are in the message box. Add what you want, then send.");
+    say("The rule and its values are in the message box. Write what you want, then send it.");
   }
 
   // ---- picking ------------------------------------------------------------------------------
@@ -415,7 +415,7 @@
   function start() {
     picking = true;
     document.documentElement.classList.add("is-picking");
-    say("Click the part of the page you want to style. Esc cancels.");
+    say("Click the part of the page that you want to change. Esc ends it.");
   }
 
   function close() {
@@ -431,7 +431,7 @@
 
   async function inspect(node, ruleRef = null) {
     if (!(node instanceof Element)) return;
-    if (pending.size && selected) say(`Unsaved changes to ${where(selected)} were dropped.`);
+    if (pending.size && selected) say(`What you changed in ${where(selected)} was not saved, and is gone.`);
     dropPending();
     target = node;
     ensurePanel();
@@ -442,7 +442,7 @@
     selected = wanted || matched.filter((entry) => entry.cssom).pop() || matched[matched.length - 1] || null;
     render();
     placeBox();
-    if (failed.length) say(`Could not read ${failed.join(", ")}; rules from it are not shown.`, "error");
+    if (failed.length) say(`${failed.join(", ")} could not be read, so its rules are not shown.`, "error");
   }
 
   // ---- the panel ----------------------------------------------------------------------------
@@ -467,23 +467,23 @@
     if (panel) return;
     panel = element("aside", "pick-panel");
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Pick and Set");
+    panel.setAttribute("aria-label", "Restyle one part of the page");
     panel.hidden = true;
     const head = element("header", "pick-head");
-    const title = element("strong", "", "Pick and Set");
+    const title = element("strong", "", "Restyle one part of the page");
     refs.target = element("code", "pick-target");
-    const parent = button("↑ Parent", () => target?.parentElement && target.parentElement !== document.documentElement && void inspect(target.parentElement));
-    parent.title = "Pick the element that holds this one";
-    const again = button("Pick", start);
-    again.title = "Pick another element (or ⌥-click it)";
-    const shut = button("×", close, "button quiet btn-xs pick-close");
-    shut.setAttribute("aria-label", "Close Pick and Set");
+    const parent = button("One level up", () => target?.parentElement && target.parentElement !== document.documentElement && void inspect(target.parentElement));
+    parent.title = "The part that this one is in";
+    const again = button("Pick another", start);
+    again.title = "Or hold ⌥ and click it";
+    const shut = button("✕", close, "button icon-btn");
+    shut.setAttribute("aria-label", "Close");
     head.append(title, refs.target, parent, again, shut);
 
     const ruleRow = element("label", "pick-rule-row");
     refs.rule = element("select", "pick-rule");
     refs.rule.addEventListener("change", () => {
-      if (pending.size) say(`Unsaved changes to ${where(selected)} were dropped.`);
+      if (pending.size) say(`What you changed in ${where(selected)} was not saved, and is gone.`);
       dropPending();
       selected = matched[Number(refs.rule.value)] || null;
       render();
@@ -494,14 +494,14 @@
 
     const foot = element("footer", "pick-foot");
     refs.save = button("Save", () => (isLive() ? void saveToSource() : saveAsMine()), "button primary btn-xs");
-    refs.revert = button("Revert", () => {
+    refs.revert = button("Drop changes", () => {
       dropPending();
       render();
-      say("Unsaved changes dropped.");
+      say("What was not saved is gone.");
     });
-    refs.undo = button("Undo save", () => void undo());
-    refs.ask = button("Ask about this…", ask);
-    refs.ask.title = "Put this rule, its values and your edits in the message box";
+    refs.undo = button("Undo last save", () => void undo());
+    refs.ask = button("Ask the agent", ask);
+    refs.ask.title = "Puts this rule, its values and what you changed into the message box";
     foot.append(refs.save, refs.revert, refs.undo, refs.ask);
     refs.status = element("p", "pick-status");
     refs.status.setAttribute("aria-live", "polite");
@@ -523,16 +523,16 @@
     const winner = declarationsOf(property).pop();
     const parts = [];
     if (own !== null) parts.push("in this rule");
-    else parts.push(`now ${computed || "unknown"}${winner ? ` from ${where(winner.entry, winner.declaration.line)}` : " (inherited or default)"}`);
+    else parts.push(`now ${computed || "unknown"}${winner ? ` from ${where(winner.entry, winner.declaration.line)}` : ", from the parts around it or by default"}`);
     if (winner && (own !== null || pending.has(property)) && beatsSelected(winner, property)) {
-      parts.push(`overridden by ${where(winner.entry, winner.declaration.line)}`);
+      parts.push(`has no effect: ${where(winner.entry, winner.declaration.line)} wins`);
     }
-    if (target?.style.getPropertyValue(property)) parts.push("set on the element by script");
+    if (target?.style.getPropertyValue(property)) parts.push("a script sets it on this part");
     const saved = savedStyles().find((entry) => entry.property === property && entry.file === selected.file && css.selectorKey(entry.selector) === css.selectorKey(selected.rule.selector) && entry.nth === selected.rule.nth);
-    if (saved) parts.push(`your saved style: ${saved.value}`);
-    if (pending.has(property)) parts.push("unsaved");
-    const warn = parts.some((part) => part.startsWith("overridden") || part.startsWith("set on"));
-    return { text: parts.join(" · "), warn, computed };
+    if (saved) parts.push(`you saved ${saved.value}`);
+    if (pending.has(property)) parts.push("not saved yet");
+    const warn = parts.some((part) => part.startsWith("has no effect") || part.startsWith("a script"));
+    return { text: parts.join(", "), warn, computed };
   }
 
   function valueChanged(property, input) {
@@ -655,7 +655,7 @@
         const gone = missing.includes(entry);
         item.append(
           element("code", "", `${entry.file} ${entry.selector} { ${entry.property}: ${entry.value} }`),
-          gone ? element("span", "pick-note is-warning", "rule not in this version") : "",
+          gone ? element("span", "pick-note is-warning", "this version has no such rule") : "",
           button("Remove", () => removeSaved(entry)),
         );
         return item;
@@ -671,13 +671,13 @@
     refs.rule.disabled = matched.length === 0;
     if (selected) refs.rule.value = String(matched.indexOf(selected));
     if (!selected) {
-      refs.ruleNote.textContent = "No rule in the page's stylesheets styles this element. Pick its parent (↑), or ask about it.";
+      refs.ruleNote.textContent = "No rule of the page is about this part. Go one level up, or ask the agent.";
       refs.rows.replaceChildren();
     } else {
       const notes = [];
       if (!selected.cssom) notes.push("The browser did not keep this rule, so it cannot be changed here.");
-      if (selected.container) notes.push("This rule is inside a container query; it may not apply at every size.");
-      refs.ruleNote.textContent = notes.join(" ") || `${isLive() ? "Live UI is on: saving writes this rule in the source file." : "Saving keeps it as your style, with your appearance settings."}`;
+      if (selected.container) notes.push("This rule may not apply at every size (it is in a container query).");
+      refs.ruleNote.textContent = notes.join(" ") || `${isLive() ? "Live UI is on, so this is saved into the source file." : "This is saved as your own style, with your appearance settings."}`;
       refs.rows.replaceChildren(...css.EDITABLE.map(row));
       for (const input of refs.rows.querySelectorAll("input")) input.disabled = !selected.cssom;
     }

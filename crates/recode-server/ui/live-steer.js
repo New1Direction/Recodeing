@@ -1,9 +1,6 @@
 "use strict";
-// Compact Live Command Stream Strip & Programmatic Mid-Turn Steering API (`live-steer.js`).
-// Zero idle HTTP polling: watches `#state` / `#cut` via MutationObserver and polls
-// `/api/tools/stream` ONLY while an active turn is running. Appears above `#composer` ONLY when a
-// foreground shell command is actively executing (no duplicate text box, no layout jump on normal
-// turns; mid-turn steering lives directly in `#composer`).
+// The command that the agent runs now, with its output, over the message box. It is asked for (`/api/tools/stream`) only
+// while the agent works, and is in sight only while a command runs. Also: words for the agent from a script, at once or in line.
 (() => {
   const SESSION_TOKEN_KEY = "recode-session-token";
   let dockEl = null;
@@ -94,17 +91,18 @@
 
     const topBar = el("div", "rc-live-steer-head");
     const leftGroup = el("div", "rc-live-steer-title");
-    statusBadgeEl = el("span", "rc-live-pill is-running", "Running");
+    statusBadgeEl = el("span", "bots-pill tone-run", "Running");
     cmdLabelEl = el("code", "rc-live-cmd", "");
     leftGroup.append(statusBadgeEl, cmdLabelEl);
 
     const rightGroup = el("div", "rc-live-steer-actions");
-    toggleBtnEl = el("button", "rc-mini-btn", "Output");
+    toggleBtnEl = el("button", "button btn-xs", "Show output");
     toggleBtnEl.type = "button";
     toggleBtnEl.addEventListener("click", () => {
       expanded = !expanded;
       if (termBodyEl) termBodyEl.hidden = !expanded || termBodyEl.childElementCount === 0;
-      toggleBtnEl.textContent = expanded ? "Hide output" : "Output";
+      toggleBtnEl.textContent = expanded ? "Hide output" : "Show output";
+      toggleBtnEl.setAttribute("aria-expanded", String(expanded));
     });
     rightGroup.append(toggleBtnEl);
     topBar.append(leftGroup, rightGroup);
@@ -185,11 +183,8 @@
 
       const secs = ((snap.elapsed_ms || 0) / 1000).toFixed(1);
       const shortCmd = String(snap.command || "").slice(0, 78);
-      if (cmdLabelEl) cmdLabelEl.textContent = `$ ${shortCmd} · ${secs}s`;
-      if (statusBadgeEl) {
-        statusBadgeEl.textContent = "Running";
-        statusBadgeEl.className = "rc-live-pill is-running";
-      }
+      if (cmdLabelEl) cmdLabelEl.textContent = `$ ${shortCmd}`;
+      if (statusBadgeEl) statusBadgeEl.textContent = `Running for ${secs} s`;
       if (toggleBtnEl) {
         toggleBtnEl.hidden = !termBodyEl || termBodyEl.childElementCount === 0;
       }

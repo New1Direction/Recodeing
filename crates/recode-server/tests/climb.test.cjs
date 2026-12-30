@@ -8,6 +8,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const climb = require("../ui/climb.js");
 const { dashboardScript } = require("./page_script.cjs");
+const { openWith, refused, words } = require("./at_the_page.cjs");
+const { oddWords } = require("./writing.cjs");
 
 const read = (relative) => fs.readFileSync(path.join(__dirname, "..", relative), "utf8");
 
@@ -126,8 +128,8 @@ test("a value is shown against a target without guessing Uphill's score", () => 
   assert.equal(climb.standing(40, null, "count"), "");
 });
 
-test("scores fall in Uphill's bands, each with its shape", () => {
-  assert.deepEqual([90, 89, 50, 49, null].map((score) => climb.band(score).shape), ["●", "■", "■", "▲", "–"]);
+test("scores fall in Uphill's bands", () => {
+  assert.deepEqual([90, 89, 50, 49, null].map((score) => climb.band(score).tone), ["tone-ok", "tone-wait", "tone-wait", "tone-bad", ""]);
 });
 
 test("a metric's value reads like the report line", () => {
@@ -137,7 +139,7 @@ test("a metric's value reads like the report line", () => {
   assert.equal(climb.valueText(correctness.metrics[0]), "2 of 3 pass");
 });
 
-test("Climb this writes the opportunity, its numbers and its rule, and how to check it", () => {
+test("Improve this writes the opportunity, its numbers and its rule, and how to check it", () => {
   const whole = climb.climbPrompt(REPORT, REPORT.opportunities[0]);
   assert.match(whole, /^Climb one Uphill opportunity, worth \+13 points in Footprint:/);
   assert.match(whole, /footprint › first-load: 968\.7 kB now, target 150 kB\./);
@@ -185,4 +187,51 @@ test("Climb loads when it opens, and the offline worker still caches it", () => 
   assert.match(worker, /"\.\/climb\.js"/);
   assert.match(worker, /"\.\/climb\.css"/);
   assert.match(read("src/appearance_assets.rs"), /\.route\("\/climb\.js"/);
+});
+
+// ---- the sheet ----------------------------------------------------------------------------
+
+const MEASURED = { installed: true, setup: { config: ".agents/uphill/uphill.yaml", baseline: "uphill.baseline.yaml", editable: true, categories: ["footprint", "correctness", "speed"] }, run: { phase: "idle" }, report: { ...REPORT, changes: [{ change: "worse", category: "footprint", metric: "first-load", before: 900000, after: 968741 }] }, report_ms: 1_800_000_000_000, stale: true };
+
+async function scores(answers = {}, now = MEASURED) {
+  const page = await openWith(["climb.js"], { "GET /api/uphill": () => now, ...answers });
+  page.page.RecodeClimb.open();
+  await page.settle();
+  return { ...page, read: () => words(page.sheet()) };
+}
+
+test("the scores open in a sheet, in the words of the rest of the page", async () => {
+  for (const now of [MEASURED, { installed: false, setup: null, run: { phase: "failed", exit_code: 1, tail: "no" }, report: null }, { ...MEASURED, setup: { ...MEASURED.setup, editable: false } }]) {
+    const { sheet } = await scores({}, now);
+    assert.equal(sheet().querySelector("h2").textContent, "Project scores");
+    assert.deepEqual(oddWords(sheet()), []);
+    assert.ok(sheet().querySelectorAll("button.primary").length <= 1);
+    for (const field of sheet().querySelectorAll("input")) assert.equal(field.closest("label").querySelector("span").textContent, "Target");
+  }
+});
+
+test("scores that cannot be read, a run that does not start and one that cannot be followed say why", async () => {
+  assert.equal((await scores({ "GET /api/uphill": refused("The folder is gone.") })).wrong(), "The scores could not be read. The folder is gone.");
+  let hears = false;
+  const { press, wrong, pass, read } = await scores({
+    "POST /api/uphill/run": () => (hears ? { id: "r1", phase: "running", started_ms: 1 } : { code: 409, message: "Another run goes on." }),
+    "GET /api/uphill/run": () => (hears === "again" ? { id: "r1", phase: "running", started_ms: 1, tail: "measuring" } : { code: 502, message: "No answer." }),
+  });
+  await press("Run all");
+  assert.equal(wrong(), "Another run goes on.");
+  hears = "yes";
+  await press("Run all");
+  await pass(1600);
+  assert.match(wrong(), /How the run goes could not be read\. No answer\./);
+  hears = "again";
+  await pass(1600);
+  assert.match(read(), /measuring/, "it goes on looking");
+});
+
+test("an opportunity goes into the message box, before the draft", async () => {
+  const { press, type, $, sheet } = await scores();
+  type("and then the prices");
+  await press("Improve this");
+  assert.equal(sheet(), null);
+  assert.match($("prompt").value, /^Climb one Uphill opportunity[\s\S]*and then the prices$/);
 });

@@ -1,7 +1,6 @@
 "use strict";
-// Injected into authenticated Live Portals (/portal/{id}/*) and Always-On Boxes (/box/{slug}/*).
-// Lets you tap any UI element on your phone or desktop and send structured feedback (selector,
-// element text, path, viewport, voice or typed comment) straight back to the owning Bot thread.
+// In a preview link (/portal/{id}/*) and in an always-on app (/box/{slug}/*): a person who may see it presses a part of the
+// page and writes what should change. The bot that made it gets the comment, with the part and the size of the screen.
 (() => {
   if (window.__recodePortalOverlayLoaded) return;
   window.__recodePortalOverlayLoaded = true;
@@ -59,7 +58,8 @@
   meta.className = "meta";
   const input = document.createElement("textarea");
   input.className = "txt";
-  input.placeholder = "Describe what to change on this element...";
+  input.placeholder = "Make this button green";
+  input.setAttribute("aria-label", "What should change here");
   const row = document.createElement("div");
   row.className = "row";
   const statusEl = document.createElement("span");
@@ -67,7 +67,7 @@
   const voiceBtn = document.createElement("button");
   voiceBtn.type = "button";
   voiceBtn.className = "btn";
-  voiceBtn.textContent = "Voice";
+  voiceBtn.textContent = "Speak";
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "btn";
@@ -75,10 +75,15 @@
   const sendBtn = document.createElement("button");
   sendBtn.type = "button";
   sendBtn.className = "btn primary";
-  sendBtn.textContent = "Send to the assistant";
+  sendBtn.textContent = "Send comment";
   row.append(statusEl, voiceBtn, cancelBtn, sendBtn);
   sheet.append(meta, input, row);
   shadow.append(style, ring, sheet, bar);
+
+  const say = (text, isWrong = false) => {
+    statusEl.textContent = text;
+    statusEl.className = isWrong ? "status err" : "status";
+  };
 
   let picking = false;
   let picked = null;
@@ -123,7 +128,7 @@
   function setPicking(on) {
     picking = on;
     pickBtn.classList.toggle("active", on);
-    pickBtn.textContent = on ? "Tap any element..." : "Comment";
+    pickBtn.textContent = on ? "Press a part of the page" : "Comment";
     if (!on) ring.style.display = "none";
   }
 
@@ -135,9 +140,8 @@
       .trim()
       .slice(0, 100);
     picked = { tag, selector: sel, text: snippet };
-    meta.textContent = `<${tag}> ${sel}${snippet ? ` · "${snippet}"` : ""}`;
-    statusEl.textContent = "";
-    statusEl.className = "status";
+    meta.textContent = `${snippet ? `"${snippet}", ` : ""}${sel}`;
+    say("");
     sheet.style.display = "block";
     input.focus();
   }
@@ -175,23 +179,26 @@
       const rec = new SpeechRec();
       rec.lang = navigator.language || "en-US";
       rec.interimResults = false;
-      voiceBtn.textContent = "Listening...";
+      voiceBtn.textContent = "Listening…";
       rec.onresult = (e) => {
         const heard = e.results?.[0]?.[0]?.transcript || "";
         if (heard) input.value = (input.value ? `${input.value} ` : "") + heard;
       };
-      rec.onend = () => { voiceBtn.textContent = "Voice"; };
-      rec.onerror = () => { voiceBtn.textContent = "Voice"; };
-      try { rec.start(); } catch { voiceBtn.textContent = "Voice"; }
+      rec.onend = () => { voiceBtn.textContent = "Speak"; };
+      rec.onerror = ({ error }) => {
+        voiceBtn.textContent = "Speak";
+        say(error === "not-allowed" ? "This page may not use the microphone." : "Nothing was heard.", true);
+      };
+      try { rec.start(); } catch { voiceBtn.textContent = "Speak"; }
     });
   }
 
   sendBtn.addEventListener("click", async () => {
     const comment = input.value.trim();
-    if (!comment || !picked) return;
+    if (!picked) return;
+    if (!comment) return say("Write what should change first.", true);
     sendBtn.disabled = true;
-    statusEl.textContent = "Sending...";
-    statusEl.className = "status";
+    say("Sending…");
     try {
       const res = await fetch(`/api/bots/${encodeURIComponent(cfg.botId)}/portal-feedback`, {
         method: "POST",
@@ -210,16 +217,15 @@
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
       input.value = "";
-      statusEl.textContent = "Sent to the assistant ✓";
+      say("Sent. The bot gets it.");
       setTimeout(() => {
         sheet.style.display = "none";
         ring.style.display = "none";
       }, 900);
     } catch (err) {
-      statusEl.textContent = err.message || "Failed to send";
-      statusEl.className = "status err";
+      say(`Not sent. ${err.message}`, true);
     } finally {
       sendBtn.disabled = false;
     }

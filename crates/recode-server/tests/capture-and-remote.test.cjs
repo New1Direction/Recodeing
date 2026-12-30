@@ -1,12 +1,15 @@
 "use strict";
 
-// The phone's status line, and the picture that "Snap App Preview" puts on the canvas.
+// The phone's status line, and the sheet in which the person draws on a picture.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { PARTS } = require("./page_script.cjs");
+const { openWith, refused, words } = require("./at_the_page.cjs");
+const { Event } = require("./small_dom.cjs");
+const { oddWords } = require("./writing.cjs");
 
 const ui = (name) => fs.readFileSync(path.join(__dirname, "../ui", name), "utf8");
 
@@ -46,7 +49,7 @@ test("the phone says what it could not read, and does not call it zero", () => {
   const line = page.RecodePhoneRemote.pulseLine({
     project_name: "app", branch: null, changed_files: null, orbs_count: 0, pins_count: 2, runtime_errors: null,
   });
-  assert.equal(line, "app · branch unknown · changed files unknown · 0 remote agents · 2 pins · runtime errors unknown");
+  assert.equal(line, "app, branch unknown, changed files unknown, 0 remote agents, 2 standing checks, errors in the app unknown");
 });
 
 test("a snapshot of the screen is shown through a media ticket too", async () => {
@@ -73,12 +76,64 @@ test("no picture or frame of the page is loaded from a blob: address, which its 
   }
 });
 
-test("pins that all pass are not shown as a failure", () => {
+test("checks that all hold are not shown as a failure", () => {
   const { page } = load("phone-remote.js", {});
   const { pinsLine } = page.RecodePhoneRemote;
   // What `verify_pins` in pins_api.rs answers.
   const said = (total, passed) => ({ ...pinsLine({ ok: passed === total, total, passed, failed: total - passed }) });
-  assert.deepEqual(said(3, 3), { good: true, text: "Pins verified: 3/3 passed." });
-  assert.deepEqual(said(3, 2), { good: false, text: "Pins verified: 2/3 passed." });
-  assert.deepEqual(said(0, 0), { good: true, text: "No Behavioral Pins configured yet." });
+  assert.deepEqual(said(3, 3), { good: true, text: "3 of 3 standing checks hold." });
+  assert.deepEqual(said(3, 2), { good: false, text: "2 of 3 standing checks hold." });
+  assert.deepEqual(said(0, 0), { good: true, text: "There are no standing checks yet. Add them on your computer." });
+});
+
+// ---- the sheet to draw on -------------------------------------------------------------------------
+
+/** The sheet, with a picture that is there as soon as its address is known. */
+async function drawing(answers = {}) {
+  const page = await openWith(["visual-intake.js"], answers);
+  page.page.Image = class { set src(url) { this.at = url; this.onload(); } };
+  page.document.createElement("canvas").constructor.prototype.toDataURL = () => "data:image/png;base64,AA==";
+  page.page.RecodeVisualIntake.openAnnotator("");
+  return { ...page, canvas: page.sheet().querySelector("canvas"), read: () => words(page.sheet()) };
+}
+const APP = { "POST /api/visual/audit": () => ({ screenshot_path: "a.png" }), "POST /api/media/ticket": () => ({ url: "/api/media/stream/t1" }) };
+
+test("a picture with what is drawn on it goes into the message, after what is there", async () => {
+  const { press, field, sent, sheet, $, type } = await drawing({ ...APP, "POST /api/attachments": () => ({ relative_path: ".recode/attachments/1.png" }) });
+  type("Two things.");
+  await press("The app");
+  field("What should change").value = "Move the button";
+  await press("Add to the message");
+  assert.equal(sheet(), null);
+  assert.equal(sent("POST /api/attachments")[0].data_base64, "data:image/png;base64,AA==");
+  assert.equal($("prompt").value, "Two things.\n\nMove the button\n@.recode/attachments/1.png (annotated screenshot 920x520)");
+});
+
+test("without a picture nothing is sent, and a picture that was not saved says why", async () => {
+  const { press, sent, wrong, sheet } = await drawing({ ...APP, "POST /api/attachments": refused("The disk is full.", 507) });
+  await press("Add to the message");
+  assert.equal(wrong(), "There is no picture yet. Take one or choose one first.");
+  assert.equal(sent("POST /api/attachments").length, 0);
+  await press("The app");
+  await press("Add to the message");
+  assert.equal(wrong(), "The disk is full.");
+  assert.ok(sheet(), "what was drawn is still there");
+});
+
+test("a text is written in the sheet and stands where the person clicks", async () => {
+  const { press, field, canvas, read, sheet } = await drawing();
+  await press("Text");
+  assert.deepEqual(oddWords(sheet()), []);
+  field("Text").value = "Here";
+  canvas.dispatchEvent(new Event("pointerdown", { clientX: 1, clientY: 1 }));
+  assert.equal(field("Text").value, "#2", "the next one has the next number");
+  assert.match(read(), /Click the picture where it belongs\./);
+  assert.deepEqual(sheet().querySelectorAll("[aria-pressed=true]").map((one) => one.getAttribute("aria-label") ?? words(one)), ["Text", "Red"]);
+});
+
+test("a picture of the screen that is taken from the Mac's menu opens in one sheet, or says why there is none", async () => {
+  const page = await openWith(["visual-intake.js"], { "POST /api/visual/snap-screen": () => ({ ok: false, message: "Screen capture was cancelled." }) });
+  await page.page.RecodeVisualIntake.snapScreenAndAnnotate();
+  assert.equal(page.document.querySelectorAll(".sheet").length, 1);
+  assert.match(words(page.sheet()), /No picture: Screen capture was cancelled\./);
 });

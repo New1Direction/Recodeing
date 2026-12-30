@@ -283,16 +283,6 @@
 
   .mobile-drawer-close {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--muted);
-    font-size: 16px;
-    cursor: pointer;
     flex: 0 0 auto;
   }
 
@@ -352,31 +342,12 @@
     border-top: 1px solid var(--border-soft);
   }
 
-  .mobile-quick-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+  .mobile-drawer-quick > .button {
     min-height: 40px;
-    padding: 0 10px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--text);
-    font: 600 12.5px/1 var(--font-ui);
-    cursor: pointer;
-    text-align: center;
   }
 
-  .mobile-quick-btn:active {
-    transform: scale(0.96);
-  }
-
-  .mobile-quick-btn.is-wide {
+  .mobile-drawer-quick > .button.is-wide {
     grid-column: span 2;
-    border-color: var(--mint-border);
-    background: var(--mint-soft);
-    color: var(--mint);
   }
 
   .rail-footer {
@@ -861,48 +832,21 @@
     color: var(--text);
   }
 
-  .mobile-cloud-connect p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: var(--muted);
-  }
-
   .mobile-cloud-connect-form {
-    display: flex;
+    display: grid;
+    justify-items: end;
     gap: 8px;
-    align-items: center;
   }
 
-  .mobile-cloud-connect-input {
-    flex: 1 1 auto;
-    min-width: 0;
+  .mobile-cloud-connect-form > .orch-field {
+    width: 100%;
+    max-width: none;
+  }
+
+  .mobile-cloud-connect-form .field-input {
     height: 42px;
-    padding: 0 12px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
-    outline: none;
   }
 
-  .mobile-cloud-connect-input:focus {
-    border-color: var(--mint-border);
-  }
-
-  .mobile-cloud-connect-btn {
-    flex: 0 0 auto;
-    height: 42px;
-    padding: 0 16px;
-    border-radius: 12px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .mobile-cloud-connect-err {
-    font-size: 12.5px;
-    color: var(--coral);
-  }
 }
 
 /* Phone: the approval card leaves room for the header, composer and tab bar, and scrolls as

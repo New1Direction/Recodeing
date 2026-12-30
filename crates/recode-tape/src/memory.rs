@@ -347,7 +347,7 @@ pub fn project_take_to_memory(
     // Remove older filename if created_ms date changed across runs.
     let entry = IndexEntry {
         take_id: input.take_id.to_string(),
-        date: date_prefix,
+        date: format_date_utc(stable_ms),
         updated_ms: input.updated_ms,
         max_seq,
         rl_grade: receipt.rl_grade,

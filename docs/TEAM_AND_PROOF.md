@@ -87,7 +87,7 @@ Need 24/7 unattended runs while your laptop is closed? Recodeing stays local-fir
 bash scripts/cloud-setup.sh --project /path/to/repo
 ```
 
-Every feature—**Home**, **+ Add Project**, **Phone Push Alerts** (`ntfy` / Discord / Slack), **Walk Away** parallel worktrees, **preview links**, **always-on apps**, and **Mac Satellites**—runs on your own compute with zero vendor lock-in.
+Every feature—**Home**, **Add a project**, **Alerts on your phone** (`ntfy` / Discord / Slack), **Walk Away** parallel worktrees, **preview links**, **always-on apps**, and **Mac Satellites**—runs on your own compute with zero vendor lock-in.
 
 ---
 

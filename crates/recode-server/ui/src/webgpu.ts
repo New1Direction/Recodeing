@@ -52,14 +52,16 @@ declare global {
   var RecodeWebGPU: RecodeWebGpuApi | undefined;
 }
 
-const RAW_MODELS: readonly WebGpuModelSpec[] = [
-  { id: "Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 0.5B (q4f16 · ~390 MB VRAM)", vramMb: 390, contextLen: 32768, note: "Instant local GPU code edits, diffs & test scaffolding" },
-  { id: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 1.5B (q4f16 · ~1.0 GB VRAM)", vramMb: 1020, contextLen: 32768, note: "Recommended balanced local WebGPU coding brain" },
-  { id: "SmolLM2-1.7B-Instruct-q4f16_1-MLC", label: "SmolLM2 1.7B (q4f16 · ~1.1 GB VRAM)", vramMb: 1120, contextLen: 8192, note: "Strong instruction following for tool calls" },
-  { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B (q4f16 · ~780 MB VRAM)", vramMb: 780, contextLen: 16384, note: "Lightweight general & coding assistant" },
+const VALIDATED_MODELS: readonly WebGpuModelSpec[] = [
+  { id: "Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 0.5B, needs 390 MB of graphics memory", vramMb: 390, contextLen: 32768, note: "The fastest one, for small changes" },
+  { id: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC", label: "Qwen2.5-Coder 1.5B, needs 1 GB of graphics memory", vramMb: 1020, contextLen: 32768, note: "A good one to begin with" },
+  { id: "SmolLM2-1.7B-Instruct-q4f16_1-MLC", label: "SmolLM2 1.7B, needs 1.1 GB of graphics memory", vramMb: 1120, contextLen: 8192, note: "Keeps close to what you ask" },
+  { id: "Llama-3.2-1B-Instruct-q4f16_1-MLC", label: "Llama 3.2 1B, needs 780 MB of graphics memory", vramMb: 780, contextLen: 16384, note: "A small one, for code and for questions" },
 ];
 
-const VALIDATED_MODELS: readonly WebGpuModelSpec[] = RAW_MODELS;
+const CONNECT = "Connect one under **Folder and model**, at the bottom of the page.";
+const NO_GPU = "This browser does not let a page use the graphics card";
+const NO_CARD = "The browser found no graphics card that a page may use";
 
 let loadedModelId: string | null = null;
 let mlcEngine: any = null;
@@ -246,10 +248,10 @@ export async function probeWebGpu(): Promise<WebGpuHardwareStatus> {
   if (!nav.gpu) {
     lastProbe = {
       supported: false,
-      reason: "navigator.gpu is unavailable in this browser context",
+      reason: NO_GPU,
       vendor: "none",
       architecture: "none",
-      deviceName: "CPU / Wasm fallback",
+      deviceName: "none",
       hasF16: false,
       maxStorageMb: 0,
     };
@@ -263,10 +265,10 @@ export async function probeWebGpu(): Promise<WebGpuHardwareStatus> {
     if (!adapter) {
       lastProbe = {
         supported: false,
-        reason: "No WebGPU hardware adapter returned",
+        reason: NO_CARD,
         vendor: "none",
         architecture: "none",
-        deviceName: "CPU / Wasm fallback",
+        deviceName: "none",
         hasF16: false,
         maxStorageMb: 0,
       };
@@ -279,11 +281,11 @@ export async function probeWebGpu(): Promise<WebGpuHardwareStatus> {
     );
     lastProbe = {
       supported: true,
-      reason: "Hardware WebGPU adapter ready",
+      reason: "The graphics card can be used",
       vendor: String(info.vendor || "GPU"),
       architecture: String(info.architecture || "unknown"),
       deviceName: String(
-        info.description || info.device || info.vendor || "WebGPU Adapter",
+        info.description || info.device || info.vendor || "the graphics card",
       ),
       hasF16,
       maxStorageMb: Math.round(maxBytes / (1024 * 1024)),
@@ -292,10 +294,10 @@ export async function probeWebGpu(): Promise<WebGpuHardwareStatus> {
   } catch (err) {
     lastProbe = {
       supported: false,
-      reason: String(err || "WebGPU probe failed"),
+      reason: `The graphics card did not answer: ${err}`,
       vendor: "none",
       architecture: "none",
-      deviceName: "CPU / Wasm fallback",
+      deviceName: "none",
       hasF16: false,
       maxStorageMb: 0,
     };
@@ -313,7 +315,7 @@ export async function runComputeBenchmark(): Promise<WebGpuBenchResult> {
       elapsedMs: 0,
       gflops: 0,
       maxError: 0,
-      message: "WebGPU unavailable — using pure-Rust Wasm runtime instead.",
+      message: `${NO_GPU}, so no model can run in it.`,
     };
   }
   const adapter = await nav.gpu.requestAdapter({
@@ -325,7 +327,7 @@ export async function runComputeBenchmark(): Promise<WebGpuBenchResult> {
       elapsedMs: 0,
       gflops: 0,
       maxError: 0,
-      message: "Could not acquire WebGPU adapter.",
+      message: `${NO_CARD}, so no model can run in it.`,
     };
   }
 
@@ -422,7 +424,9 @@ export async function runComputeBenchmark(): Promise<WebGpuBenchResult> {
       elapsedMs: Number(elapsedMs.toFixed(2)),
       gflops,
       maxError,
-      message: `WGSL 64x64 matmul passed in ${elapsedMs.toFixed(2)}ms (err=${maxError.toExponential(1)})`,
+      message: maxError < 1e-4
+        ? `The graphics card works. A test calculation took ${elapsedMs.toFixed(2)} ms and was right.`
+        : `The graphics card calculates wrongly: a test was off by ${maxError.toExponential(1)}.`,
     };
   } catch (err) {
     return {
@@ -430,7 +434,7 @@ export async function runComputeBenchmark(): Promise<WebGpuBenchResult> {
       elapsedMs: 0,
       gflops: 0,
       maxError: 1,
-      message: `WGSL compute check failed: ${String(err)}`,
+      message: `The test calculation did not run: ${String(err)}`,
     };
   } finally {
     try {
@@ -448,15 +452,16 @@ export async function loadModel(
 ): Promise<{ ok: boolean; modelId: string; mlcLive: boolean; message: string }> {
   const chosen =
     VALIDATED_MODELS.find((m) => m.id === modelId) || VALIDATED_MODELS[1];
-  onStatus?.(`Probing WebGPU hardware for ${chosen.id}…`);
-  onProgress?.(5, "Probing GPU adapter…");
+  onStatus?.("Looking at the graphics card…");
+  onProgress?.(5, "Looking at the graphics card…");
   const hw = lastProbe || (await probeWebGpu());
+  let why = hw.supported ? "Models run in the page only in the browser version" : hw.reason;
   const inStandalone = Boolean((globalThis as any).RecodeBrowserOS?.isStandalone?.());
 
   if (hw.supported && inStandalone) {
     try {
-      onStatus?.(`Loading WebLLM WebGPU weights for ${chosen.id}…`);
-      onProgress?.(12, "Connecting to @mlc-ai/web-llm runtime…");
+      onStatus?.("Loading the model. The first time it is downloaded, which can take minutes…");
+      onProgress?.(12, "Loading the program that runs it…");
       const webllmUrl = "https://esm.run/@mlc-ai/web-llm";
       const webllm = await import(/* webpackIgnore: true */ webllmUrl);
       if (typeof webllm.CreateMLCEngine === "function") {
@@ -474,32 +479,25 @@ export async function loadModel(
         });
         loadedModelId = chosen.id;
         mlcLive = true;
-        onProgress?.(100, `Loaded ${chosen.id} in WebGPU VRAM`);
-        const liveMsg = `Live WebGPU LLM active: ${chosen.id} on ${hw.deviceName}.`;
+        onProgress?.(100, "Loaded");
+        const liveMsg = `${chosen.label.split(",")[0]} answers in the chat now. It runs on ${hw.deviceName}.`;
         onStatus?.(liveMsg);
         return { ok: true, modelId: chosen.id, mlcLive: true, message: liveMsg };
       }
-    } catch (err) {
-      // Fall back smoothly when offline or external ESM CDN is blocked by strict CSP.
+      why = "The program that runs it is not there";
+    } catch (err: any) {
+      // Without a connection, or when the browser does not let the page load the program.
       mlcEngine = null;
-      mlcLive = false;
-      onStatus?.(
-        `WebLLM CDN skipped (${String(err).slice(0, 60)}); arming local Wasm harness…`,
-      );
+      why = String(err?.message || err).slice(0, 160);
     }
   }
 
-  loadedModelId = chosen.id;
+  loadedModelId = null;
   mlcLive = false;
-  onProgress?.(100, "Armed with local recode-wasm fallback");
-  const modeNote = hw.supported
-    ? `WebGPU (${hw.deviceName}${hw.hasF16 ? ", shader-f16" : ""})`
-    : "Wasm local fallback";
-  const msg = inStandalone
-    ? `Armed ${chosen.id} on ${modeNote}. Offline recode-wasm + OPFS harness ready.`
-    : `Armed ${chosen.id} on ${modeNote}. (Live WebLLM GPU weights run in Standalone Browser OS mode to preserve local strict CSP.)`;
+  onProgress?.(100, "Not loaded");
+  const msg = `The model was not loaded. ${why}. A model with a key, or one in Ollama, works without it.`;
   onStatus?.(msg);
-  return { ok: true, modelId: chosen.id, mlcLive: false, message: msg };
+  return { ok: false, modelId: chosen.id, mlcLive: false, message: msg };
 }
 
 interface ToolExecutionResult {
@@ -724,7 +722,7 @@ export async function runBrowserPrompt(
             `### ${ex.summary} (${ex.ok ? "ok" : "error"})\n\`\`\`text\n${ex.output}\n\`\`\``,
           );
         }
-        const divider = `\n\n> **Step ${step} tool observation**\n\n${obsLines.join("\n\n")}\n\n`;
+        const divider = `\n\n> Step ${step}, what came back\n\n${obsLines.join("\n\n")}\n\n`;
         fullTranscript += divider;
         onDelta?.(divider);
 
@@ -741,7 +739,7 @@ export async function runBrowserPrompt(
       return { text: fullTranscript, toolsUsed, tokPerSec: lastTokS, steps: stepCount };
     } catch (err) {
       if (!useByok) mlcLive = false;
-      const errNote = `\n(${runtimeLabel} request failed: ${String(err)})\n`;
+      const errNote = `\n\nNo answer from ${useByok ? byokConfig.model : "the model in this page"}. ${(err as Error)?.message || err}\n`;
       onDelta?.(errNote);
       if (useByok) {
         return { text: fullTranscript + errNote, toolsUsed, tokPerSec: 0, steps: stepCount };
@@ -764,7 +762,7 @@ export async function runBrowserPrompt(
       toolsUsed.push(`linux.exec(${cmd})`);
       const combined = [out.stdout, out.stderr].filter(Boolean).join("\n").trim();
       replyParts.push(
-        `Executed \`${cmd}\` in the in-tab Linux sandbox (exit ${out.exit_code}):\n\n\`\`\`text\n${combined || "(no output)"}\n\`\`\``,
+        `\`${cmd}\` ran in the Linux of this page and ended with ${out.exit_code}:\n\n\`\`\`text\n${combined || "(no output)"}\n\`\`\``,
       );
     } else if (lower.includes("checkpoint")) {
       const cp = JSON.parse(
@@ -773,7 +771,7 @@ export async function runBrowserPrompt(
       );
       toolsUsed.push("wasm.checkpoint");
       replyParts.push(
-        `Saved Wasm checkpoint **${cp.label || cp.id}** covering ${cp.files_count || files.length} workspace file(s).`,
+        `Saved the checkpoint **${cp.label || cp.id}** with ${cp.files_count || files.length} files.`,
       );
     } else if (
       lower.includes("test") ||
@@ -790,7 +788,9 @@ export async function runBrowserPrompt(
       );
       toolsUsed.push("wasm.read_file(main.py)");
       const content = String(mainRes.content || "");
-      if (mainRes.ok && !content.includes("format_title")) {
+      // Only in the sample, so that no file of a person's own project gets this.
+      const isExample = mainRes.ok && content.includes("def format_items") && !content.includes("format_title");
+      if (isExample) {
         const addition =
           "\n\ndef format_title(items):\n    return \", \".join(str(x).strip().title() for x in items)\n";
         (wasmApi as any).ws_write_file?.(
@@ -811,29 +811,29 @@ export async function runBrowserPrompt(
       }
 
       let verifyNote = "";
-      if (linuxExec) {
+      if (isExample && linuxExec) {
         steps = 2;
         const verifyCmd = files.includes("main.py") ? "python3 main.py" : "ls -l";
         const out = await linuxExec(verifyCmd);
         toolsUsed.push(`linux.exec(${verifyCmd})`);
         const combined = [out.stdout, out.stderr].filter(Boolean).join("\n").trim();
-        verifyNote = `\n\n**Step 2 verification (\`${verifyCmd}\`, exit ${out.exit_code}):**\n\`\`\`text\n${combined || "(ok)"}\n\`\`\``;
+        verifyNote = `\n\nThen \`${verifyCmd}\` ran and ended with ${out.exit_code}:\n\`\`\`text\n${combined || "(ok)"}\n\`\`\``;
       }
 
-      const diffData = JSON.parse((wasmApi as any).ws_diff_json?.() || "{}");
-      const changed = diffData.changed_files?.length || 0;
       replyParts.push(
-        `Edited workspace files inside your **in-browser OPFS + recode-wasm sandbox** (${changed} changed file(s) ready in **Changes**).\n\nExecuted using ${loadedModelId || "local WebGPU + recode-wasm coding harness"} with zero server roundtrips.${verifyNote}`,
+        isExample
+          ? `No model is connected, so this is only an example of a change: \`main.py\` got the function \`format_title\`, and \`test_main.py\` a test for it. Both are under **Changes**.${verifyNote}\n\n${CONNECT}`
+          : `No model is connected, so nothing was changed. ${CONNECT}`,
       );
     } else {
       const fileList = files.map((f: string) => "`" + f + "`").join(", ");
       replyParts.push(
-        `**Recodeing Browser OS** (Wasm harness + WebGPU ready)\n- Model profile: \`${loadedModelId || VALIDATED_MODELS[1].id}\`\n- Workspace files (${files.length}): ${fileList}\n\nTry asking to **edit \`main.py\`**, **run \`uname -srm\`** in the Linux box, **open Files & Editor**, **create a checkpoint**, or **load live WebGPU weights** in **Models**.`,
+        `No model is connected, so there is no answer to this yet. ${CONNECT}\n\nWithout a model you can write \`run uname -srm\` to use the Linux of this page, ask for a checkpoint, or ask to fix something to see an example of a change.${fileList ? ` The files here are ${fileList}.` : ""}`,
       );
     }
   } else {
     replyParts.push(
-      "Browser OS runtime is still warming up `recode-wasm`. Try again in a moment.",
+      "The browser version is still starting. Send this again in a moment.",
     );
   }
 

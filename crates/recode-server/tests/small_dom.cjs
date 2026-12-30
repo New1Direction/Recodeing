@@ -166,7 +166,7 @@ class Element extends Node {
     super(tag.toUpperCase());
     Object.assign(this, { className: "", dataset: {}, attributes: {}, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, clientHeight: 0 });
     this.style = { setProperty() {}, removeProperty() {} };
-    if (["TEXTAREA", "INPUT"].includes(tag.toUpperCase())) Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
+    if (["INPUT", "TEXTAREA"].includes(tag.toUpperCase())) Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
   }
   get tagName() {
     return this.nodeName;
@@ -301,6 +301,10 @@ class Element extends Node {
     this.scrollTop = top;
   }
   scrollIntoView() {}
+  /** Of a canvas: this page draws nothing. */
+  getContext() {
+    return null;
+  }
 }
 
 function topOf(node) {

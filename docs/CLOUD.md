@@ -41,7 +41,7 @@ branch on this computer stays where it was; the item says so. The hooks of your 
 ## Spend caps
 
 Two caps in **Settings**, under **Spending**, hold for a bot's workers on either backend. They keep their old
-names, `orbd.max_micro_usd_per_task` and `orbd.max_micro_usd_per_day`. A project added with **Add Project** gets
+names, `orbd.max_micro_usd_per_task` and `orbd.max_micro_usd_per_day`. A project added with **Add a project** gets
 the cap per task you choose there, $5 if you choose none.
 
 | Cap | How it is kept |

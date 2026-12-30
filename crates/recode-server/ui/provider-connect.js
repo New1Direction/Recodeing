@@ -1,6 +1,6 @@
 "use strict";
-// 1-Click Provider Connection Check (live latency ping), Browser CLI Sign-In Launcher,
-// and Local Ollama Model Pull bar inside the Models modal. Pure DOM construction only.
+// Three helpers in the panel for models: a test of the connection, the sign-in of the Claude and Gemini CLIs, and models that
+// Ollama runs on this computer.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -29,8 +29,8 @@
     return el;
   }
 
-  function icoBtn(iconName, label, cls, onClick, title) {
-    const b = make("button", cls || "mp-btn", label);
+  function icoBtn(iconName, label, onClick, title) {
+    const b = make("button", "button btn-xs", label);
     b.type = "button";
     if (title) b.title = title;
     if (typeof globalThis.rcSetIconText === "function") {
@@ -67,20 +67,20 @@
     if (!pingBadgeEl) return;
     if (btn) btn.disabled = true;
     pingBadgeEl.hidden = false;
-    pingBadgeEl.className = "rc-mcp-pill";
-    pingBadgeEl.textContent = "Checking...";
+    pingBadgeEl.className = "bots-pill";
+    pingBadgeEl.textContent = "Checking…";
     try {
       const provider = selectedLeadProvider();
       const res = await api("POST", "/api/providers/ping", provider ? { provider } : {});
       if (res.ok) {
-        pingBadgeEl.className = "rc-mcp-pill ok";
-        pingBadgeEl.textContent = `${res.latency_ms} ms · ${res.detail || "Ready"}`;
+        pingBadgeEl.className = "bots-pill tone-ok";
+        pingBadgeEl.textContent = `${res.detail || "Ready"}, ${res.latency_ms} ms`;
       } else {
-        pingBadgeEl.className = "rc-mcp-pill warn";
+        pingBadgeEl.className = "bots-pill tone-bad";
         pingBadgeEl.textContent = res.detail || "Not connected";
       }
     } catch (e) {
-      pingBadgeEl.className = "rc-mcp-pill warn";
+      pingBadgeEl.className = "bots-pill tone-bad";
       pingBadgeEl.textContent = e.message;
     } finally {
       if (btn) btn.disabled = false;
@@ -91,7 +91,7 @@
     if (btn) btn.disabled = true;
     try {
       const res = await api("POST", "/api/providers/cli-auth/launch", { provider: providerId });
-      panelDeps?.feedback?.(res.message || "Opened browser sign-in.", "ok");
+      panelDeps?.feedback?.(res.message || "The sign-in is open in the browser.", "ok");
       const row = document.querySelector(`#providers-list details[data-provider="${providerId}"]`);
       if (row) row.open = true;
     } catch (e) {
@@ -104,14 +104,14 @@
   async function pullOllamaModel(btn) {
     if (!ollamaSelEl) return;
     const model = String(ollamaSelEl.value || "").trim();
-    if (!model) return;
+    if (!model) return panelDeps?.feedback?.("There is no model to load: Ollama could not be asked for them.", "error");
     if (btn) {
       btn.disabled = true;
-      setIco(btn, "refresh", "Pulling...", 12);
+      setIco(btn, "refresh", "Loading…", 12);
     }
     try {
       await api("POST", "/api/providers/ollama-pull", { model });
-      panelDeps?.feedback?.(`Local model ${model} is ready in Lead Model.`, "ok");
+      panelDeps?.feedback?.(`${model} is on this computer, and in the list of models.`, "ok");
       await refreshReadiness();
       await panelDeps?.reload?.();
     } catch (e) {
@@ -119,7 +119,7 @@
     } finally {
       if (btn) {
         btn.disabled = false;
-        setIco(btn, "plug", "Pull Local", 12);
+        setIco(btn, "plug", "Load model", 12);
       }
     }
   }
@@ -127,10 +127,11 @@
   function applyReadinessToDom(info) {
     if (!info) return;
     if (ollamaStatusEl) {
-      ollamaStatusEl.className = info.ollama_running ? "rc-mcp-pill ok" : "rc-mcp-pill";
+      const count = (info.ollama_models || []).length;
+      ollamaStatusEl.className = info.ollama_running ? "bots-pill tone-ok" : "bots-pill";
       ollamaStatusEl.textContent = info.ollama_running
-        ? `Ollama live (${(info.ollama_models || []).length})`
-        : "Ollama offline";
+        ? `Ollama runs, with ${count} ${count === 1 ? "model" : "models"}`
+        : "Ollama does not run";
     }
     if (ollamaSelEl) {
       const current = ollamaSelEl.value;
@@ -144,7 +145,7 @@
         if (!tag || seen.has(tag)) continue;
         seen.add(tag);
         const installed = Array.isArray(info.ollama_models) && info.ollama_models.includes(tag);
-        const opt = make("option", null, installed ? `${tag} (installed)` : tag);
+        const opt = make("option", null, installed ? `${tag}, installed` : tag);
         opt.value = tag;
         ollamaSelEl.append(opt);
       }
@@ -158,7 +159,9 @@
     try {
       lastReadiness = await api("GET", "/api/providers/readiness");
       applyReadinessToDom(lastReadiness);
-    } catch {}
+    } catch (error) {
+      if (ollamaStatusEl) ollamaStatusEl.textContent = `Ollama could not be asked. ${error.message}`;
+    }
   }
 
   function enhanceAccountRows() {
@@ -166,17 +169,15 @@
     if (!list) return;
 
     for (const [providerId, label] of [
-      ["claude-agent", "Open Claude Browser Login"],
-      ["gemini-agent", "Open Gemini Google Login"],
+      ["claude-agent", "Sign in to Claude in the browser"],
+      ["gemini-agent", "Sign in to Gemini in the browser"],
     ]) {
       const row = list.querySelector(`details[data-provider="${providerId}"]`);
       const body = row?.querySelector(".mp-row-body");
       if (!row || !body || row.classList.contains("is-on") || body.querySelector("[data-rc-cli-launch]")) continue;
       const wrap = make("div", "mp-actions");
       wrap.dataset.rcCliLaunch = "1";
-      const btn = icoBtn("key", label, "mp-btn", (b) => {
-        void launchCliSignIn(providerId, b);
-      }, "Launch the CLI browser sign-in flow");
+      const btn = icoBtn("key", label, (b) => void launchCliSignIn(providerId, b), "Uses the sign-in of the CLI on this computer");
       wrap.append(btn);
       const firstHint = body.querySelector(".mp-hint");
       if (firstHint) body.insertBefore(wrap, firstHint);
@@ -186,17 +187,13 @@
     const localRow = list.querySelector('details[data-provider="local"]');
     const localBody = localRow?.querySelector(".mp-row-body");
     if (localBody && !localBody.querySelector("[data-rc-ollama-box]")) {
-      const quickRow = make("div", "rc-conn-quick-row rc-local-ollama-row");
-      quickRow.dataset.rcOllamaBox = "1";
-      ollamaStatusEl = make("span", "rc-mcp-pill", "Ollama");
-      ollamaSelEl = make("select", "mp-input rc-ollama-select");
+      ollamaStatusEl = make("span", "bots-pill", "Ollama");
+      ollamaSelEl = choiceField([]);
       ollamaSelEl.setAttribute("data-native", "true");
-      ollamaSelEl.setAttribute("aria-label", "Local Ollama model to pull or register");
-      const pullBtn = icoBtn("plug", "Pull Local", "mp-btn", (b) => {
-        void pullOllamaModel(b);
-      }, "Pull or register this Ollama model on 127.0.0.1:11434 and add it to Lead Model");
+      const pullBtn = icoBtn("plug", "Load model", (b) => void pullOllamaModel(b), "Ollama loads it onto this computer. A model can take several gigabytes");
       pullBtn.id = "rc-ollama-pull-btn";
-      quickRow.append(ollamaStatusEl, ollamaSelEl, pullBtn);
+      const quickRow = partOf("div", "rc-local-ollama-row", partOf("div", "field-with-button", sheetField("Model for Ollama", ollamaSelEl), pullBtn), ollamaStatusEl);
+      quickRow.dataset.rcOllamaBox = "1";
       localBody.append(quickRow);
       if (lastReadiness) applyReadinessToDom(lastReadiness);
     }
@@ -209,12 +206,10 @@
       leadHeadMounted = true;
       const headRow = make("div", "rc-lead-head-row");
       leadField.insertBefore(headRow, leadLabel);
-      pingBadgeEl = make("span", "rc-mcp-pill", "");
+      pingBadgeEl = make("span", "bots-pill", "");
       pingBadgeEl.id = "rc-conn-ping-status";
       pingBadgeEl.hidden = true;
-      const testBtn = icoBtn("bolt", "Test", "mp-btn rc-lead-ping-btn", (b) => {
-        void runConnectionPing(b);
-      }, "Verify live credentials and measure latency to the active Lead model provider");
+      const testBtn = icoBtn("bolt", "Test", (b) => void runConnectionPing(b), "Asks this provider once, and says how long the answer took");
       testBtn.id = "rc-conn-ping-btn";
       headRow.append(leadLabel, pingBadgeEl, testBtn);
       document.getElementById("orch-lead-select")?.addEventListener("change", () => {

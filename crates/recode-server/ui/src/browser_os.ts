@@ -108,6 +108,12 @@ async function clearOpfsWorkspace(): Promise<void> {
   }
 }
 
+/** The browser keeps the files that are here now, and no others. */
+async function replaceOpfs(): Promise<void> {
+  await clearOpfsWorkspace();
+  await syncOpfsFromWasm();
+}
+
 export async function syncOpfsFromWasm(): Promise<void> {
   try {
     if (!wasmApi || !navigator.storage?.getDirectory) return;
@@ -322,17 +328,9 @@ async function applyImportedWorkspace(
 ): Promise<ImportWorkspaceResult> {
   const mod = await ensureWasm();
   const res = JSON.parse(mod.ws_replace_workspace(JSON.stringify(filesMap)));
-  if (!res?.ok) {
-    return {
-      ok: false,
-      filesCount: 0,
-      source: label,
-      error: res?.error || "Failed to load workspace into recode-wasm.",
-    };
-  }
+  if (!res?.ok) return { ok: false, filesCount: 0, source: label, error: res?.error || "The files could not be read." };
   activeWorkspaceLabel = label;
-  await clearOpfsWorkspace();
-  await syncOpfsFromWasm();
+  await replaceOpfs();
   return {
     ok: true,
     filesCount: Number(res.files_count || Object.keys(filesMap).length),
@@ -342,10 +340,7 @@ async function applyImportedWorkspace(
 
 export async function importLocalFolder(): Promise<ImportWorkspaceResult> {
   const mod = await ensureWasm();
-  const res = await mountRealLocalFolder(mod, async () => {
-    await clearOpfsWorkspace();
-    await syncOpfsFromWasm();
-  }, (name) => {
+  const res = await mountRealLocalFolder(mod, replaceOpfs, (name) => {
     activeWorkspaceLabel = name;
   });
   return {
@@ -1209,7 +1204,7 @@ export async function installStandaloneFetch(): Promise<void> {
     }
     if (pathname === "/api/takes/new") return jsonResp({ ok: true });
     const v19 = await handleBrowserStudioV19Api({
-      mod, pathname, method, body: parsedBody, syncOpfs: syncOpfsFromWasm, setProjectName: (n) => { activeWorkspaceLabel = n; }, getProjectName: () => activeWorkspaceLabel,
+      mod, pathname, method, body: parsedBody, syncOpfs: syncOpfsFromWasm, replaceOpfs, setProjectName: (n) => { activeWorkspaceLabel = n; },
     });
     return v19 || jsonResp({ ok: true, mode: "browser_os" });
   };

@@ -1,27 +1,31 @@
 "use strict";
-// Everyday Consumer / Business "Builder" Mode vs Pro "Dev" Mode Switcher + 3 Vertical Business
-// App Starters (`?mode=builder&template=quotes|inventory|booking`).
-// In the simple view the first steps on Home are three apps to start from. Nothing is added to the page for them.
+// How much of the page is in sight: the simple view, or everything (`?mode=builder` opens the simple one).
+// In the simple view the first steps on Home are three apps to start from (`?template=quotes|inventory|booking`). Nothing is
+// added to the page for them.
 (() => {
   const MODE_KEY = "recode.experience_mode";
 
+  // `label` is what Home shows. `name` and `idea` go to the server, which names the app after the first.
   const BUSINESS_TEMPLATES = {
     quotes: {
       id: "quotes",
       name: "Client Quotes & Invoices",
-      summary: "Create itemized quotes, track Paid/Pending status, and print clean client PDFs.",
+      label: "Quotes and invoices",
+      summary: "Write quotes, see what is paid, and print them",
       idea: "Build a polished Client Quote & Invoice Manager for a small business: add client name/email, itemized line items (qty, rate, tax %), status pills (Draft, Sent, Paid), revenue summary cards, search/filter, and a clean Print Invoice view, persisted with RecodeDB.",
     },
     inventory: {
       id: "inventory",
       name: "Inventory & Order Tracker",
-      summary: "Track SKUs, stock counts, low-stock alerts, and quick restock orders.",
+      label: "Stock and orders",
+      summary: "See what is in stock, and what to order again",
       idea: "Build a modern Inventory & Stock Order Tracker for a business: SKU table with category tags, instant +1/-1 stock buttons, automatic Low-Stock alert banner when quantity drops below reorder threshold, and CSV export, persisted with RecodeDB.",
     },
     booking: {
       id: "booking",
       name: "Booking & Lead Portal",
-      summary: "Accept client appointments, service requests, and manage your daily schedule.",
+      label: "Bookings",
+      summary: "Customers book a time, and you confirm it",
       idea: "Build a mobile-friendly Client Booking & Lead Capture App: service & duration picker, date/time slot selector, customer contact form, and an Owner Schedule dashboard tab to confirm or complete bookings, persisted with RecodeDB.",
     },
   };
@@ -73,7 +77,7 @@
   }
 
   function buildFirstStep(tpl) {
-    const step = make("button", "suggestion", tpl.name);
+    const step = make("button", "suggestion", tpl.label);
     step.type = "button";
     step.title = tpl.summary;
     step.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
@@ -104,7 +108,7 @@
     const label = make("span", "rc-studio-mode-label", "What you see");
     const seg = make("div", "rc-exp-seg");
     seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", "Interface mode");
+    seg.setAttribute("aria-label", "What you see");
 
     const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Simple");
     bBtn.type = "button";
@@ -141,11 +145,31 @@
     syncHomeStarters();
   }
 
+  /** Puts what the agent should change in the app into the message box, before what is written there. */
+  function askToChange(words) {
+    const box = document.getElementById("prompt");
+    if (!box) return;
+    box.value = [words, box.value].filter(Boolean).join("\n\n");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.focus();
+  }
+
+  let isMaking = false;
+
   async function launchBusinessTemplate(tplId) {
     const tpl = BUSINESS_TEMPLATES[tplId];
-    if (!tpl) return;
+    if (!tpl || isMaking) return;
+    isMaking = true;
+    try {
+      await makeApp(tpl);
+    } finally {
+      isMaking = false;
+    }
+  }
+
+  async function makeApp(tpl) {
     setMode("builder");
-    const starter = globalThis.RecodeBusinessStarters?.getStarterBundle?.(tplId) || null;
+    const starter = globalThis.RecodeBusinessStarters?.getStarterBundle?.(tpl.id) || null;
     const customPrompt = starter?.customizePrompt || tpl.idea;
     const standalone = Boolean(globalThis.RecodeBrowserOS?.isStandalone?.());
 
@@ -162,12 +186,7 @@
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
         document.getElementById("nav-session")?.click();
         globalThis.RecodeAppCreator?.openPreview?.(res.preview_url || "/app-preview/");
-        const promptEl = document.getElementById("prompt");
-        if (promptEl) {
-          promptEl.value = [customPrompt, promptEl.value].filter(Boolean).join("\n\n");
-          promptEl.dispatchEvent(new Event("input", { bubbles: true }));
-          promptEl.focus();
-        }
+        askToChange(customPrompt);
       } catch (error) {
         // The page made in the browser is no way out here: the dashboard's policy forbids a blob: frame.
         globalThis.showMagicToast?.("The app was not created", error.message, "error");
@@ -177,12 +196,7 @@
 
     document.getElementById("nav-session")?.click();
     globalThis.RecodeBusinessStarters?.openInstantBrowserPreview?.(tpl.id);
-    const promptEl = document.getElementById("prompt");
-    if (promptEl) {
-      promptEl.value = customPrompt;
-      promptEl.dispatchEvent(new Event("input", { bubbles: true }));
-      promptEl.focus();
-    }
+    askToChange(customPrompt);
   }
 
   function boot() {

@@ -480,8 +480,6 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
     "function openWorkspacePopover()",
     "function openChangesModal()",
     "function openPermPopover()",
-    "function openMemoryPopover(",
-    "function openVaultPopover()",
     "function openShortcutsModal()",
     "function openCmdk()",
   ]) {

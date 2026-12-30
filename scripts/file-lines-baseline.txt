@@ -44,8 +44,8 @@
 815 crates/recode-server/ui/bots.js
 8662 crates/recode-server/ui/dashboard.css
 3780 crates/recode-server/ui/index.html
-924 crates/recode-server/ui/mobile.css
-1348 crates/recode-server/ui/src/browser_os.ts
+868 crates/recode-server/ui/mobile.css
+1343 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1041 crates/recode-server/ui/swarms.css
 2298 crates/recode-server/ui/swarms.js

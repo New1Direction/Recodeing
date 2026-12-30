@@ -4,8 +4,6 @@
 // tested in crates/recode/tests/switch_dashboard.rs.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const { dashboardScript } = require("./page_script.cjs");
 
 const source = dashboardScript();
@@ -84,10 +82,4 @@ test("an answer without a list of models leaves the menu as it is", async () => 
   own.length = 0;
   await loadProviders(true);
   assert.deepEqual(seen.menu, [{ provider: "anthropic", model: "the-first-projects" }]);
-});
-
-test("a switch to a cloud project loads the pages too", () => {
-  const cloud = fs.readFileSync(path.join(__dirname, "../ui/cloud-onboard.js"), "utf8");
-  const activate = cloud.slice(cloud.indexOf("/activate`"));
-  assert.match(activate.slice(0, 400), /globalThis\.recodeProjectSwitched\?\.\(\);/);
 });

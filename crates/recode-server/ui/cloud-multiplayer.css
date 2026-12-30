@@ -336,7 +336,7 @@
   }
 }
 
-/* ---- Live Split App Preview Dock & Tap-to-Edit ---- */
+/* ---- Preview: the app beside the chat ---- */
 .workspace-views.has-live-app-dock {
   display: grid !important;
   grid-template-columns: minmax(340px, 1fr) minmax(360px, 1fr);
@@ -351,97 +351,80 @@
   background: var(--bg);
 }
 
-.app-live-dock[hidden] {
-  display: none !important;
-}
-
 .app-live-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: nowrap;
   min-height: 42px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  background: var(--panel);
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.app-live-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.app-live-left,
-.app-live-right {
+:is(.app-live-left, .app-live-right) {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
   flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
 }
 
-.app-live-url-pill {
+.rc-dev-source-host .field-input {
+  max-width: 176px;
+}
+
+/* The simple view shows one thing only, so it has a name in place of a choice. */
+.app-live-name {
   display: none;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 9px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--bg) 52%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
+  font-size: 12.5px;
 }
 
-body.rc-mode-builder .app-live-url-pill {
-  display: inline-flex;
+body.rc-mode-builder .app-live-name {
+  display: inline;
 }
 
-.rc-dev-source-host {
-  display: inline-flex;
-  align-items: center;
-}
-
-.rc-ship-field {
-  flex: 1;
-  min-width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.rc-ship-field-label {
-  font-size: 10.5px;
-  font-weight: 700;
+:is(.app-live-said, .app-live-panel) {
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
   color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
-.rc-preview-icon-btn {
-  width: 27px;
-  height: 27px;
-  min-height: 27px;
-  padding: 0 !important;
-  display: inline-grid !important;
-  place-items: center;
-  border-radius: var(--r-2);
-  flex-shrink: 0;
+.app-live-panel {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  max-height: 40%;
+  overflow-y: auto;
 }
 
-.app-live-bar .button.btn-xs:not(.rc-preview-icon-btn) {
-  height: 27px;
-  min-height: 27px;
-  padding: 0 9px;
+.app-live-panel p {
+  margin: 0;
+}
+
+.app-live-panel :is(strong, code) {
+  color: var(--text);
+}
+
+:is(.app-live-panel code, .app-live-output) {
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-#app-tap-edit-btn.is-open {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
+.app-live-output {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+:is(.app-live-wrong, .app-live-output .is-error) {
+  color: var(--coral);
 }
 
 .app-live-stage {
@@ -503,7 +486,7 @@ body.rc-mode-builder .app-live-url-pill {
   opacity: 0.78;
 }
 
-/* Live Command Output Strip (shown only during active foreground shell commands) */
+/* The command that runs now, over the message box (live-steer.js) */
 .rc-live-steer-dock {
   margin: 0 0 6px;
   padding: 6px 10px;
@@ -549,15 +532,6 @@ body.rc-mode-builder .app-live-url-pill {
   font-size: 11.5px;
   color: var(--text);
 }
-.rc-mini-btn {
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
-}
 .rc-live-term-body {
   max-height: 150px;
   overflow-y: auto;
@@ -575,55 +549,6 @@ body.rc-mode-builder .app-live-url-pill {
 }
 .rc-live-term-line.is-stderr {
   color: #fbbf24;
-}
-
-/* Closed-Loop Runtime Error Telemetry Drawer */
-.rc-rt-pill {
-  border-color: rgba(251, 113, 133, 0.45) !important;
-  color: #fb7185 !important;
-}
-.rc-rt-drawer {
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(251, 113, 133, 0.26);
-  background: rgba(28, 12, 18, 0.88);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 210px;
-  overflow-y: auto;
-}
-.rc-rt-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.rc-rt-drawer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rc-rt-error-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: var(--r-2);
-  background: rgba(0, 0, 0, 0.35);
-}
-.rc-rt-kind {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #fb7185;
-  margin-right: 6px;
-}
-.rc-rt-msg {
-  flex: 1;
-  font-size: 11.5px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Two results side by side, and publishing. */
@@ -668,8 +593,7 @@ body.rc-mode-builder .app-live-url-pill {
   font-size: 11.5px;
   color: var(--muted);
 }
-.rc-ship-preflight,
-}.rc-ship-result {
+.rc-ship-banner {
   padding: 10px 12px;
   border-radius: var(--r-2);
   font-size: 12.5px;
@@ -677,52 +601,18 @@ body.rc-mode-builder .app-live-url-pill {
   flex-direction: column;
   gap: 8px;
   margin: 8px 0;
-}
-.rc-ship-preflight.is-clean,
-}.rc-ship-result {
   border: 1px solid rgba(74, 222, 128, 0.34);
   background: rgba(74, 222, 128, 0.1);
 }
-.rc-ship-preflight.is-warn {
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  background: rgba(251, 191, 36, 0.12);
-}
-.rc-ship-url {
-  padding: 6px 8px;
-  border-radius: var(--r-1);
-  background: color-mix(in srgb, var(--bg) 68%, transparent);
-  word-break: break-all;
-}
 
-.rc-ship-main-card {
-  gap: 11px;
-}
-
-.rc-ship-advanced {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.rc-ship-advanced-summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  user-select: none;
-}
-
-.rc-ship-advanced-summary:hover {
-  color: var(--text);
-}
-
-.rc-ship-advanced-body {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding-top: 10px;
-}
 @media (max-width: 860px) {
   .rc-bake-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Connect a phone: a camera reads the code best with light around it. */
+.rc-phone-code {
+  align-self: center;
+  border-radius: var(--r-2);
 }

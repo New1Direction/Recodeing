@@ -121,6 +121,39 @@ const VARIANT = { side: "a", spec: { label: "Opus 5.6" }, branch: "bakeoff/b1-a"
 const COMPARED = { id: "b1", project_path: "/work/shop", applied_winner: "a", variant_a: { ...VARIANT, status: "COMPLETED", verified: true }, variant_b: { ...VARIANT, side: "b", status: "RUNNING" } };
 const COMPARISONS = { "GET /api/bakeoff": () => ({ bakeoffs: [COMPARED] }), "GET /api/bakeoff/b1": () => ({ bakeoff: COMPARED }) };
 
+const SHIP = {
+  project_name: "cafe", suggested_slug: "cafe", is_web_app: true, is_git_repo: true, branch: "main", has_remote: true, gh_available: true,
+  changed_files: ["index.html"], insertions: 3, deletions: 1, secret_scan_clean: true, secret_findings: [],
+  suggested_commit_message: "Update index.html", suggested_pr_title: "Update index.html", suggested_pr_body: "The menu is longer.", published_apps: [],
+};
+const PUBLISH = { "GET /api/ship/preflight": () => SHIP };
+const CHECKS = {
+  "GET /api/pins": () => ({ pins: [
+    { id: "pin_1", title: "UI state pin (index.html)", kind: "web_dom", target: "index.html", must_contain: ["Menu"], last_passed: false, last_detail: "The page has no Menu." },
+    { id: "pin_2", title: "Command check: npm test", kind: "shell_cmd", target: "npm test", must_contain: [], last_passed: true, last_detail: "Command exited 0." },
+    { id: "pin_3", title: "Prices are round", kind: "web_dom", target: "prices.html", must_contain: ["Total"], last_passed: null, last_detail: null },
+  ] }),
+};
+const ALERTS = { "GET /api/bots/cloud/alerts": () => ({ configured: true, format: "ntfy", masked_url: "https://ntfy.sh/recode-1…", has_token: true, dashboard_url: "https://box.example.net", bots_wired: 1 }) };
+
+const phone = (active) => ({
+  "POST /api/phone-pair": () => ({
+    active: true, ticket_active: active, selected_url: "http://box.example.net:1/pair/t",
+    candidates: [
+      { kind: "tailscale", label: "Tailscale MagicDNS", pair_url: "http://box.example.net:1/pair/t" }, { kind: "tailscale", label: "Tailscale IPv4", pair_url: "http://192.0.2.1:1/pair/t" },
+      { kind: "lan", label: "Same Wi-Fi (LAN)", pair_url: "http://192.0.2.2:1/pair/t" }, { kind: "loopback", label: "This Mac (Simulator / Local)", pair_url: "http://127.0.0.1:1/pair/t" },
+    ],
+    paired_devices: [{ id: "phone_1", label: "iPhone", remote_ip: "192.0.2.9" }],
+  }),
+});
+
+const tool = (id, more) => ({ id, title: "GitHub", icon: "code", category: "Source & PRs", description: "Reads repositories.", secret_env: "GITHUB_TOKEN", secret_hint: "ghp_...", secret_configured: false, installed: true, disabled: false, ...more });
+const TOOLS = { "GET /api/mcp/catalog": () => ({
+  active_count: 2,
+  presets: [tool("a"), tool("b", { installed: false }), tool("c", { secret_configured: true }), tool("d", { disabled: true, secret_env: null })],
+  custom_servers: [{ name: "mine", disabled: true, transport: "stdio" }],
+}) };
+
 /** Each sheet: the script it is in, how it opens, and what the server answers it. */
 const MEMORY = {
   "GET /api/memory/lessons": () => ({ lessons: [{ id: "lsn_1", topic: "Build", lesson: "Use --locked." }] }),
@@ -128,6 +161,16 @@ const MEMORY = {
 };
 
 const SHEETS = {
+  "New app": ["app-creator.js", (page) => page.RecodeAppCreator.openNewApp("a cafe"), {}],
+  "Publish": ["ship.js", (page) => page.RecodeShip.openModal("app"), PUBLISH],
+  "Publish, changes": ["ship.js", (page) => page.RecodeShip.openModal("pr"), PUBLISH],
+  "Standing checks": ["pins.js", (page) => page.RecodePins.openModal(), CHECKS],
+  "Draw on a screenshot": ["visual-intake.js", (page) => page.RecodeVisualIntake.openAnnotator(""), {}],
+  "Add a project": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openAddProject(), { "GET /api/bots/cloud/projects": () => ({ gh_authenticated: true, gh_user: "octo", projects: [] }) }],
+  "Alerts on your phone": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openPhoneAlerts(), ALERTS],
+  "Connect a phone": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(true)],
+  "Connect a phone, code used": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(false)],
+  "Connected tools": ["studio-hub.js", (page) => page.RecodeStudioHub.openMcpModal(), TOOLS],
   "Remote agents": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open(), FLEET],
   "Remote agents, triggers": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "triggers"), FLEET],
   "Remote agents, where they run": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "connect"), FLEET],

@@ -320,34 +320,6 @@
   gap: 4px;
 }
 
-.chat-media-btn {
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-1);
-  background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.chat-media-btn:hover,
-.chat-media-btn.is-active {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--text) 30%, var(--border));
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.chat-media-btn.is-accent {
-  margin-left: auto;
-  color: var(--mint, #10b981);
-  border-color: color-mix(in srgb, var(--mint, #10b981) 36%, var(--border));
-}
-
-.chat-media-btn.is-accent:hover {
-  background: color-mix(in srgb, var(--mint, #10b981) 12%, transparent);
-}
-
 /* Project tools in the composer and the review board. */
 .project-annotation {
   max-width: 94vw;
