@@ -1,28 +1,24 @@
 //! What the Models panel takes from the list of offered models (`recode_llm::offers`): which
-//! connections it shows before an account is connected, in its own order.
+//! connections it shows, in its own order. And from all it shows, what can be switched to.
 
+use super::{Chosen, RosterModelView, build_roster_sync};
+use crate::{ModelOption, Shared};
 use recode_llm::connect::Choice;
 use recode_llm::offers;
 use std::collections::BTreeMap;
 
 /// The panel's order. The page switches to the first model of an account that was just connected.
-const PANEL: [Choice; 6] = [
+pub(super) const MENU: [Choice; 9] = [
     Choice::Anthropic,
     Choice::Openai,
     Choice::Deepseek,
     Choice::Openrouter,
     Choice::Gemini,
     Choice::Local,
+    Choice::ClaudeAgent,
+    Choice::GeminiAgent,
+    Choice::Chatgpt,
 ];
-
-/// Every offered model of those connections as `(provider, model, label)`.
-pub(super) fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
-    PANEL
-        .into_iter()
-        .flat_map(offers::offers)
-        .map(|offer| (offer.connection.as_str(), offer.model, offer.label))
-        .collect()
-}
 
 /// For each connection with a preference, what the page switches to when it was just connected.
 pub(super) fn pick_first() -> BTreeMap<&'static str, &'static [&'static str]> {
@@ -33,18 +29,97 @@ pub(super) fn pick_first() -> BTreeMap<&'static str, &'static [&'static str]> {
         .collect()
 }
 
+/// `lead` first, by the name of its row, then the person's own models and those of connected accounts.
+pub(super) fn available_models_from_roster(
+    lead_provider: Option<&str>,
+    lead_model: Option<&str>,
+    roster: &[RosterModelView],
+) -> Vec<ModelOption> {
+    let mut out = Vec::new();
+    let mut push = |p: &str, m: &str, label: &str| {
+        if !out
+            .iter()
+            .any(|item: &ModelOption| item.provider == p && item.model == m)
+        {
+            out.push(ModelOption {
+                provider: p.to_string(),
+                model: m.to_string(),
+                label: label.to_string(),
+            });
+        }
+    };
+    if let (Some(p), Some(m)) = (lead_provider, lead_model) {
+        let known = roster
+            .iter()
+            .find(|row| row.provider == p && row.model == m);
+        match known {
+            Some(row) => push(p, m, &row.label),
+            None => push(p, m, &format!("{p} / {m}")),
+        }
+    }
+    for item in roster {
+        if item.custom || item.connected {
+            push(&item.provider, &item.model, &item.label);
+        }
+    }
+    out
+}
+
+/// The models that can be switched to now, for the model that was chosen last. See [`models_beside`].
+pub(crate) fn live_available_models(state: &Shared) -> Vec<ModelOption> {
+    let (lead_provider, lead_model) = match state.routing_state.lock() {
+        Ok(guard) => (
+            guard
+                .provider
+                .clone()
+                .or_else(|| state.config.intro.provider.clone()),
+            guard
+                .model
+                .clone()
+                .or_else(|| state.config.intro.model.clone()),
+        ),
+        Err(_) => (
+            state.config.intro.provider.clone(),
+            state.config.intro.model.clone(),
+        ),
+    };
+
+    models_beside(state, (lead_provider, lead_model))
+}
+
+/// The models that can be switched to from `lead`: that one first, by the name it was chosen by, then the
+/// person's own and those of every connected account, and what the launcher added.
+pub(crate) fn models_beside(state: &Shared, lead: Chosen) -> Vec<ModelOption> {
+    let dirs = state.resolve_dirs();
+    let snapshot = build_roster_sync(&state.current_project(), dirs.as_ref(), &lead);
+    let (lead_provider, lead_model) = lead;
+    let mut out = available_models_from_roster(
+        lead_provider.as_deref(),
+        lead_model.as_deref(),
+        &snapshot.models,
+    );
+    for item in &state.config.available_models {
+        if !out
+            .iter()
+            .any(|existing| existing.provider == item.provider && existing.model == item.model)
+        {
+            out.push(item.clone());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use recode_llm::live_models::Menus;
 
     // A new key can call all of these (aistudio.google.com/docs/models and /docs/deprecations, read
     // 2026-12-26). The 2.5 models were closed to new users first and are shut down now.
     #[test]
     fn built_in_gemini_choices_are_open_to_new_users() {
-        let gemini: Vec<_> = built_in_catalog()
-            .into_iter()
-            .filter(|(provider, _, _)| *provider == "gemini")
-            .map(|(_, model, label)| (model, label))
+        let gemini: Vec<_> = offers::offers(Choice::Gemini)
+            .map(|offer| (offer.model, offer.label))
             .collect();
         assert_eq!(
             gemini,
@@ -58,35 +133,15 @@ mod tests {
         );
     }
 
-    // The terminal offered `gpt-6-sol` with a key and the panel did not; the panel offered `o3` and
-    // two OpenRouter models that the terminal did not.
+    // Every connection, and in this order: the first model of each is what the page switches to when a
+    // key was just saved.
     #[test]
-    fn the_panel_offers_what_the_terminal_offers_and_keeps_its_own_order() {
-        let models = |provider: &str| -> Vec<&str> {
-            built_in_catalog()
-                .into_iter()
-                .filter(|(listed, _, _)| *listed == provider)
-                .map(|(_, model, _)| model)
-                .collect()
-        };
-        for connection in Choice::ALL {
-            let listed = models(connection.as_str());
-            if listed.is_empty() {
-                // A plan: its rows come once it is signed in.
-                assert!(
-                    connection.as_str() == "chatgpt" || connection.as_str().ends_with("-agent")
-                );
-                continue;
-            }
-            for offer in offers::offers(connection) {
-                assert!(listed.contains(&offer.model), "{} is missing", offer.model);
-            }
-        }
-        // The first is what the page switches to when a key was just saved.
-        assert_eq!(models("openai")[0], "gpt-6-sol");
-        assert_eq!(models("openrouter")[0], "anthropic/claude-sonnet-5.6");
-        let mut order: Vec<_> = built_in_catalog().into_iter().map(|row| row.0).collect();
-        order.dedup();
+    fn the_panel_has_every_connection_in_its_own_order() {
+        let menus = Menus::default();
+        let first = |connection| menus.rows(connection, &[])[0].model.clone();
+        assert_eq!(first(Choice::Openai), "gpt-6-sol");
+        assert_eq!(first(Choice::Openrouter), "anthropic/claude-sonnet-5.6");
+        let order: Vec<_> = MENU.iter().map(|connection| connection.as_str()).collect();
         assert_eq!(
             order,
             [
@@ -95,9 +150,13 @@ mod tests {
                 "deepseek",
                 "openrouter",
                 "gemini",
-                "local"
+                "local",
+                "claude-agent",
+                "gemini-agent",
+                "chatgpt",
             ]
         );
+        assert_eq!(order.len(), Choice::ALL.len());
     }
 
     #[test]

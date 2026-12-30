@@ -7,7 +7,7 @@ use super::protocol::{
     SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
     model_matches_requested, original_tool_name, tool_input_from_cli, tool_result_to_mcp,
 };
-use super::{CONNECTION, ClaudeAgentConfig, FAMILY};
+use super::{CONNECTION, ClaudeAgentConfig, ClaudeModelInfo, FAMILY, full_name};
 use crate::caps::{self, Vendor};
 use crate::sent_history::SentHistory;
 use async_trait::async_trait;
@@ -66,6 +66,8 @@ struct LiveSession {
 #[derive(Debug)]
 pub struct ClaudeAgentProvider {
     config: ClaudeAgentConfig,
+    /// What the program said it has when it was last asked. Empty when it never was.
+    models: Vec<ClaudeModelInfo>,
     live: Arc<Mutex<Option<LiveSession>>>,
     /// Where `claude` keeps its temporary files, among them the scratchpad its prompt offers the
     /// model (`CLAUDE_CODE_TMPDIR`). Made with the provider in the system temporary folder and
@@ -82,6 +84,7 @@ impl ClaudeAgentProvider {
         let temp = temp.canonicalize().unwrap_or(temp);
         Self {
             config,
+            models: Vec::new(),
             live: Arc::new(Mutex::new(None)),
             scratch: tempfile::Builder::new()
                 .prefix("recode-scratch-")
@@ -90,19 +93,15 @@ impl ClaudeAgentProvider {
         }
     }
 
+    /// The provider with what `claude` said its names stand for, for the limits and the price of
+    /// a model that is chosen by a short name.
+    pub fn with_models(mut self, models: Vec<ClaudeModelInfo>) -> Self {
+        self.models = models;
+        self
+    }
+
     pub fn config(&self) -> &ClaudeAgentConfig {
         &self.config
-    }
-}
-
-fn map_alias_for_caps(model: &str) -> &str {
-    let base = model.trim().split('[').next().unwrap_or(model.trim());
-    match base.to_ascii_lowercase().as_str() {
-        "opus" | "default" => "claude-opus-5-5",
-        "sonnet" => "claude-sonnet-5-5",
-        "haiku" => "claude-haiku-5-5",
-        "fable" => "claude-fable-5-2",
-        _ => base,
     }
 }
 
@@ -121,7 +120,7 @@ impl Provider for ClaudeAgentProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        let mapped = map_alias_for_caps(model);
+        let mapped = full_name(model, &self.models);
         let mut caps = caps::caps_for_vendor(Vendor::Anthropic, mapped);
         caps.price = None;
         if mapped != model && caps::lookup_vendor(Vendor::Anthropic, mapped).is_some() {

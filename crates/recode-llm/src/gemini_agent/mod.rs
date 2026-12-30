@@ -25,10 +25,10 @@ pub mod testkit;
 pub use probe::{probe, resolve_executable};
 pub use provider::GeminiAgentProvider;
 
+use crate::owner_file;
+use crate::plan_list::Refreshed;
 use recode_core::{Coded, LlmError};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -245,39 +245,14 @@ impl StateStore {
 
     /// Atomically write `state` to disk with `0600` permissions.
     pub fn save(&self, state: &GeminiAgentState) -> Result<(), GeminiAgentError> {
-        let parent = self.path.parent().ok_or_else(|| GeminiAgentError::State {
-            message: "state path has no parent directory".to_string(),
-        })?;
-        if !parent.is_dir() {
-            std::fs::create_dir_all(parent).map_err(|err| GeminiAgentError::State {
-                message: format!("cannot create state directory: {err}"),
-            })?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-            }
-        }
         let mut out = state.clone();
         out.format = STATE_FORMAT.to_string();
         let text = serde_json::to_string_pretty(&out).map_err(|err| GeminiAgentError::State {
             message: format!("cannot serialize state: {err}"),
         })?;
-        let file_name = self
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("gemini-agent.json");
-        let tmp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-        let write_res = write_owner_only(&tmp, text.as_bytes())
-            .and_then(|()| std::fs::rename(&tmp, &self.path));
-        if let Err(err) = write_res {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(GeminiAgentError::State {
-                message: format!("cannot write state file: {err}"),
-            });
-        }
-        Ok(())
+        owner_file::replace(&self.path, text.as_bytes()).map_err(|err| GeminiAgentError::State {
+            message: format!("cannot write state file: {err}"),
+        })
     }
 
     /// Remove the state file if it exists.
@@ -292,18 +267,32 @@ impl StateStore {
     }
 }
 
-fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+/// Asks a connected plan's `gemini` again for its version and account, takes the models known here now,
+/// and saves that when it differs. Nothing is started for a plan that is not connected. When the ask
+/// fails, what was saved stays.
+pub async fn refresh(
+    store: &StateStore,
+    config: &GeminiAgentConfig,
+) -> Result<Refreshed, GeminiAgentError> {
+    if !store.load()?.enabled {
+        return Ok(Refreshed::NotConnected);
     }
-    let mut file: File = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    Ok(())
+    let said = probe(config).await?;
+    probe::validate_probe(&said)?;
+    // Read again: the person may have disconnected the plan while the program answered.
+    let saved = store.load()?;
+    if !saved.enabled {
+        return Ok(Refreshed::NotConnected);
+    }
+    let mut now = saved.clone();
+    now.version = said.version.or(now.version);
+    now.account = said.account;
+    now.models = said.models;
+    if now == saved {
+        return Ok(Refreshed::Unchanged);
+    }
+    store.save(&now)?;
+    Ok(Refreshed::Changed)
 }
 
 /// Errors from probing, launching, or communicating with the local `gemini` CLI.

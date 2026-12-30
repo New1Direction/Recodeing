@@ -21,7 +21,7 @@ pub(super) fn apply_model_switch(
     target: &str,
 ) {
     let current_provider = state.status.provider.clone();
-    let Some(outcome) = switcher.switch(target, &current_provider, &state.available_models) else {
+    let Some(outcome) = switcher.switch(target, &current_provider, &state.models.rows) else {
         state.push_notice(
             "Model switching is unavailable in this session configuration.",
             true,

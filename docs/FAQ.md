@@ -2,7 +2,7 @@
 
 ## What is Recodeing?
 
-Recodeing is a local-first coding agent and full-stack app studio with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, remote agents, QR Phone Pairing, 1-click **Opus 5.5 + Gemini 4 Neon** orchestration (`--pair`), Interactive Multi-Agent Swarms (`/swarm`), **Claude / Gemini / ChatGPT** plan bridges, Bots, Pressings, and OS-sandboxed workspaces.
+Recodeing is a local-first coding agent and full-stack app studio with a terminal UI (`recode`), native Mac desktop app (`Recodeing.app` + `◉` menu bar orb), Browser Studio, remote agents, QR Phone Pairing, 1-click **Opus + Gemini Neon** orchestration (`--pair`), Interactive Multi-Agent Swarms (`/swarm`), **Claude / Gemini / ChatGPT** plan bridges, Bots, Pressings, and OS-sandboxed workspaces.
 
 ## What is the difference between `/swarm` and `--swarm`?
 
@@ -15,7 +15,7 @@ The workflow makes roles, ownership, diffs, and handoffs visible rather than hid
 
 ## How do updates work? Is there telemetry?
 
-Recodeing sends **no analytics or crash reports**. Interactive sessions run at most one cached daily bare `HEAD` check to `github.com/New1Direction/Recodeing/releases/latest` (skipped in CI, pipes, `--mock`, and `--demo`; disable with `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). Run `recode update` to upgrade both `~/.local/bin/recode` and `~/Applications/Recodeing.app` via SHA-256 verified release archives, or `recode update --check` to check without installing.
+Recodeing sends **no analytics or crash reports**. Interactive sessions run at most one cached daily bare `HEAD` check to `github.com/New1Direction/Recodeing/releases/latest` (skipped in CI, pipes, `--mock`, and `--demo`; disable with `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). They also ask the accounts you connected for [their lists of models](DASHBOARD.md#which-models-are-offered) (disable with `RECODE_NO_MODEL_CHECK=1`). Run `recode update` to upgrade both `~/.local/bin/recode` and `~/Applications/Recodeing.app` via SHA-256 verified release archives, or `recode update --check` to check without installing.
 
 ## How can I monitor spend and cache hit rate?
 

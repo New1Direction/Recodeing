@@ -33,6 +33,7 @@ parts![
     "05-conversations.js",
     "06-session.js",
     "07-composer.js",
+    "08-model-lists.js",
     "08-models.js",
     "09-themes.js",
     "10-sandbox.js",

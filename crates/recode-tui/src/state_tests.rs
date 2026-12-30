@@ -1,7 +1,7 @@
 use super::*;
 use crate::sanitize::display_path;
 
-fn test_status() -> StatusInfo {
+pub(crate) fn test_status() -> StatusInfo {
     StatusInfo {
         model: "claude-sonnet-5-5".into(),
         provider: "anthropic".into(),

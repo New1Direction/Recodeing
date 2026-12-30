@@ -32,6 +32,7 @@ pub mod live_ui;
 mod live_ui_css;
 mod materials_api;
 mod memory_api;
+mod model_lists_api;
 mod oracle_model;
 mod page_files;
 mod page_look;

@@ -673,7 +673,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       const item = {
         id: `bake-${Math.random().toString(36).slice(2, 7)}`,
         prompt: String(body.prompt || "UI Bake-Off"),
-        model_a: String(body.model_a || "claude-opus-5-5"),
+        model_a: String(body.model_a || "claude-opus-5-6"),
         model_b: String(body.model_b || "gemini-4-neon"),
         status: "done",
       };

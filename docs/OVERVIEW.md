@@ -1,6 +1,6 @@
 # Recodeing and its swarm
 
-Recodeing brings a local-first AI coding agent, full-stack **App Studio** (`/recode-app-sdk.js`), **remote agents**, **QR Phone Pairing**, **1-click SOTA Cross-Model Orchestration (Opus 5.5 + Gemini 4 Neon)** with automatic **`Second Ear` diff reviews**, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, and an OS-sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, E2E video, and worker branch before deciding what lands.
+Recodeing brings a local-first AI coding agent, full-stack **App Studio** (`/recode-app-sdk.js`), **remote agents**, **QR Phone Pairing**, **two models working together in one click (Opus + Gemini Neon)** with automatic **`Second Ear` diff reviews**, **Interactive Multi-Agent Swarms (`/swarm`)**, isolated **CLI Swarm Proposals (`--swarm`)**, persistent **Bots**, and an OS-sandboxed terminal + Mac desktop app to your machine. You can inspect every diff, check receipt, E2E video, and worker branch before deciding what lands.
 
 ![The original project branches into a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
 
@@ -14,18 +14,18 @@ Recodeing offers two complementary ways to organize multi-agent work:
 
 Recodeing coordinates work on your machine and lets you bring any supported model provider (Anthropic, OpenAI, Gemini, OpenRouter, local OpenAI-compatible servers, ChatGPT plan, Claude plan via Claude Code, or Gemini plan via Gemini CLI). A model request sends the conversation and relevant project context to the provider you choose. Using Rust, C, and C++ keeps local tooling fast and predictable; it does not by itself make the underlying model smarter. See [`RESULTS_2026-12-20.md`](../RESULTS_2026-12-20.md) for measured trial data and caveats.
 
-## Cross-model SOTA orchestration
+## Two models together
 
 ```mermaid
 flowchart LR
-    pick["Composer / CLI (`--pair opus+neon`)"] --> lead["Lead Model (Opus 5.5 or Gemini 4 Neon)"]
+    pick["Composer / CLI (`--pair opus+neon`)"] --> lead["Lead Model (Opus or Gemini Neon)"]
     lead --> tools["Gate + OS Sandbox Tools & Checks"]
     tools --> ear{"Second Ear Diff Audit (`Channel::Ear`)"}
     ear -- "READY" --> receipt["Verified Turn Receipt"]
     ear -- "CHANGES REQUIRED (once)" --> lead
 ```
 
-When you select **Opus 5.5 + Gemini 4 Neon** (or reverse) from the composer, `/pair`, or `--pair`, Recodeing configures Lead, Helper, Escalation, and automatic cross-model `Second Ear` diff review (whenever Lead and Helper are not the same model; `RECODE_SECOND_EAR=0` turns it off). Plans drafted on one model also offer an **`Execute on <partner>`** button right on the approval bar.
+When you select the pair, either way round, from the composer, `/pair`, or `--pair`, Recodeing configures Lead, Helper, Escalation, and automatic cross-model `Second Ear` diff review (whenever Lead and Helper are not the same model; `RECODE_SECOND_EAR=0` turns it off). Plans drafted on one model also offer an **`Execute on <partner>`** button right on the approval bar. The page takes the newest Opus and the newest Gemini Neon that your accounts have. `--pair` on the command line takes the two that your version of Recodeing knows, now Opus 5.6 (with a Claude plan, its newest Opus) and Gemini 4 Neon.
 
 ## How the local swarm works
 

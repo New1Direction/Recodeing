@@ -103,6 +103,8 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+        // Off, also for a live state: no test may reach a provider. One that asks turns it on.
+        model_lists: crate::model_lists_api::ModelLists::for_mode("test"),
         trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
         agent_run_semaphore: default_agent_run_semaphore(),
         http_client: default_http_client(),
@@ -131,17 +133,26 @@ pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
 }
 
 pub(crate) async fn spawn_test_server(
-    mut state: Shared,
+    state: Shared,
 ) -> (String, String, tokio::task::JoinHandle<()>) {
+    let (_, origin, handle) = serve_test_state(state).await;
+    (origin, "secret".into(), handle)
+}
+
+/// The same for a test that looks into the dashboard while it runs.
+pub(crate) async fn serve_test_state(
+    mut state: Shared,
+) -> (Arc<Shared>, String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let host = format!("127.0.0.1:{}", addr.port());
     let origin = format!("http://{host}");
     state.host = host;
     state.origin = origin.clone();
-    let app = router(Arc::new(state));
+    let state = Arc::new(state);
+    let app = router(state.clone());
     let handle = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (origin, "secret".into(), handle)
+    (state, origin, handle)
 }

@@ -166,7 +166,7 @@ fn set_second_model_review(
         agent.set_verify_before_done(true);
         let (backend, model) = partner(pair, "the review of changes", settings)?;
         let pair_msg = format!(
-            "[SOTA pairing ({}) active: {}/{} lead + {}/{} helpers & second-model review of changes]",
+            "[Two models together ({}): {}/{} lead + {}/{} helpers & second-model review of changes]",
             pair.slug,
             provider_arg_name(connection.arg),
             connection.model,

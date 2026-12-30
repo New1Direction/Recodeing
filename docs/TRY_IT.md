@@ -70,7 +70,7 @@ command-line tool; Recodeing runs the tool and never reads its credentials.
 
 | You have | Start with |
 | --- | --- |
-| An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-5`) |
+| An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-6`) |
 | An OpenAI key | `recode --provider openai --model MODEL` |
 | A Gemini key | `recode --provider gemini` (the model defaults to `gemini-4-hydrogen`) |
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |

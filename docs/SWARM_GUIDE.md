@@ -2,7 +2,7 @@
 
 Recodeing supports two swarm workflows:
 
-1. **Interactive Swarms (Dashboard & Mac App)**: Launch `/swarm <goal>` (or open **Swarms** in the left rail) to coordinate a dynamic Coordinator + cross-provider Worker roster (such as **Claude Opus 5.5 + Gemini 4 Neon**, including `claude-agent` and `gemini-agent`) with a public `@mention` board, optional isolated Git worktrees, live `--partial-messages` streaming, task-group tracking, a Capture verification timeline, an Inspector diff & **Verify & Merge** drawer, and a live Flow & Mentions Graph.
+1. **Interactive Swarms (Dashboard & Mac App)**: Launch `/swarm <goal>` (or open **Swarms** in the left rail) to coordinate a dynamic Coordinator + cross-provider Worker roster (such as **Claude Opus + Gemini Neon**, including `claude-agent` and `gemini-agent`) with a public `@mention` board, optional isolated Git worktrees, live `--partial-messages` streaming, task-group tracking, a Capture verification timeline, an Inspector diff & **Verify & Merge** drawer, and a live Flow & Mentions Graph.
 2. **CLI Swarm Proposals (`--swarm`)**: Run an isolated one-shot proposal pipeline where two investigators work in parallel, a builder edits a separate copy, and a reviewer checks the result before you inspect and apply.
 
 ## Part 1: Interactive Swarms UI (`/swarm`)

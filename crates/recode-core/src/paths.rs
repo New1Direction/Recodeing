@@ -93,6 +93,12 @@ impl Dirs {
         self.data.join("gemini-agent.json")
     }
 
+    /// The models each provider listed when it was last asked. Only what a provider will say again, so
+    /// it is in the cache.
+    pub fn model_lists_file(&self) -> PathBuf {
+        self.cache.join("model-lists.json")
+    }
+
     /// Everything belonging to one take.
     pub fn take_dir(&self, take: &TakeId) -> PathBuf {
         self.data.join("takes").join(take.as_str())

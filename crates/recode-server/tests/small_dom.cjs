@@ -234,6 +234,18 @@ class Element extends Node {
   get options() {
     return this.querySelectorAll("option");
   }
+  /** Of an option: its place in its list. */
+  get index() {
+    return this.closest("select")?.options.indexOf(this) ?? -1;
+  }
+  /** Of a list: the place of the chosen option. Without a choice that is the first. */
+  get selectedIndex() {
+    const { options, value } = this;
+    return value === undefined ? Math.min(0, options.length - 1) : options.findIndex((one) => one.value === value);
+  }
+  set selectedIndex(at) {
+    this.value = this.options[at]?.value ?? "";
+  }
   insertAdjacentElement(where, node) {
     if (where === "beforebegin") this.before(node);
     else if (where === "afterend") this.after(node);

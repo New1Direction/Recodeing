@@ -2730,7 +2730,17 @@
         "crates/recode/src/model_switch.rs",
         "crates/recode-tui/src/model_picker.rs",
         "crates/recode/src/unused_models.rs",
-        "crates/recode-llm/src/offers.rs"
+        "crates/recode-llm/src/offers.rs",
+        "crates/recode/src/model_list.rs",
+        "crates/recode-tui/src/model_list.rs",
+        "crates/recode-llm/src/live_models/mod.rs",
+        "crates/recode-llm/src/live_models/ask.rs",
+        "crates/recode-llm/src/live_models/listed.rs",
+        "crates/recode-llm/src/live_models/price.rs",
+        "crates/recode-llm/src/live_models/rows.rs",
+        "crates/recode-llm/src/live_models/saved.rs",
+        "crates/recode-llm/src/plan_list.rs",
+        "crates/recode-llm/src/owner_file.rs"
       ],
       "tests": [
         "crates/recode-tui/tests/tui_commands.rs",
@@ -2739,7 +2749,12 @@
         "crates/recode/tests/helper_model.rs",
         "crates/recode-server/tests/not-saved.test.cjs",
         "crates/recode-llm/tests/it/offered_models.rs",
-        "crates/recode-llm/tests/it/current_models.rs"
+        "crates/recode-llm/tests/it/current_models.rs",
+        "crates/recode-llm/tests/it/live_models.rs",
+        "crates/recode-llm/tests/it/plan_lists.rs",
+        "crates/recode/src/model_list_tests.rs",
+        "crates/recode-tui/src/model_list_tests.rs",
+        "crates/recode/tests/model_list_pty.rs"
       ],
       "depends_on": [
         "provider-connect"
@@ -2749,7 +2764,8 @@
       "maintenance": "medium",
       "claims": {
         "env_runtime_core": [
-          "RECODE_INITIAL_TAKE"
+          "RECODE_INITIAL_TAKE",
+          "RECODE_NO_MODEL_CHECK"
         ],
         "repl_slash_commands": [
           "/model",
@@ -9444,7 +9460,10 @@
         "crates/recode-server/src/providers_api.rs",
         "crates/recode-server/src/providers_catalog.rs",
         "crates/recode-server/ui/models-panel.js",
-        "crates/recode-server/ui/models-panel.css"
+        "crates/recode-server/ui/models-panel.css",
+        "crates/recode-server/src/model_lists_api.rs",
+        "crates/recode-server/ui/dashboard/08-model-lists.js",
+        "crates/recode-server/ui/dropdown.js"
       ],
       "tests": [
         "crates/recode-server/tests/run-choices.test.cjs",
@@ -9452,7 +9471,10 @@
         "crates/recode-server/src/claude_agent_api.rs",
         "crates/recode-server/src/chatgpt_api_tests.rs",
         "crates/recode-server/src/tests/models.rs",
-        "crates/recode-server/src/gemini_agent_api.rs"
+        "crates/recode-server/src/gemini_agent_api.rs",
+        "crates/recode-server/src/model_lists_tests.rs",
+        "crates/recode-server/tests/model-lists.test.cjs",
+        "crates/recode/tests/model_lists_cli.rs"
       ],
       "depends_on": [
         "dashboard-chat"
@@ -9477,7 +9499,9 @@
           "POST /api/model",
           "POST /api/orchestrator/models",
           "GET /models-panel.js",
-          "GET /models-panel.css"
+          "GET /models-panel.css",
+          "POST /api/models/refresh",
+          "GET /dropdown.js"
         ],
         "page_slash_commands": [
           "/model"

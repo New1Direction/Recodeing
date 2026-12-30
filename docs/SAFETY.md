@@ -564,6 +564,7 @@ Recodeing sends no analytics or crash reports. In interactive sessions (unless d
 | When you use | It contacts |
 | --- | --- |
 | Interactive CLI / TUI / Dashboard (at most once per 24h) | GitHub (`github.com/New1Direction/Recodeing/releases/latest` bare `HEAD` redirect only; disable via `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). |
+| The terminal or the dashboard with a connected account: at the start, after an account was connected, and when a list is opened or read ten minutes or more after the last time | Each provider whose key or sign-in you gave, at the address its requests go to, for its list of models. It gets your key or sign-in and nothing of your project or your conversations. For a Claude plan the `claude` program on your machine is started for a moment and sends no message. Disable with `RECODE_NO_MODEL_CHECK=1`; never with `--mock` or `--demo` |
 | A conversation, a swarm, a helper, `recode imorb` | The provider and model you set. With `web.search` set to `provider`, that provider runs the web search. |
 | A ChatGPT plan | OpenAI's sign-in service (`auth.openai.com`) and its API. |
 | `/oracle` or `/librarian` in the dashboard | The session's provider and model, the same as a conversation. Nothing is asked without an open conversation. |

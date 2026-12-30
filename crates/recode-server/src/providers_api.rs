@@ -12,12 +12,13 @@
 //!   with the provider.
 //! - A pasted Claude subscription token is not accepted. A token in `ANTHROPIC_AUTH_TOKEN` from
 //!   the environment still counts as connected, and `clear` removes a stored one.
-//! - The built-in model list is a starting point, not what an account can use. Only the ChatGPT
-//!   plan's list is read from the provider.
+//! - The models of a connected account are the built-in ones and then what its provider listed when it
+//!   was last asked (`model_lists_api`). Each account's `list` says when that was and why it failed.
 
+use crate::model_lists_api::{self, ListStatus};
 use crate::project_switch::RoutingSelectionState;
 use crate::state_reply::not_kept;
-use crate::{ModelOption, Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
     extract::State,
@@ -29,7 +30,7 @@ use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
 use recode_llm::chatgpt::AuthStore;
 use recode_llm::connect::Choice;
-use recode_llm::offers;
+use recode_llm::live_models::Menus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -48,6 +49,8 @@ struct ProviderStatusView {
     /// For `chatgpt`: the signed-in email, for display only.
     account: Option<String>,
     base_url: Option<String>,
+    /// When its models were asked for, and what came of it.
+    list: ListStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -142,7 +145,8 @@ fn default_connection_kind(provider: &str) -> &'static str {
 
 #[path = "providers_catalog.rs"]
 mod catalog;
-use catalog::{built_in_catalog, pick_first};
+use catalog::{MENU, available_models_from_roster, pick_first};
+pub(crate) use catalog::{live_available_models, models_beside};
 
 struct RosterSnapshot {
     providers: Vec<ProviderStatusView>,
@@ -152,7 +156,16 @@ struct RosterSnapshot {
     subagent_model: Option<String>,
 }
 
-fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSnapshot {
+/// A provider and a model, as they are chosen and saved.
+pub(crate) type Chosen = (Option<String>, Option<String>);
+
+/// The accounts and their models. The model of `lead`, and the one for helpers, keep the names they
+/// were chosen by.
+fn build_roster_sync(
+    project: &std::path::Path,
+    dirs: Option<&Dirs>,
+    lead: &Chosen,
+) -> RosterSnapshot {
     // What the project's settings file may decide, with the person's trust in it checked: the
     // sub-agent choice shown here is handed to every run the dashboard starts.
     let loaded = crate::project_settings::applied(dirs, project).map(|applied| applied.settings);
@@ -208,8 +221,9 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             masked: secret.as_deref().map(secrets::mask),
             account: None,
             base_url: conn_url(id),
+            list: ListStatus::default(),
         };
-    let providers = vec![
+    let mut providers = vec![
         with_key("anthropic", "Claude", anthropic),
         ProviderStatusView {
             id: "claude-agent",
@@ -226,6 +240,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
                 .as_ref()
                 .and_then(|s| s.account.display_account()),
             base_url: None,
+            list: ListStatus::default(),
         },
         ProviderStatusView {
             id: "chatgpt",
@@ -241,6 +256,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             account: chatgpt_account.flatten(),
             // The plan's token goes to OpenAI's own address. It is not shown as a setting.
             base_url: None,
+            list: ListStatus::default(),
         },
         with_key("openai", "OpenAI API", openai),
         with_key("deepseek", "DeepSeek", deepseek),
@@ -261,6 +277,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
                 .as_ref()
                 .and_then(|s| s.account.display_account()),
             base_url: None,
+            list: ListStatus::default(),
         },
         ProviderStatusView {
             id: "local",
@@ -275,8 +292,16 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             masked: local_key.as_deref().map(secrets::mask),
             account: None,
             base_url: Some(local_base.unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string())),
+            list: ListStatus::default(),
         },
     ];
+
+    let settings = loaded.clone().unwrap_or_default();
+    let menus = Menus::read(dirs, &settings);
+    for provider in &mut providers {
+        let connection = Choice::parse(provider.id);
+        provider.list.answered_at = connection.and_then(|of| menus.answered_at(of));
+    }
 
     let is_connected = |prov: &str| -> bool {
         providers
@@ -309,167 +334,53 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
         }
     }
 
-    for (prov, model, label) in built_in_catalog() {
-        if !models
-            .iter()
-            .any(|m| m.provider == prov && m.model == model)
-        {
-            models.push(RosterModelView {
-                provider: prov.to_string(),
-                model: model.to_string(),
-                label: label.to_string(),
-                custom: false,
-                connected: is_connected(prov),
-            });
-        }
-    }
-
-    if let Some(state) = &claude_agent_state {
-        let mut added_claude_agent = 0usize;
-        for entry in &state.models {
-            if entry.value == "default" {
-                continue;
-            }
-            if !models
-                .iter()
-                .any(|m| m.provider == "claude-agent" && m.model == entry.value)
-            {
-                let label = if entry.display_name.trim().is_empty() {
-                    entry.value.clone()
-                } else {
-                    entry.display_name.clone()
-                };
-                models.push(RosterModelView {
-                    provider: "claude-agent".to_string(),
-                    model: entry.value.clone(),
-                    label,
-                    custom: false,
-                    connected: true,
-                });
-                added_claude_agent += 1;
-            }
-        }
-        if added_claude_agent == 0 {
-            for offer in offers::offers(Choice::ClaudeAgent) {
-                if !models
-                    .iter()
-                    .any(|m| m.provider == "claude-agent" && m.model == offer.model)
-                {
-                    models.push(RosterModelView {
-                        provider: "claude-agent".to_string(),
-                        model: offer.model.to_string(),
-                        label: offer.label.to_string(),
-                        custom: false,
-                        connected: true,
-                    });
-                }
-            }
-        }
-    }
-
-    if let Some(state) = &gemini_agent_state {
-        let entries = if state.models.is_empty() {
-            recode_llm::gemini_agent::default_gemini_plan_models()
-        } else {
-            state.models.clone()
+    let helper = (
+        settings.ui.subagent_provider.clone(),
+        settings.ui.subagent_model.clone(),
+    );
+    // Without an account the panel shows what a key would give, and no plan: that has its own button.
+    let offered = Menus::default();
+    for connection in MENU {
+        let name = connection.as_str();
+        let connected = is_connected(name);
+        let has_rows = match connection {
+            Choice::ClaudeAgent | Choice::GeminiAgent => connected,
+            // What this plan has is known once it was asked.
+            Choice::Chatgpt => connected && menus.answered_at(connection).is_some(),
+            _ => true,
         };
-        for entry in entries {
-            if !models
-                .iter()
-                .any(|m| m.provider == "gemini-agent" && m.model == entry.value)
-            {
-                let label = if entry.display_name.trim().is_empty() {
-                    entry.value.clone()
-                } else {
-                    entry.display_name.clone()
-                };
+        if !has_rows {
+            continue;
+        }
+        let of_this =
+            |(provider, model): &'_ &Chosen| provider.as_deref() == Some(name) && model.is_some();
+        let chosen = [lead, &helper].into_iter().filter(of_this);
+        let chosen: Vec<&str> = chosen.filter_map(|(_, model)| model.as_deref()).collect();
+        let rows = if connected { &menus } else { &offered }.rows(connection, &chosen);
+        for row in rows {
+            let listed = |known: &RosterModelView| {
+                known.provider == name && menus.is_same(connection, &known.model, &row.model)
+            };
+            if !models.iter().any(listed) {
                 models.push(RosterModelView {
-                    provider: "gemini-agent".to_string(),
-                    model: entry.value,
-                    label,
+                    provider: name.to_string(),
+                    model: row.model,
+                    label: row.label,
                     custom: false,
-                    connected: true,
+                    connected,
                 });
             }
         }
     }
 
-    let sub_prov = loaded.as_ref().and_then(|l| l.ui.subagent_provider.clone());
-    let sub_model = loaded.as_ref().and_then(|l| l.ui.subagent_model.clone());
-
+    let (subagent_provider, subagent_model) = helper;
     RosterSnapshot {
         providers,
         models,
         custom_models,
-        subagent_provider: sub_prov,
-        subagent_model: sub_model,
+        subagent_provider,
+        subagent_model,
     }
-}
-
-fn available_models_from_roster(
-    lead_provider: Option<&str>,
-    lead_model: Option<&str>,
-    roster: &[RosterModelView],
-) -> Vec<ModelOption> {
-    let mut out = Vec::new();
-    let mut push = |p: &str, m: &str, label: &str| {
-        if !out
-            .iter()
-            .any(|item: &ModelOption| item.provider == p && item.model == m)
-        {
-            out.push(ModelOption {
-                provider: p.to_string(),
-                model: m.to_string(),
-                label: label.to_string(),
-            });
-        }
-    };
-    if let (Some(p), Some(m)) = (lead_provider, lead_model) {
-        push(p, m, &format!("{p} / {m}"));
-    }
-    for item in roster {
-        if item.custom || item.connected {
-            push(&item.provider, &item.model, &item.label);
-        }
-    }
-    out
-}
-
-/// Live snapshot of switchable models merging currently routed Lead, configured models,
-/// connected providers (lockbox/env/Claude plan), and custom models.
-pub(crate) fn live_available_models(state: &Shared) -> Vec<ModelOption> {
-    let (lead_provider, lead_model) = match state.routing_state.lock() {
-        Ok(guard) => (
-            guard
-                .provider
-                .clone()
-                .or_else(|| state.config.intro.provider.clone()),
-            guard
-                .model
-                .clone()
-                .or_else(|| state.config.intro.model.clone()),
-        ),
-        Err(_) => (
-            state.config.intro.provider.clone(),
-            state.config.intro.model.clone(),
-        ),
-    };
-
-    let snapshot = build_roster_sync(&state.current_project(), state.resolve_dirs().as_ref());
-    let mut out = available_models_from_roster(
-        lead_provider.as_deref(),
-        lead_model.as_deref(),
-        &snapshot.models,
-    );
-    for item in &state.config.available_models {
-        if !out
-            .iter()
-            .any(|existing| existing.provider == item.provider && existing.model == item.model)
-        {
-            out.push(item.clone());
-        }
-    }
-    out
 }
 
 pub(crate) async fn get_providers(
@@ -479,23 +390,28 @@ pub(crate) async fn get_providers(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    model_lists_api::ask_when_due(&state);
     providers_response(&state, &headers, None).await
 }
 
 /// The providers payload, with the models of the chat that `headers` name. `notice` is a sentence for the person,
 /// with the top-level name it is sent under: `chatgpt_notice` about the ChatGPT sign-in, `not_saved` about a choice
 /// that is not kept.
-async fn providers_response(
+pub(crate) async fn providers_response(
     state: &Arc<Shared>,
     headers: &HeaderMap,
     notice: Option<(&str, String)>,
 ) -> Response {
+    let asks = state.model_lists.now();
     let project = state.current_project();
     let dirs_opt = state.resolve_dirs();
+    let mix = RoutingSelectionState::of_request(state, headers).await;
+    let lead = (mix.provider.clone(), mix.model.clone());
     let loaded =
-        tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
+        tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref(), &lead))
+            .await;
     let Ok(RosterSnapshot {
-        providers,
+        mut providers,
         mut models,
         custom_models,
         subagent_provider: disk_sub_p,
@@ -509,11 +425,11 @@ async fn providers_response(
         );
     };
 
-    // The plan's own model list, when ChatGPT is connected. It is read once and kept in memory;
-    // this waits a few seconds at most, and a failure adds no models and says why.
+    // The ChatGPT plan's own list, when it was not asked for and saved yet. It is read once and kept in
+    // memory; this waits a few seconds at most, and a failure adds no models and says why.
     let chatgpt_connected = providers.iter().any(|p| p.id == "chatgpt" && p.connected);
     let mut chatgpt_models_error: Option<String> = None;
-    if chatgpt_connected {
+    if chatgpt_connected && !models.iter().any(|model| model.provider == "chatgpt") {
         let listed = match state.chatgpt.auth(state) {
             Ok(auth) => state.chatgpt.plan_models(auth).await,
             Err(error) => Err(recode_llm::chatgpt::callback::plain_message(&error)),
@@ -539,7 +455,9 @@ async fn providers_response(
         }
     }
 
-    let mix = RoutingSelectionState::of_request(state, headers).await;
+    for provider in providers.iter_mut().filter(|provider| provider.connected) {
+        asks.add_to(provider.id, &mut provider.list);
+    }
     let switchable =
         available_models_from_roster(mix.provider.as_deref(), mix.model.as_deref(), &models);
 
@@ -648,6 +566,7 @@ pub(crate) async fn connect_provider(
         if !clear {
             return providers_response(&state, &headers, None).await;
         }
+        state.model_lists.forget(Choice::ClaudeAgent);
         return match state.claude_agent.disconnect(&state) {
             Ok(()) => providers_response(&state, &headers, None).await,
             Err(message) => json_response(
@@ -675,6 +594,7 @@ pub(crate) async fn connect_provider(
         if !clear {
             return providers_response(&state, &headers, None).await;
         }
+        state.model_lists.forget(Choice::GeminiAgent);
         return match state.gemini_agent.disconnect(&state) {
             Ok(()) => providers_response(&state, &headers, None).await,
             Err(message) => json_response(
@@ -704,6 +624,7 @@ pub(crate) async fn connect_provider(
         if !clear {
             return providers_response(&state, &headers, None).await;
         }
+        state.model_lists.forget(Choice::Chatgpt);
         return match state.chatgpt.disconnect(&state).await {
             Ok(notice) => {
                 let notice = notice.map(|text| ("chatgpt_notice", text));
@@ -759,7 +680,15 @@ pub(crate) async fn connect_provider(
     .await;
 
     match result {
-        Ok(Ok(())) => providers_response(&state, &headers, None).await,
+        Ok(Ok(())) => {
+            if let Some(connection) = Choice::parse(provider) {
+                match clear {
+                    true => state.model_lists.forget(connection),
+                    false => model_lists_api::ask_about(&state, connection),
+                }
+            }
+            providers_response(&state, &headers, None).await
+        }
         Ok(Err(msg)) => json_response(
             &state,
             StatusCode::BAD_REQUEST,

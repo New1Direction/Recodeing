@@ -32,7 +32,7 @@ saves the discovered model list (without any secrets) to `gemini-agent.json`.
 ## Use it
 
 In the dashboard or Swarms, pick any model under **Gemini plan** (including **Gemini 4 Neon**), or
-click the one-click **Opus 5.5 + Gemini 4 Neon** / **Gemini 4 Neon + Opus 5.5** pairing buttons
+click the one-click **Opus + Gemini Neon** / **Gemini Neon + Opus** buttons
 — they work with **Claude plan (`claude-agent`) + Gemini plan (`gemini-agent`)** automatically.
 
 From the command line:

@@ -1,9 +1,9 @@
 //! Interactive event loop tying crossterm terminal I/O to `Agent`.
 
-use crate::TuiConfig;
 use crate::bridge::BridgeEnvelope;
 use crate::render::draw;
 use crate::state::{AppState, UiAction};
+use crate::{ModelListHook, TuiConfig};
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event};
 use crossterm::execute;
@@ -83,6 +83,8 @@ struct Ui {
     guard: TerminalGuard,
     state: AppState,
     input: Input,
+    /// Tells when the models that `/model` shows are other ones.
+    model_list: ModelListHook,
     /// Requests of a program that looks at the screen, if one may.
     bridge: Option<mpsc::Receiver<BridgeEnvelope>>,
 }
@@ -101,6 +103,11 @@ impl Ui {
                 let action = handle_bridge_envelope(envelope, &mut self.state, size);
                 self.draw()?;
                 Ok(action)
+            }
+            () = self.model_list.changed() => {
+                self.state.models_changed();
+                self.draw()?;
+                Ok(UiAction::None)
             }
             event = self.input.next() => Ok(match event {
                 Some(Event::Key(key)) => self.state.handle_key(key),
@@ -153,6 +160,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
     let mut ui = Ui {
         guard,
         state,
+        model_list: config.model_list.clone(),
         input: Input::until(config.stop.clone()),
         bridge,
     };

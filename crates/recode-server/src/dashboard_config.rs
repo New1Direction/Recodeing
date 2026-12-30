@@ -28,7 +28,7 @@ pub struct DashboardConfig {
     pub intro: SessionIntro,
     /// Optional path to the persistent SQLite store (`recode.db`) in live mode.
     pub db_path: Option<PathBuf>,
-    /// Selectable model options in live mode.
+    /// Models to offer beside those of the connected accounts, which the dashboard reads itself.
     pub available_models: Vec<ModelOption>,
     /// Port on 127.0.0.1, or zero for an available port.
     pub port: u16,

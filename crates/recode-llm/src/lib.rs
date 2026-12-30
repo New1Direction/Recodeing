@@ -17,6 +17,7 @@
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
 //! | [`offers`] | The models offered by name, and each connection's default |
+//! | [`live_models`] | What each provider lists now, asked for with the person's own key, and the menus made of it |
 //! | [`http`] | The shared client, the send-once rule, stream decoding |
 //! | [`sse`] | Server-Sent-Events framing and repair |
 //! | [`json`] | Tool-call input accumulation |
@@ -26,8 +27,9 @@
 //!
 //! - The OpenAI Responses adapter buffers replies and does not support images or server-side
 //!   tools. Live providers have not been tested here.
-//! - Nothing here stores, logs or prints a key. Only [`chatgpt`] writes to disk: the ChatGPT
-//!   sign-in file, owner-only, at the path its caller gives.
+//! - Nothing here logs or prints a key. Three parts write to disk, each a file for its owner only:
+//!   [`chatgpt`] the ChatGPT sign-in, at the path its caller gives; [`claude_agent`] and
+//!   [`gemini_agent`] what their program said about the plan; and [`live_models`] the lists of models.
 //! - All async functions must run inside a tokio runtime.
 
 pub mod anthropic;
@@ -44,12 +46,15 @@ pub mod gemini;
 pub mod gemini_agent;
 pub mod http;
 pub mod json;
+pub mod live_models;
 pub mod mock;
 pub mod offers;
 pub mod openai_chat;
 mod openai_chat_impl;
 pub mod openai_responses;
 mod openai_responses_impl;
+mod owner_file;
+pub mod plan_list;
 pub mod prefix_meter;
 pub mod routing;
 mod routing_tables;

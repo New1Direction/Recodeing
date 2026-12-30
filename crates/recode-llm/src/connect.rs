@@ -24,6 +24,7 @@ use crate::{
 use recode_core::config::{AnthropicThinkingMode, Connection, ConnectionKind, Settings};
 use recode_core::paths::Dirs;
 use recode_core::{Coded, LlmError, Provider};
+use reqwest::header::HeaderMap;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -158,25 +159,99 @@ type Built = Result<Arc<dyn Provider>, ConnectError>;
 pub fn connect(choice: Choice, settings: &Settings, lookups: &Lookups<'_>) -> Built {
     let http = HttpOptions::from_settings(settings);
     match choice {
-        Choice::Anthropic => anthropic(settings, lookups, &http),
-        Choice::ClaudeAgent => Ok(Arc::new(claude_agent(lookups.cwd.clone())?)),
+        Choice::Anthropic => Ok(Arc::new(anthropic(settings, lookups, &http)?)),
+        Choice::ClaudeAgent => Ok(Arc::new(claude_agent(lookups)?)),
         Choice::GeminiAgent => Ok(Arc::new(gemini_agent(lookups)?)),
         Choice::Chatgpt => Ok(Arc::new(chatgpt(settings, lookups, &http)?)),
-        Choice::Openai => openai(settings, lookups, &http),
-        Choice::Gemini => gemini(settings, lookups, &http),
-        Choice::Local => {
-            let spec = local_spec(settings, lookups)?;
-            Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
+        Choice::Openai => {
+            let spec = openai_spec(settings, lookups)?;
+            Ok(Arc::new(OpenAiResponsesProvider::new(spec, &http)?))
         }
-        Choice::Openrouter => {
-            let spec = openrouter_spec(settings, lookups)?;
-            Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
+        Choice::Gemini => {
+            let spec = gemini_spec(settings, lookups)?;
+            Ok(Arc::new(GeminiProvider::new(spec, &http)?))
         }
-        Choice::Deepseek => {
-            let spec = deepseek_spec(settings, lookups)?;
+        Choice::Local | Choice::Openrouter | Choice::Deepseek => {
+            let spec = chat_spec(choice, settings, lookups)?;
             Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
         }
     }
+}
+
+fn chat_spec(
+    choice: Choice,
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+) -> Result<ConnectionSpec, ConnectError> {
+    match choice {
+        Choice::Openrouter => openrouter_spec(settings, lookups),
+        Choice::Deepseek => deepseek_spec(settings, lookups),
+        _ => local_spec(settings, lookups),
+    }
+}
+
+/// What a connection with a key is asked for its models with: the address, the key and the headers of
+/// its requests. A plan has none of these.
+pub(crate) fn list_request(
+    choice: Choice,
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+) -> Result<(ConnectionSpec, HeaderMap), ConnectError> {
+    Ok(match choice {
+        Choice::Anthropic => {
+            let provider = anthropic(settings, lookups, &HttpOptions::default())?;
+            (provider.spec.clone(), provider.headers(Vec::new())?)
+        }
+        Choice::Openai => {
+            let spec = openai_spec(settings, lookups)?;
+            let headers = spec.bearer_headers()?;
+            (spec, headers)
+        }
+        Choice::Gemini => {
+            let spec = gemini_spec(settings, lookups)?;
+            let headers = crate::gemini::headers(&spec)?;
+            (spec, headers)
+        }
+        Choice::Local | Choice::Openrouter | Choice::Deepseek => {
+            let spec = chat_spec(choice, settings, lookups)?;
+            let headers = spec.bearer_headers()?;
+            (spec, headers)
+        }
+        Choice::ClaudeAgent | Choice::GeminiAgent | Choice::Chatgpt => {
+            let name = choice.as_str();
+            return Err(ConnectError::NoCredentials(format!("{name} has no key")));
+        }
+    })
+}
+
+/// The address that requests of `choice` go to now. `None` for a plan that runs a program, and for a
+/// local address that cannot be used.
+pub fn address(choice: Choice, settings: &Settings) -> Option<String> {
+    let conn = settings.routing.connections.get(choice.as_str());
+    let (env, default) = match choice {
+        Choice::Anthropic => (Some("ANTHROPIC_BASE_URL"), "https://api.anthropic.com"),
+        Choice::Openai => (Some("OPENAI_BASE_URL"), "https://api.openai.com"),
+        Choice::Gemini => (Some("GEMINI_BASE_URL"), crate::routing::GOOGLE_BASE_URL),
+        Choice::Deepseek => (Some("DEEPSEEK_BASE_URL"), crate::routing::DEEPSEEK_BASE_URL),
+        Choice::Openrouter => (None, crate::routing::OPENROUTER_BASE_URL),
+        Choice::Local => return local_address(settings).ok(),
+        Choice::Chatgpt => {
+            let endpoints = chatgpt_endpoints(settings).ok()?;
+            return Some(endpoints.api_base_url);
+        }
+        Choice::ClaudeAgent | Choice::GeminiAgent => return None,
+    };
+    Some(base_url(env, conn, default))
+}
+
+/// Whether the person set up a server on this machine: gave an address or a key for it. Without
+/// either, nothing is asked at the usual address.
+pub fn local_is_set_up(settings: &Settings, lookups: &Lookups<'_>) -> bool {
+    let connection = settings.routing.connections.get("local");
+    let address = connection.and_then(|connection| connection.base_url.as_deref());
+    address.is_some_and(|url| !url.trim().is_empty())
+        || non_empty_env("RECODE_LOCAL_CHAT_URL").is_some()
+        || (lookups.credential)("LOCAL_API_KEY").is_some()
 }
 
 /// The base address: the environment variable, else the connection's setting, else `default`.
@@ -204,18 +279,42 @@ fn with_connection_key(
     (spec.with_key(key_env, key.as_deref()), found)
 }
 
-fn anthropic(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Built {
+/// The parts of `choice` that every adapter takes: its address, and what its provider's own list said
+/// when it was last asked there.
+fn spec_of(
+    choice: Choice,
+    kind: ConnectionKind,
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+) -> Result<ConnectionSpec, ConnectError> {
+    let address = match choice {
+        Choice::Local => local_address(settings)?,
+        _ => address(choice, settings)
+            .ok_or_else(|| ConnectError::Settings(format!("{} has no address", choice.as_str())))?,
+    };
+    let mut spec = ConnectionSpec::new(choice.as_str(), kind, address);
+    if let Some(dirs) = lookups.dirs {
+        spec.listed = crate::live_models::listed_models(dirs, choice, &spec.base_url);
+    }
+    Ok(spec)
+}
+
+fn anthropic(
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+    http: &HttpOptions,
+) -> Result<AnthropicProvider, ConnectError> {
     let conn = settings.routing.connections.get("anthropic");
-    let base_url = base_url(
-        Some("ANTHROPIC_BASE_URL"),
-        conn,
-        "https://api.anthropic.com",
-    );
     let api_key = (lookups.credential)("ANTHROPIC_API_KEY");
     let auth_token = (lookups.credential)("ANTHROPIC_AUTH_TOKEN");
-    let spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, base_url)
-        .with_key("ANTHROPIC_API_KEY", api_key.as_deref())
-        .with_key("ANTHROPIC_AUTH_TOKEN", auth_token.as_deref());
+    let spec = spec_of(
+        Choice::Anthropic,
+        ConnectionKind::Anthropic,
+        settings,
+        lookups,
+    )?
+    .with_key("ANTHROPIC_API_KEY", api_key.as_deref())
+    .with_key("ANTHROPIC_AUTH_TOKEN", auth_token.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if api_key.is_none() && auth_token.is_none() && !conn_key {
         return Err(ConnectError::NoCredentials(format!(
@@ -234,16 +333,14 @@ fn anthropic(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> 
         api_version,
         thinking,
     };
-    Ok(Arc::new(
-        AnthropicProvider::new(spec, http)?.with_options(options),
-    ))
+    Ok(AnthropicProvider::new(spec, http)?.with_options(options))
 }
 
-fn openai(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Built {
+fn openai_spec(settings: &Settings, lookups: &Lookups<'_>) -> Result<ConnectionSpec, ConnectError> {
     let conn = settings.routing.connections.get("openai");
-    let base_url = base_url(Some("OPENAI_BASE_URL"), conn, "https://api.openai.com");
     let api_key = (lookups.credential)("OPENAI_API_KEY");
-    let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, base_url)
+    let kind = ConnectionKind::OpenaiResponses;
+    let spec = spec_of(Choice::Openai, kind, settings, lookups)?
         .with_key("OPENAI_API_KEY", api_key.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if api_key.is_none() && !conn_key {
@@ -252,20 +349,14 @@ fn openai(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Bui
             lookups.or_connect("OpenAI")
         )));
     }
-    let spec = apply_connection_headers(spec, conn, lookups)?;
-    Ok(Arc::new(OpenAiResponsesProvider::new(spec, http)?))
+    apply_connection_headers(spec, conn, lookups)
 }
 
-fn gemini(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Built {
+fn gemini_spec(settings: &Settings, lookups: &Lookups<'_>) -> Result<ConnectionSpec, ConnectError> {
     let conn = settings.routing.connections.get("gemini");
-    let base_url = base_url(
-        Some("GEMINI_BASE_URL"),
-        conn,
-        crate::routing::GOOGLE_BASE_URL,
-    );
     let gemini_key = (lookups.credential)("GEMINI_API_KEY");
     let google_key = (lookups.credential)("GOOGLE_API_KEY");
-    let spec = ConnectionSpec::new("gemini", ConnectionKind::Gemini, base_url)
+    let spec = spec_of(Choice::Gemini, ConnectionKind::Gemini, settings, lookups)?
         .with_key("GEMINI_API_KEY", gemini_key.as_deref())
         .with_key("GOOGLE_API_KEY", google_key.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
@@ -274,13 +365,12 @@ fn gemini(settings: &Settings, lookups: &Lookups<'_>, http: &HttpOptions) -> Bui
             "set GEMINI_API_KEY or GOOGLE_API_KEY (or run `recode setup`) to use Gemini".into(),
         ));
     }
-    let spec = apply_connection_headers(spec, conn, lookups)?;
-    Ok(Arc::new(GeminiProvider::new(spec, http)?))
+    apply_connection_headers(spec, conn, lookups)
 }
 
-fn local_spec(settings: &Settings, lookups: &Lookups<'_>) -> Result<ConnectionSpec, ConnectError> {
+fn local_address(settings: &Settings) -> Result<String, ConnectError> {
     let conn = settings.routing.connections.get("local");
-    let resolved_url = if std::env::var_os("RECODE_LOCAL_CHAT_URL").is_some() {
+    Ok(if std::env::var_os("RECODE_LOCAL_CHAT_URL").is_some() {
         local_chat_base_url()?
     } else if let Some(url) = conn
         .and_then(|c| c.base_url.as_ref())
@@ -290,9 +380,13 @@ fn local_spec(settings: &Settings, lookups: &Lookups<'_>) -> Result<ConnectionSp
         url.to_owned()
     } else {
         local_chat_base_url()?
-    };
+    })
+}
+
+fn local_spec(settings: &Settings, lookups: &Lookups<'_>) -> Result<ConnectionSpec, ConnectError> {
+    let conn = settings.routing.connections.get("local");
     let key = (lookups.credential)("LOCAL_API_KEY");
-    let mut spec = ConnectionSpec::new("local", ConnectionKind::OpenaiChat, resolved_url);
+    let mut spec = spec_of(Choice::Local, ConnectionKind::OpenaiChat, settings, lookups)?;
     if let Some(k) = key.as_deref() {
         spec = spec.with_key("LOCAL_API_KEY", Some(k));
     }
@@ -304,7 +398,6 @@ fn openrouter_spec(
     lookups: &Lookups<'_>,
 ) -> Result<ConnectionSpec, ConnectError> {
     let conn = settings.routing.connections.get("openrouter");
-    let base_url = base_url(None, conn, crate::routing::OPENROUTER_BASE_URL);
     let key = (lookups.credential)("OPENROUTER_API_KEY");
     if key.is_none() {
         return Err(ConnectError::NoCredentials(format!(
@@ -312,7 +405,8 @@ fn openrouter_spec(
             lookups.or_connect("OpenRouter")
         )));
     }
-    let spec = ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, base_url)
+    let kind = ConnectionKind::OpenaiChat;
+    let spec = spec_of(Choice::Openrouter, kind, settings, lookups)?
         .with_key("OPENROUTER_API_KEY", key.as_deref());
     apply_connection_headers(spec, conn, lookups)
 }
@@ -322,13 +416,9 @@ fn deepseek_spec(
     lookups: &Lookups<'_>,
 ) -> Result<ConnectionSpec, ConnectError> {
     let conn = settings.routing.connections.get("deepseek");
-    let base_url = base_url(
-        Some("DEEPSEEK_BASE_URL"),
-        conn,
-        crate::routing::DEEPSEEK_BASE_URL,
-    );
     let key = (lookups.credential)("DEEPSEEK_API_KEY");
-    let spec = ConnectionSpec::new("deepseek", ConnectionKind::OpenaiChat, base_url)
+    let kind = ConnectionKind::OpenaiChat;
+    let spec = spec_of(Choice::Deepseek, kind, settings, lookups)?
         .with_key("DEEPSEEK_API_KEY", key.as_deref());
     let (spec, conn_key) = with_connection_key(spec, conn, lookups);
     if key.is_none() && !conn_key {
@@ -340,19 +430,8 @@ fn deepseek_spec(
     apply_connection_headers(spec, conn, lookups)
 }
 
-/// The `chatgpt` connection: the plan's stored sign-in, and nothing else. An API key that is set
-/// is never used here, and there is no fallback to the `openai` connection.
-///
-/// Only the person's own settings file can name another API address, for a gateway of their own.
-fn chatgpt(
-    settings: &Settings,
-    lookups: &Lookups<'_>,
-    http: &HttpOptions,
-) -> Result<ChatGptProvider, ConnectError> {
-    let dirs = lookups.dirs.ok_or_else(|| {
-        ConnectError::Settings("cannot find the directory that holds the ChatGPT sign-in".into())
-    })?;
-    let endpoints = match settings
+fn chatgpt_endpoints(settings: &Settings) -> Result<ChatGptEndpoints, ConnectError> {
+    match settings
         .routing
         .connections
         .get(crate::chatgpt::CONNECTION)
@@ -366,9 +445,21 @@ fn chatgpt(
                 ConnectError::Settings(format!(
                     "cannot use the ChatGPT plan address in your settings: {error}"
                 ))
-            })?,
-        None => ChatGptEndpoints::openai(),
-    };
+            }),
+        None => Ok(ChatGptEndpoints::openai()),
+    }
+}
+
+/// The plan's stored sign-in, when there is one.
+pub(crate) fn chatgpt_auth(
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+    http: &HttpOptions,
+) -> Result<ChatGptAuth, ConnectError> {
+    let dirs = lookups.dirs.ok_or_else(|| {
+        ConnectError::Settings("cannot find the directory that holds the ChatGPT sign-in".into())
+    })?;
+    let endpoints = chatgpt_endpoints(settings)?;
     let auth = ChatGptAuth::new(endpoints, dirs.chatgpt_auth_file(), http).map_err(|error| {
         ConnectError::NotSignedIn(format!("cannot open the ChatGPT sign-in: {error}"))
     })?;
@@ -382,23 +473,37 @@ fn chatgpt(
             "{error}. {how}. `--provider chatgpt` never uses an API key"
         )));
     }
+    Ok(auth)
+}
+
+/// The `chatgpt` connection: the plan's stored sign-in, and nothing else. An API key that is set
+/// is never used here, and there is no fallback to the `openai` connection.
+///
+/// Only the person's own settings file can name another API address, for a gateway of their own.
+fn chatgpt(
+    settings: &Settings,
+    lookups: &Lookups<'_>,
+    http: &HttpOptions,
+) -> Result<ChatGptProvider, ConnectError> {
+    let auth = chatgpt_auth(settings, lookups, http)?;
     Ok(ChatGptProvider::new(auth, http)?.with_dashboard(lookups.dashboard))
 }
 
 /// The `claude-agent` connection: runs the person's local `claude` CLI (`claude auth login`)
 /// without ever reading or using `ANTHROPIC_API_KEY`.
-fn claude_agent(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider, ConnectError> {
+fn claude_agent(lookups: &Lookups<'_>) -> Result<ClaudeAgentProvider, ConnectError> {
     crate::claude_agent::resolve_executable(None).map_err(|_| {
         ConnectError::NotInstalled(format!(
             "Claude Code CLI (`claude`) was not found on PATH. Install Claude Code and run `claude auth login`, or set {}. `--provider claude-agent` never uses ANTHROPIC_API_KEY",
             crate::claude_agent::EXECUTABLE_ENV
         ))
     })?;
-    Ok(ClaudeAgentProvider::new(ClaudeAgentConfig {
+    let provider = ClaudeAgentProvider::new(ClaudeAgentConfig {
         executable: None,
-        cwd,
+        cwd: lookups.cwd.clone(),
         ..ClaudeAgentConfig::default()
-    }))
+    });
+    Ok(provider.with_models(crate::claude_agent::saved_models(lookups.dirs)))
 }
 
 /// The `gemini-agent` connection: runs the person's local `gemini` CLI without ever reading or
@@ -546,172 +651,5 @@ fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConf
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use recode_core::config::Connection;
-
-    fn no_headers(headers: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
-        Ok(headers.clone())
-    }
-
-    fn lookups<'a>(credential: &'a dyn Fn(&str) -> Option<String>) -> Lookups<'a> {
-        Lookups {
-            credential,
-            expand_headers: &no_headers,
-            dirs: None,
-            cwd: None,
-            dashboard: false,
-        }
-    }
-
-    #[test]
-    fn every_choice_reads_back_from_its_own_name() {
-        for choice in Choice::ALL {
-            assert_eq!(Choice::parse(choice.as_str()), Some(choice));
-        }
-        assert_eq!(Choice::parse(" Google "), Some(Choice::Gemini));
-        assert_eq!(Choice::parse("claude-plan"), Some(Choice::ClaudeAgent));
-        assert_eq!(Choice::parse("gemini-plan"), Some(Choice::GeminiAgent));
-        assert_eq!(Choice::parse("bedrock"), None);
-    }
-
-    #[test]
-    fn a_key_connection_with_no_key_says_which_variable_to_set() {
-        let none = |_: &str| None;
-        for (choice, variable) in [
-            (Choice::Anthropic, "ANTHROPIC_API_KEY"),
-            (Choice::Openai, "OPENAI_API_KEY"),
-            (Choice::Gemini, "GEMINI_API_KEY"),
-            (Choice::Deepseek, "DEEPSEEK_API_KEY"),
-            (Choice::Openrouter, "OPENROUTER_API_KEY"),
-        ] {
-            let error = connect(choice, &Settings::default(), &lookups(&none))
-                .err()
-                .unwrap_or_else(|| panic!("{choice:?} needs a key"));
-            assert_eq!(error.code(), "no_credentials", "{choice:?}");
-            assert!(error.to_string().contains(variable), "{error}");
-        }
-    }
-
-    // A small build of `recode` has no dashboard, and was sent there by each of these errors.
-    #[test]
-    fn an_error_names_the_dashboard_only_for_a_program_that_has_one() {
-        let none = |_: &str| None;
-        let folder = tempfile::tempdir().unwrap();
-        let home = folder.path().display().to_string();
-        let dirs = Dirs::resolve(|name| (name == "RECODE_HOME").then(|| home.clone())).unwrap();
-        for choice in [
-            Choice::Anthropic,
-            Choice::Openai,
-            Choice::Gemini,
-            Choice::Deepseek,
-            Choice::Openrouter,
-            Choice::Chatgpt,
-        ] {
-            let said = |dashboard: bool| {
-                let lookups = Lookups {
-                    dirs: Some(&dirs),
-                    dashboard,
-                    ..lookups(&none)
-                };
-                connect(choice, &Settings::default(), &lookups)
-                    .err()
-                    .unwrap_or_else(|| panic!("{choice:?} is not connected"))
-                    .to_string()
-            };
-            let without = said(false);
-            assert!(!without.contains("ashboard"), "{without}");
-            assert!(without.contains("`recode setup`"), "{without}");
-            // Google's key was never sent to the dashboard: `recode setup` works in every build.
-            assert_eq!(said(true).contains("ashboard"), choice != Choice::Gemini);
-        }
-        let plan = connect(
-            Choice::Chatgpt,
-            &Settings::default(),
-            &Lookups {
-                dirs: Some(&dirs),
-                ..lookups(&none)
-            },
-        );
-        let plan = plan
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        assert!(plan.contains("Continue with ChatGPT"), "{plan}");
-        assert!(plan.contains("never uses an API key"), "{plan}");
-    }
-
-    #[test]
-    fn the_key_comes_from_the_lookup_and_the_price_from_the_connection() {
-        let key = |name: &str| (name == "OPENROUTER_API_KEY").then(|| "test-key".to_owned());
-        let mut settings = Settings::default();
-        let connection: Connection = serde_json::from_value(serde_json::json!({
-            "kind": "openai-chat",
-            "base_url": "http://127.0.0.1:9/v1",
-            "price": { "input": 1, "output": 2 }
-        }))
-        .unwrap_or_else(|error| panic!("{error}"));
-        settings
-            .routing
-            .connections
-            .insert("openrouter".into(), connection);
-
-        let spec = openrouter_spec(&settings, &lookups(&key)).unwrap_or_else(|e| panic!("{e}"));
-
-        assert_eq!(spec.base_url, "http://127.0.0.1:9/v1");
-        assert!(
-            spec.price.is_some(),
-            "the declared price travels with the spec"
-        );
-        assert!(connect(Choice::Openrouter, &settings, &lookups(&key)).is_ok());
-
-        let ds_key = |name: &str| (name == "DEEPSEEK_API_KEY").then(|| "sk-ds-test".to_owned());
-        let provider = connect(Choice::Deepseek, &Settings::default(), &lookups(&ds_key))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(provider.connection(), "deepseek");
-        let flash_caps = provider.caps("deepseek-flash");
-        assert_eq!(flash_caps.context_window, Some(1_048_576));
-        assert!(flash_caps.tools);
-        assert!(flash_caps.price.is_some());
-    }
-
-    #[test]
-    fn a_header_that_does_not_expand_is_a_settings_error() {
-        let key = |_: &str| Some("test-key".to_owned());
-        let refuse = |_: &BTreeMap<String, String>| Err("`${MISSING}` is not set".to_owned());
-        let mut settings = Settings::default();
-        let connection: Connection = serde_json::from_value(serde_json::json!({
-            "kind": "openai-chat",
-            "headers": { "x-team": "${MISSING}" }
-        }))
-        .unwrap_or_else(|error| panic!("{error}"));
-        settings
-            .routing
-            .connections
-            .insert("openrouter".into(), connection);
-        let lookups = Lookups {
-            expand_headers: &refuse,
-            ..lookups(&key)
-        };
-
-        let error = connect(Choice::Openrouter, &settings, &lookups)
-            .err()
-            .unwrap_or_else(|| panic!("the header must be refused"));
-
-        assert_eq!(error.code(), "invalid_settings");
-        assert!(
-            error
-                .to_string()
-                .starts_with("invalid header in connection settings")
-        );
-    }
-
-    #[test]
-    fn chatgpt_without_folders_says_so_instead_of_guessing() {
-        let none = |_: &str| None;
-        let error = connect(Choice::Chatgpt, &Settings::default(), &lookups(&none))
-            .err()
-            .unwrap_or_else(|| panic!("no folders, no sign-in"));
-        assert_eq!(error.code(), "invalid_settings");
-    }
-}
+#[path = "connect_tests.rs"]
+mod tests;

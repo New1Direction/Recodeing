@@ -60,6 +60,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/models-panel.css",
             get(page_file!("models-panel.css", CSS)),
         )
+        .route("/dropdown.js", get(page_file!("dropdown.js", JS)))
         .route("/models-panel.js", get(page_file!("models-panel.js", JS)))
         .route("/commands.js", get(page_file!("commands.js", JS)))
         .route("/webmcp.js", get(page_file!("webmcp.js", JS)))

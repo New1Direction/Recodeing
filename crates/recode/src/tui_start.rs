@@ -1,6 +1,7 @@
 //! Starting the full-screen terminal with a conversation's agent.
 
 use crate::args::Args;
+use crate::model_list::ModelLists;
 use crate::permissions::Permissions;
 use crate::prompt_context::{PromptContext, add_context};
 use crate::providers::Connection;
@@ -67,14 +68,12 @@ pub(crate) async fn run(
             recode_core::theme::builtin_themes(),
         )
     };
+    let lists = ModelLists::start(settings, args.mock.is_none());
     recode_tui::run(
         agent,
         recode_tui::TuiConfig {
-            available_models: model_switch::discover_tui_models(
-                Some(&tui_provider),
-                Some(&tui_model),
-                Some(settings),
-            ),
+            available_models: lists.rows(&tui_provider, &tui_model),
+            model_list: lists.hook(),
             model: tui_model,
             provider: tui_provider,
             gate_mode: gate_label.into(),

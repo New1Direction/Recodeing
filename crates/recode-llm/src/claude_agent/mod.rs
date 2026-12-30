@@ -26,10 +26,12 @@ pub mod testkit;
 pub use probe::{probe, resolve_executable};
 pub use provider::ClaudeAgentProvider;
 
+use crate::offers;
+use crate::owner_file;
+use crate::plan_list::Refreshed;
+use recode_core::paths::Dirs;
 use recode_core::{Coded, LlmError};
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -204,39 +206,14 @@ impl StateStore {
 
     /// Atomically write `state` to disk.
     pub fn save(&self, state: &ClaudeAgentState) -> Result<(), ClaudeAgentError> {
-        let parent = self.path.parent().ok_or_else(|| ClaudeAgentError::State {
-            message: "state path has no parent directory".to_string(),
-        })?;
-        if !parent.is_dir() {
-            std::fs::create_dir_all(parent).map_err(|err| ClaudeAgentError::State {
-                message: format!("cannot create state directory: {err}"),
-            })?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-            }
-        }
         let mut out = state.clone();
         out.format = STATE_FORMAT.to_string();
         let text = serde_json::to_string_pretty(&out).map_err(|err| ClaudeAgentError::State {
             message: format!("cannot serialize state: {err}"),
         })?;
-        let file_name = self
-            .path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("claude-agent.json");
-        let tmp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-        let write_res = write_owner_only(&tmp, text.as_bytes())
-            .and_then(|()| std::fs::rename(&tmp, &self.path));
-        if let Err(err) = write_res {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(ClaudeAgentError::State {
-                message: format!("cannot write state file: {err}"),
-            });
-        }
-        Ok(())
+        owner_file::replace(&self.path, text.as_bytes()).map_err(|err| ClaudeAgentError::State {
+            message: format!("cannot write state file: {err}"),
+        })
     }
 
     /// Remove the state file if it exists.
@@ -251,18 +228,73 @@ impl StateStore {
     }
 }
 
-fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+/// Asks a connected plan's `claude` again who is signed in and which models it has, and saves that
+/// when it differs. Nothing is started for a plan that is not connected. When the ask fails, what was
+/// saved stays; a program that names no model keeps the models it named before.
+pub async fn refresh(
+    store: &StateStore,
+    config: &ClaudeAgentConfig,
+) -> Result<Refreshed, ClaudeAgentError> {
+    if !store.load()?.enabled {
+        return Ok(Refreshed::NotConnected);
     }
-    let mut file: File = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    Ok(())
+    let said = probe(config).await?;
+    probe::validate_probe(&said)?;
+    // Read again: the person may have disconnected the plan while the program answered.
+    let saved = store.load()?;
+    if !saved.enabled {
+        return Ok(Refreshed::NotConnected);
+    }
+    let mut now = saved.clone();
+    now.version = said.version.or(now.version);
+    now.account = said.account;
+    if !said.models.is_empty() {
+        now.models = said.models;
+    }
+    if now == saved {
+        return Ok(Refreshed::Unchanged);
+    }
+    store.save(&now)?;
+    Ok(Refreshed::Changed)
+}
+
+/// The models `claude` named when it was last asked. None when it never was, or when that cannot be
+/// read: the connection works without them.
+pub fn saved_models(dirs: Option<&Dirs>) -> Vec<ClaudeModelInfo> {
+    let state = dirs.map(|dirs| StateStore::new(dirs.claude_agent_state_file()).load());
+    match state {
+        Some(Ok(state)) => state.models,
+        Some(Err(_)) | None => Vec::new(),
+    }
+}
+
+/// The model that `name` stands for: what `claude` said (`opus` is `claude-opus-5-6`), or `name` itself
+/// when it said nothing about it.
+pub fn model_behind<'a>(name: &'a str, said: &'a [ClaudeModelInfo]) -> &'a str {
+    said.iter()
+        .find(|model| model.value.eq_ignore_ascii_case(name))
+        .and_then(|model| model.resolved_model.as_deref())
+        .filter(|resolved| !resolved.trim().is_empty())
+        .unwrap_or(name)
+}
+
+/// `name` without its variant: `opus` for `opus[1m]`.
+fn without_variant(name: &str) -> &str {
+    name.split('[').next().unwrap_or(name).trim()
+}
+
+/// The full name of the model that `model` means to the program: what the program itself said, and
+/// only when it said nothing the newest one known here.
+pub(crate) fn full_name<'a>(model: &'a str, said: &'a [ClaudeModelInfo]) -> &'a str {
+    let base = without_variant(model);
+    let told = said
+        .iter()
+        .find(|entry| without_variant(&entry.value).eq_ignore_ascii_case(base))
+        .and_then(|entry| entry.resolved_model.as_deref())
+        .map(without_variant)
+        .filter(|name| !name.is_empty());
+    told.or_else(|| offers::claude_plan_name(base))
+        .unwrap_or(base)
 }
 
 /// Errors from probing, launching, or communicating with the local `claude` CLI.

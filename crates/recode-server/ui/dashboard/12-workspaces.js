@@ -170,7 +170,7 @@ globalThis.recodeProjectSwitched = () => {
   leaveFolder();
   if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
   setSandboxBanner("", false);
-  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, loadFilesList, () => loadProviders(true, [])]) void load();
+  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, loadFilesList, () => loadProviders(true)]) void load();
 };
 globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
 

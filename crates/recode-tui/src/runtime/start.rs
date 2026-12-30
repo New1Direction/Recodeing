@@ -39,6 +39,7 @@ pub(super) async fn first_state(agent: &mut Agent, config: &TuiConfig, root: &Pa
         config.available_themes.clone(),
     );
     state.set_available_models(config.available_models.clone());
+    state.models.hook = config.model_list.clone();
     state.has_dashboard = config.has_dashboard;
     state.current_effort = agent.current_effort();
     state.set_workspace_files(collect_workspace_files(root, SHOWN_FILES));

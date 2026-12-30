@@ -39,6 +39,7 @@ mod live_input;
 mod mcp;
 mod mcp_serve;
 mod mcp_start;
+mod model_list;
 mod model_switch;
 mod monitor;
 mod needle;

@@ -152,7 +152,7 @@ pub struct AppState {
     pub should_quit: bool,
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
-    pub available_models: Vec<crate::TuiModelOption>,
+    pub models: crate::model_list::ModelList,
     /// See [`crate::TuiConfig::has_dashboard`].
     pub has_dashboard: bool,
     pub workspace_files: Vec<String>,
@@ -206,7 +206,7 @@ impl AppState {
             should_quit: false,
             theme,
             available_themes,
-            available_models: Vec::new(),
+            models: crate::model_list::ModelList::default(),
             has_dashboard: false,
             workspace_files: Vec::new(),
             checklist: None,
@@ -1391,4 +1391,4 @@ fn last_stdout_line(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 #[path = "state_tests.rs"]
-mod tests;
+pub(crate) mod tests;
