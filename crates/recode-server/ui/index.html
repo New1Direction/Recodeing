@@ -3317,16 +3317,16 @@
             </summary>
             <div class="mp-row-body">
               <p class="mp-hint" id="webgpu-adapter-info">
-                Checking WebGPU support and the local browser runtime…
+                Looking for a graphics card that the browser can use…
               </p>
               <div class="webgpu-meta-row">
                 <select id="webgpu-model-select" data-dropdown aria-label="Model to run in the browser"></select>
-                <span class="provider-badge" id="wasm-runtime-badge">Standby</span>
+                <span class="provider-badge" id="wasm-runtime-badge" data-mode="web">Not started</span>
               </div>
               <div class="mp-actions">
                 <button type="button" class="mp-btn is-primary" id="webgpu-load-btn">Load model</button>
-                <button type="button" class="mp-btn" id="webgpu-bench-btn">Check GPU</button>
-                <button type="button" class="mp-btn" id="wasm-check-btn">Check runtime</button>
+                <button type="button" class="mp-btn" id="webgpu-bench-btn">Test the graphics card</button>
+                <button type="button" class="mp-btn" id="wasm-check-btn" data-mode="web">Check the page's own code</button>
               </div>
               <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
                 <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
@@ -3342,8 +3342,8 @@
             </summary>
             <div class="mp-row-body">
               <p class="mp-hint">
-                For the web version with no Recodeing program behind it. The browser talks to the
-                provider directly and the key never leaves this device.
+                For the page without the Recodeing program. The browser asks the company of the model
+                directly, and the key goes only there.
               </p>
               <div class="byok-grid">
                 <select id="byok-provider" data-dropdown aria-label="Provider for the browser key">
@@ -3368,15 +3368,15 @@
               </div>
               <div class="mp-actions">
                 <button type="button" class="mp-btn is-primary" id="byok-save-btn">Save key</button>
-                <button type="button" class="mp-btn" id="byok-clear-btn">Clear</button>
+                <button type="button" class="mp-btn" id="byok-clear-btn">Forget key</button>
                 <label class="byok-remember-label">
                   <input type="checkbox" id="byok-persist" />
-                  <span>Remember key</span>
+                  <span>Keep it in this browser</span>
                 </label>
               </div>
               <div class="native-install-row">
                 <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
-                <button type="button" class="mp-btn" id="copy-install-cmd-btn">Copy install</button>
+                <button type="button" class="mp-btn" id="copy-install-cmd-btn">Copy</button>
               </div>
             </div>
           </details>

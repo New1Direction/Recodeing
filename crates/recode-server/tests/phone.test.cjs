@@ -45,6 +45,15 @@ test("a task of the phone goes into the open chat, and what is being written her
   assert.equal($("prompt").value, "and then the prices");
 });
 
+test("a task of the phone is for the agent, also when it begins like a command of this computer", async () => {
+  const inbox = [{ prompt: "!touch made-by-phone", auto_send: true }, { prompt: "/clear", auto_send: true }];
+  const { now, pass, line, asked } = await computer({ "GET /api/phone-pair/inbox": () => ({ prompts: inbox.splice(0) }) });
+  now.pending_prompts = 2;
+  await pass(3100);
+  assert.deepEqual(messages(line()), ["!touch made-by-phone", "/clear"]);
+  assert.deepEqual(asked.filter((one) => /exec|shell|console/.test(one.what)), []);
+});
+
 test("a task of the phone comes in while nobody looks at the page, and after a look that failed", async () => {
   let isDown = false;
   const inbox = [{ prompt: "Make it green", auto_send: true }];

@@ -15,14 +15,12 @@ async function refreshWebGpuAndWasmUi() {
   if (window.RecodeWebGPU) {
     const hw = await window.RecodeWebGPU.probeWebGpu();
     if (ui["webgpu-status-badge"]) {
-      ui["webgpu-status-badge"].textContent = hw.supported
-        ? `WebGPU Ready${hw.hasF16 ? " · f16" : ""}`
-        : "Wasm Fallback";
+      ui["webgpu-status-badge"].textContent = hw.supported ? "Possible here" : "Not possible here";
     }
     if (ui["webgpu-adapter-info"]) {
       ui["webgpu-adapter-info"].textContent = hw.supported
-        ? `${safe(hw.deviceName)} (${safe(hw.vendor)} / ${safe(hw.architecture)}) · max storage ${hw.maxStorageMb} MB`
-        : `${safe(hw.reason)} — pure-Rust recode-wasm harness active.`;
+        ? `It runs on the graphics card of this computer, ${safe(hw.deviceName)}. No provider is asked.`
+        : `${safe(hw.reason)}.`;
     }
   }
 
@@ -30,12 +28,17 @@ async function refreshWebGpuAndWasmUi() {
     const st = await window.RecodeBrowserOS.getStatus();
     if (ui["wasm-runtime-badge"]) {
       ui["wasm-runtime-badge"].textContent = st.wasmLoaded
-        ? `Wasm Ready · ${st.workspaceFiles.length} files`
-        : "Wasm Standby";
+        ? filesHere(st.workspaceFiles.length)
+        : "Not started";
     }
   }
   refreshByokUi();
 }
+
+const filesHere = (count) => `${count} ${count === 1 ? "file" : "files"} in this browser`;
+
+const COMPANIES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", gemini: "Google", ollama: "Ollama" };
+const companyName = (id) => COMPANIES[id] ?? safe(id);
 
 function refreshByokUi() {
   const cfg = window.RecodeWebGPU?.getByokConfig?.();
@@ -49,13 +52,17 @@ function refreshByokUi() {
   }
   if (ui["byok-persist"]) ui["byok-persist"].checked = Boolean(cfg.persistLocal);
   if (ui["byok-status-badge"]) {
-    ui["byok-status-badge"].textContent = cfg.enabled ? `${cfg.provider} Active` : "Off";
+    ui["byok-status-badge"].textContent = cfg.enabled ? companyName(cfg.provider) : "Off";
   }
 }
 
 ui["byok-provider"]?.addEventListener("change", () => {
   const prov = ui["byok-provider"]?.value || "openrouter";
-  if (ui["byok-model"]) ui["byok-model"].value = window.RecodeWebGPU?.firstByokModel?.(prov) || "";
+  const kept = window.RecodeWebGPU?.getByokConfig?.();
+  const isKept = kept?.provider === prov;
+  // A key is for one company, and must not go to another one.
+  if (ui["byok-key"]) ui["byok-key"].value = isKept ? kept.apiKey || "" : "";
+  if (ui["byok-model"]) ui["byok-model"].value = (isKept && kept.model) || window.RecodeWebGPU?.firstByokModel?.(prov) || "";
 });
 
 ui["byok-save-btn"]?.addEventListener("click", () => {
@@ -65,7 +72,7 @@ ui["byok-save-btn"]?.addEventListener("click", () => {
   const apiKey = String(ui["byok-key"]?.value || "").trim();
   const persistLocal = Boolean(ui["byok-persist"]?.checked);
   if (!apiKey) {
-    setBanner(ui["webgpu-feedback"], "Enter an API key first to enable Browser OS BYOK.", "error");
+    setBanner(ui["webgpu-feedback"], `Write the key for ${companyName(prov)} first.`, "error");
     return;
   }
   const saved = window.RecodeWebGPU.setByokConfig({
@@ -78,7 +85,7 @@ ui["byok-save-btn"]?.addEventListener("click", () => {
   refreshByokUi();
   setBanner(
     ui["webgpu-feedback"],
-    `Browser OS BYOK enabled: ${safe(saved.provider)} / ${safe(saved.model)} (${persistLocal ? "saved locally" : "session only"}).`,
+    `${safe(saved.model)} from ${companyName(saved.provider)} answers from now on. The key is ${persistLocal ? "kept in this browser" : "forgotten when you close the browser"}.`,
     "ok",
   );
 });
@@ -87,12 +94,12 @@ ui["byok-clear-btn"]?.addEventListener("click", () => {
   window.RecodeWebGPU?.clearByokConfig?.();
   if (ui["byok-key"]) ui["byok-key"].value = "";
   refreshByokUi();
-  setBanner(ui["webgpu-feedback"], "Cleared Browser OS BYOK API key.", "ok");
+  setBanner(ui["webgpu-feedback"], "The key is forgotten.", "ok");
 });
 
 async function runWebGpuBenchUi() {
   if (!window.RecodeWebGPU) return;
-  setBanner(ui["webgpu-feedback"], "Dispatching WGSL 64x64 matrix-multiply compute shader…");
+  setBanner(ui["webgpu-feedback"], "The graphics card calculates something as a test…");
   const res = await window.RecodeWebGPU.runComputeBenchmark();
   setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
 }
@@ -117,7 +124,7 @@ async function loadWebGpuModelUi() {
     );
     setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
     if (ui["webgpu-status-badge"] && res.mlcLive) {
-      ui["webgpu-status-badge"].textContent = "WebGPU Live LLM";
+      ui["webgpu-status-badge"].textContent = "Loaded";
     }
   } finally {
     if (ui["webgpu-load-btn"]) ui["webgpu-load-btn"].disabled = false;
@@ -128,19 +135,9 @@ async function exportBrowserZipUi() {
   if (!window.RecodeBrowserOS) return;
   try {
     const res = await window.RecodeBrowserOS.exportWorkspaceZip();
-    setBanner(
-      ui["workspace-feedback"],
-      `Downloaded recodeing-workspace.zip (${res.filesCount} files, ${res.bytes} bytes).`,
-      "ok",
-    );
-    entry(
-      "status",
-      "Workspace Exported",
-      `${res.filesCount} files`,
-      `Downloaded recodeing-workspace.zip (${res.bytes} bytes).`,
-    );
+    setBanner(ui["workspace-feedback"], `recodeing-workspace.zip is in your downloads, with ${res.filesCount} ${res.filesCount === 1 ? "file" : "files"}.`, "ok");
   } catch (err) {
-    setBanner(ui["workspace-feedback"], safe(err?.message || "Export failed."), "error");
+    setBanner(ui["workspace-feedback"], safe(err?.message || "The files could not be packed."), "error");
   }
 }
 
@@ -149,14 +146,14 @@ async function verifyWasmUi() {
   const st = await window.RecodeBrowserOS.getStatus();
   if (ui["wasm-runtime-badge"]) {
     ui["wasm-runtime-badge"].textContent = st.wasmLoaded
-      ? `Wasm Ready · ${st.workspaceFiles.length} files`
-      : "Wasm Error";
+      ? filesHere(st.workspaceFiles.length)
+      : "Did not start";
   }
   setBanner(
     ui["webgpu-feedback"],
     st.wasmLoaded
-      ? `${safe(st.wasmVersion)} · OPFS=${st.opfsSupported ? "yes" : "no"} · files=[${st.workspaceFiles.join(", ")}]`
-      : "Could not load recode_wasm_bg.wasm.",
+      ? `Recodeing's own code runs in this browser (${safe(st.wasmVersion)}). ${st.opfsSupported ? "Your files stay here when you close the page." : "This browser cannot keep your files: download them before you close the page."}`
+      : "Recodeing's own code did not start in this browser: recode_wasm_bg.wasm could not be loaded.",
     st.wasmLoaded ? "ok" : "error",
   );
 }
@@ -182,9 +179,9 @@ ui["copy-install-cmd-btn"]?.addEventListener("click", async () => {
   try {
     await navigator.clipboard?.writeText(cmd);
     if (ui["copy-install-cmd-btn"]) {
-      ui["copy-install-cmd-btn"].textContent = "Copied!";
+      ui["copy-install-cmd-btn"].textContent = "Copied";
       setTimeout(() => {
-        if (ui["copy-install-cmd-btn"]) ui["copy-install-cmd-btn"].textContent = "Copy install";
+        if (ui["copy-install-cmd-btn"]) ui["copy-install-cmd-btn"].textContent = "Copy";
       }, 1600);
     }
   } catch {

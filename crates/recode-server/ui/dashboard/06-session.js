@@ -500,10 +500,12 @@ async function uploadAttachments(attachments) {
   return { ok: true, notes };
 }
 
-async function submitPromptText(text) {
+/** Sends `text` to the agent. Only what the person typed into the box here may be a shell command (`!ls`): words of a
+ *  button, of a phone or of a plan are always for the agent. */
+async function submitPromptText(text, { isTyped = false } = {}) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
-  const isShell = cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
+  const isShell = isTyped && cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
   // A command or a button brings its own words, which are not in the box.
   const keepInBox = () => { if (ui.prompt.value !== cleanText) globalThis.putBack?.({ typed: cleanText, images: [] }); };
   if (!isShell && globalThis.joinsAgain?.() && !connected) {
@@ -544,8 +546,8 @@ async function submitPromptText(text) {
     const byok = window.RecodeWebGPU?.getByokConfig?.();
     const isByok = Boolean(window.RecodeWebGPU?.isByokActive?.());
     const assistantLabel = isByok
-      ? `Browser OS · BYOK ${safe(byok?.provider)}/${safe(byok?.model)}`
-      : "Browser OS · Wasm + WebGPU";
+      ? safe(byok?.model)
+      : "A model in this browser";
     const outRow = entry("assistant", assistantLabel, isByok ? "byok" : "local", "Thinking…");
     const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
     let enrichedPrompt = cleanText || "Inspect the attached image(s) carefully.";
@@ -654,7 +656,7 @@ ui.composer.addEventListener("submit", async (event) => {
       return;
     }
     // It reads at once how the message is to be delivered.
-    void submitPromptText(text);
+    void submitPromptText(text, { isTyped: true });
     syncPromptRows();
   } finally {
     deliveryChosenByKey = false;
