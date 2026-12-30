@@ -7,9 +7,10 @@
 //! booth, with no network. It still asks before writing outside the project and before
 //! destructive or outward-facing commands, and a run that cannot ask refuses those.
 //!
-//! The booth's network comes from `--booth-network`, then `booth.network` in the settings the run
-//! acts on (a project's file can only make it stricter), then `deny`. `--booth-network` with the
-//! booth off is refused: commands outside the booth already have the whole network.
+//! The booth's network comes from `--booth-network`, then the person's answer for this folder
+//! (`folder_network`), then `booth.network` in their settings, then `deny`; a project's file can
+//! only make it stricter. `--booth-network` with the booth off is refused: commands outside the
+//! booth already have the whole network.
 //!
 //! `booth.writable` names more folders confined commands may write. Each entry is an absolute
 //! path or starts with `~/`, and names a folder that exists; anything else stops the run before a
