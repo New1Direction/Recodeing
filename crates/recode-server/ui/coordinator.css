@@ -16,7 +16,7 @@
   background: var(--surface, #11151d);
   color: var(--text, #e8edf5);
   border: 1px solid var(--border, #28303e);
-  border-radius: 14px;
+  border-radius: var(--r-3);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -43,7 +43,7 @@
 }
 .rc-coord-filters button, .rc-coord-actions button, .rc-coord-btn-row button, .rc-coord-rev-head button, .rc-coord-cmt-form button {
   padding: 4px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border, #2d3646);
   background: var(--surface-2, #1a202c);
   color: inherit;
@@ -51,9 +51,9 @@
   cursor: pointer;
 }
 .rc-coord-filters button.is-active, button.is-primary {
-  background: #2563eb;
-  border-color: #3b82f6;
-  color: #fff;
+  background: var(--mint-soft);
+  border-color: var(--mint-border);
+  color: var(--text);
 }
 .rc-coord-error {
   margin: 0;
@@ -73,8 +73,6 @@
 .rc-coord-inbox-head {
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: #fbbf24;
   margin-bottom: 6px;
 }
@@ -88,7 +86,7 @@
   min-width: 260px;
   max-width: 340px;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(251, 191, 36, 0.35);
   background: var(--surface-2, #171c26);
   display: flex;
@@ -107,7 +105,7 @@
 .rc-coord-col {
   background: var(--bg, #0c0f15);
   border: 1px solid var(--border, #232a37);
-  border-radius: 10px;
+  border-radius: var(--r-2);
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -116,13 +114,12 @@
 .rc-coord-col-head {
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
   color: var(--muted, #94a3b8);
   padding: 2px 4px;
 }
 .rc-coord-card {
   padding: 9px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border, #293242);
   background: var(--surface-2, #161b25);
   display: flex;
@@ -132,11 +129,10 @@
 .rc-coord-tag {
   align-self: flex-start;
   font-size: 10px;
-  text-transform: uppercase;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(96, 165, 250, 0.16);
-  color: #93c5fd;
+  background: var(--mint-soft);
+  color: var(--mint);
 }
 .rc-coord-card-title { font-size: 13px; font-weight: 600; }
 .rc-coord-meta { font-size: 11px; color: var(--muted, #8e9aaf); }
@@ -166,7 +162,7 @@
 .rc-coord-cmt-form .rc-cmt-body { flex: 1; min-width: 180px; }
 .rc-coord-cmt-form input, .rc-coord-note {
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   border: 1px solid var(--border, #2d3646);
   background: var(--bg, #0b0e14);
   color: inherit;
@@ -177,7 +173,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   background: var(--surface-2, #171c26);
   font-size: 12px;
 }
@@ -186,6 +182,6 @@
   font-size: 11px;
   background: #0a0d12;
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   overflow-x: auto;
 }

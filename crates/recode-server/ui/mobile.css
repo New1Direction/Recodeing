@@ -380,10 +380,8 @@
     margin: 8px 4px 3px;
     font-size: 10.5px;
     font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--dim);
-  }
+}
 
   .rail-item {
     width: 100% !important;
@@ -726,24 +724,29 @@
     gap: 6px;
   }
 
+  /* Sending is always in reach: what sets the message up scrolls, and the model's name is cut short. */
   .compose-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
+    flex: 1 1 0;
     overflow-x: auto;
     scrollbar-width: none;
   }
 
-  .compose-controls::-webkit-scrollbar {
-    display: none;
+  .compose-controls > * {
+    flex: 0 0 auto;
   }
 
-  /* Keep phone composer crisp and uncluttered */
-  .compose-hint,
-  #composer-at-btn,
-  #composer-slash-btn {
-    display: none !important;
+  .compose-actions {
+    flex: 0 1 auto;
+  }
+
+  .compose-actions .model-switcher {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 38vw;
+  }
+
+  .compose-controls::-webkit-scrollbar {
+    display: none;
   }
 
   .composer .pill-btn {

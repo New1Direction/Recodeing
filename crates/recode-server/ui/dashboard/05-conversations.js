@@ -549,18 +549,19 @@ function renderReceipt(receipt) {
   if (renderKey === lastReceiptRenderKey && !ui.receipt.hidden) return;
   lastReceiptRenderKey = renderKey;
   ui.receipt.hidden = false;
-  const labels = { ended: "Agent turn ended", failed: "Turn failed", cancelled: "Turn cancelled", unknown: "Outcome unknown" };
+  const labels = { ended: "Finished", failed: "Failed", cancelled: "Stopped", unknown: "Unknown how it ended" };
   const ver = receiptTracker.summarizeVerification(receipt);
   const root = workspacesState?.current_path || workspacesState?.current;
   const page = prior || standaloneBrowserOs ? null : receiptTracker.previewTarget(receipt, root);
   globalThis.RecodeAppCreator?.offerPreview?.(page);
-  let baseLabel = labels[receipt.status] || "Outcome unknown";
+  let baseLabel = labels[receipt.status] || labels.unknown;
+  const changed = ver.filesModified.length === 1 ? "1 file changed" : `${ver.filesModified.length} files changed`;
   if (ver.rlGrade === "verified_pass") {
-    baseLabel += ` · ✓ Verified (${ver.filesModified.length} files, ${ver.checksPassed} check${ver.checksPassed === 1 ? "" : "s"})`;
+    baseLabel += `, ${changed}, ${ver.checksPassed === 1 ? "1 check" : `${ver.checksPassed} checks`} passed`;
   } else if (ver.rlGrade === "verified_fail") {
-    baseLabel += ` · ✗ Check failed (${ver.filesModified.length} files)`;
+    baseLabel += `, ${changed}, a check failed`;
   } else if (ver.filesModified.length > 0) {
-    baseLabel += ` · ${ver.filesModified.length} file${ver.filesModified.length === 1 ? "" : "s"} edited`;
+    baseLabel += `, ${changed}`;
   }
   ui["receipt-status"].textContent = baseLabel;
   ui["receipt-description"].textContent = prior

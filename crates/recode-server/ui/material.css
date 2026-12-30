@@ -434,8 +434,6 @@
 .ms-group-title {
   margin: 8px 0 0;
   font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 

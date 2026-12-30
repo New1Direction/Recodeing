@@ -14,7 +14,7 @@
   align-items: center;
   gap: 10px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   list-style: none;
   cursor: pointer;
   transition: background 0.14s ease;
@@ -80,7 +80,7 @@
 
 .theme-pop-group {
   margin-top: 4px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
 }
 
 .theme-pop-group[open] {

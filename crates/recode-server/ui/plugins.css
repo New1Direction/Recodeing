@@ -16,7 +16,7 @@
   background: var(--surface, #14171f);
   color: var(--ink, #eef2ff);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 14px;
+  border-radius: var(--r-3);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -41,7 +41,7 @@
 }
 .rc-plugins-actions input {
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(0, 0, 0, 0.25);
   color: inherit;
@@ -63,7 +63,7 @@
 }
 .rc-plugin-card {
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
+  border-radius: var(--r-2);
   padding: 10px 12px;
   background: rgba(255, 255, 255, 0.03);
   display: flex;
@@ -71,7 +71,7 @@
   gap: 6px;
 }
 .rc-plugin-card.is-pending { border-color: rgba(245, 180, 65, 0.55); }
-.rc-plugin-card.is-offer { border-color: rgba(96, 165, 250, 0.55); }
+.rc-plugin-card.is-offer { border-color: var(--mint-border); }
 .rc-plugin-card-title { font-weight: 600; font-size: 13px; }
 .rc-plugin-card-meta { font-size: 11px; opacity: 0.7; word-break: break-all; }
 .rc-plugin-pending { font-size: 11px; color: #fbbf24; }
@@ -87,7 +87,7 @@
   flex: 1;
   min-height: 420px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-2);
 }
 .rc-plugin-error {
   margin: 0;

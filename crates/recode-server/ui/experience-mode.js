@@ -117,20 +117,20 @@
 
   function buildModeSwitch() {
     const row = make("div", "rc-studio-mode-bar");
-    const label = make("span", "rc-studio-mode-label", "Workspace");
+    const label = make("span", "rc-studio-mode-label", "What you see");
     const seg = make("div", "rc-exp-seg");
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "Interface mode");
 
-    const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Builder");
+    const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Simple");
     bBtn.type = "button";
     bBtn.setAttribute("aria-pressed", currentMode === "builder" ? "true" : "false");
-    bBtn.title = "Simple Builder mode: calm chat, live app preview & 1-click publish";
+    bBtn.title = "Chat, the app preview and Publish. Files, tools and settings for developers are out of the way";
 
-    const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Pro Dev");
+    const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Everything");
     dBtn.type = "button";
     dBtn.setAttribute("aria-pressed", currentMode !== "builder" ? "true" : "false");
-    dBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, remote agents & MCP";
+    dBtn.title = "Files, changes, split screens, tools and all settings";
 
     const syncBtns = () => {
       const isB = currentMode === "builder";

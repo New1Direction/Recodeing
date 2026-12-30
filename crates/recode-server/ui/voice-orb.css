@@ -16,7 +16,7 @@
   background: var(--surface, #11151d);
   color: var(--text, #e8edf5);
   border: 1px solid var(--border, #28303e);
-  border-radius: 14px;
+  border-radius: var(--r-3);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -41,7 +41,7 @@
 .rc-roam-card {
   background: var(--surface-2, #171c26);
   border: 1px solid var(--border, #28303e);
-  border-radius: 11px;
+  border-radius: var(--r-3);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -61,8 +61,8 @@
   border-radius: 999px;
   border: 0;
   cursor: pointer;
-  background: radial-gradient(circle at 35% 35%, #60a5fa, #3b82f6 55%, #1d4ed8);
-  box-shadow: 0 0 28px rgba(59, 130, 246, 0.45);
+  background: radial-gradient(circle at 35% 35%, var(--text), var(--mint) 45%, color-mix(in srgb, var(--mint) 40%, var(--bg)));
+  box-shadow: 0 0 28px var(--mint-border);
   transition: transform 0.25s ease, box-shadow 0.25s ease;
 }
 .rc-voice-orb.is-idle { animation: rc-breathe 3.6s ease-in-out infinite; }
@@ -95,7 +95,7 @@
 }
 .rc-roam-row input, .rc-roam-row select {
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   border: 1px solid var(--border, #2d3646);
   background: var(--bg, #0c0f15);
   color: inherit;
@@ -103,7 +103,7 @@
 }
 .rc-roam-dialog button {
   padding: 5px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border, #2d3646);
   background: var(--surface, #11151d);
   color: inherit;
@@ -123,8 +123,8 @@
   font-size: 11px;
   word-break: break-all;
   padding: 7px;
-  border-radius: 6px;
-  background: rgba(59, 130, 246, 0.14);
+  border-radius: var(--r-1);
+  background: var(--mint-soft);
   color: #bfdbfe;
 }
 .rc-roam-list { display: flex; flex-direction: column; gap: 6px; }
@@ -135,6 +135,6 @@
   gap: 8px;
   font-size: 12px;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   background: var(--bg, #0c0f15);
 }

@@ -319,10 +319,14 @@
   }
   const attach = document.getElementById("composer-attach-btn");
   if (attach && !document.getElementById("composer-annotate")) {
-    const annotateButton = button("Annotate", () => pick("image/png,image/jpeg,image/webp", annotate));
+    const annotateButton = button("", () => pick("image/png,image/jpeg,image/webp", annotate));
     annotateButton.id = "composer-annotate";
-    annotateButton.className = "pill-btn";
-    annotateButton.title = "Draw on a screenshot before attaching";
+    annotateButton.className = "plus-choice";
+    annotateButton.setAttribute("role", "menuitem");
+    annotateButton.title = "Draw on a picture before you attach it";
+    const pen = globalThis.rcIcon?.("pen", 16);
+    if (pen) annotateButton.append(pen);
+    annotateButton.append(Object.assign(document.createElement("span"), { textContent: "Draw on a picture" }));
     attach.after(annotateButton);
   }
 })();

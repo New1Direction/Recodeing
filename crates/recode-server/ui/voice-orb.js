@@ -382,23 +382,8 @@
     } catch {}
   }
 
-  function mountTopbarButton() {
-    if (document.getElementById('roam-voice-trigger')) return;
-    const actions = document.querySelector('.top-actions');
-    if (!actions) return;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'button quiet theme-trigger';
-    btn.id = 'roam-voice-trigger';
-    btn.title = 'Voice Orb, RBAC Share Links, PWA Push & Background Computer Use';
-    btn.textContent = 'Voice & Roam';
-    btn.addEventListener('click', () => void window.RecodeRoamVoice.open());
-    actions.insertAdjacentElement('afterbegin', btn);
-  }
-
   function init() {
     ensureStylesheet();
-    mountTopbarButton();
     void registerLivePwa();
     handleShareTargetParams();
   }

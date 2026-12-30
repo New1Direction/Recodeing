@@ -644,9 +644,8 @@ test("Files & Editor view uses a flush single-surface IDE layout with contextual
   }
 
   // Explorer mode tabs lay out all 3 tabs (Files, Search, Graph) in a single 3-column row.
-  const [modeRule] = rulesWith("dashboard.css", ".files-mode-tabs");
-  assert.ok(modeRule, ".files-mode-tabs rule exists");
-  assert.match(modeRule.body, /repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  const modeRules = rulesWith("dashboard.css", ".files-mode-tabs").map((rule) => rule.body).join("\n");
+  assert.match(modeRules, /grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
 
   // Save button hides when clean (editorDirty is false) and editor-more-menu participates in closeTransientPopovers.
   const dirtyFn = dashboard.slice(dashboard.indexOf("function updateEditorDirtyState("), dashboard.indexOf("function updateEditorGutter("));

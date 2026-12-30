@@ -412,11 +412,69 @@ function setSplitView(targetView) {
   saveLayoutState();
 }
 
+/** Chat and Files have no head of their own, so the top bar names them. Every other screen names itself. */
+function markScreen(view) {
+  document.documentElement.dataset.screen = view === "session" || view === "files" ? "" : "named";
+}
+
+/** Each panel that opens over the page, with the button it belongs to. */
+const PANEL_BUTTONS = {
+  "models-modal": "models-trigger",
+  "theme-popover": "theme-trigger",
+  "perm-popover": "perm-trigger",
+  "vault-popover": "vault-trigger",
+  "workspace-popover": "workspace-trigger",
+  "changes-modal": "changes-trigger",
+};
+
+/**
+ * Puts an open panel next to its button and inside the window: under a button in the upper half, above one in the lower
+ * half, and beside the side bar when the button is there. A phone has sheets instead, placed by mobile.css.
+ */
+function placePanel(panel, button) {
+  for (const side of ["top", "right", "bottom", "left", "maxHeight"]) panel.style[side] = "";
+  const at = button?.getBoundingClientRect();
+  // A panel can be asked for by a command while its button is out of sight. It stays where its style puts it.
+  if (panel.hidden || !at?.width || innerWidth <= 780) return;
+  const gap = 8;
+  const edge = 12;
+  const rail = button.closest(".rail")?.getBoundingClientRect();
+  const fromRight = !rail && at.left + at.width / 2 > innerWidth / 2;
+  const wished = rail ? rail.right + gap : fromRight ? at.right - panel.offsetWidth : at.left;
+  panel.style.right = "auto";
+  panel.style.left = `${Math.max(edge, Math.min(wished, innerWidth - panel.offsetWidth - edge))}px`;
+  if (!rail && at.top < innerHeight / 2) {
+    panel.style.top = `${at.bottom + gap}px`;
+    panel.style.bottom = "auto";
+    panel.style.maxHeight = `${innerHeight - at.bottom - gap - edge}px`;
+  } else {
+    const below = rail ? edge : innerHeight - at.top + gap;
+    panel.style.top = "auto";
+    panel.style.bottom = `${below}px`;
+    panel.style.maxHeight = `${innerHeight - below - edge}px`;
+  }
+}
+
+function placeOpenPanels() {
+  for (const [panel, button] of Object.entries(PANEL_BUTTONS)) {
+    if (ui[panel] && !ui[panel].hidden) placePanel(ui[panel], ui[button]);
+  }
+}
+
+if (typeof MutationObserver === "function") {
+  const opened = new MutationObserver(placeOpenPanels);
+  for (const panel of Object.keys(PANEL_BUTTONS)) {
+    if (ui[panel]) opened.observe(ui[panel], { attributes: true, attributeFilter: ["hidden"] });
+  }
+  globalThis.addEventListener?.("resize", placeOpenPanels);
+}
+
 function swapSplitPanes() {
   if (!layoutState.splitView || layoutState.splitView === currentView) return;
   const oldPrimary = currentView;
   const oldSecondary = layoutState.splitView;
   currentView = oldSecondary;
+  markScreen(currentView);
   layoutState.splitView = oldPrimary;
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[currentView]) {
@@ -439,6 +497,7 @@ function switchView(view) {
     setLabsExpanded(true);
   }
   currentView = view;
+  markScreen(view);
   if (appShell) appShell.classList.remove("mobile-rail-open");
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[view]) {

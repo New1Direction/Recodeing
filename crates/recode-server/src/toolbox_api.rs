@@ -1216,7 +1216,7 @@ pub(crate) async fn exec_inline_shell(
         .lock()
         .map(|g| g.gate_mode.clone())
         .unwrap_or_else(|_| "ask".to_string());
-    // `!cmd` runs on the host, outside the command booth. Under Guarded (Ask) nothing runs
+    // `!cmd` runs on the host, outside the command booth. Under Ask first nothing runs
     // without a per-command confirmation, so the tier's name stays true for inline shell too.
     if gate_mode == "ask" && !req.confirmed {
         return json_response(
@@ -1224,7 +1224,7 @@ pub(crate) async fn exec_inline_shell(
             StatusCode::CONFLICT,
             json!({
                 "error": "needs_confirmation",
-                "message": "Guarded (Ask) asks before running a shell command on this machine. It runs outside the sandbox.",
+                "message": "Recodeing asks before it runs a command on this computer. It runs outside the sandbox.",
                 "command": command,
             }),
         );
@@ -1235,7 +1235,7 @@ pub(crate) async fn exec_inline_shell(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "blocked_by_gate",
-                "message": "Blocked destructive command under Guarded (Ask) permission tier."
+                "message": "This command can destroy files, so it does not run while Recodeing asks first."
             }),
         );
     }

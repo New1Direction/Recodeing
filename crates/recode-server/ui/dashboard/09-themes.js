@@ -97,7 +97,11 @@ function applyTheme(theme, fontOverride) {
   }
 
   const themeUi = theme.ui || {};
-  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+  // A theme can say something under the name. Without one there is nothing to say.
+  if (ui["brand-subtitle"]) {
+    ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+    ui["brand-subtitle"].hidden = ui["brand-subtitle"].textContent === DEFAULT_SUBTITLE;
+  }
   if (ui["empty-title"]) ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
   if (ui.prompt) ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
 

@@ -55,15 +55,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .bots-pill::before {
@@ -75,10 +66,6 @@
   opacity: 0.85;
 }
 
-.bots-pill.tone-ok { color: var(--mint); border-color: var(--mint-border); background: var(--mint-soft); }
-.bots-pill.tone-bad { color: var(--coral); border-color: var(--bots-coral-border); background: var(--coral-soft); }
-.bots-pill.tone-wait { color: var(--bots-amber); border-color: var(--bots-amber-border); background: var(--bots-amber-soft); }
-.bots-pill.tone-run { color: var(--violet); border-color: var(--bots-violet-border); background: var(--violet-soft); }
 .bots-pill.plain::before { display: none; }
 
 /* Bot chips: the picker when the list column is hidden. */
@@ -142,8 +129,6 @@
   padding: 12px 14px 4px;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
@@ -155,7 +140,7 @@
   width: 100%;
   padding: 9px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -173,7 +158,7 @@
   grid-row: span 2;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   display: grid;
   place-items: center;
   font-family: var(--font-display);
@@ -189,7 +174,7 @@
   content: "";
   position: absolute;
   inset: -3px;
-  border-radius: 11px;
+  border-radius: var(--r-3);
   border: 1.5px solid var(--violet);
   animation: bots-pulse 1.6s ease-in-out infinite;
 }
@@ -247,7 +232,7 @@
 .bots-bubble {
   max-width: min(88%, 620px);
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--r-3);
   font-size: var(--body-size);
   line-height: var(--body-leading);
   white-space: pre-wrap;
@@ -260,7 +245,7 @@
   border: 1px solid var(--border);
   color: var(--text);
   padding: 13px 18px;
-  border-radius: 20px 20px 6px 20px;
+  border-radius: 20px 20px var(--r-1) 20px;
 }
 .bots-msg.is-bot .bots-bubble {
   max-width: 100%;
@@ -293,7 +278,7 @@
 .bots-note details pre {
   margin: 6px 0 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   background: var(--code-bg);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -352,8 +337,6 @@
 .bots-tabs {
   display: flex;
   gap: 2px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border-soft);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -364,19 +347,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
 }
 
-.bots-tab:hover { color: var(--text); background: var(--surface-hover); }
-.bots-tab.is-active { color: var(--text); background: var(--card); box-shadow: inset 0 0 0 1px var(--border); }
 .bots-tab-chat { display: none; }
 
 .bots-side-body {
@@ -393,14 +365,12 @@
   margin: 6px 2px 0;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
 .bots-item {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: var(--card);
   padding: 11px 12px;
   display: flex;
@@ -429,7 +399,7 @@
   gap: 4px;
   height: 20px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   background: var(--code-bg);
   color: var(--muted);
   font-size: 11px;
@@ -441,8 +411,6 @@
 .bots-flag a { color: inherit; }
 
 .bots-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.bots-actions .button { height: 28px; min-height: 28px; padding: 0 10px; font-size: 11.5px; }
-.button.bots-danger { background: var(--coral-soft); color: var(--coral); border-color: var(--bots-coral-border); }
 
 .bots-meter { height: 6px; border-radius: 999px; background: var(--code-bg); overflow: hidden; }
 .bots-meter span { display: block; height: 100%; border-radius: inherit; background: var(--mint); transition: width 0.3s ease; }
@@ -466,7 +434,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -521,7 +489,7 @@
   max-height: min(86dvh, 900px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border);
   background: var(--panel);
   box-shadow: var(--shadow);
@@ -537,7 +505,7 @@
 .bots-code {
   margin: 0;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: var(--bg);
   border: 1px solid var(--border-soft);
   font-family: var(--font-mono);
@@ -580,12 +548,12 @@
   .bots-tab-chat { display: inline-flex; }
   .bots-grid[data-pane="chat"] .bots-side { border: 0; background: none; }
   .bots-grid[data-pane="chat"] .bots-side-body { display: none; }
-  .bots-grid[data-pane="chat"] .bots-tab.is-active:not(.bots-tab-chat) { background: transparent; box-shadow: none; color: var(--muted); }
-  .bots-grid[data-pane="side"] .bots-tab-chat { background: transparent; box-shadow: none; color: var(--muted); }
+
   .bots-grid[data-pane="chat"] .bots-chat { flex: 1; }
   .bots-grid[data-pane="side"] .bots-chat { display: none; }
   .bots-grid[data-pane="side"] .bots-side { flex: 1; min-height: 0; }
-  .bots-tab { flex: 0 0 auto; padding: 0 8px; gap: 4px; }
+  .bots-tab { flex: 0 0 auto; gap: 4px;
+}
   .bots-row { grid-template-columns: minmax(0, 1fr); }
   .bots-head { flex-wrap: nowrap; align-items: center; }
   .bots-head h1 { font-size: 22px; }

@@ -100,10 +100,10 @@ test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", 
   assert.match(menuSwift, /UNUserNotificationCenter/);
 });
 
-test("Studio Hub wires QR Phone Pairing and RecodePhonePair", () => {
+test("the More menu connects a phone with a code to scan", () => {
   const studio = fs.readFileSync(path.join(UI_DIR, "studio-hub.js"), "utf8");
   const pair = fs.readFileSync(path.join(UI_DIR, "phone-pair.js"), "utf8");
-  assert.match(studio, /"QR Phone Pairing"/);
+  assert.match(studio, /"Connect a phone", "Try the app and steer from it"/);
   assert.match(studio, /RecodePhonePair\?\.openModal/);
   assert.match(pair, /\/api\/phone-pair\/qr\.svg/);
 });

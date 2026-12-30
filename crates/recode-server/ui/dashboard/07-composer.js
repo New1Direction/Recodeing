@@ -598,6 +598,7 @@ ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   const open = menu.hidden;
   if (open) closeTransientPopovers("orchestrator-menu");
   menu.hidden = !open;
+  if (open) globalThis.placeOverButton?.(menu, ui["orchestrator-btn"]);
   ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
 });
 

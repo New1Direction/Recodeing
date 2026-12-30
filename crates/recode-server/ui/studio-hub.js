@@ -1,10 +1,9 @@
 "use strict";
-// Calm Progressive-Disclosure `✦ Studio` Hub + Live `<100ms` Workspace File-Watcher SSE +
-// `file:line` Deep-Link Editor Jump (`studio-hub.js`).
+// The More menu at the end of the top bar, the watcher that reloads the app preview when a file is saved in another
+// editor, and the jump from `file:line` to an editor.
 //
-// Consolidates secondary power buttons (`☁️ Remote agents`, `👥 Share`, `⚡ 2x Compare`) into a
-// single calm `✦ Studio` popover (with live green activity indicator) so `.topbar .top-actions`
-// stays clean and focused, while auto-reloading Live Split App Preview on external editor saves.
+// The top bar has only what belongs to the open work. What a script adds goes in here (one-look.test.cjs checks it); a
+// dot on the button says that something in here is at work.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -344,128 +343,64 @@
 
     const secCreate = make("div", "rc-studio-section");
     secCreate.append(
-      make("div", "rc-studio-heading", "Create & Visual"),
-      buildMenuItem(
-        "new-app",
-        "Create a New App",
-        "Zero-repo full-stack app in ~/RecodeingApps with live Split Preview",
-        "",
-        () => globalThis.RecodeAppCreator?.openNewApp?.(""),
-      ),
-      buildMenuItem(
-        "bolt",
-        "Live Split App Preview",
-        "Interactive desktop/mobile preview + localhost dev-server proxy",
-        "",
-        () => globalThis.RecodeAppCreator?.openPreview?.("/app-preview/"),
-      ),
-      buildMenuItem(
-        "camera",
-        "Snap Screen & Draw-Over",
-        "Capture Mac region or preview and draw arrows/callouts",
-        "⌘⇧S",
-        () => globalThis.RecodeVisualIntake?.openAnnotator?.(""),
-      ),
-      buildMenuItem(
-        "split",
-        "2x Parallel Bake-Off",
-        "Compare two models or design directions in side-by-side worktrees",
-        "",
-        () => globalThis.RecodeBakeoff?.openModal?.(""),
-      ),
+      make("div", "rc-studio-heading", "Make"),
+      buildMenuItem("new-app", "New app", "From an idea, with a live preview", "",
+        () => globalThis.RecodeAppCreator?.openNewApp?.("")),
+      buildMenuItem("eye", "Preview", "Your app beside the chat", "",
+        () => globalThis.RecodeAppCreator?.openPreview?.("/app-preview/")),
+      buildMenuItem("camera", "Draw on a screenshot", "Show what you mean", "⌘⇧S",
+        () => globalThis.RecodeVisualIntake?.openAnnotator?.("")),
+      buildMenuItem("split", "Try it two ways", "Two models or designs, side by side", "",
+        () => globalThis.RecodeBakeoff?.openModal?.("")),
+      buildMenuItem("ship", "Publish", "Put an app online with your own hosting account, or open a pull request", "",
+        () => globalThis.RecodeShip?.openModal?.("")),
     );
 
     const secPro = make("div", "rc-studio-section");
     secPro.append(
-      make("div", "rc-studio-heading", "Cloud, Guards & Team"),
-      buildMenuItem(
-        "cloud",
-        "Remote agents",
-        "Run tasks on Fly.io, SSH, hosted or local worktrees, with issue triggers",
-        orbCount ? `${orbCount} active` : "",
-        () => globalThis.RecodeOrbFleet?.open?.("", "orbs"),
-      ),
+      make("div", "rc-studio-heading", "This project"),
+      buildMenuItem("plug", "Connected tools", "GitHub, Postgres, Linear and more (MCP)",
+        mcpActiveCount > 0 ? `${mcpActiveCount} on` : "",
+        () => openMcpModal()),
+      buildMenuItem("pin", "Standing checks", "Know when a page or a command breaks", "",
+        () => globalThis.RecodePins?.openModal?.()),
+      buildMenuItem("compass", "Walk through the changes", "In the order that explains them", "",
+        () => globalThis.RecodeFileTour?.open?.("working")),
+      buildMenuItem("book", "What it has learned", "Notes from earlier chats here", "",
+        () => globalThis.RecodeWorkReceipt?.openLessonsModal?.()),
+    );
+
+    const secAway = make("div", "rc-studio-section");
+    secAway.append(
+      make("div", "rc-studio-heading", "Away from this computer"),
+      buildMenuItem("cloud", "Remote agents", "On a server, over SSH, or from an issue",
+        orbCount ? `${orbCount} at work` : "",
+        () => globalThis.RecodeOrbFleet?.open?.("", "orbs")),
       labsOnly(buildMenuItem(
-        "users",
-        "Live Multiplayer Room",
-        "Share live thread & collaborative File-Tour review link",
-        mpLive,
-        () => globalThis.RecodeMultiplayer?.openShareModal?.(),
-      )),
+        "users", "Share this chat", "Others can read along", mpLive,
+        () => globalThis.RecodeMultiplayer?.openShareModal?.())),
       labsOnly(buildMenuItem(
-        "phone",
-        "QR Phone Pairing",
-        "Scan single-use QR to test live apps & steer from iPhone or Android",
-        phoneLive,
-        () => globalThis.RecodePhonePair?.openModal?.(),
-      )),
-      buildMenuItem(
-        "pin",
-        "Behavioral Pins",
-        "Zero-code continuous UI & command regression guards",
-        "",
-        () => globalThis.RecodePins?.openModal?.(),
-      ),
-      buildMenuItem(
-        "plug",
-        "1-Click Integrations (MCP)",
-        "Install GitHub, Playwright, Postgres, Linear, Sentry & Stripe with 0600 lockbox secrets",
-        mcpActiveCount > 0 ? `${mcpActiveCount} active` : "",
-        () => openMcpModal(),
-      ),
-      buildMenuItem(
-        "compass",
-        "5-Chapter File Tour",
-        "Walk changes in architectural narrative order",
-        "",
-        () => globalThis.RecodeFileTour?.open?.("working"),
-      ),
-      buildMenuItem(
-        "book",
-        "Project Lessons & Bounce",
-        "Verified project memory & automatic context compaction",
-        "",
-        () => globalThis.RecodeWorkReceipt?.openLessonsModal?.(),
-      ),
-      buildMenuItem(
-        "ship",
-        "Ship & Publish",
-        "Export or deploy a web app with your own hosting account, or open a GitHub pull request",
-        "",
-        () => globalThis.RecodeShip?.openModal?.(""),
-      ),
+        "phone", "Connect a phone", "Try the app and steer from it", phoneLive,
+        () => globalThis.RecodePhonePair?.openModal?.())),
+      buildMenuItem("voice", "Talk to it", "Speak instead of typing", "",
+        () => void globalThis.RecodeRoamVoice?.open?.()),
     );
 
     const secSys = make("div", "rc-studio-section");
     const curVer = updateState?.current_version || "";
+    secSys.append(make("div", "rc-studio-heading", "Recodeing"));
     if (updateState && (updateState.update_available || updateState.mac_app_outdated)) {
-      const nextVer = targetUpdateLabel(updateState);
-      secSys.append(
-        make("div", "rc-studio-heading", "System & Updates"),
-        buildMenuItem(
-          "update",
-          `1-Click Update to ${nextVer}`,
-          `Installed ${curVer || "older build"} — SHA-256 verify, install & auto-restart`,
-          "NEW",
-          () => applyOneClickUpdate(),
-        ),
-      );
+      secSys.append(buildMenuItem("update", `Update to ${targetUpdateLabel(updateState)}`,
+        `You have ${curVer || "an older version"}. Checked, installed and started again for you`, "New",
+        () => applyOneClickUpdate()));
     } else {
-      secSys.append(
-        make("div", "rc-studio-heading", "System & Updates"),
-        buildMenuItem(
-          "refresh",
-          "Check for Updates",
-          "Verify latest GitHub Release and update CLI + Mac App in 1 click",
-          curVer,
-          () => checkForUpdates({ refresh: true, notifyUpToDate: true }),
-        ),
-      );
+      secSys.append(buildMenuItem("refresh", "Check for updates", "Looks for a newer release", curVer,
+        () => checkForUpdates({ refresh: true, notifyUpToDate: true })));
     }
 
     const modeSwitch = globalThis.RecodeExperienceMode?.buildModeSwitch?.();
     if (modeSwitch) menuPopoverEl.append(modeSwitch);
-    menuPopoverEl.append(secCreate, secPro, secSys);
+    menuPopoverEl.append(secCreate, secPro, secAway, secSys);
   }
 
   function mountStudioHub() {
@@ -477,14 +412,16 @@
     menuWrapEl = make("div", "rc-studio-wrap");
     menuWrapEl.id = "rc-studio-hub-wrap";
 
-    const trigger = make("button", "button quiet theme-trigger rc-studio-trigger");
+    const trigger = make("button", "button icon-btn rc-studio-trigger");
     trigger.type = "button";
     trigger.id = "rc-studio-trigger";
     trigger.setAttribute("aria-expanded", "false");
-    trigger.title = "Open Studio Hub: Live Preview, Screen Annotate, 2x Bake-Off, remote agents, Multiplayer & Pins";
+    trigger.title = "More: apps, screenshots, connected tools, remote agents, updates";
+    trigger.setAttribute("aria-label", "More");
+    trigger.setAttribute("aria-haspopup", "menu");
     activityDotEl = make("span", "rc-studio-dot");
     activityDotEl.hidden = true;
-    trigger.append(ico("studio", 13), make("span", null, "Studio"), activityDotEl);
+    trigger.append(ico("more", 18), activityDotEl);
 
     menuPopoverEl = make("div", "rc-studio-popover");
     menuPopoverEl.hidden = true;
@@ -509,8 +446,7 @@
     }, true);
 
     menuWrapEl.append(trigger, menuPopoverEl);
-    const anchor = document.getElementById("app-new-trigger")?.nextSibling || actions.firstChild;
-    actions.insertBefore(menuWrapEl, anchor);
+    actions.append(menuWrapEl);
     syncActivityDot();
     setInterval(syncActivityDot, 3000);
   }

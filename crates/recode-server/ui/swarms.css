@@ -47,7 +47,7 @@
   z-index: 1200;
   background: var(--panel);
   border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border-radius: var(--r-3);
   box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
   overflow: hidden;
 }
@@ -100,7 +100,7 @@
   height: 28px;
   max-width: 200px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: var(--text);
@@ -242,7 +242,7 @@
   max-width: 480px;
   text-align: center;
   padding: 28px 22px;
-  border-radius: 16px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border);
   background: var(--panel);
   display: flex;
@@ -254,7 +254,7 @@
 .sw-hero-logo {
   width: 68px;
   height: 68px;
-  border-radius: 18px;
+  border-radius: var(--r-3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -291,7 +291,7 @@
 /* Cards */
 .sw-card {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-3);
   background: var(--panel);
   padding: 12px 14px;
   display: flex;
@@ -387,7 +387,7 @@
 
 /* Capture Preview / Compare Slider */
 .sw-capture-stage {
-  border-radius: 10px;
+  border-radius: var(--r-2);
   overflow: hidden;
   border: 1px solid var(--border);
   background: #070a0f;
@@ -418,7 +418,7 @@
   top: 8px;
   left: 8px;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   font-size: 10px;
   font-weight: 600;
   background: rgba(8, 12, 18, 0.8);
@@ -441,8 +441,6 @@
 .sw-section-title {
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--muted);
   margin: 4px 0 0;
   display: flex;
@@ -452,7 +450,7 @@
 
 .sw-group-card {
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--r-3);
   background: var(--panel);
   overflow: hidden;
 }
@@ -498,7 +496,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 6px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   font-size: 12.5px;
 }
 
@@ -591,7 +589,7 @@
   min-width: 0;
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: var(--text);
@@ -601,7 +599,7 @@
 /* The Team Spotlight + Avatar Strip */
 .sw-spotlight {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-3);
   background: var(--panel);
   padding: 12px;
   display: flex;
@@ -653,7 +651,7 @@
   flex: 0 0 auto;
   width: 66px;
   padding: 8px 6px 6px;
-  border-radius: 11px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
@@ -766,7 +764,7 @@
   min-width: 110px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -785,7 +783,7 @@
 
 .sw-post {
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--r-3);
   background: var(--panel);
   padding: 10px 12px;
   display: flex;
@@ -847,7 +845,7 @@
 .sw-post-body pre {
   margin: 6px 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--border);
   overflow-x: auto;
@@ -859,7 +857,7 @@
   font-family: var(--font-mono);
   font-size: 11.5px;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: rgba(255, 255, 255, 0.07);
 }
 
@@ -868,7 +866,7 @@
   font-weight: 600;
   background: rgba(56, 189, 248, 0.12);
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--r-1);
 }
 
 .sw-board-composer {
@@ -893,7 +891,7 @@
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: #38bdf8;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   padding: 2px 7px;
   font-size: 11px;
   font-weight: 600;
@@ -917,7 +915,7 @@
   max-height: 110px;
   resize: vertical;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -936,7 +934,7 @@
 
 .sw-member-card {
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--r-3);
   background: var(--panel);
   padding: 11px 12px;
   display: flex;
@@ -984,7 +982,7 @@
   height: 26px;
   max-width: 185px;
   padding: 0 7px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--panel-2);
   color: var(--text);
@@ -1020,7 +1018,7 @@
 .sw-seg {
   display: inline-flex;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
 }
@@ -1030,7 +1028,7 @@
   background: transparent;
   color: var(--muted);
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -1069,7 +1067,7 @@
   pointer-events: none;
   z-index: 4;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(11, 15, 23, 0.94);
   color: #f3f4f6;
@@ -1202,7 +1200,7 @@
 
 .sw-turn-card {
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--r-2);
   padding: 9px 10px;
   background: var(--bg);
   display: flex;
@@ -1214,7 +1212,7 @@
 .sw-diff-pre {
   margin: 0;
   padding: 10px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   background: #070a0f;
   border: 1px solid var(--border);
   font-family: var(--font-mono);
@@ -1229,7 +1227,7 @@
   width: min(430px, 92%);
   background: var(--panel);
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
+  border-radius: var(--r-3);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -1259,7 +1257,7 @@
 .sw-field select,
 .sw-field textarea {
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -1303,7 +1301,7 @@
 /* Inline Chat Swarm Status Card */
 .sw-chat-card {
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--r-3);
   background: linear-gradient(135deg, rgba(52, 211, 153, 0.06), rgba(56, 189, 248, 0.04)), var(--panel);
   padding: 12px 14px;
   display: flex;
@@ -1354,7 +1352,7 @@
 
 .sw-live-stream-box {
   border: 1px solid rgba(52, 211, 153, 0.35);
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: rgba(16, 185, 129, 0.06);
   padding: 8px 10px;
 }
@@ -1382,7 +1380,7 @@
   box-sizing: border-box;
   height: 30px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: rgba(0, 0, 0, 0.25);
   color: var(--text);

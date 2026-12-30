@@ -256,7 +256,7 @@
         },
       },
       {
-        title: "Change Permission Mode (Ask / Dev Allowlist / Workspace Auto / Full)",
+        title: "What the agent may do: ask first, this project, full access",
         desc: "Open permission settings for file edits and shell commands",
         cat: "Safety",
         keywords: "permissions gate safety ask auto workspace full access allowlist",
@@ -561,8 +561,8 @@
       return {
         kind: "is-perm",
         title: "Permission needed to make changes",
-        body: "This session is in Ask mode. Switch to Workspace Auto so agents can edit files and run checks cleanly.",
-        primary: { label: "Change Permissions", action: () => document.getElementById("perm-trigger")?.click() },
+        body: "This session is in Ask mode. Switch to This project and it can edit files here and run checks without asking.",
+        primary: { label: "Change it", action: () => document.getElementById("perm-trigger")?.click() },
       };
     }
     if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {

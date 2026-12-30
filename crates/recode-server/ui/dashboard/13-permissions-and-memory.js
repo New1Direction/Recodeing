@@ -1,10 +1,10 @@
 
 function permissionModeLabel(mode) {
-  if (mode === "free") return "Full Access";
-  if (mode === "full_auto") return "Full Auto · Sandboxed";
-  if (mode === "workspace") return "Workspace Auto";
-  if (mode === "dev") return "Dev Allowlist";
-  return "Guarded · Ask";
+  if (mode === "free") return "Full access";
+  if (mode === "full_auto") return "On its own";
+  if (mode === "workspace") return "This project";
+  if (mode === "dev") return "Safe commands";
+  return "Ask first";
 }
 
 function renderPermissionUi(data) {
@@ -15,12 +15,9 @@ function renderPermissionUi(data) {
   const noPush = Boolean(data?.no_push) || mode === "full_auto";
 
   const sandboxed = mode === "free" && data?.full_access_confirmed === false;
-  const baseLabel = sandboxed ? "No Questions · Sandboxed" : permissionModeLabel(mode);
-  const badgeText = [baseLabel, ultraspeed && "Ultra", unplugged && "Unplugged"]
-    .filter(Boolean)
-    .join(" · ");
+  const baseLabel = sandboxed ? "No questions, in the sandbox" : permissionModeLabel(mode);
 
-  if (ui["perm-label"]) ui["perm-label"].textContent = badgeText;
+  if (ui["perm-label"]) ui["perm-label"].textContent = baseLabel;
   if (ui["perm-trigger"]) {
     ui["perm-trigger"].classList.toggle(
       "is-workspace",
@@ -30,7 +27,7 @@ function renderPermissionUi(data) {
     ui["perm-trigger"].classList.toggle("is-unplugged", unplugged);
   }
   if (ui["cli-perm-badge"]) {
-    ui["cli-perm-badge"].textContent = unplugged ? `${baseLabel} · Unplugged` : baseLabel;
+    ui["cli-perm-badge"].textContent = unplugged ? `${baseLabel}, unplugged` : baseLabel;
     ui["cli-perm-badge"].classList.toggle("is-unplugged", unplugged);
   }
   ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
@@ -38,6 +35,16 @@ function renderPermissionUi(data) {
     btn.classList.toggle("active", activeOpt);
     btn.setAttribute("aria-pressed", activeOpt ? "true" : "false");
   });
+  // A choice from further down is in use: show it.
+  if (ui["perm-more"] && (mode === "dev" || mode === "full_auto" || ultraspeed || unplugged)) ui["perm-more"].open = true;
+  // Without the sandbox there is nothing to switch: commands have the internet.
+  const network = data?.network;
+  if (ui["perm-network-row"]) ui["perm-network-row"].hidden = !network || (mode === "free" && !sandboxed);
+  if (ui["perm-network"] && network) {
+    ui["perm-network"].checked = network.commands === "allow";
+    // What a flag or the project's own settings say holds for the whole run.
+    ui["perm-network"].disabled = network.from === "flag" || network.from === "project";
+  }
   if (ui["perm-ultraspeed"]) {
     ui["perm-ultraspeed"].checked = ultraspeed;
   }
@@ -478,20 +485,20 @@ async function setPermissionMode(mode, confirmFullAccess = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["perm-feedback"], safe(data.error || "Could not update permissions."), "error");
+      setBanner(ui["perm-feedback"], safe(data.error || "The level could not be changed."), "error");
       return false;
     }
     if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = true;
     renderPermissionUi(data);
     setBanner(
       ui["perm-feedback"],
-      `Permissions switched to ${safe(data.label || mode)}. ${data.kept ? "Kept, here and in the terminal." : "Until the dashboard stops."}`,
+      `${safe(data.label || mode)}. ${data.kept ? "It stays that way, here and in the terminal." : "Until Recodeing is closed."}`,
       "ok",
     );
     void loadCliStatus();
     return true;
   } catch {
-    setBanner(ui["perm-feedback"], "Could not update permissions.", "error");
+    setBanner(ui["perm-feedback"], "The level could not be changed: Recodeing did not answer.", "error");
     return false;
   }
 }
@@ -506,19 +513,19 @@ async function updatePermissionFlags(flags) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["perm-feedback"], safe(data.error || "Could not update session flags."), "error");
+      setBanner(ui["perm-feedback"], safe(data.error || "That could not be changed."), "error");
       void loadPermissions();
       return false;
     }
     renderPermissionUi(data);
     setBanner(
       ui["perm-feedback"],
-      `Session flags updated${data.restarted ? " (session restarted)" : ""}.`,
+      "Saved.",
       "ok",
     );
     return true;
   } catch {
-    setBanner(ui["perm-feedback"], "Could not update session flags.", "error");
+    setBanner(ui["perm-feedback"], "That could not be changed: Recodeing did not answer.", "error");
     return false;
   }
 }

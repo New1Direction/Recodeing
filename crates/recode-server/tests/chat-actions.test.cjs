@@ -739,7 +739,7 @@ test("what is slow in one chat does not hold up a message or a command in anothe
   await page.settle();
   show(page, "New chat");
   await say(page, "/perm nobody");
-  assert.match(page.thread(), /Unknown permission tier/);
+  assert.match(page.thread(), /No such level/);
   await say(page, "How do I run it?");
   assert.deepEqual(messages(b), ["How do I run it?"]);
   show(page, "Fix the limiter");

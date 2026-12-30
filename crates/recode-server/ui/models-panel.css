@@ -37,8 +37,6 @@
   gap: 8px;
   font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
@@ -93,7 +91,7 @@
 .mp-pair-btn {
   height: 26px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--muted);
@@ -139,38 +137,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px 0 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 12.5px;
-  font-weight: 500;
   text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.dd-btn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.2);
-  background: var(--surface-hover);
-}
-
-.dd-btn:focus-visible,
-.dd-btn[aria-expanded="true"] {
-  outline: none;
-  border-color: var(--mint-border);
-  box-shadow: 0 0 0 3px var(--mint-soft);
-}
-
-.dd-btn:disabled {
-  cursor: default;
-  color: var(--dim);
 }
 
 .dd-label {
@@ -215,8 +182,7 @@
   padding: 5px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
-  border-radius: 11px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border);
   background: var(--panel);
   box-shadow:
@@ -246,8 +212,6 @@
   padding: 8px 9px 4px;
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
@@ -257,7 +221,7 @@
   gap: 8px;
   min-height: 30px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--r-2);
   font-size: 12.5px;
   color: var(--text);
   cursor: pointer;
@@ -314,7 +278,7 @@
 /* ---- Rows: accounts and the rest ---------------------------------------------------------- */
 
 .mp-list {
-  border-radius: 12px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border-soft);
   background: var(--card);
   overflow: hidden;
@@ -381,7 +345,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border-soft);
   background: var(--surface-hover);
   font-family: var(--font-mono);
@@ -474,7 +438,7 @@
   display: grid;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(252, 165, 165, 0.25);
   background: rgba(127, 29, 29, 0.14);
 }
@@ -490,7 +454,7 @@
   gap: 8px;
   align-items: center;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(9, 9, 11, 0.55);
 }
@@ -544,7 +508,7 @@
   min-width: 0;
   height: 34px;
   padding: 0 11px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -566,62 +530,6 @@
   box-shadow: 0 0 0 3px var(--mint-soft);
 }
 
-.mp-btn {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    transform 90ms ease;
-}
-
-.mp-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.mp-btn:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.mp-btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--mint-soft);
-  border-color: var(--mint-border);
-}
-
-.mp-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.mp-btn.is-primary {
-  border-color: transparent;
-  background: var(--mint);
-  color: var(--mint-ink);
-}
-
-.mp-btn.is-primary:hover:not(:disabled) {
-  background: var(--mint);
-  border-color: transparent;
-  filter: brightness(1.08);
-}
-
-.mp-btn.is-danger:hover:not(:disabled) {
-  border-color: rgba(248, 113, 113, 0.45);
-  background: var(--coral-soft);
-  color: #fca5a5;
-}
-
 .mp-btn.is-wide {
   width: 100%;
 }
@@ -640,10 +548,6 @@
 
 .mp-link:hover {
   color: var(--text);
-}
-
-.mp-row summary .provider-badge {
-  font-size: 10.5px;
 }
 
 .models-modal .custom-models-chips:empty {
@@ -677,11 +581,6 @@
 
 .models-modal .routing-actions {
   margin-top: 0;
-}
-
-:root[data-theme-mode="light"] .dd-btn:hover:not(:disabled),
-:root[data-theme-mode="light"] .mp-btn:hover:not(:disabled) {
-  border-color: rgba(0, 0, 0, 0.24);
 }
 
 :root[data-theme-mode="light"] .mp-hint.is-error {
@@ -731,13 +630,6 @@
 
 .model-switcher .dd-btn,
 .delivery .dd-btn {
-  height: 32px;
   max-width: 240px;
-  padding: 0 9px 0 11px;
-  border-radius: 9px;
-  font-size: 12px;
 }
 
-.model-switcher .dd-btn {
-  background: transparent;
-}

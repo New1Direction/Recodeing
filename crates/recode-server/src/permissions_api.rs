@@ -82,24 +82,24 @@ impl PermissionState {
 pub(crate) fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
     match mode {
         "dev" => (
-            "Dev Allowlist",
-            "Auto-approve workspace edits and safe dev commands (`rg`, `git status`, `cargo test`); hard-deny secret reads.",
+            "Safe commands",
+            "Edits files here and runs known build and test commands. Asks before the rest.",
         ),
         "workspace" => (
-            "Workspace Auto",
-            "Edit files inside this workspace automatically; still confirms risky shell commands.",
+            "This project",
+            "Works freely in this folder. Commands run in a sandbox and ask before they leave it.",
         ),
         "full_auto" => (
-            "Full Auto · Sandboxed",
-            "Autonomous sandboxed execution (`--booth required`): hard-denied secret reads and blocked `git push`.",
+            "On its own",
+            "Never asks and never leaves the sandbox. It cannot push to a remote.",
         ),
         "free" => (
-            "Full Access",
-            "Unrestricted file edits and terminal commands, with no prompts and no sandbox.",
+            "Full access",
+            "Never asks. Commands can change whatever you can change, and use the internet.",
         ),
         _ => (
-            "Guarded · Ask",
-            "Ask for confirmation before applying file edits, commands, or web actions.",
+            "Ask first",
+            "Asks before every change and every command.",
         ),
     }
 }
@@ -119,28 +119,28 @@ fn available_modes_json() -> serde_json::Value {
     json!([
         {
             "id": "ask",
-            "label": "Guarded (Ask)",
-            "description": "Confirm before every file change, command, or web mutation."
+            "label": "Ask first",
+            "description": "Asks before every change and every command."
         },
         {
             "id": "dev",
-            "label": "Dev Allowlist",
-            "description": "Auto-allow workspace edits and safe dev commands; hard-deny secret reads."
+            "label": "Safe commands",
+            "description": "Edits files here and runs known build and test commands. Asks before the rest."
         },
         {
             "id": "workspace",
-            "label": "Workspace Auto",
-            "description": "Allow edits within the active project directory automatically."
+            "label": "This project",
+            "description": "Works freely in this folder. Commands run in a sandbox and ask before they leave it."
         },
         {
             "id": "full_auto",
-            "label": "Full Auto (Sandboxed)",
-            "description": "Seatbelt-confined autonomous mode with secret-read hard-deny and blocked git push."
+            "label": "On its own",
+            "description": "Never asks and never leaves the sandbox. It cannot push to a remote."
         },
         {
             "id": "free",
-            "label": "Full Access",
-            "description": "Run tools, shell commands, and CLI helpers without permission prompts and without the sandbox."
+            "label": "Full access",
+            "description": "Never asks. Commands can change whatever you can change, and use the internet."
         }
     ])
 }
@@ -148,8 +148,8 @@ fn available_modes_json() -> serde_json::Value {
 fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Value {
     let (label, description) = if perm.free_in_sandbox() {
         (
-            "No Questions · Sandboxed",
-            "Works without prompts, as your settings say. Commands run in the sandbox.",
+            "No questions, in the sandbox",
+            "Never asks, as your settings say. Commands run in the sandbox.",
         )
     } else {
         gate_label_and_desc(&perm.gate_mode)

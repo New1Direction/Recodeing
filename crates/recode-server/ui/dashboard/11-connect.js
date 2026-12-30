@@ -382,14 +382,17 @@ async function bootStandaloneBrowserOs() {
   ready = true;
   if (ui["connection"]) ui["connection"].className = "connection ready";
   if (ui["connection-text"]) ui["connection-text"].textContent = "Browser OS";
-  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = "Web";
+  if (ui["brand-subtitle"]) {
+    ui["brand-subtitle"].textContent = "Web";
+    ui["brand-subtitle"].hidden = false;
+  }
   if (ui["workspace-name"]) ui["workspace-name"].textContent = "Workspace";
   if (ui.project) {
     ui.project.textContent = shortProjectLabel("browser-opfs://workspace");
     ui.project.title = "browser-opfs://workspace";
   }
   if (ui.model) ui.model.textContent = "WebGPU + recode-wasm";
-  if (ui["perm-label"]) ui["perm-label"].textContent = "Workspace Auto";
+  if (ui["perm-label"]) ui["perm-label"].textContent = "This project";
   if (ui["mode-label"]) ui["mode-label"].textContent = "Browser";
   if (ui["start-project"]) ui["start-project"].textContent = "browser-opfs://workspace";
   if (ui["start-model"]) ui["start-model"].textContent = "WebGPU + recode-wasm";

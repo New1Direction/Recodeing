@@ -78,9 +78,9 @@ async function executeSlashCommand(parsed) {
       if (!norm) {
         entry(
           "warning",
-          "Unknown permission tier",
+          "No such level",
           args,
-          "Use `/perm ask`, `/perm dev`, `/perm workspace`, `/perm full-auto`, or `/perm full`.",
+          "Use `/perm ask`, `/perm project` or `/perm full`. There are also `/perm dev` and `/perm full-auto`.",
         );
         return;
       }
@@ -95,7 +95,7 @@ async function executeSlashCommand(parsed) {
           "status",
           "Permissions updated",
           permissionModeLabel(norm),
-          "Active agent and CLI permissions updated.",
+          "Holds from the next step on.",
         ));
       }
       return;

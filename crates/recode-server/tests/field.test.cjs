@@ -63,7 +63,7 @@ test("a layout saved while Field was called Aside opens Field and keeps its widt
 test("styles saved from Pick and Set on the browser's old class names follow the rename", () => {
   const saved = (file, selector) => ({ file, selector, nth: 0, property: "color", value: "red" });
   const kept = pick.validateOverrides([
-    saved("dashboard.css", "#aside-view .button.primary"),
+    saved("dashboard.css", "#aside-view .secondary-head"),
     saved("dashboard.css", ".workspace-views.is-split .splitter-aside"),
     saved("hover.css", ':root[data-hv-off~="tabs"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .aside-tab-pill, .editor-tab)'),
     saved("dashboard.css", ".rail-item#nav-aside"),
@@ -72,7 +72,7 @@ test("styles saved from Pick and Set on the browser's old class names follow the
   assert.deepEqual(
     kept.map((entry) => entry.selector),
     [
-      "#field-view .button.primary",
+      "#field-view .secondary-head",
       ".workspace-views.is-split .splitter-field",
       ':root[data-hv-off~="tabs"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .field-tab-pill, .editor-tab)',
       ".rail-item#nav-field",
@@ -80,7 +80,7 @@ test("styles saved from Pick and Set on the browser's old class names follow the
     ],
   );
   // The renamed selectors are rules the page's stylesheets really have.
-  assert.ok(read("dashboard.css").includes("#field-view .button.primary"));
+  assert.ok(read("dashboard.css").includes("#field-view .secondary-head"));
   assert.ok(read("dashboard.css").includes(".workspace-views.is-split .splitter-field"));
   assert.ok(read("hover.css").includes(kept[2].selector));
 });

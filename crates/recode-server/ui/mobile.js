@@ -123,7 +123,10 @@
 
     if (isRemoteHttps()) {
       const sub = document.getElementById("brand-subtitle");
-      if (sub) sub.textContent = "Cloud";
+      if (sub) {
+        sub.textContent = "Cloud";
+        sub.hidden = false;
+      }
     }
 
     // Backdrop for tapping outside drawer to dismiss
@@ -184,9 +187,7 @@
       quick.append(copyBtn);
     }
 
-    const vault = document.getElementById("vault-trigger");
-    if (vault && vault.parentNode === rail) rail.insertBefore(quick, vault);
-    else rail.append(quick);
+    rail.insertBefore(quick, rail.querySelector(".rail-footer"));
 
     // Swipe-left to close drawer & left-edge swipe-right to open
     let startX = 0;

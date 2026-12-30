@@ -22,14 +22,19 @@ test("v1 draft commands validate, reject collisions and unload independently", (
   assert.equal(api.list().length,1);
 });
 
-test("the composer has one annotation button beside the image picker", () => {
+test("the plus menu has one choice to draw on a picture, after the one to attach it", () => {
   const controls = [];
   const attach = {after: (control) => controls.push(control)};
   const document = {
     getElementById(id) {
       return id === "composer-attach-btn" ? attach : controls.find(item => item.id === id);
     },
-    createElement: tag => ({tag}),
+    createElement: tag => ({
+      tag,
+      said: "",
+      setAttribute(name, value) { this[name] = value; },
+      append(child) { this.said += child.textContent; },
+    }),
   };
   const source = fs.readFileSync(path.join(__dirname, "../ui/project-tools.js"), "utf8");
   vm.runInNewContext(source, {document});
@@ -38,6 +43,7 @@ test("the composer has one annotation button beside the image picker", () => {
   const [control] = controls;
   assert.equal(control.id, "composer-annotate");
   assert.equal(control.type, "button");
-  assert.equal(control.textContent, "Annotate");
+  assert.equal(control.role, "menuitem");
+  assert.equal(control.said, "Draw on a picture");
   assert.equal(typeof control.onclick, "function");
 });

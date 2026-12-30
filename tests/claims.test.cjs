@@ -195,8 +195,8 @@ test("the Mac app's starter project is a coding agent's, not an app builder's", 
   assert.match(swift, /Open folder/);
 });
 
-test("the Studio menu does not offer the hosting that was removed", () => {
+test("the More menu does not offer the hosting that was removed", () => {
   const hub = read(path.join("crates", "recode-server", "ui", "studio-hub.js"));
   assert.doesNotMatch(hub, /Cloud RecodeDB|Deploy live public HTTPS URL/);
-  assert.match(hub, /"Export or deploy a web app with your own hosting account, or open a GitHub pull request"/);
+  assert.match(hub, /"Publish", "Put an app online with your own hosting account, or open a pull request"/);
 });

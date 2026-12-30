@@ -40,7 +40,7 @@ html.is-picking::after {
   left: -1px;
   margin-bottom: 3px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: var(--violet, #a5b4fc);
   color: #12131a;
   font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -64,7 +64,7 @@ html.is-picking::after {
   max-height: min(78vh, 720px);
   overflow: auto;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--r-3);
   background: color-mix(in srgb, var(--panel, #12141b) 96%, transparent);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
@@ -142,7 +142,7 @@ html.is-picking::after {
   flex: 1;
   min-width: 0;
   padding: 3px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
   background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
   color: var(--text, #e6e7eb);
@@ -164,7 +164,7 @@ html.is-picking::after {
   height: 22px;
   padding: 0;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-  border-radius: 5px;
+  border-radius: var(--r-1);
   background: none;
 }
 

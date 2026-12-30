@@ -105,28 +105,22 @@
           <span class="brand-logo" aria-hidden="true">
             <img class="brand-orb-img" src="/orb.png" width="28" height="28" alt="" />
           </span>
-          <span class="brand-text">Recodeing<small id="brand-subtitle">Local</small></span>
+          <span class="brand-text">Recodeing<small id="brand-subtitle" hidden>Local</small></span>
         </div>
 
-        <button
-          type="button"
-          class="rail-cmdk-btn"
-          id="rail-cmdk-btn"
-          title="Search commands and panes (⌘K)"
-        >
-          <span>Search…</span>
-          <kbd>⌘K</kbd>
-        </button>
 
-        <button
-          type="button"
-          class="rail-new-chat-btn"
-          id="rail-new-chat-btn"
-          title="Start a fresh conversation"
-        >
-          <svg class="rail-glyph rail-new-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
-          <span>New Conversation</span>
-        </button>
+
+        <div class="rail-start">
+          <button type="button" class="rail-item" id="rail-new-chat-btn" title="Start a new chat">
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
+            <span>New chat</span>
+          </button>
+          <button type="button" class="rail-item" id="rail-cmdk-btn" title="Search chats, screens and commands (⌘K)">
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+            <span>Search</span>
+            <kbd>⌘K</kbd>
+          </button>
+        </div>
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <button
@@ -349,32 +343,50 @@
           <div class="rail-convs-list" id="rail-convs-list" hidden></div>
         </nav>
 
-        <button
-          type="button"
-          class="rail-guard-pill rail-vault-pill"
-          id="vault-trigger"
-          aria-haspopup="dialog"
-          aria-expanded="false"
-          title="Saved sessions: auto-save conversations and export them as a redacted .zip"
-        >
-          <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M3 4.5h18v3H3z"/><path d="M9.5 12h5"/></svg>
-          <span id="vault-label">Saved sessions</span>
-          <span class="vault-pill-state" id="vault-pill-state">Off</span>
-        </button>
 
-        <button
-          type="button"
-          class="rail-guard-pill"
-          id="perm-trigger"
-          aria-haspopup="dialog"
-          aria-expanded="false"
-          title="Click to switch permission level (Guarded Ask, Workspace Auto, or Full Access)"
-        >
-          <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.800v5.2c0 4.3-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.3z"/></svg>
-          <span id="perm-label">Workspace Auto</span>
-        </button>
 
         <div class="rail-footer">
+          <button
+            type="button"
+            class="rail-item"
+            id="models-trigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            title="Connect plans and keys, and choose models"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="2" /><rect x="4" y="13.5" width="16" height="6" rx="2" /><path d="M8 7.5h.01M8 16.5h.01" /></svg>
+            <span>Models</span>
+          </button>
+          <button
+            type="button"
+            class="button icon-btn"
+            id="theme-trigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-label="Appearance"
+            title="Appearance"
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
+                <path d="M10 2.7a7.3 7.3 0 1 0 0 14.6c1.2 0 1.9-.7 1.9-1.6 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.1 0-.9.7-1.5 1.7-1.5h1.8a3.2 3.2 0 0 0 3.2-3.2c0-3.4-3.4-5.9-7.7-5.9z" fill="currentColor" fill-opacity="0.14" />
+                <circle cx="6.7" cy="9.2" r="1" fill="currentColor" />
+                <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
+                <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
+              </svg>
+          </button>
+          <button
+            type="button"
+            class="button icon-btn"
+            id="shortcuts-trigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" />
+                <path d="M8.1 7.6a2 2 0 0 1 3.7.8c0 1.4-1.8 1.8-1.8 3.1M10 14.3h.01" />
+              </svg>
+          </button>
           <span class="connection" id="connection"
             ><span class="status-dot" aria-hidden="true"></span
             ><span id="connection-text">Connecting</span></span
@@ -438,7 +450,7 @@
               type="button"
               aria-haspopup="dialog"
               aria-expanded="false"
-              title="Switch project workspace folder"
+              title="Open another folder"
             >
               <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                 <path d="M2.8 5.2h4.7l1.8 1.9h7.9v8.2a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4V5.2z" fill="currentColor" fill-opacity="0.14" />
@@ -464,7 +476,7 @@
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded="false"
-                title="Open a workspace tab side-by-side (⌘\)"
+                title="Open a second screen beside this one (⌘\)"
               >
                 <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                   <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
@@ -545,69 +557,26 @@
               type="button"
               aria-haspopup="dialog"
               aria-expanded="false"
-              title="Review uncommitted diffs, revert files & restore checkpoints"
+              title="See what changed, and take it back"
             >
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 3.6v6.8M6.6 7h6.8M6.6 15.6h6.8" />
+              </svg>
               <span>Changes</span>
               <span class="changes-badge" id="changes-count-badge" hidden>0</span>
             </button>
             <button
-              class="button quiet theme-trigger"
-              id="models-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              title="Connect Claude, OpenAI, OpenRouter, custom models & mixed sub-agents"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
-                <rect x="3" y="3.5" width="14" height="5.2" rx="1.8" fill="currentColor" fill-opacity="0.14" />
-                <rect x="3" y="11.3" width="14" height="5.2" rx="1.8" />
-                <circle cx="6.2" cy="6.1" r=".8" fill="currentColor" />
-                <circle cx="6.2" cy="13.9" r=".8" fill="currentColor" />
-              </svg>
-              <span>Models</span>
-            </button>
-            <button
-              class="button quiet icon-btn theme-trigger"
-              id="theme-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-label="Themes, typography & mods"
-              title="Themes, typography & mods"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
-                <path d="M10 2.7a7.3 7.3 0 1 0 0 14.6c1.2 0 1.9-.7 1.9-1.6 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.1 0-.9.7-1.5 1.7-1.5h1.8a3.2 3.2 0 0 0 3.2-3.2c0-3.4-3.4-5.9-7.7-5.9z" fill="currentColor" fill-opacity="0.14" />
-                <circle cx="6.7" cy="9.2" r="1" fill="currentColor" />
-                <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
-                <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
-              </svg>
-            </button>
-            <button
-              class="button quiet icon-btn"
-              id="shortcuts-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-label="Keyboard shortcuts & quick guide"
-              title="Keyboard shortcuts & quick guide (?)"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="10" cy="10" r="7.5" />
-                <path d="M8.1 7.6a2 2 0 0 1 3.7.8c0 1.4-1.8 1.8-1.8 3.1M10 14.3h.01" />
-              </svg>
-            </button>
-            <button
-              class="button quiet"
+              class="button icon-btn"
               id="inspector-toggle"
               type="button"
               aria-expanded="false"
-              title="Show or hide session details drawer"
+              aria-label="Details of this chat"
+              title="Details of this chat"
             >
               <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                 <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
                 <path d="M12.4 3.8v12.4" />
               </svg>
-              <span>Details</span>
             </button>
           </div>
         </header>
@@ -751,8 +720,8 @@
                         <path d="M7.2 10.2l2 2 3.8-4" />
                       </svg>
                     </span>
-                    <span>Latest turn:</span>
-                    <strong id="receipt-status">Outcome unknown</strong>
+                    <span>Last answer:</span>
+                    <strong id="receipt-status">Unknown how it ended</strong>
                   </div>
                   <button type="button" class="button primary btn-xs" id="receipt-preview" hidden>
                     Open preview
@@ -1073,7 +1042,7 @@
                   aria-label="Select effort"
                   hidden
                 >
-                  <div class="orch-menu-title">Effort: how hard the model thinks on each step</div>
+                  <div class="orch-menu-title">How hard the model thinks</div>
                   <button
                     type="button"
                     class="orch-choice"
@@ -1190,18 +1159,55 @@
                   </div>
                 </div>
 
+                <div class="orch-menu plus-menu" id="composer-plus-menu" role="menu" aria-label="Add to the message" hidden>
+                  <button type="button" class="plus-choice" id="composer-attach-btn" role="menuitem" title="You can also paste or drop one">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.4" /><path d="m5 17 4.5-4 3 2.5L16 12l4 4" /></svg>
+                    <span>Attach a picture</span>
+                    <kbd>⌘V</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-at-btn" role="menuitem" title="Choose a file of this folder">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4h7L18 8.5V20H6.5zM13.5 4v4.5H18" /></svg>
+                    <span>Mention a file</span>
+                    <kbd>@</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-slash-btn" role="menuitem" title="Everything Recodeing can be told with a slash">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5 9.5 19" /></svg>
+                    <span>Run a command</span>
+                    <kbd>/</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-keep-rolling" role="menuitem" title="Runs your check after each reply, and goes on while it fails">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v3.5h-3.5" /></svg>
+                    <span>Keep going until a check passes</span>
+                  </button>
+                </div>
+
                 <div class="compose-bottom">
                   <div class="compose-controls">
                     <button
                       type="button"
                       class="pill-btn attach-pill"
-                      id="composer-attach-btn"
-                      aria-label="Attach screenshot or image"
-                      title="Attach image (⌘V or drag & drop)"
+                      id="composer-plus-btn"
+                      aria-haspopup="menu"
+                      aria-expanded="false"
+                      aria-controls="composer-plus-menu"
+                      aria-label="Add to the message"
+                      title="Add a picture, a file or a command"
                     >
                       <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                         <path d="M10 4.2v11.6M4.2 10h11.6" />
                       </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn perm-pill"
+                      id="perm-trigger"
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      title="What the agent may do without asking"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.800v5.2c0 4.3-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.3z"/></svg>
+                      <span id="perm-label">This project</span>
+                      <svg class="caret-svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
                     </button>
                     <div class="orch-wrap" id="orchestrator-wrap">
                       <button
@@ -1225,6 +1231,7 @@
                       aria-expanded="false"
                       title="Effort: the connection's default. Click to choose."
                     >
+                      <span class="pill-name">Effort</span>
                       <span id="effort-label">Auto</span>
                     </button>
                     <button
@@ -1247,24 +1254,28 @@
                     >
                       Unplugged
                     </button>
-                    <button
-                      type="button"
-                      class="pill-btn composer-quick-pill"
-                      id="composer-at-btn"
-                      aria-label="Mention workspace file"
-                      title="Mention workspace file (@)"
-                    >
-                      @
-                    </button>
-                    <button
-                      type="button"
-                      class="pill-btn composer-quick-pill"
-                      id="composer-slash-btn"
-                      aria-label="Browse slash commands"
-                      title="Browse slash commands (/)"
-                    >
-                      /
-                    </button>
+                    <input
+                      type="file"
+                      id="composer-file-input"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      multiple
+                      hidden
+                    />
+
+
+                    <select id="delivery" aria-label="Message delivery" hidden>
+                      <option value="line_up">Queue</option>
+                      <option value="punch_in">Steer</option>
+                    </select>
+                  </div>
+
+                  <div class="compose-actions">
+                    <div class="model-switcher" id="model-switcher" hidden>
+                      <select
+                        id="model-select"
+                        aria-label="Provider and model"
+                      ></select>
+                    </div>
                     <button
                       type="button"
                       class="pill-btn mic-pill"
@@ -1278,28 +1289,6 @@
                         <path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5v2.5M7.5 18h5" />
                       </svg>
                     </button>
-                    <input
-                      type="file"
-                      id="composer-file-input"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      multiple
-                      hidden
-                    />
-
-                    <div class="model-switcher" id="model-switcher" hidden>
-                      <select
-                        id="model-select"
-                        aria-label="Provider and model"
-                      ></select>
-                    </div>
-
-                    <select id="delivery" aria-label="Message delivery" hidden>
-                      <option value="line_up">Queue</option>
-                      <option value="punch_in">Steer</option>
-                    </select>
-                  </div>
-
-                  <div class="compose-actions">
                     <span id="compose-hint" class="compose-hint"
                       >⌘/Ctrl+Enter</span
                     >
@@ -1384,14 +1373,19 @@
                 <div class="secondary-actions">
                   <button
                     type="button"
-                    class="button history-action-pill"
-                    id="saved-sessions-new"
+                    class="button rail-vault-pill"
+                    id="vault-trigger"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    title="Pack your chats into a .zip, with secrets taken out"
                   >
-                    + New chat
+                    <span id="vault-label">Export chats</span>
+                    <span class="vault-pill-state" id="vault-pill-state">Off</span>
                   </button>
+                  <button type="button" class="button" id="saved-sessions-new">New chat</button>
                   <button
                     type="button"
-                    class="button history-ghost-btn"
+                    class="button"
                     id="saved-sessions-refresh"
                   >
                     Refresh
@@ -3719,8 +3713,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Permissions</strong>
-          <small>Control approvals for edits, commands, and browser actions.</small>
+          <strong>What the agent may do</strong>
+          <small>Without asking you first.</small>
         </div>
         <button
           type="button"
@@ -3735,112 +3729,82 @@
       <div class="models-banner" id="perm-feedback" hidden></div>
 
       <div class="perm-options" id="perm-options">
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="ask"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Guarded (Ask)</strong>
-            <span class="perm-tier-tag">Careful</span>
-          </div>
-          <span>Require approval before editing files, running commands, or changing pages.</span>
+        <button type="button" class="perm-option" data-gate="ask" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Ask first</strong>
+          </span>
+          <span>Asks before every change and every command.</span>
         </button>
-
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="dev"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Dev Allowlist</strong>
-            <span class="perm-tier-tag">Safe Dev</span>
-          </div>
-          <span>Auto-approve workspace edits &amp; safe dev commands; hard-deny secret reads.</span>
-        </button>
-
-        <button
-          type="button"
-          class="perm-option active"
-          data-gate="workspace"
-          aria-pressed="true"
-        >
-          <div class="perm-option-head">
-            <strong>Workspace Auto</strong>
+        <button type="button" class="perm-option active" data-gate="workspace" aria-pressed="true">
+          <span class="perm-option-head">
+            <strong>This project</strong>
             <span class="perm-tier-tag">Default</span>
-          </div>
-          <span>Auto-approve edits inside the project. Commands stay in the sandbox and ask before leaving it.</span>
+          </span>
+          <span>Works freely in this folder. Commands run in a sandbox and ask before they leave it.</span>
+        </button>
+        <button type="button" class="perm-option danger" data-gate="free" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Full access</strong>
+          </span>
+          <span>Never asks. Commands can change whatever you can change, and use the internet.</span>
         </button>
 
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="full_auto"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Full Auto (Sandboxed)</strong>
-            <span class="perm-tier-tag">Sandboxed</span>
+        <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
+          <p>Without questions and without the sandbox, a mistake can reach any file of yours. It stays on, here and in the terminal, until you choose another level. A spending limit still holds.</p>
+          <div class="secondary-actions">
+            <button type="button" class="button btn-xs" id="perm-full-confirm-btn">Turn on full access</button>
+            <button type="button" class="button quiet btn-xs" id="perm-full-cancel-btn">Cancel</button>
           </div>
-          <span>Seatbelt-confined autonomous mode with secret-read deny &amp; blocked git push.</span>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          class="perm-option danger"
-          data-gate="free"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Full Access</strong>
-            <span class="perm-tier-tag warn">Unrestricted</span>
-          </div>
-          <span>Run tools and commands without confirmation prompts and without the sandbox.</span>
-        </button>
-      </div>
+        <label class="perm-flag-row" for="perm-network" id="perm-network-row" hidden>
+          <input type="checkbox" id="perm-network" />
+          <span>
+            <strong>Commands may use the internet</strong>
+            <small>In this folder, and still inside the sandbox. While it is off, a command that needs it asks you first.</small>
+          </span>
+        </label>
 
-      <div class="perm-flags">
+        <details class="perm-more" id="perm-more">
+          <summary>More choices</summary>
+        <button type="button" class="perm-option" data-gate="dev" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Safe commands</strong>
+          </span>
+          <span>Edits files here and runs known build and test commands. Asks before the rest.</span>
+        </button>
+        <button type="button" class="perm-option" data-gate="full_auto" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>On its own</strong>
+          </span>
+          <span>Never asks and never leaves the sandbox. It cannot push to a remote.</span>
+        </button>
+        <label class="perm-flag-row" for="perm-no-push">
+          <input type="checkbox" id="perm-no-push" />
+          <span>
+            <strong>Never push</strong>
+            <small>Refuses <code>git push</code> and everything like it.</small>
+          </span>
+        </label>
         <label class="perm-flag-row" for="perm-ultraspeed">
           <input type="checkbox" id="perm-ultraspeed" />
           <span>
             <strong>Faster runs</strong>
-            <small>Keeps prompts cache-friendly, hints the model to run tools in parallel, and sets up <code>sccache</code></small>
+            <small>More work side by side, and compiled code kept between builds (<code>sccache</code>).</small>
           </span>
         </label>
         <label class="perm-flag-row" for="perm-unplugged">
           <input type="checkbox" id="perm-unplugged" />
           <span>
             <strong>Unplugged</strong>
-            <small>One tool and a meter after each step; the model may edit its own context. Permissions, the sandbox and the spend limit still apply (<code>--unplugged</code>)</small>
+            <small>One tool, and a meter after each step. The model may edit its own context.</small>
           </span>
         </label>
-        <label class="perm-flag-row" for="perm-no-push">
-          <input type="checkbox" id="perm-no-push" />
-          <span>
-            <strong>Block <code>git push</code></strong>
-            <small>Hard-block remote pushes at the floor (<code>--no-push</code>)</small>
-          </span>
-        </label>
-      </div>
-
-      <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
-        <p>
-          <strong>Confirm Full Access?</strong> Agents and CLI workers can edit files and run commands without prompts, and commands run outside the sandbox, with the network on. It stays on, here and in the terminal, until you choose another level. A spending limit still holds.
-        </p>
-        <div class="secondary-actions">
-          <button type="button" class="button secondary btn-xs" id="perm-full-confirm-btn">
-            Confirm Full Access
-          </button>
-          <button type="button" class="button quiet btn-xs" id="perm-full-cancel-btn">
-            Cancel
-          </button>
-        </div>
+        </details>
       </div>
 
       <div class="theme-pop-hint" id="perm-shortcut-hint">
-        Tip: Type <code>/perm ask</code>, <code>/perm dev</code>, <code>/perm workspace</code>, <code>/perm full-auto</code>, or <code>/perm full</code> anytime in chat.
+        In the chat: <code>/perm ask</code>, <code>/perm project</code> or <code>/perm full</code>.
       </div>
     </aside>
 
