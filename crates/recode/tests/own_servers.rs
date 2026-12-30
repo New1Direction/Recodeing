@@ -30,13 +30,13 @@ fn run(state: &Path, project: &Path, network: &str, command: &str) -> String {
         .output()
         .unwrap();
     let lines = String::from_utf8_lossy(&out.stdout).into_owned();
-    let results = lines.lines().filter_map(|line| {
+    let mut results = lines.lines().filter_map(|line| {
         let line: Value = serde_json::from_str(line).ok()?;
         let block = &line["message"]["content"][0];
         (block["type"] == "tool_result").then(|| block["content"].to_string())
     });
     results
-        .last()
+        .next_back()
         .unwrap_or_else(|| panic!("no result: {out:?}"))
 }
 
