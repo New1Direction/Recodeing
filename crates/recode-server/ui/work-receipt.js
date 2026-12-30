@@ -117,7 +117,7 @@
     card.append(first, wrong);
 
     const more = [
-      btn("Step by step", "button quiet btn-xs", () => globalThis.RecodeFileTour?.open?.("working"), "Goes through the changes one file at a time"),
+      btn("Step by step", "button quiet btn-xs", () => openChangesModal("steps", { range: "working" }), "Goes through the changes one file at a time"),
       action("Save a checkpoint", async (b) => {
         await api("POST", "/api/changes/checkpoint", { label: "After an answer" });
         b.textContent = "Checkpoint saved";
@@ -155,9 +155,9 @@
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
     const title = make("strong", null, "How the page looks");
     globalThis.rcSetIconText?.(title, "eye", "How the page looks", 14);
-    const head = partOf("div", "ft-lib-head", title);
+    const head = partOf("div", "rebot-card-top", title);
     if (!audit.browser_captured) head.append(make("span", "rebot-card-meta", "Without a picture: only its code was read"));
-    const entry = partOf("article", "entry assistant ft-lib-entry", head, make("p", "ft-lib-summary", audit.summary || ""));
+    const entry = partOf("article", "entry assistant rebot-card", head, make("p", null, audit.summary || ""));
     if (audit.screenshot_path && globalThis.RecodeChatMedia?.createMediaCard) {
       entry.append(globalThis.RecodeChatMedia.createMediaCard({
         kind: "image",

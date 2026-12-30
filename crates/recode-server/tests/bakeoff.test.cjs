@@ -67,6 +67,15 @@ test("both sides can have any model that is connected, and neither gets words th
   assert.deepEqual({ ...body.variant_b }, { label: "Gemini 4 Neon", provider: "gemini", model: "gemini-4-neon", style_hint: "" });
 });
 
+test("the changes of either side are shown step by step", async () => {
+  const { page, click, document } = await dialog([bakeOff("bake_1")]);
+  const opened = [];
+  page.openChangesModal = (where, { range }) => opened.push([where, range]);
+  await click("See the changes", 1);
+  assert.deepEqual(opened, [["steps", "HEAD..bakeoff/bake_1-b"]]);
+  assert.equal(document.querySelector(".sheet"), null, "the comparison is out of the way");
+});
+
 test("a comparison in another project offers no button to keep a result", async () => {
   const { buttons, text } = await dialog([bakeOff("bake_1", { is_of_open_project: false })]);
   assert.equal(buttons("Keep A").length, 0);

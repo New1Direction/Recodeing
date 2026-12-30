@@ -127,7 +127,9 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
 
     // 1. Static new UI scripts & CSS are served
     for asset in [
-        "/file-tour.js",
+        "/changes-tabs.js",
+        "/diff-view.js",
+        "/diff-view.css",
         "/orb-fleet.js",
         "/multiplayer.js",
         "/shared-room.js",

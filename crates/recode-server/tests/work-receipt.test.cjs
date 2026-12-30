@@ -20,6 +20,7 @@ async function answered({ files = ["src/limit.mjs", "tests/limit.test.mjs"], mis
     answers: { "GET /api/changes": () => CHANGED, "GET /api/undo": () => ({ newest: { files, missed } }), ...answers },
   });
   page.load("work-receipt.js");
+  page.loadsParts("diff-view", "changes-view", "changes-tabs");
   a.say(system("notice", { level: "info", text: "Model response for step 1 is arriving." }));
   a.keep(reply("The window slides now."), system("turn_finished", { stop_reason: "end_turn" }), system("idle"));
   await page.pass(500);
@@ -49,7 +50,18 @@ test("a press on a file shows its changes", async () => {
   card().querySelectorAll(".wr-file")[1].click();
   await pass(50);
   assert.equal($("changes-modal").hidden, false);
-  assert.match($("changes-file-list").querySelector(".selected").textContent, /tests\/limit\.test\.mjs/);
+  assert.equal($("changes-modal").querySelector(".changes-file[aria-current]").title, "tests/limit.test.mjs");
+});
+
+test("Step by step opens the changes there, and not beside them", async () => {
+  const { $, press, asked } = await answered({
+    answers: { "GET /api/changes/tour/ranges": () => ({ presets: [] }), "POST /api/changes/tour": () => ({ range: "working", overview: "2 files changed.", steps: [] }) },
+  });
+  await press("More");
+  await press("Step by step");
+  assert.equal($("changes-modal").hidden, false);
+  assert.equal($("changes-modal").querySelector("[role=tab][aria-selected=true]").textContent, "Step by step");
+  assert.deepEqual(asked.filter((one) => one.what === "POST /api/changes/tour").map((one) => one.body.range), ["working"]);
 });
 
 test("the card has two buttons and the rest behind a third, written like the rest of the page", async () => {

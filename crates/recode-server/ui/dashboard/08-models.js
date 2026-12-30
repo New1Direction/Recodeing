@@ -30,29 +30,30 @@ function closeModelsModal() {
   }
 }
 
-const partsAsked = new Map();
+const partFiles = new Map();
+
+/** Loads a script or a style, once. One that did not come can be asked for again. */
+function loadFile(where) {
+  if (!partFiles.has(where)) {
+    partFiles.set(where, new Promise((resolve, reject) => {
+      const file = where.endsWith(".css")
+        ? Object.assign(document.createElement("link"), { rel: "stylesheet", href: where })
+        : Object.assign(document.createElement("script"), { src: where });
+      file.onload = () => resolve();
+      file.onerror = () => {
+        partFiles.delete(where);
+        file.remove();
+        reject(new Error(`${where.slice(2)} did not load`));
+      };
+      document.head.append(file);
+    }));
+  }
+  return partFiles.get(where);
+}
 
 /** Loads a part of the page that has files of its own (ui/<name>.js, and ui/<name>.css), the first time it is needed. */
 function loadPart(name, { hasStyle = false } = {}) {
-  if (!partsAsked.has(name)) {
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = `./${name}.css`;
-    if (hasStyle) document.head.append(style);
-    partsAsked.set(name, new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = `./${name}.js`;
-      script.onload = () => resolve();
-      script.onerror = () => {
-        partsAsked.delete(name);
-        script.remove();
-        style.remove();
-        reject(new Error(`${name}.js did not load`));
-      };
-      document.head.append(script);
-    }));
-  }
-  return partsAsked.get(name);
+  return Promise.all([loadFile(`./${name}.js`), ...(hasStyle ? [loadFile(`./${name}.css`)] : [])]);
 }
 
 /** Opens a sheet of cloud-sheets.js: `previewLink`, `alwaysOnApp`, `changeApp` or `buildMac`. */
@@ -120,6 +121,16 @@ async function withHistory(work) {
     return await work(globalThis.RecodeHistory);
   } catch (error) {
     showMagicToast("That did not work", error.message, "error");
+  }
+}
+
+/** `/librarian words`, asked in the chat that `here` belongs to. */
+async function askLibrarian(words, here) {
+  try {
+    await loadPart("librarian");
+    await here(() => globalThis.RecodeLibrarian.ask(words));
+  } catch (error) {
+    here(() => entry("warning", "Librarian", "", error.message));
   }
 }
 

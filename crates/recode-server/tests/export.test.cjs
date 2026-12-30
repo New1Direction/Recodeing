@@ -173,7 +173,7 @@ test("a shared room gets the cards that other parts of the page add to the conve
   const shown = page();
   shown.say("user", "Hello");
   const card = new Element("article");
-  card.className = "entry assistant ft-lib-entry";
+  card.className = "entry assistant librarian-answer";
   card.textContent = "Librarian: three files";
   shown.ui.timeline.append(card);
   assert.deepEqual(sharedWithARoom(shown), [["user", "Hello"], ["assistant", "Librarian: three files"]]);

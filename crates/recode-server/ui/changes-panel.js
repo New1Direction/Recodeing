@@ -13,6 +13,13 @@ let changesShown = 0;
 
 // ---- what is said about it ----
 
+/** A text for a person, with the names that stand in backticks as code. For `append`. */
+function withCode(text) {
+  const parts = text.split("`");
+  if (parts.length % 2 === 0) return [text];
+  return parts.map((part, at) => (at % 2 ? textIn("code", part) : part));
+}
+
 /** What else has changed in the repository when the project is a folder of it, or "". */
 function outsideSummary(outside) {
   const count = Number(outside?.count || 0);
@@ -97,6 +104,7 @@ function sayOfChanges(text, tone = "", undo = null) {
     return;
   }
   setBanner(banner, text, tone);
+  banner.replaceChildren(...withCode(text));
   if (!undo) return;
   const button = document.createElement("button");
   button.type = "button";

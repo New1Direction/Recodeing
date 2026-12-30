@@ -258,32 +258,6 @@
   border-top: 1px solid var(--border-soft);
 }
 
-.rc-diff-hunk-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.diff-line-row {
-  position: relative;
-}
-
-.rc-diff-line-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 110ms ease;
-  padding-right: 6px;
-  flex-shrink: 0;
-}
-
-.diff-line-row:hover .rc-diff-line-actions,
-.diff-line-row:focus-within .rc-diff-line-actions {
-  opacity: 1;
-}
-
 .rc-ctx-item {
   display: flex;
   align-items: center;

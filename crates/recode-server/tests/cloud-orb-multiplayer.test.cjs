@@ -9,7 +9,11 @@ const { dashboardScript } = require("./page_script.cjs");
 const UI_DIR = path.join(__dirname, "..", "ui");
 const NEW_FILES = [
   "rc-icons.js",
-  "file-tour.js",
+  "changes-panel.js",
+  "changes-view.js",
+  "changes-tabs.js",
+  "diff-view.js",
+  "librarian.js",
   "orb-fleet.js",
   "multiplayer.js",
   "shared-room.js",
@@ -34,7 +38,7 @@ const NEW_FILES = [
   "builder-launch.css",
 ];
 
-test("Remote agent, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
+test("Remote agent, Changes, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
   for (const file of NEW_FILES) {
     const src = fs.readFileSync(path.join(UI_DIR, file), "utf8");
     if (file.endsWith(".js")) {
@@ -44,44 +48,6 @@ test("Remote agent, File Tour, and Multiplayer UI assets parse cleanly with zero
     assert.equal(src.includes("outer" + "HTML"), false, `${file} must use pure DOM APIs`);
     assert.equal(/\bPuck\b/i.test(src), false, `${file} must not reference legacy name`);
   }
-});
-
-test("file-tour.js routes external owner/repo /librarian queries while preserving local symbol queries", () => {
-  const src = fs.readFileSync(path.join(UI_DIR, "file-tour.js"), "utf8");
-  const sandbox = {
-    location: { origin: "http://127.0.0.1:4190", pathname: "/" },
-    sessionStorage: { getItem: () => null },
-    document: {
-      readyState: "complete",
-      getElementById: () => null,
-      querySelector: () => null,
-      createElement: (tag) => ({
-        tagName: tag,
-        style: {},
-        classList: { add() {}, remove() {}, toggle() {} },
-        append() {},
-        replaceChildren() {},
-        addEventListener() {},
-        setAttribute() {},
-      }),
-      addEventListener() {},
-    },
-    window: {},
-    Event: class {},
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(src, sandbox, { filename: "file-tour.js" });
-
-  const parse = sandbox.RecodeFileTour.parseExternalLibrarianInput;
-  assert.deepEqual(
-    { ...parse("/librarian tokio-rs/axum how does Router::merge work?") },
-    { repo: "tokio-rs/axum", query: "how does Router::merge work?" },
-  );
-  assert.deepEqual(
-    { ...parse("/lib https://github.com/serde-rs/json Value enum") },
-    { repo: "https://github.com/serde-rs/json", query: "Value enum" },
-  );
-  assert.equal(parse("/librarian parse_line_local_symbol"), null);
 });
 
 test("a task from Home runs in a chat, in the background, as a swarm or on another computer", () => {

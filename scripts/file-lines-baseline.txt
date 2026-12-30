@@ -42,10 +42,10 @@
 1385 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 815 crates/recode-server/ui/bots.js
-8612 crates/recode-server/ui/dashboard.css
-3736 crates/recode-server/ui/index.html
+8212 crates/recode-server/ui/dashboard.css
+3627 crates/recode-server/ui/index.html
 868 crates/recode-server/ui/mobile.css
-1343 crates/recode-server/ui/src/browser_os.ts
+1217 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1041 crates/recode-server/ui/swarms.css
 2298 crates/recode-server/ui/swarms.js

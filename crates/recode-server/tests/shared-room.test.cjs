@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const { Event, smallDocument } = require("./small_dom.cjs");
 const { oddWords } = require("./writing.cjs");
 
-const STEP = (step, file) => ({ step, path: file, chapter: "Core", headline: `What ${file} does now`, narrative: "It rounds.", anchor_line: 8, diff: "+x", added: 1, removed: 0 });
+const STEP = (step, file) => ({ step, path: file, chapter: "Core", headline: `What ${file} does now`, narrative: "It rounds.", anchor_line: 8, added: 1, removed: 0, hunks: [{ header: "@@ -7,1 +7,2 @@", lines: [" const cents = 3;", `+round(${step})`] }] });
 const ROOM = {
   title: "shop", project_name: "shop", range: "main..HEAD", permission: "co_steer", peers: [{ name: "Ann" }],
   messages: [{ role: "user", author: "Host", text: "Round the prices" }, { role: "co_steer", author: "Ann", text: "Try floor()", pending_steer: true }],
@@ -32,7 +32,7 @@ async function open(answers = {}) {
       return { ok: code < 300, status: code, json: async () => said };
     },
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/shared-room.js"), "utf8"), context);
+  for (const name of ["diff-view.js", "shared-room.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui", name), "utf8"), context);
   const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done)); };
   await settle();
   const root = document.getElementById("mp-shared-root");
@@ -73,6 +73,13 @@ test("a comment goes to the file and the line that are on the screen", async () 
   const { body } = asked.find((one) => one.what === "POST /comments");
   assert.deepEqual([body.path, body.line, body.body], ["src/tax.mjs", 8, "And the tax?"]);
   assert.equal(comment.value, "");
+});
+
+test("a guest sees the lines as the host does, with their numbers and without buttons that are not for them", async () => {
+  const { root } = await open();
+  const rows = root.querySelectorAll(".diff-row");
+  assert.deepEqual(rows.map((row) => [row.querySelector(".diff-number").textContent, row.querySelector(".diff-text").textContent]), [["7", "const cents = 3;"], ["8", "round(1)"]]);
+  assert.equal(root.querySelector(".diff").querySelectorAll("button").length, 0);
 });
 
 test("the page of a guest is written like the rest of the app", async () => {

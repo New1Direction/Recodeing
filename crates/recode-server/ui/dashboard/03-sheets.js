@@ -30,10 +30,14 @@ function openSheet(title, content, { wide = false, onClose = null } = {}) {
   sheet.addEventListener("click", (event) => { if (isBeside && event.target === sheet) closeSheet(); });
   openedSheet = { sheet, onClose, cameFrom: document.activeElement };
   document.body.append(sheet);
-  // Nothing behind the sheet can be reached, also not with the Tab key.
-  if (appShell) appShell.inert = true;
+  reachBehind(false);
   card.focus();
   startInSheet();
+}
+
+/** Nothing behind a sheet can be reached, also not with the Tab key: the page, and the changes beside it. */
+function reachBehind(canBe) {
+  for (const behind of [appShell, ui["changes-modal"]]) if (behind) behind.inert = !canBe;
 }
 
 /** The first field is ready to write in, unless the person went on already. A sheet that loads its fields asks again. */
@@ -48,7 +52,7 @@ function closeSheet() {
   openedSheet = null;
   const hadFocus = sheet.contains(document.activeElement);
   sheet.remove();
-  if (appShell) appShell.inert = false;
+  reachBehind(true);
   if (hadFocus) cameFrom?.focus?.();
   onClose?.();
 }

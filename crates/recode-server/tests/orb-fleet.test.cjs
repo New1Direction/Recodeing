@@ -17,7 +17,7 @@ async function open(answers, page = "orbs") {
   await shown.settle();
   shown.load("orb-fleet.js");
   const tours = [];
-  shown.page.RecodeFileTour = { open: (range) => tours.push(range) };
+  shown.page.openChangesModal = (page, { range }) => tours.push([page, range]);
   await shown.page.RecodeOrbFleet.open("", page);
   await shown.settle();
   const sheet = shown.document.querySelector(".sheet");
@@ -37,7 +37,7 @@ const pulled = async (answer) => {
 
 test("work that is on the branch of the card is shown at once", async () => {
   const { tours, document } = await pulled({ branch: "orb/1", other_branches: [], tour_range: "HEAD..orb/1", message: "m" });
-  assert.deepEqual(tours, ["HEAD..orb/1"]);
+  assert.deepEqual(tours, [["steps", "HEAD..orb/1"]]);
   assert.equal(document.querySelector(".sheet"), null);
 });
 
@@ -49,7 +49,7 @@ test("the person reads where the work is before looking at it when it is elsewhe
     const said = sheet.querySelectorAll("pre").find((one) => one.textContent === message);
     assert.equal(said?.hidden, false);
     await press("See the changes");
-    assert.deepEqual(tours, ["HEAD..x"]);
+    assert.deepEqual(tours, [["steps", "HEAD..x"]]);
   }
 });
 

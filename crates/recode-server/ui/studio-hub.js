@@ -365,7 +365,7 @@
       buildMenuItem("pin", "Standing checks", "Know when a page or a command breaks", "",
         () => globalThis.RecodePins?.openModal?.()),
       buildMenuItem("compass", "Step by step", "A walk through the changes, in the order that explains them", "",
-        () => globalThis.RecodeFileTour?.open?.("working")),
+        () => openChangesModal("steps", { range: "working" })),
       buildMenuItem("book", "What Recodeing remembers", "Notes from earlier chats in this project", "",
         () => globalThis.RecodeWorkReceipt?.openLessonsModal?.()),
     );

@@ -108,7 +108,7 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
     asked.push({ what: `${method} ${where}`, headers, body: typeof body === "string" ? JSON.parse(body) : body });
     const answer = await known[`${method} ${where}`]?.(asked.at(-1));
     const is = answer ? (answer.code ?? 200) : 404;
-    return { ok: is < 400, status: is, headers: { get: () => "application/json" }, json: async () => answer ?? {} };
+    return { ok: is < 400, status: is, headers: { get: () => "application/json" }, body: answer?.stream, json: async () => answer ?? {} };
   };
 
   const listeners = new Node("#window");
@@ -198,6 +198,13 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
     sized: (target, height) => { for (const run of measured) run([{ target, contentRect: { height } }]); },
     /** Runs another script of the page, as index.html does after the ones above. */
     load: (name) => vm.runInContext(ui(name), page, { filename: name }),
+    /** Loads these files as a browser does: each when the page asks for it, and once. */
+    loadsParts(...names) {
+      const waiting = new Set(names);
+      page.loadPart = async (name) => {
+        if (waiting.delete(name)) vm.runInContext(ui(`${name}.js`), page, { filename: `${name}.js` });
+      };
+    },
     /** All that the reader sees: the page without the list on the left and without what is hidden. */
     screen() {
       const seen = document.body.cloneNode(true);

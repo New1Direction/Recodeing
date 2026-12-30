@@ -3,9 +3,6 @@
 const { openWith, words } = require("./at_the_page.cjs");
 const { Event } = require("./small_dom.cjs");
 
-/** The files that the panel loads when it is opened. */
-const LAZY = ["diff-view", "changes-view", "changes-tabs"];
-
 const hunk = (header, ...lines) => ({
   index: 0, header, lines, added: lines.filter((line) => line[0] === "+").length, removed: lines.filter((line) => line[0] === "-").length,
 });
@@ -30,16 +27,6 @@ const DOC = newFile("docs/limit.md", "# Limits", "", "One.");
 const IN_GIT = { is_git_repo: true, branch: "fix/limits", files: [SRC, TEST, DOC], more: 0, outside: { count: 0, names: [] }, notes: [], checkpoints: [] };
 const PLAIN = { ...IN_GIT, is_git_repo: false, branch: null };
 
-/** Makes a page load the panel's files as a browser does: when they are asked for, and once. */
-function loadsParts(page) {
-  const loaded = new Set();
-  page.page.loadPart = async (name) => {
-    if (!LAZY.includes(name) || loaded.has(name)) return;
-    loaded.add(name);
-    page.load(`${name}.js`);
-  };
-}
-
 /** Opens the page and, unless `isClosed`, the panel. `view` is what the server says is different; it can be changed later. */
 async function withChanges(view = IN_GIT, answers = {}, { isClosed = false, files = [] } = {}) {
   const server = { view };
@@ -49,7 +36,7 @@ async function withChanges(view = IN_GIT, answers = {}, { isClosed = false, file
     "GET /api/changes/tour/ranges": () => ({ presets: [{ id: "working", label: "Not committed yet" }] }),
     ...answers,
   });
-  loadsParts(page);
+  page.loadsParts("diff-view", "changes-view", "changes-tabs");
   const panel = page.$("changes-modal");
   const open = async (...how) => {
     page.page.openChangesModal(...how);
@@ -81,4 +68,4 @@ async function withChanges(view = IN_GIT, answers = {}, { isClosed = false, file
   };
 }
 
-module.exports = { DOC, IN_GIT, PLAIN, SRC, TEST, changedFile, hunk, loadsParts, newFile, withChanges };
+module.exports = { DOC, IN_GIT, PLAIN, SRC, TEST, changedFile, hunk, newFile, withChanges };

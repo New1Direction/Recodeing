@@ -1,210 +1,4 @@
-/* Changes step by step, answers about another repository, shared chats, comparing and publishing. */
-
-/* ---- Changes, step by step ---- */
-.ft-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 10px 0 12px;
-  padding: 13px 14px;
-  border-radius: var(--r-3);
-  border: 1px solid color-mix(in srgb, var(--mint) 32%, var(--border));
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-}
-
-.ft-panel[hidden] {
-  display: none !important;
-}
-
-#changes-tour-btn.is-open {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.ft-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ft-range-select {
-  flex: 1;
-  min-width: 180px;
-  height: 30px;
-  font-size: 12.5px;
-}
-
-.ft-overview {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.48;
-  color: var(--muted);
-}
-
-.ft-step-pills {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 3px;
-}
-
-.ft-step-pill {
-  white-space: nowrap;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-  font: 500 11.5px/1 var(--font-ui);
-  cursor: pointer;
-}
-
-.ft-step-pill.is-active {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-  font-weight: 600;
-}
-
-.ft-stop-card {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 11px 12px;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--card) 88%, transparent);
-}
-
-.ft-stop-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ft-badges,
-.ft-nav-btns,
-.ft-symbols {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ft-chapter-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.ft-risk-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  background: rgba(251, 191, 36, 0.14);
-  color: #fbbf24;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.ft-stop-title {
-  font-size: 13.5px;
-  color: var(--text);
-}
-
-.ft-stop-narrative {
-  margin: 0;
-  font-size: 12.2px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.ft-sym {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  padding: 2px 7px;
-  border-radius: var(--r-1);
-  border: 1px solid var(--border-soft);
-  background: var(--panel);
-  color: var(--text);
-}
-
-.ft-loading {
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 4px 2px;
-}
-
-.ft-loading.is-err {
-  color: var(--coral);
-}
-
-/* ---- External Librarian Chat Card ---- */
-.ft-lib-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.ft-lib-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.ft-lib-summary {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.ft-lib-matches {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ft-lib-match {
-  padding: 9px 11px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.ft-lib-snippet {
-  margin: 0;
-  padding: 7px 9px;
-  border-radius: var(--r-2);
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.45;
-  overflow-x: auto;
-  color: var(--text);
-}
+/* Shared chats, comparing and publishing. */
 
 /* ---- Remote agents & Multiplayer Modals ---- */
 .orb-modal-card {
@@ -226,6 +20,14 @@
 #mp-share-trigger.is-live {
   border-color: var(--mint-border);
   color: var(--mint);
+}
+
+/* An address that is long, and is read rather than pressed. */
+.mp-link {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 .mp-team-box {
@@ -310,6 +112,12 @@
   gap: 4px;
 }
 
+.mp-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .mp-msg.is-co_steer {
   border-color: var(--mint-border);
 }
@@ -323,11 +131,6 @@
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
-}
-
-.mp-diff-pre {
-  max-height: 280px;
-  overflow-y: auto;
 }
 
 @media (max-width: 880px) {

@@ -89,7 +89,7 @@
     try {
       if (!isOpen()) return await count();
       await Promise.all([refresh(), loadThreads()]);
-      if (task && !$('board-changes').querySelector('.diff-inline-editor, .board-send :focus')) await drawChanges();
+      if (task && !$('board-changes').querySelector('.diff-write, .board-send :focus')) await drawChanges();
     } catch {
       // The next change brings it.
     }
@@ -220,86 +220,38 @@
     $('board-overview').hidden = false;
   }
 
-  /** The field for a comment, under the line that it is about. */
-  function writeComment(row, file, line) {
-    $('board-changes').querySelector('.diff-inline-editor')?.remove();
-    const form = el('form', 'diff-inline-editor');
-    const field = el('input');
-    field.type = 'text';
-    field.maxLength = 2000;
-    field.setAttribute('aria-label', `Comment on line ${line} of ${file}`);
-    field.placeholder = 'What should be different here?';
-    const save = el('button', 'button btn-xs', 'Add');
-    save.type = 'submit';
-    form.append(field, save, button('Cancel', () => form.remove(), 'pill-btn'));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const body = field.value.trim();
-      if (!body) return;
-      void attempt(async () => {
-        await api('/api/changes/comments', 'POST', { target_id: task, file_path: file, line_num: line, body });
-        await drawChanges();
-      }, save);
-    });
-    row.after(form);
-    field.focus();
-  }
-
-  function drawComment(comment) {
-    const row = el('div', `diff-inline-comment${comment.resolved ? ' is-resolved' : ''}`);
-    row.append(el('span', '', comment.body), button('Remove', async () => {
-      await api(`/api/changes/comments/${encodeURIComponent(comment.id)}`, 'DELETE');
-      await drawChanges();
-    }, 'pill-btn'));
-    return row;
-  }
-
-  /** One changed file. The number of a line is a button for a comment on it. */
-  function drawFile(file, comments) {
+  /** One changed file with its lines, and the comments on them. */
+  function drawFile(id, file, comments) {
+    const at = `/api/changes?worktree_id=${encodeURIComponent(id)}&file=${encodeURIComponent(file.path)}`;
     const box = el('details', 'board-file');
     box.open = true;
     const head = el('summary', '', file.path);
-    head.append(el('span', '', `+${file.added} −${file.removed}`));
-    box.append(head);
-    if (!file.diff) {
-      box.append(el('p', '', 'This file has no text to show.'));
-      return box;
-    }
-    let line = 0;
-    let isInside = false;
-    const drawn = new Set();
-    for (const text of file.diff.replace(/\n$/, '').split('\n')) {
-      const start = /^@@ .*\+(\d+)/.exec(text);
-      if (start) {
-        line = Number(start[1]);
-        isInside = true;
-        box.append(el('div', 'diff-line diff-hunk', text));
-        continue;
-      }
-      if (!isInside) continue;
-      if (text.startsWith('\\')) {
-        box.append(el('div', 'diff-line diff-hunk', text.slice(2)));
-        continue;
-      }
-      const sort = { '+': 'add', '-': 'del' }[text[0]] || 'ctx';
-      const at = line;
-      const row = el('div', 'diff-line-row');
-      const number = el('button', 'board-line', sort === 'del' ? '' : String(at));
-      number.type = 'button';
-      number.title = `Comment on line ${at}`;
-      number.addEventListener('click', () => writeComment(row, file.path, at));
-      row.append(number, el('span', `diff-line diff-line-${sort}`, text));
-      box.append(row);
-      if (sort !== 'del') {
-        for (const comment of comments.filter((one) => one.line_num === at)) {
-          drawn.add(comment);
-          box.append(drawComment(comment));
-        }
-        line += 1;
-      }
-    }
-    // A comment on a line that is no longer in the change is still there.
-    box.append(...comments.filter((one) => !drawn.has(one)).map(drawComment));
+    const counts = [file.added && `+${file.added}`, file.removed && `−${file.removed}`].filter(Boolean).join(' ');
+    if (counts) head.append(el('span', '', counts));
+    box.append(head, RecodeDiff.draw(file, {
+      comments: comments.map((one) => ({
+        line: one.line_num,
+        text: one.body,
+        by: one.resolved ? 'Sent to the agent' : '',
+        async remove() {
+          await api(`/api/changes/comments/${encodeURIComponent(one.id)}`, 'DELETE');
+          await drawChanges();
+        },
+      })),
+      async onComment({ line, text }) {
+        await api('/api/changes/comments', 'POST', { target_id: id, file_path: file.path, line_num: line, body: text });
+        await drawChanges();
+        // All lines were drawn again. The cursor goes back to the one that the comment is about.
+        const now = [...$('board-changes').children].find((one) => one.dataset.path === file.path);
+        [...(now?.querySelectorAll('.diff-number') ?? [])].find((one) => one.textContent === String(line))?.focus();
+      },
+      onClose: () => void renew(),
+      async whole() {
+        const { files } = await api(at);
+        box.replaceWith(drawFile(id, files[0], comments));
+      },
+    }));
+    box.dataset.path = file.path;
     return box;
   }
 
@@ -308,6 +260,7 @@
     const [changes, said] = await Promise.all([
       api(`/api/changes?worktree_id=${encodeURIComponent(id)}`),
       api(`/api/changes/comments?target_id=${encodeURIComponent(id)}`),
+      loadPart('diff-view', { hasStyle: true }),
     ]);
     if (task !== id) return;
     const as = JSON.stringify([id, changes, said]);
@@ -319,9 +272,10 @@
     place.replaceChildren();
     const head = el('div', 'board-changes-head');
     head.append(el('h2', '', files.length === 0 ? 'It changed no files' : `It changed ${files.length} file${files.length === 1 ? '' : 's'}`));
-    place.append(head, ...files.map((file) => drawFile(file, comments.filter((one) => one.file_path === file.path))));
-    const elsewhere = comments.filter((one) => !files.some((file) => file.path === one.file_path));
-    place.append(...elsewhere.map(drawComment));
+    // What was said about a file stays, also when the agent has put the file back since.
+    const others = new Set(comments.map((one) => one.file_path).filter((path) => !files.some((file) => file.path === path)));
+    const all = [...files, ...[...others].map((path) => ({ path, diff: 'This file is as it was before.' }))];
+    place.append(head, ...all.map((file) => drawFile(id, file, comments.filter((one) => one.file_path === file.path))));
     const open = comments.filter((one) => !one.resolved).length;
     if (files.length === 0 && open === 0) return;
     const back = el('form', 'board-send');

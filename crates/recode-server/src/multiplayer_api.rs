@@ -227,7 +227,9 @@ async fn serve_shared_room_html(AxumPath(token): AxumPath<String>) -> Response {
   <title>A shared chat, Recodeing</title>
   <link rel="stylesheet" href="/dashboard.css" />
   <link rel="stylesheet" href="/rebot-home.css" />
+  <link rel="stylesheet" href="/diff-view.css" />
   <link rel="stylesheet" href="/cloud-multiplayer.css" />
+  <script src="/diff-view.js" defer></script>
   <script src="/shared-room.js" defer></script>
 </head>
 <body class="mp-standalone-body">

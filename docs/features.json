@@ -8269,6 +8269,11 @@
         "crates/recode-server/src/changes_api/view.rs",
         "crates/recode-server/src/chat_visuals_assets.rs",
         "crates/recode-server/ui/changes-panel.js",
+        "crates/recode-server/ui/changes-view.js",
+        "crates/recode-server/ui/changes-view.css",
+        "crates/recode-server/ui/diff-view.js",
+        "crates/recode-server/ui/diff-view.css",
+        "crates/recode-server/src/page_files.rs",
         "crates/recode-server/src/project_git.rs",
         "crates/recode-ext/src/folder_files.rs",
         "crates/recode-ext/src/turn_undo/start.rs",
@@ -8279,6 +8284,8 @@
         "crates/recode-server/tests/change-review.test.cjs",
         "crates/recode-server/src/tests/files.rs",
         "crates/recode-server/tests/any_folder_http.rs",
+        "crates/recode-server/tests/changes-view.test.cjs",
+        "crates/recode-server/tests/diff-view.test.cjs",
         "crates/recode-server/tests/changes-without-git.test.cjs"
       ],
       "depends_on": [
@@ -8298,6 +8305,10 @@
         "http_routes_dashboard": [
           "GET /api/changes",
           "GET /changes-panel.js",
+          "GET /changes-view.js",
+          "GET /changes-view.css",
+          "GET /diff-view.js",
+          "GET /diff-view.css",
           "POST /api/changes/keep"
         ],
         "page_slash_commands": [
@@ -8322,10 +8333,14 @@
         "crates/recode-server/ui/dashboard/12-workspaces.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/changes_api/checkpoints.rs",
-        "crates/recode-server/src/changes_api/snapshot.rs"
+        "crates/recode-server/src/changes_api/snapshot.rs",
+        "crates/recode-server/ui/changes-panel.js",
+        "crates/recode-server/ui/changes-tabs.js"
       ],
       "tests": [
         "crates/recode-server/src/tests/files.rs",
+        "crates/recode-server/tests/checkpoints.test.cjs",
+        "crates/recode-server/tests/changes-tabs.test.cjs",
         "crates/recode-ext/src/replace/tests.rs"
       ],
       "depends_on": [
@@ -8412,7 +8427,8 @@
         "crates/recode-server/src/changes_api/part.rs",
         "crates/recode-server/src/hunk_actions_api.rs",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/ui/changes-panel.js"
+        "crates/recode-server/ui/changes-panel.js",
+        "crates/recode-server/ui/changes-view.js"
       ],
       "tests": [
         "crates/recode-server/src/changes_api/checkpoint_tests/reverts.rs",
@@ -10830,7 +10846,7 @@
     },
     {
       "id": "changes-review",
-      "name": "Ask a model to review the changes",
+      "name": "Look for known problems in the changes, and ask a model for a second opinion",
       "group": "changes",
       "tier": "optional",
       "part": "dashboard",
@@ -10841,11 +10857,14 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/changes_api.rs",
-        "crates/recode-server/ui/dashboard/24-toolbox-and-export.js",
+        "crates/recode-server/src/changes_api/findings.rs",
+        "crates/recode-server/ui/changes-tabs.js",
+        "crates/recode-server/ui/dashboard/14-slash-commands.js",
         "crates/recode-server/src/routes.rs"
       ],
       "tests": [
-        "crates/recode-server/src/tests/parity.rs"
+        "crates/recode-server/src/tests/parity.rs",
+        "crates/recode-server/tests/changes-tabs.test.cjs"
       ],
       "depends_on": [
         "changes-panel",
@@ -10869,7 +10888,7 @@
     },
     {
       "id": "file-tour",
-      "name": "File tour of a commit range",
+      "name": "The changes step by step, also those of a commit range",
       "group": "changes",
       "tier": "optional",
       "part": "dashboard",
@@ -10880,10 +10899,11 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/file_tour_api.rs",
-        "crates/recode-server/src/chat_visuals_assets.rs",
-        "crates/recode-server/ui/file-tour.js"
+        "crates/recode-server/src/page_files.rs",
+        "crates/recode-server/ui/changes-tabs.js"
       ],
       "tests": [
+        "crates/recode-server/tests/changes-tabs.test.cjs",
         "crates/recode-server/tests/v112_studio_http.rs",
         "crates/recode-server/tests/cloud_orb_multiplayer_http.rs"
       ],
@@ -10898,7 +10918,7 @@
         "http_routes_dashboard": [
           "POST /api/changes/tour",
           "GET /api/changes/tour/ranges",
-          "GET /file-tour.js"
+          "GET /changes-tabs.js"
         ]
       }
     },
@@ -11923,11 +11943,14 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/toolbox_api.rs",
-        "crates/recode-server/ui/dashboard/24-toolbox-and-export.js",
+        "crates/recode-server/ui/librarian.js",
+        "crates/recode-server/ui/dashboard/14-slash-commands.js",
+        "crates/recode-server/src/page_files.rs",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/librarian_api.rs"
       ],
       "tests": [
+        "crates/recode-server/tests/librarian.test.cjs",
         "crates/recode-server/tests/v112_studio_http.rs",
         "crates/recode-server/src/tests/parity.rs",
         "crates/recode-server/src/oracle_model/tests.rs",
@@ -11943,7 +11966,8 @@
         "http_routes_dashboard": [
           "POST /api/agents/librarian",
           "GET /api/librarian/repos",
-          "POST /api/librarian/external"
+          "POST /api/librarian/external",
+          "GET /librarian.js"
         ],
         "page_slash_commands": [
           "/librarian"

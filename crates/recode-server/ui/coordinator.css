@@ -1,5 +1,5 @@
-/* The Board (coordinator.js). The page of one task is .thread-card, and a line of its changes is .diff-line-row, both in
-   dashboard.css. */
+/* The Board (coordinator.js). The page of one task is .thread-card in dashboard.css, and its changes are drawn as everywhere
+   (diff-view.css). */
 #board-view > .models-banner {
   margin-bottom: 14px;
 }
@@ -145,41 +145,8 @@
   color: var(--muted);
 }
 
-.board-file > p {
-  margin: 0;
-  padding: 12px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.board-file .diff-line-row {
-  gap: 0;
-  padding: 0;
-}
-
-.board-line {
-  flex: 0 0 52px;
-  align-self: stretch;
-  padding: 0 10px 0 0;
-  border: 0;
-  background: transparent;
-  color: var(--dim);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  cursor: pointer;
-}
-
-.board-line:hover,
-.board-line:focus-visible {
-  background: var(--mint-soft);
-  color: var(--text);
-}
-
-.board-file .diff-inline-editor,
-.board-file .diff-inline-comment {
-  margin-left: 52px;
+.board-file > .diff {
+  padding: 0 12px 10px;
 }
 
 .board-send {

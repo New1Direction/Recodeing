@@ -281,6 +281,7 @@ pre,
     border-color 0.14s ease,
     color 0.14s ease,
     filter 0.14s ease;
+  text-decoration: none;
 }
 
 :is(.btn-xs, .button.btn-xs, .wa-btn.sm, .pill-btn, .sandbox-quick-btn, .editor-ghost-btn, .files-chip-btn, .wa-toggle-pill, .button.icon-btn,
@@ -2656,32 +2657,34 @@ input[type="checkbox"]:disabled {
   line-height: 1.55;
 }
 
+/* A line that came and one that went have the same colours wherever they are, and so have the words in them that differ. */
+:root {
+  --line-added: color-mix(in srgb, var(--mint) 11%, transparent);
+  --line-removed: color-mix(in srgb, var(--coral) 11%, transparent);
+  --word-added: color-mix(in srgb, var(--mint) 28%, transparent);
+  --word-removed: color-mix(in srgb, var(--coral) 28%, transparent);
+}
+
 .diff-line {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  display: block;
+  padding: 0 11px;
+  color: var(--text);
+  font-family: var(--font-mono);
   text-decoration: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-ins.diff-add {
-  background: var(--mint-soft);
-  color: var(--mint);
+:is(.diff-add, .diff-line-add) {
+  background: var(--line-added);
 }
 
-del.diff-del {
-  background: var(--coral-soft);
-  color: var(--coral);
+:is(.diff-del, .diff-line-del) {
+  background: var(--line-removed);
 }
 
-.diff-hunk {
-  color: var(--violet);
-}
-
-.diff-meta {
+:is(.diff-hunk, .diff-meta) {
   color: var(--dim);
-}
-
-.diff-ctx {
-  color: var(--muted);
 }
 
 /* Editor Context Card */
@@ -2992,7 +2995,6 @@ del.diff-del {
 #theme-close,
 #models-close,
 #workspace-close,
-#changes-close,
 #perm-close {
   width: 28px;
   min-width: 28px;
@@ -3531,99 +3533,40 @@ del.diff-del {
   justify-content: center;
 }
 
+/* The changes stand beside the chat for as long as they are looked at. What is in here is in changes-view.css. */
 .changes-modal {
-  width: min(720px, calc(100vw - 24px));
-}
-
-.changes-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.changes-checkpoint-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex: 1;
-  min-width: 0;
-}
-
-.changes-checkpoint-bar select {
-  flex: 1;
-  min-width: 140px;
-  padding: 6px 9px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background-color: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-}
-
-.changes-layout {
-  display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-  gap: 10px;
-  min-height: 220px;
-}
-
-.changes-file-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 340px;
-  overflow-y: auto;
-}
-
-.changes-file-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 7px 9px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-}
-
-.changes-file-row.selected {
-  border-color: var(--mint-border);
-}
-
-.changes-file-btn {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
+  /* Beside the side bar where there is room for that. */
+  width: min(1080px, max(100vw - 224px, min(820px, 100vw - 24px)));
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow);
   color: var(--text);
-  text-align: left;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.changes-diff-preview {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border-soft);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
-  max-height: 340px;
-  overflow: auto;
-  white-space: pre;
+.changes-modal[hidden] {
+  display: none;
+}
+
+/* It opens before its own files are here. Until then there is only the way out. */
+.changes-modal > #changes-close {
+  align-self: flex-end;
+  margin: 10px 12px;
+}
+
+@media (max-width: 780px) {
+  .changes-modal {
+    z-index: 960;
+    width: 100%;
+    border-left: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
 }
 
 .workspace-list {
@@ -3671,12 +3614,6 @@ del.diff-del {
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-@media (max-width: 680px) {
-  .changes-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .workspace-form {
@@ -3741,8 +3678,7 @@ del.diff-del {
 select,
 .model-switcher select,
 .provider-row select,
-.custom-model-form select,
-.changes-checkpoint-bar select {
+.custom-model-form select {
   background-color: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--r-2);
@@ -3792,8 +3728,7 @@ select option {
 }
 
 .provider-row select,
-.custom-model-form select,
-.changes-checkpoint-bar select {
+.custom-model-form select {
   height: 36px;
   font-size: 12.5px;
   line-height: 16px;
@@ -3821,12 +3756,6 @@ select option {
   border-color: var(--mint-border);
   color: var(--mint);
   background: var(--mint-soft);
-}
-
-.changes-diff-preview.is-empty {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--muted);
 }
 
 /* Pixel-Art Backdrop Layer & Frosted Glass Surfaces */
@@ -5248,72 +5177,6 @@ body.is-resizing * {
   text-overflow: ellipsis;
 }
 
-/* Hunk-level diff viewer */
-.changes-diff-preview.has-hunks {
-  white-space: normal;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.diff-hunk {
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-2);
-  overflow: hidden;
-  background: var(--card);
-}
-
-.diff-hunk-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 10px;
-  background: rgba(196, 181, 253, 0.08);
-  border-bottom: 1px solid var(--border-soft);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.diff-hunk-hdr-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.diff-hunk-body {
-  display: flex;
-  flex-direction: column;
-  overflow-x: auto;
-  padding: 4px 0;
-}
-
-.diff-line {
-  display: block;
-  padding: 1px 10px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.48;
-  white-space: pre;
-}
-
-.diff-line-add {
-  background: rgba(167, 243, 208, 0.11);
-  color: var(--mint);
-}
-
-.diff-line-del {
-  background: rgba(251, 113, 133, 0.12);
-  color: var(--rose, #fb7185);
-}
-
-.diff-line-ctx {
-  color: var(--text);
-  opacity: 0.86;
-}
-
 /* Sandbox Distro & Wisp advanced drawer */
 
 /* Workspace File Explorer & Code Editor Split-Pane */
@@ -6245,32 +6108,6 @@ body.is-resizing * {
   cursor: pointer;
 }
 
-/* Git branch + commit bar inside Changes modal */
-.changes-commit-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 10px;
-  flex-wrap: wrap;
-}
-
-.changes-branch-pill {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-
-.changes-commit-bar input {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: 6px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-}
-
 @media (max-width: 700px) {
   .byok-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -6535,88 +6372,6 @@ body.is-resizing * {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 10px;
-}
-
-.changes-review-panel {
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  border-radius: var(--r-2);
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  display: grid;
-  gap: 8px;
-}
-
-.changes-review-head {
-  font-size: 12px;
-  color: var(--text);
-}
-
-.changes-review-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-  max-height: 190px;
-  overflow: auto;
-}
-
-.changes-review-row {
-  border: 1px solid var(--border-soft);
-  background: var(--bg);
-  border-radius: var(--r-2);
-  padding: 8px 10px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.changes-review-meta {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
-
-.changes-review-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 12px;
-}
-
-.changes-review-detail {
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.review-sev-pill {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-
-.review-sev-pill.bug {
-  color: var(--coral);
-  border-color: rgba(251, 113, 133, 0.45);
-  background: rgba(251, 113, 133, 0.14);
-}
-
-.review-sev-pill.risk {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.45);
-  background: rgba(251, 191, 36, 0.14);
-}
-
-.review-sev-pill.suggestion {
-  color: var(--mint);
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
 }
 
 .thread-dot {
@@ -6967,144 +6722,6 @@ body.is-resizing * {
   max-height: 260px;
   overflow-y: auto;
   color: var(--text);
-}
-
-.diff-line-row {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding-right: 4px;
-}
-
-.diff-line-row:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.diff-comment-gutter-btn {
-  flex: 0 0 18px;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-  border-radius: var(--r-1);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.28;
-  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-.diff-line-row:hover .diff-comment-gutter-btn,
-.diff-comment-gutter-btn.has-comments {
-  opacity: 1;
-  color: var(--mint);
-  background: var(--mint-soft);
-  border-color: var(--mint-border);
-}
-
-.diff-line-row > .diff-line {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.diff-inline-editor {
-  margin: 4px 8px 6px 24px;
-  padding: 8px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--mint-border);
-  background: var(--card);
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.diff-inline-editor input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 5px 8px;
-  border-radius: var(--r-1);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-}
-
-.diff-inline-comment {
-  margin: 3px 8px 5px 24px;
-  padding: 6px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: rgba(107, 232, 180, 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.changes-pr-bar,
-.changes-comments-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  margin-bottom: 10px;
-  font-size: 12px;
-}
-
-.changes-comments-bar {
-  margin-top: 10px;
-  margin-bottom: 0;
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-}
-
-.changes-pr-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.changes-pr-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.ci-check-pill {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-
-.ci-check-pill.pass {
-  color: var(--mint);
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-}
-
-.ci-check-pill.fail {
-  color: var(--coral);
-  border-color: rgba(251, 113, 133, 0.45);
-  background: rgba(251, 113, 133, 0.14);
-}
-
-.ci-check-pill.pending {
-  color: #fbbf24;
-  border-color: rgba(251, 191, 36, 0.45);
-  background: rgba(251, 191, 36, 0.12);
 }
 
 .inspector-header-actions {
@@ -8521,14 +8138,8 @@ code.activity-target {
 }
 .proposed-file-body {
   padding: 4px 0;
-  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
-  white-space: pre-wrap;
-}
-.proposed-file-body .diff-line {
-  padding: 0 10px;
-  white-space: pre-wrap;
 }
 .proposed-note {
   margin: 0;
@@ -8543,18 +8154,7 @@ code.activity-target {
   cursor: pointer;
   color: var(--muted);
 }
-/* Changes list: group headings (Code, Tests, Docs, ...). */
-.changes-group-heading {
-  list-style: none;
-  margin: 10px 0 4px;
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.changes-group-heading:first-child {
-  margin-top: 2px;
-}
+
 /* Approval card text (renderReviewDetail): exact code boxes, plain lines. */
 .review-rendered {
   margin: 10px 0 0;

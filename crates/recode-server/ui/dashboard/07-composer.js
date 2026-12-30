@@ -639,7 +639,9 @@ document.addEventListener("click", (event) => {
   const cMod = ui["changes-modal"];
   const cBtn = ui["changes-trigger"];
   const targetConnected = !(event.target instanceof Node) || event.target.isConnected;
-  if (cMod && !cMod.hidden && targetConnected && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
+  // A sheet that the changes opened stands over them.
+  const isInSheet = Boolean(event.target.closest?.(".sheet"));
+  if (cMod && !cMod.hidden && targetConnected && !isInSheet && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
     closeChangesModal();
   }
   const pPop = ui["perm-popover"];

@@ -203,12 +203,15 @@ async function executeSlashCommand(parsed) {
       openChangesModal();
       return;
     }
-    case "checkpoint": {
-      await createCheckpoint(args);
-      return;
-    }
+    case "checkpoint":
     case "rewind": {
-      await rewindToCheckpoint();
+      const isBack = parsed.name === "rewind";
+      const say = (text, tone, undo) => {
+        if (!tone) return;
+        const more = undo ? " `/rewind` again undoes this." : "";
+        here(() => entry(tone === "error" ? "warning" : "status", isBack ? "Going back" : "Checkpoint", "", `${text}${more}`));
+      };
+      await (isBack ? rewindToCheckpoint("", { say }) : createCheckpoint(args, say));
       return;
     }
     case "sandbox": {
@@ -252,12 +255,17 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "librarian": {
-      await runLibrarianSearch(args);
+      if (!args) {
+        switchView("session");
+        ui.prompt.value = "/librarian ";
+        ui.prompt.focus();
+        return;
+      }
+      await askLibrarian(args, here);
       return;
     }
     case "review": {
-      openChangesModal();
-      await runChangesReview(args);
+      void openChangesModal("problems", { path: args });
       return;
     }
     case "fork": {
@@ -405,15 +413,15 @@ async function executeSlashCommand(parsed) {
       const arg = args.toLowerCase();
       if (arg === "diff") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
-        const diff = os ? JSON.parse(os.ws_diff_json()) : { changed_files: [] };
-        here(() => entry("status", "Wasm Workspace Diff", `${diff.changed_files?.length || 0} changed`, JSON.stringify(diff.files || [])));
+        const changed = (os ? JSON.parse(os.ws_diff_json()).changed_files : null) ?? [];
+        here(() => entry("status", "The files in the browser", `${countFiles(changed.length)} changed`, changed.map((file) => file.path).join("\n")));
         return;
       }
       if (arg === "checkpoint") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
         if (os) {
           const cp = JSON.parse(os.ws_checkpoint("Slash checkpoint"));
-          here(() => entry("status", "Wasm Checkpoint Saved", safe(cp.id || ""), safe(cp.label || "")));
+          here(() => entry("status", "Checkpoint of the files in the browser", "", `Saved: ${safe(cp.label || "")}.`));
         }
         return;
       }

@@ -43,13 +43,11 @@
     const button = partOf("button", className, name);
     button.type = "button";
     if (title) button.title = title;
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", () => {
+      const work = run();
+      if (typeof work?.finally !== "function") return;
       button.disabled = true;
-      try {
-        await run();
-      } finally {
-        button.disabled = false;
-      }
+      void work.finally(() => { button.disabled = false; });
     });
     return button;
   }
@@ -85,12 +83,15 @@
       ...(removed ? [partOf("span", "is-removed", `−${removed}`)] : []));
   }
 
-  /** A file as a row of a list. */
-  function rowFor(file, run) {
+  /** A file as a row of a list. A `number` stands in the place of the letter that says what happened to it. */
+  function rowFor(file, run, number = 0) {
     const { letter, word, look } = kindOf(file);
     const cut = file.path.lastIndexOf("/") + 1;
-    const row = press("", "changes-file", run);
-    row.append(partOf("span", `changes-kind ${look}`, letter), partOf("span", "changes-name", file.path.slice(cut)),
+    const row = press("", "changes-file", () => {
+      row.focus();
+      return run();
+    });
+    row.append(number ? partOf("span", "changes-kind", String(number)) : partOf("span", `changes-kind ${look}`, letter), partOf("span", "changes-name", file.path.slice(cut)),
       partOf("span", "changes-folder", file.path.slice(0, Math.max(0, cut - 1))), countsOf(file));
     row.title = file.path;
     row.setAttribute("aria-label", `${file.path}, ${word.toLowerCase()}, ${file.added || 0} added, ${file.removed || 0} removed`);
@@ -106,31 +107,37 @@
     return partOf("header", "changes-file-head", name, ...tag, countsOf(file), partOf("div", "changes-tools", ...tools));
   }
 
+  function openHere(file) {
+    closeChangesModal();
+    switchView("files");
+    return openEditorFile(file.path, false, RecodeDiff.firstLine(file));
+  }
+  const openButton = (file) => press("Open", "button quiet btn-xs", () => openHere(file), "Opens the file at the first line that changed");
+
   function toolsOf(file) {
-    const open = press("Open", "button quiet btn-xs", () => {
-      closeChangesModal();
-      switchView("files");
-      return openEditorFile(file.path, false, RecodeDiff.firstLine(file));
-    }, "Opens the file at the first line that changed");
     let [name, title] = ["Revert", "Takes back all that changed in this file"];
     if (file.untracked) [name, title] = ["Delete", "Deletes this new file"];
     if (isGone(file)) [name, title] = ["Bring back", "Puts the file back as it was"];
-    return [...(isGone(file) ? [] : [open]), press(name, "button quiet btn-xs", act(() => revertChangedFile(file)), title)];
+    return [...(isGone(file) ? [] : [openButton(file)]), press(name, "button quiet btn-xs", act(() => revertChangedFile(file)), title)];
   }
 
   // ---- what can be done with a line ----
 
-  /** Puts a line into the message box, for a question about it. */
-  function quote(path, { number, text }) {
-    const said = text.trim().slice(0, 96);
-    const mention = `@${path}:${number} ${said ? `(\`${said}\`) ` : ""}`;
+  /** Puts `text` after what is in the message box, for the person to go on with. */
+  function putInBox(text) {
     const box = ui.prompt;
-    box.value = box.value && !/\s$/.test(box.value) ? `${box.value} ${mention}` : `${box.value}${mention}`;
+    box.value = box.value && !/\s$/.test(box.value) ? `${box.value} ${text}` : `${box.value}${text}`;
     box.dispatchEvent(new Event("input", { bubbles: true }));
     closeChangesModal();
     switchView("session");
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
+  }
+
+  /** Puts a line into the message box, for a question about it. */
+  function quote(path, { number, text }) {
+    const said = text.trim().slice(0, 96);
+    putInBox(`@${path}:${number} ${said ? `(\`${said}\`) ` : ""}`);
   }
 
   const nameOf = (line) => (line.sort === "del" ? "a removed line" : `line ${line.number}`);
@@ -139,8 +146,13 @@
     return where.startsWith("after") ? `what was removed ${where}` : where;
   }
 
-  /** What diff-view.js needs to know of a file. `changed` is called when a comment on it came or went. */
-  function optionsFor(file, changed) {
+  /** What diff-view.js needs to know of a file. What is committed can be talked about and not taken back here. */
+  function optionsFor(file, { canChange = true } = {}) {
+    const changed = () => {
+      // Another page shows this file too. It draws it again when it is opened.
+      if (page !== "files") forget(file.path);
+      drawFoot();
+    };
     const asShown = (comment) => ({
       line: comment.line,
       text: comment.text,
@@ -150,7 +162,7 @@
       },
     });
     // A file that is new or gone is taken back as a whole.
-    const hasParts = !file.untracked && !isGone(file);
+    const hasParts = canChange && !file.untracked && !isGone(file) && (file.added !== 0 || file.removed !== 0);
     return {
       comments: comments.filter((one) => one.path === file.path).map(asShown),
       onComment: (written) => {
@@ -164,7 +176,7 @@
         ...(hasParts && line.sort !== "ctx" ? [["Revert", "Takes back only this line", act(() => revertSingleDiffLine(file, line.hunk.index, line.at, nameOf(line)))]] : []),
       ],
       hunkTools: (hunk) => [
-        ...(isPlain() ? [] : [["Stage", "Adds only these lines to what is staged in Git", act(() => stageChangedHunk(file, hunk.index, namesOf(hunk)))]]),
+        ...(isPlain() || !canChange ? [] : [["Stage", "Adds only these lines to what is staged in Git", act(() => stageChangedHunk(file, hunk.index, namesOf(hunk)))]]),
         ...(hasParts ? [["Revert", "Takes back only these lines", act(() => revertChangedHunk(file, hunk.index, namesOf(hunk)))]] : []),
       ],
     };
@@ -180,7 +192,7 @@
     tab.type = "button";
     tab.dataset.page = id;
     tab.setAttribute("role", "tab");
-    tab.addEventListener("click", () => void go(id));
+    tab.addEventListener("click", () => go(id).catch((error) => sayOfChanges(error.message, "error")));
     pages.append(tab);
   }
   const refresh = press("", "button icon-btn", () => loadChanges(true), "Look at the files again");
@@ -238,7 +250,7 @@
         group = label;
         return [...(isFirst ? [partOf("h3", "changes-group", label)] : []), rowFor(file, () => pick(file.path))];
       }));
-      listNotes.replaceChildren(...notes().map((text) => textIn("p", text)));
+      listNotes.replaceChildren(...notes().map((text) => partOf("p", "", ...withCode(text))));
       if (hadFocus) rowOf(picked)?.focus();
     }
     markPicked();
@@ -284,10 +296,15 @@
 
   // ---- the lines on the right ----
 
-  const isWriting = (view) => Boolean(view?.node.querySelector(".diff-write"));
+  const isWriting = (node) => Boolean(node?.querySelector(".diff-write"));
   /** What the server says a file is like, to tell whether it is still the same. */
   const stateOf = (file) => file.shown ?? JSON.stringify([file.status, file.added, file.removed, file.hunks]);
+  const stateOfAll = () => JSON.stringify([changesState?.branch, changesState?.more, (changesState?.files ?? []).map((file) => [file.path, stateOf(file)])]);
   const listed = (path) => changesState?.files?.find((file) => file.path === path);
+  function forget(path) {
+    if (shown && shown === views.get(path)) shown = null;
+    views.delete(path);
+  }
   const hasNoLines = (file) => Boolean(file.truncated) && (file.hunks ?? []).length === 0 && !file.diff;
 
   /** Reads all lines of a file. The answer is kept until the file is different. */
@@ -303,7 +320,7 @@
     } catch (error) {
       if (read.has(path)) read.get(path).wrong = error.message;
     }
-    if (picked === path) drawFile();
+    if (picked === path && listed(path)) drawFile();
   }
 
   function drawLines(file, atLeast) {
@@ -316,7 +333,7 @@
     }
     const isRead = own?.file === file;
     view.append(RecodeDiff.draw(file, {
-      ...optionsFor(file, drawFoot),
+      ...optionsFor(file),
       atLeast,
       onClose: () => { if (shown?.isOld) drawFile(); },
       whole: isRead ? null : async () => {
@@ -340,7 +357,7 @@
     }
     const file = (isRead && own.file) || inList;
     const key = JSON.stringify([file.status, stateOf(file), file.truncated, read.get(picked)?.wrong]);
-    if (view && view.key !== key && isWriting(view)) {
+    if (view && view.key !== key && isWriting(view.node)) {
       if (!view.isOld) view.node.prepend(partOf("p", "changes-note", "This file has changed since. Its new lines come when your comment is done."));
       view.isOld = true;
     } else if (view?.key !== key) {
@@ -350,7 +367,7 @@
       views.set(picked, view);
       for (const [path, old] of views) {
         if (views.size <= KEPT_FILES) break;
-        if (path !== picked && !isWriting(old)) views.delete(path);
+        if (path !== picked && !isWriting(old.node)) views.delete(path);
       }
     }
     if (shown === view) return;
@@ -373,7 +390,7 @@
 
   const commentsText = textIn("p", "");
   const commentsRow = partOf("div", "changes-row changes-comments", commentsText,
-    press("Send them to the chat", "button btn-xs", () => {
+    press("Send to the chat", "button btn-xs", () => {
       const said = comments.map(({ path, line, code, text }) => `- \`${path}:${line}\` (\`${code.slice(0, 120).trim()}\`): ${text}`).join("\n");
       forgetComments();
       closeChangesModal();
@@ -488,8 +505,7 @@
     commentsRow.hidden = comments.length === 0 || (page !== "files" && page !== "steps");
     commitRow.hidden = !isFiles || isPlain();
     message.hidden = commit.hidden = count === 0;
-    push.hidden = Boolean(standaloneBrowserOs);
-    tidy.hidden = count < 2 || Boolean(standaloneBrowserOs);
+    tidy.hidden = count < 2;
     keepRow.hidden = !isFiles || !isPlain() || count === 0;
     pullRow.hidden = !isFiles || pullRow.childElementCount === 0;
     foot.hidden = [...foot.children].every((row) => row.hidden);
@@ -510,8 +526,7 @@
   /** Draws what the server said last. Nothing is drawn while the panel is closed. */
   function draw() {
     if (panel.hidden) return;
-    sum.textContent = sumUp();
-    drawFoot();
+    drawAround();
     if (page !== "files") {
       globalThis.RecodeChangesTabs?.changed(page);
       return;
@@ -528,18 +543,39 @@
     }
   }
 
-  /** Goes to one of the pages. */
-  async function go(which, at = {}) {
+  function drawAround() {
+    // The page of the files says itself that nothing has changed.
+    const isSaid = page === "files" && changesState?.files?.length === 0;
+    sum.textContent = isSaid ? "" : sumUp();
+    drawFoot();
+  }
+
+  function turnTo(which) {
     page = which;
     for (const tab of pages.children) {
       tab.classList.toggle("is-active", tab.dataset.page === which);
       tab.setAttribute("aria-selected", String(tab.dataset.page === which));
     }
     for (const [id, host] of Object.entries(hosts)) host.hidden = id !== which;
-    draw();
-    if (which === "files") return;
+    drawAround();
+  }
+
+  /** Goes to one of the pages. `at` says where to begin there. */
+  async function go(which, at = {}) {
+    turnTo(which);
+    if (which === "files") {
+      draw();
+      return;
+    }
     await loadPart("changes-tabs");
     if (page === which) await globalThis.RecodeChangesTabs.open(which, hosts[which], at);
+  }
+
+  /** Shows the file `path` at its line `line`, or says why it is not here. */
+  function showFile(path, line) {
+    if (page !== "files") void go("files");
+    if (listed(path)) pick(path, line);
+    else sayWhereItIs(path);
   }
 
   /** `isRead` is settled when the server has said what is different now. */
@@ -548,7 +584,9 @@
     if (!at.path && !isChosen) [picked, place] = ["", 0];
     panel.dataset.shows = "list";
     if (which !== "files") {
-      await go(which, at);
+      turnTo(which);
+      await isRead;
+      if (!panel.hidden && page === which) await go(which, at);
       return;
     }
     void go("files");
@@ -556,8 +594,7 @@
     void readPull();
     await isRead;
     if (panel.hidden || page !== "files") return;
-    if (at.path && listed(at.path)) pick(at.path, at.line);
-    else if (at.path) sayWhereItIs(at.path);
+    if (at.path) showFile(at.path, at.line);
     if (!panel.contains(document.activeElement)) (rowOf(picked) ?? ui["changes-close"]).focus?.({ preventScroll: true });
   }
 
@@ -568,5 +605,9 @@
     sayOfChanges(more > 0 ? `${path} is ${since}, or one of the ${more} files that are not listed here.` : `${path} is ${since}, so there is nothing to show of it.`);
   }
 
-  globalThis.RecodeChanges = { open, go, draw, drawFoot, ask, act, press, rowFor, headOf, optionsFor, moveByKeys, forget: (path) => views.delete(path) };
+  globalThis.RecodeChanges = {
+    open, go, draw,
+    // For the other pages, in changes-tabs.js.
+    act, ask, headOf, isGone, isPlain, isWriting, moveByKeys, openButton, openHere, optionsFor, press, putInBox, rowFor, showFile, stateOfAll,
+  };
 })();

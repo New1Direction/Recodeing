@@ -23,6 +23,15 @@ test("the More menu speaks as the rest of the page", async () => {
   assert.deepEqual(oddWords(bar), []);
 });
 
+test("the changes are gone through step by step from the More menu", async () => {
+  const { page, $ } = await menu();
+  const opened = [];
+  page.openChangesModal = (where, { range }) => opened.push([where, range]);
+  page.RecodeStudioHub.openPopover();
+  $("rc-studio-hub-wrap").querySelectorAll("button").find((one) => /^Step by step/.test(words(one))).click();
+  assert.deepEqual(opened, [["steps", "working"]]);
+});
+
 test("a tool that cannot be changed says why at its own card", async () => {
   const { page, press, wrong, field, sent } = await menu({
     "GET /api/mcp/catalog": () => ({ presets: [TOOL] }),

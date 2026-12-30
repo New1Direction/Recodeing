@@ -87,6 +87,16 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
         .route("/sw.js", get(page_file!("sw.js", JS)))
         .route("/orb.png", get(page_file!("orb.png", "image/png")))
+        // Changes loads these when it opens, and the Board and a shared chat draw their changes with two of them.
+        .route("/diff-view.js", get(page_file!("diff-view.js", JS)))
+        .route("/diff-view.css", get(page_file!("diff-view.css", CSS)))
+        .route("/changes-view.js", get(page_file!("changes-view.js", JS)))
+        .route(
+            "/changes-view.css",
+            get(page_file!("changes-view.css", CSS)),
+        )
+        .route("/changes-tabs.js", get(page_file!("changes-tabs.js", JS)))
+        .route("/librarian.js", get(page_file!("librarian.js", JS)))
         // The page loads these four in every build. They do nothing until the labs features are on.
         .route("/walkaway.js", get(page_file!("walkaway.js", JS)))
         .route("/orb-fleet.js", get(page_file!("orb-fleet.js", JS)))

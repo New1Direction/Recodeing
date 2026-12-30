@@ -10,7 +10,7 @@ const { dashboardScript } = require("./page_script.cjs");
 function toolbox(responses) {
   const source = dashboardScript();
   const start = source.indexOf("async function runToolboxTool(");
-  const end = source.indexOf("async function runChangesReview(", start);
+  const end = source.indexOf("\n}\n", source.indexOf("function showToolboxReview(", start)) + 3;
   assert.ok(start > 0 && end > start, "the toolbox functions were not found");
   const element = (tag) => {
     const node = {

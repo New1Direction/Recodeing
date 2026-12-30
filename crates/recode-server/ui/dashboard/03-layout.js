@@ -454,7 +454,6 @@ const PANEL_BUTTONS = {
   "theme-popover": "theme-trigger",
   "perm-popover": "perm-trigger",
   "workspace-popover": "workspace-trigger",
-  "changes-modal": "changes-trigger",
 };
 
 /**

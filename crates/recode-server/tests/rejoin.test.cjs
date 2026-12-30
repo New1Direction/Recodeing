@@ -5,6 +5,8 @@
 // tested by bench/two-chats.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { IN_GIT } = require("./changes_page.cjs");
+const { Event } = require("./small_dom.cjs");
 const {
   atWork, dashboard, messages, openPage, piece, reply, say, show, system, takes, user, withSecond,
 } = require("./whole_page.cjs");
@@ -756,12 +758,21 @@ test("End session that was lost with the line does not lock the chat", async () 
 });
 
 test("what a command or a button would send stays in the box while the line is down", async () => {
-  const { page, a } = await atWork();
+  const { page, a } = await atWork(undefined, { answers: { "GET /api/changes": () => IN_GIT } });
   page.load("commands.js");
+  page.loadsParts("diff-view", "changes-view");
   page.type("a draft");
+  page.page.openChangesModal();
+  await page.pass(50);
+  const panel = page.$("changes-modal");
+  panel.querySelector(".diff-row .diff-number").click();
+  const field = panel.querySelector(".diff-write textarea");
+  field.value = "keep the old name";
+  field.dispatchEvent(new Event("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await page.settle();
   a.drop();
-  page.of("pendingDiffComments = [{ id: 'x', path: 'src/limiter.rs', line: 12, code: 'let n = 1;', note: 'keep the old name' }]");
-  page.$("changes-comments-send-btn").click();
+  const send = panel.querySelectorAll("button").find((one) => one.textContent === "Send to the chat");
+  send.click();
   await page.settle();
   assert.match(page.$("prompt").value, /keep the old name[^]*a draft$/);
   await say(page, "/critique the header");

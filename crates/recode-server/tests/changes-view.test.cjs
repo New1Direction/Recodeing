@@ -3,7 +3,7 @@
 // each request is tested in src/changes_api/checkpoint_tests and tests/any_folder.
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isInSight, refused, words, held } = require("./at_the_page.cjs");
+const { allInSight, isInSight, refused, words, held } = require("./at_the_page.cjs");
 const { DOC, IN_GIT, PLAIN, SRC, TEST, changedFile, hunk, newFile, withChanges } = require("./changes_page.cjs");
 const { messages } = require("./whole_page.cjs");
 const { oddWords } = require("./writing.cjs");
@@ -49,6 +49,23 @@ test("what is on the screen stays when the files are read again and it is the sa
   await settle();
   assert.deepEqual(linesOf(rows()), ["a", "b"]);
   assert.equal(main().scrollTop, 240, "it is still read at the same place");
+});
+
+test("the arrow keys go on from the file that was pressed", async () => {
+  const { files, key, picked, document } = await withChanges();
+  files()[0].focus();
+  files()[1].click();
+  assert.equal(document.activeElement.title, "tests/limit.test.mjs", "a screen reader presses without moving the focus");
+  await key(document.activeElement, "ArrowDown");
+  assert.equal(picked(), "docs/limit.md");
+});
+
+test("that nothing has changed is said once", async () => {
+  const { panel, press } = await withChanges({ ...IN_GIT, files: [] });
+  const said = () => inSight(panel, "*").filter((one) => one.children.length === 0 && /^Nothing has changed/.test(words(one))).length;
+  assert.equal(said(), 1);
+  await press("Checkpoints");
+  assert.equal(said(), 1, "at the top, where there is no list that says it");
 });
 
 test("nothing is drawn while the panel is closed", async () => {
@@ -128,8 +145,9 @@ test("more files than the list has are counted, and so is what changed around th
   assert.equal(words(panel.querySelector(".changes-sum")), "15 files, at least +6 −2 on fix/limits");
   const list = words(panel.querySelector(".changes-side"));
   assert.match(list, /12 more files have changed\. That is too many to list them here\./);
-  assert.match(list, /1 file changed outside this folder, in the same repository: `api\/a\.txt`\. A commit takes it along\./);
-  assert.match(list, /Also changed: `large\.bin`\./);
+  assert.match(list, /1 file changed outside this folder, in the same repository: api\/a\.txt\. A commit takes it along\./);
+  assert.match(list, /Also changed: large\.bin\./);
+  assert.deepEqual(panel.querySelectorAll(".changes-notes code").map(words), ["api/a.txt", "large.bin"]);
 });
 
 test("what is taken back is named, and Undo beside it brings it back", async () => {
@@ -196,7 +214,7 @@ test("comments are kept under their lines and go to the chat together", async ()
   assert.match(words(panel), /2 comments for the agent/);
   await pick("src/limit.mjs");
   assert.match(words(rows()[2].nextSibling), /keep the old name/);
-  await press("Send them to the chat");
+  await press("Send to the chat");
   await settle();
   assert.equal(panel.hidden, true);
   assert.deepEqual(messages(line()), ["Please address these inline diff review comments:\n- `src/limit.mjs:4` (`+new`): keep the old name\n- `tests/limit.test.mjs:4` (`+new`): test the edge"]);
@@ -247,7 +265,7 @@ test("nothing belongs to commits in a folder without a repository, and a reposit
 test("no text of the panel asks for git in a folder without a repository", async () => {
   for (const files of [[], IN_GIT.files]) {
     const { panel } = await withChanges({ ...PLAIN, files });
-    assert.doesNotMatch(inSight(panel, "*").map((one) => [one.title, one.getAttribute("aria-label"), one.placeholder, one.children.length ? "" : one.textContent].join(" ")).join(" "), /\bgit\b|repository|working tree|commit/i);
+    assert.doesNotMatch(allInSight(panel), /\bgit\b|repository|working tree|commit/i);
   }
 });
 
@@ -305,4 +323,33 @@ test("the panel has one main button, and is written like the rest of the page", 
     assert.ok(inSight(panel, ".button.primary").length <= 1, inSight(panel, ".button.primary").map(words).join(", "));
     assert.deepEqual(oddWords(panel), []);
   }
+});
+
+test("lines that come after the last change is gone are not drawn", async () => {
+  const lines = held();
+  const { page, server, settle, main } = await withChanges(
+    { ...IN_GIT, files: [{ ...SRC, hunks: [], truncated: true }] },
+    { "GET /api/changes?file=src%2Flimit.mjs": lines.answer },
+  );
+  assert.match(words(main()), /Reading the lines/);
+  server.view = { ...IN_GIT, files: [] };
+  await page.loadChanges();
+  await settle();
+  lines.give({ ...IN_GIT, files: [SRC] });
+  await settle();
+  assert.match(words(main()), /Nothing has changed/);
+});
+
+test("a press on Revert that is still going on is not made twice", async () => {
+  const answer = held();
+  const { rows, point, sent, settle } = await withChanges(IN_GIT, { "POST /api/changes/revert-line": answer.answer });
+  point(rows()[1]);
+  const button = rows()[1].querySelectorAll(".diff-tools button").find((one) => words(one) === "Revert");
+  button.click();
+  button.click();
+  await settle();
+  assert.equal(sent("POST /api/changes/revert-line").length, 1);
+  answer.give({ ...IN_GIT, revert: { safety_checkpoint: "cp-1" } });
+  await settle();
+  assert.equal(button.disabled, false);
 });

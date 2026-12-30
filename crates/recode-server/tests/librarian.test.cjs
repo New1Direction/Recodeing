@@ -11,12 +11,7 @@ const THERE = { repo: "tokio-rs/axum", commit: "1a2b3c", files_indexed: 1, engin
 
 async function asked(args, answers = {}, { files = [] } = {}) {
   const page = await openWith([], { "POST /api/agents/librarian": () => HERE, "POST /api/librarian/external": () => THERE, ...answers });
-  let isLoaded = false;
-  page.page.loadPart = async (name) => {
-    if (name !== "librarian" || isLoaded) return;
-    isLoaded = true;
-    page.load("librarian.js");
-  };
+  page.loadsParts("librarian");
   page.of(`workspaceFilesList = ${JSON.stringify(files)}`);
   await page.page.executeSlashCommand({ name: "librarian", args });
   await page.settle();
@@ -31,8 +26,9 @@ test("a question is about this project unless it begins with another repository"
     return [went()[0].replace("POST /api/", ""), { ...body }];
   };
   assert.deepEqual(await to("tokio-rs/axum how does merge work?"), ["librarian/external", { repo: "tokio-rs/axum", query: "how does merge work?" }]);
-  assert.deepEqual(await to("https://github.com/a/b what is it?"), ["librarian/external", { repo: "https://github.com/a/b", query: "what is it?" }]);
-  assert.deepEqual(await to("parse_line"), ["agents/librarian", { query: "parse_line" }]);
+  assert.deepEqual(await to("tokio-rs/axum how does Router::merge work?"), ["librarian/external", { repo: "tokio-rs/axum", query: "how does Router::merge work?" }]);
+  assert.deepEqual(await to("https://github.com/serde-rs/json Value enum"), ["librarian/external", { repo: "https://github.com/serde-rs/json", query: "Value enum" }]);
+  assert.deepEqual(await to("parse_line_local_symbol"), ["agents/librarian", { query: "parse_line_local_symbol" }]);
   assert.deepEqual(await to("where is the limit?"), ["agents/librarian", { query: "where is the limit?" }]);
   assert.deepEqual(await to("tokio-rs/axum"), ["agents/librarian", { query: "tokio-rs/axum" }], "without a question it is one");
 });
@@ -46,7 +42,7 @@ test("both answers say what was read, with the places that were found", async ()
   const here = await asked("where is the limit?");
   assert.match(words(here.answer), /40 files.*The limit is in one place\..*src\/limit\.mjs, line 3.*limit\(\)/);
   const there = await asked("tokio-rs/axum how does merge work?");
-  assert.match(words(there.answer), /tokio-rs\/axum.*1a2b3c.*1 file\b.*It joins the routes\..*src\/lib\.rs, line 3/);
+  assert.match(words(there.answer), /tokio-rs\/axum.*1a2b3c.*1 file(?!s).*It joins the routes\..*src\/lib\.rs, line 3/);
   for (const { answer } of [here, there]) assert.deepEqual(oddWords(answer), []);
 });
 
@@ -66,6 +62,7 @@ test("a failure says why, in words", async () => {
   const there = await asked("tokio-rs/axum how?", { "POST /api/librarian/external": refused("Git could not get tokio-rs/axum.", 502) });
   assert.match(words(there.answer), /Git could not get tokio-rs\/axum\./);
   assert.doesNotMatch(words(there.answer), /\berror\b|\b0 files|HTTP/);
+  assert.deepEqual(oddWords(there.answer), []);
   assert.equal(words(there.$("state")).includes("Reading"), false);
 });
 

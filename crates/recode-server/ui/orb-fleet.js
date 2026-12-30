@@ -125,7 +125,7 @@
 
   function agentCard(agent, body) {
     const at = `/api/orbs/${encodeURIComponent(agent.id)}`;
-    const says = make("pre", "ft-lib-snippet");
+    const says = make("pre", "agent-report-code");
     says.hidden = true;
     const say = (text) => { says.textContent = text; says.hidden = false; };
     const acts = make("div", "rebot-card-actions");
@@ -141,7 +141,7 @@
           const got = await api("POST", `${at}/sync`, {});
           const review = () => {
             closeSheet();
-            globalThis.RecodeFileTour?.open?.(got.tour_range || `HEAD..${agent.branch}`);
+            void openChangesModal("steps", { range: got.tour_range || `HEAD..${agent.branch}` });
           };
           if ((got.branch || agent.branch) === agent.branch && !got.other_branches?.length) { review(); return; }
           // The work is not, or not only, on the branch this card names: the person has to read where.

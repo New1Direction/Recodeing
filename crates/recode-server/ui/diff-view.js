@@ -21,7 +21,14 @@
     const button = make("button", className, name);
     button.type = "button";
     if (title) button.title = title;
-    if (run) button.addEventListener("click", run);
+    if (run) {
+      button.addEventListener("click", () => {
+        const work = run();
+        if (typeof work?.finally !== "function") return;
+        button.disabled = true;
+        void work.finally(() => { button.disabled = false; });
+      });
+    }
     return button;
   }
 
@@ -42,8 +49,9 @@
   /** Where a group is, as a person says it. */
   function whereIs(hunk) {
     if (/^@@ -\S+ \+0,0 @@/.test(hunk.header || "")) return "The whole file";
-    const changed = linesOf(hunk).filter((line) => line.sort === "add" || line.sort === "del");
-    const added = changed.filter((line) => line.sort === "add").map((line) => line.number);
+    const all = linesOf(hunk);
+    const changed = all.filter((line) => line.sort === "add" || line.sort === "del");
+    const added = (changed.length > 0 ? changed.filter((line) => line.sort === "add") : all).map((line) => line.number);
     if (added.length === 0) return `After line ${Math.max(0, (changed[0]?.number ?? 1) - 1)}`;
     const [first, last] = [added[0], added.at(-1)];
     return first === last ? `Line ${first}` : `Lines ${first} to ${last}`;
@@ -136,24 +144,32 @@
   function draw(file, { comments = [], onComment = null, onClose = null, lineTools = null, hunkTools = null, whole = null, atLeast = 0 } = {}) {
     const view = make("div", "diff");
     const hunks = file.hunks || [];
-    if (hunks.length === 0 && !file.truncated) {
-      view.append(make("p", "diff-note", whyNoLines(file)));
-      return view;
-    }
-    const lineAt = new WeakMap();
-    const waiting = [...comments];
-
     function drawComment(comment, isElsewhere) {
       const about = [comment.by, isElsewhere && `on line ${comment.line}`].filter(Boolean).join(" ");
       const box = make("div", "diff-comment", make("p", "", ...(about ? [make("b", "", `${about}: `)] : []), comment.text));
       if (comment.remove) {
+        const wrong = make("p", "sheet-wrong");
+        wrong.setAttribute("role", "alert");
+        wrong.hidden = true;
         box.append(press("Remove", "button quiet tiny", async () => {
-          await comment.remove();
-          box.remove();
-        }));
+          try {
+            await comment.remove();
+            box.remove();
+          } catch (error) {
+            wrong.textContent = error.message;
+            wrong.hidden = false;
+          }
+        }), wrong);
       }
       return box;
     }
+
+    if (hunks.length === 0 && !file.truncated) {
+      view.append(make("p", "diff-note", whyNoLines(file)), ...comments.map((comment) => drawComment(comment, true)));
+      return view;
+    }
+    const lineAt = new WeakMap();
+    const waiting = [...comments];
 
     /** The field for a comment, under the line that it is about. */
     function write(row, line) {
@@ -275,13 +291,10 @@
       if (!whole) return make("p", "diff-note", "There is more than can be shown here. Open the file to see all of it.");
       const says = make("span", "", hunks.length > 0 ? "This is only the beginning of what changed." : "The lines are not here yet.");
       const ask = press("Show all of it", "button btn-xs", async () => {
-        ask.disabled = true;
         try {
           await whole();
         } catch (error) {
           says.textContent = error.message;
-        } finally {
-          ask.disabled = false;
         }
       });
       return make("div", "diff-more", says, ask);

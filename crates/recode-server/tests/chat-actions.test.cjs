@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const {
   atWork, dashboard, entryOf, messages, openPage, piece, reply, say, show, system, takes, withSecond,
 } = require("./whole_page.cjs");
+const { IN_GIT } = require("./changes_page.cjs");
 const { Event } = require("./small_dom.cjs");
 
 /** An answer of the dashboard that comes when the test gives it. */
@@ -100,7 +101,13 @@ test("helpers that were asked in a chat answer there", async () => {
     ["/oracle why", "POST /api/agents/oracle", { code: 500, message: "No model." }, "No model."],
     ["/librarian limiter", "POST /api/agents/librarian", { code: 500, message: "No index." }, "No index."],
   ]) {
-    const { page } = await endsInItsChat({ where, answer, begin: (page) => say(page, command) });
+    const { page } = await endsInItsChat({
+      where, answer,
+      begin: (page) => {
+        page.loadsParts("librarian");
+        return say(page, command);
+      },
+    });
     show(page, "Fix the limiter");
     assert.ok(page.thread().includes(words), `${command}: ${words}`);
     assert.equal(page.$("state").textContent, "Ready");
@@ -506,7 +513,7 @@ test("an empty chat that was never used goes when a saved one is opened from it"
 test("what another repository says about a question stands in the chat where it was asked", async () => {
   const later = held();
   const { page, a } = await atWork("Fix the limiter", { answers: { "POST /api/librarian/external": later.answer } });
-  page.load("file-tour.js");
+  page.loadsParts("librarian");
   await say(page, "/librarian tokio-rs/axum how does merge work?");
   await page.settle();
   assert.match(page.$("state").textContent, /^Reading tokio-rs\/axum/);
@@ -614,7 +621,7 @@ test("a chat that holds only what another repository says is not taken for an em
   await page.settle();
   page.line().open({ chat: "chat-a" }, dashboard("caught_up", { working: false }));
   await page.pass(50);
-  page.load("file-tour.js");
+  page.loadsParts("librarian");
   await say(page, "/librarian a/b how does it parse?");
   await page.pass(50);
   page.page.recodeResumeTake("take-9");
@@ -727,10 +734,14 @@ test("the model of an account that was connected is used in the chat where that 
 
 test("what is slow in one chat does not hold up a message or a command in another", async () => {
   const push = held();
-  const { page, a, b } = await withSecond({ answers: { "POST /api/changes/push": push.answer } });
+  const { page, a, b } = await withSecond({ answers: { "GET /api/changes": () => IN_GIT, "POST /api/changes/push": push.answer } });
+  page.loadsParts("diff-view", "changes-view");
   show(page, "Fix the limiter");
-  page.$("changes-push-btn").click();
+  page.page.openChangesModal();
   await page.settle();
+  buttons(page, "Push")[0].click();
+  await page.settle();
+  page.page.closeChangesModal();
   show(page, "New chat");
   await say(page, "/perm nobody");
   assert.match(page.thread(), /No such level/);

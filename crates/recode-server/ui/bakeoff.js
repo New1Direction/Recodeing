@@ -123,7 +123,7 @@
       partOf("div", "rc-bake-col-foot", bake.is_of_open_project === false ? elsewhere : kept,
         btn("See the changes", "button quiet btn-xs", () => {
           closeSheet();
-          globalThis.RecodeFileTour?.open?.(`HEAD..${variant.branch}`);
+          void openChangesModal("steps", { range: `HEAD..${variant.branch}` });
         })));
   }
 

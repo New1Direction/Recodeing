@@ -48,16 +48,7 @@
       icon: "compass",
       title: "Step by step",
       meta: "A walk through the changes in this project",
-      run(area) {
-        if (globalThis.RecodeFileTour?.open) {
-          globalThis.RecodeFileTour.open("working");
-          return;
-        }
-        fillHomeArea(
-          area,
-          "Give me a concise 5-chapter architectural tour of this repository with exact file:line citations.",
-        );
-      },
+      run: () => void openChangesModal("steps", { range: "working" }),
     },
   ];
 

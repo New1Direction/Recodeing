@@ -108,13 +108,15 @@
     const now = steps[step];
     comment.label.textContent = `Comment on ${now.path}, line ${now.anchor_line || 1}`;
     changes.replaceChildren(
-      make("p", "ft-overview", room.tour.overview),
-      make("div", "ft-step-pills", ...steps.map((one, at) =>
-        btn(`${one.step}. ${one.path.split("/").pop()}`, `ft-step-pill${at === step ? " is-active" : ""}`, () => { step = at; drawChanges(); }))),
-      make("div", "ft-stop-card",
-        make("strong", "ft-stop-title", now.headline),
-        make("p", "ft-stop-narrative", now.narrative),
-        make("pre", "ft-lib-snippet mp-diff-pre", now.diff || "")),
+      make("p", "rebot-card-meta", room.tour.overview),
+      make("div", "mp-steps", ...steps.map((one, at) => {
+        const tab = btn(`${one.step}. ${one.path.split("/").pop()}`, "button btn-xs", () => { step = at; drawChanges(); });
+        tab.setAttribute("aria-pressed", String(at === step));
+        return tab;
+      })),
+      make("strong", null, now.headline),
+      make("p", "rebot-card-meta", now.narrative),
+      RecodeDiff.draw(now),
     );
   }
 

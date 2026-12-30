@@ -1,7 +1,8 @@
 "use strict";
 // Helps a person review changes.
 // - orderChangedFiles: puts the files that explain a change first (code, then tests, docs,
-//   settings, and generated or lock files last), largest change first within each group.
+//   settings, pictures and papers, and generated or lock files last), largest change first
+//   within each group.
 // - parseProposedCall / proposedChanges: turn the exact tool call in an approval request into
 //   a list of files with the lines that would be removed and added.
 // - permissionAnswers: which answers an approval request may offer.
@@ -12,7 +13,8 @@ const GROUPS = Object.freeze({
   tests: { id: "tests", rank: 1, label: "Tests" },
   docs: { id: "docs", rank: 2, label: "Docs" },
   config: { id: "config", rank: 3, label: "Settings and build files" },
-  generated: { id: "generated", rank: 4, label: "Generated and lock files" },
+  other: { id: "other", rank: 4, label: "Other files" },
+  generated: { id: "generated", rank: 5, label: "Generated and lock files" },
 });
 
 const LOCK_FILES = new Set([
@@ -73,6 +75,9 @@ const CONFIG_NAMES = new Set([
 ]);
 const CONFIG_FILE = /\.(toml|ya?ml|ini|cfg|conf|json|jsonc|plist|xcconfig|env\.example)$/;
 
+const OTHER_FILE =
+  /\.(png|jpe?g|gif|webp|avif|heic|svg|ico|bmp|tiff?|psd|pdf|csv|tsv|xlsx?|ods|numbers|docx?|odt|rtf|pages|pptx?|key|mp[34]|m4[av]|wav|mov|webm|zip|woff2?|ttf|otf)$/;
+
 /** Which review group a changed path belongs to. */
 function fileGroup(path) {
   const lower = String(path || "").toLowerCase();
@@ -88,7 +93,7 @@ function fileGroup(path) {
   if (CONFIG_NAMES.has(base) || CONFIG_FILE.test(base) || lower.startsWith(".github/")) {
     return GROUPS.config;
   }
-  return GROUPS.code;
+  return OTHER_FILE.test(base) ? GROUPS.other : GROUPS.code;
 }
 
 function changedLines(file) {

@@ -13,15 +13,24 @@ const file = { path: "src/a.txt", shown: "the state on the page", untracked: fal
 const copy = { id: "cp-3-9", label: "Before reverting src/a.txt" };
 const reverted = { checkpoints: [copy], revert: { safety_checkpoint: copy.id, still_staged: null, staged_was_other: false } };
 
-/** The panel's own functions against a fake server, with what they did. */
+/** The panel's own functions against a fake server, with what they did. `did.undo` is the button beside what was said. */
 function panel(answer) {
-  const did = { sent: [], said: [], drawn: [], loaded: 0, opened: [] };
+  const did = { sent: [], said: [], drawn: [], loaded: 0, opened: [], undo: null };
+  const feedback = { append: (button) => (did.undo = button), replaceChildren: (...text) => (did.shown = text) };
   const page = vm.createContext({
-    ui: {},
+    ui: { "changes-modal": { hidden: false } },
+    document: {
+      getElementById: (id) => (id === "changes-feedback" ? feedback : null),
+      createElement: () => ({ addEventListener(_, press) { this.press = press; } }),
+    },
+    textIn: (tag, text) => ({ tag, text }),
     pendingAction: "busy",
     currentEditorPath: file.path,
     apiHeaders: () => ({}),
-    setBanner: (_, text, kind) => did.said.push([kind, text]),
+    setBanner: (_, text, kind) => {
+      did.undo = null;
+      did.said.push([kind, text]);
+    },
     loadChanges: async () => (did.loaded += 1),
     openEditorFile: (name) => did.opened.push(name),
     fetch: async (url, request) => {
@@ -40,9 +49,9 @@ test("each request says which state of the file the page shows", async () => {
   const shown = { path: file.path, shown: file.shown };
   const calls = [
     ["revertChangedFile", [file], "/api/changes/revert-file", shown],
-    ["revertChangedHunk", [file, 1], "/api/changes/revert-hunk", { ...shown, hunk_index: 1 }],
-    ["revertSingleDiffLine", [file, 1, 4, 27], "/api/changes/revert-line", { ...shown, hunk_index: 1, line: 4 }],
-    ["stageChangedHunk", [file, 1], "/api/changes/stage-hunk", { ...shown, hunk_index: 1 }],
+    ["revertChangedHunk", [file, 1, "line 21"], "/api/changes/revert-hunk", { ...shown, hunk_index: 1 }],
+    ["revertSingleDiffLine", [file, 1, 4, "line 27"], "/api/changes/revert-line", { ...shown, hunk_index: 1, line: 4 }],
+    ["stageChangedHunk", [file, 1, "line 21"], "/api/changes/stage-hunk", { ...shown, hunk_index: 1 }],
   ];
   for (const [name, args, url, body] of calls) {
     const { page, did } = panel(ok(reverted));
@@ -50,6 +59,8 @@ test("each request says which state of the file the page shows", async () => {
     assert.deepEqual(did.sent, [[url, body]], name);
     assert.deepEqual(did.drawn, [reverted], name);
     assert.equal(page.pendingAction, null, name);
+    const [, line] = /(line \d+)/.exec(args.at(-1)) ?? [];
+    assert.ok(did.said.at(-1)[1].includes(line ? `${line} of src/a.txt` : "src/a.txt"), did.said.at(-1)[1]);
     // The editor has the file open.
     assert.deepEqual(did.opened, name === "stageChangedHunk" ? [] : [file.path], name);
   }
@@ -67,22 +78,35 @@ test("a project that is a folder of a repository says what else a commit takes a
   assert.match(many, /: `a`, `b`, `c` and 2 more\. A commit takes them along\.$/);
 });
 
-test("a revert says how to undo it, and what no copy has", async () => {
-  const said = async (data, of = file) => {
+test("a revert has a button that undoes it, and says what no copy has", async () => {
+  const revert = async (data, of = file) => {
     const { page, did } = panel(ok(data));
     await page.revertChangedFile(of);
-    return did.said.at(-1);
+    return { page, did };
   };
-  assert.deepEqual(await said(reverted), ["ok", "Reverted src/a.txt. To undo this, rewind to: Before reverting src/a.txt"]);
-  const deleted = await said(reverted, { ...file, untracked: true });
-  assert.match(deleted[1], /^Deleted src\/a\.txt\. To undo this/);
+  const said = async (...how) => (await revert(...how)).did.said.at(-1);
+  const { page, did } = await revert(reverted);
+  assert.deepEqual(did.said.at(-1), ["ok", "Reverted src/a.txt."]);
+  assert.equal(did.undo.textContent, "Undo");
+  did.undo.press();
+  await page.pendingAction;
+  assert.deepEqual(did.sent.at(-1), ["/api/changes/rewind", { checkpoint_id: copy.id }]);
+  assert.match(did.said.at(-1)[1], /^Undone\./);
+  assert.equal(did.undo, null, "what was undone is not undone again");
+  const deleted = await revert(reverted, { ...file, untracked: true });
+  assert.equal(deleted.did.said.at(-1)[1], "Deleted src/a.txt.");
+  assert.equal(deleted.did.undo.textContent, "Undo");
   const other = { ...reverted, revert: { ...reverted.revert, staged_was_other: true } };
   assert.match((await said(other))[1], /something else was staged of it, and that is not in the copy/i);
   const locked = { ...reverted, revert: { ...reverted.revert, still_staged: "index.lock exists" } };
   assert.match((await said(locked))[1], /still staged.*index\.lock exists/);
   const onlyStaged = { checkpoints: [], revert: { safety_checkpoint: null, still_staged: null, staged_was_other: true } };
-  assert.match((await said(onlyStaged))[1], /The file itself was as in the last commit\./);
-  assert.match((await said({ checkpoints: [] }))[1], /cannot be undone/, "a build that keeps no copy");
+  const notCopied = await revert(onlyStaged);
+  assert.match(notCopied.did.said.at(-1)[1], /The file itself was as in the last commit\./);
+  assert.equal(notCopied.did.undo, null);
+  const noCopy = await revert({ checkpoints: [] });
+  assert.match(noCopy.did.said.at(-1)[1], /cannot be undone/, "a build that keeps no copy");
+  assert.equal(noCopy.did.undo, null);
 });
 
 test("a revert that was refused shows the file as it is now, then why", async () => {
@@ -90,10 +114,11 @@ test("a revert that was refused shows the file as it is now, then why", async ()
   const refused = () => ({ ok: false, json: async () => ({ error: "changed_since_shown", message }) });
   for (const name of ["revertChangedFile", "revertChangedHunk", "revertSingleDiffLine", "stageChangedHunk"]) {
     const { page, did } = panel(refused);
-    await page[name](file, 0, 0, 1);
+    await page[name](file, 0, 0, "line 1");
     assert.equal(did.loaded, 1, name);
     assert.deepEqual(did.said.at(-1), ["error", message], name);
     assert.deepEqual(did.opened, [], name);
+    assert.equal(did.undo, null, name);
   }
   const lost = panel(() => {
     throw new TypeError("Failed to fetch");

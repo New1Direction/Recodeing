@@ -28,7 +28,11 @@ const TASK = {
 };
 const CARD = { id: "worktree:thr-1", item_id: "thr-1", source: "worktree", lane: "ready_review", title: "Round the prices", subtitle: "recode/prices, +1 −1 in 1 file", open_comments: 0 };
 const WAITS = { id: "worktree_review:thr-1", kind: "worktree_review", target_id: "thr-1", title: "Round the prices", detail: "Ready to review" };
-const CHANGES = { files: [{ path: "src/price.mjs", added: 1, removed: 1, diff: "diff --git a/src/price.mjs b/src/price.mjs\n--- a/src/price.mjs\n+++ b/src/price.mjs\n@@ -7,2 +7,2 @@\n const cents = 3;\n-return price;\n+return Math.round(price);\n\\ No newline at end of file\n" }] };
+const LINES = [" const cents = 3;", "-return price;", "+return Math.round(price);", "\\ No newline at end of file"];
+const CHANGES = { files: [{
+  path: "src/price.mjs", status: "M", added: 1, removed: 1, truncated: false, hunks: [{ header: "@@ -7,2 +7,2 @@", lines: LINES }],
+  diff: `diff --git a/src/price.mjs b/src/price.mjs\n--- a/src/price.mjs\n+++ b/src/price.mjs\n@@ -7,2 +7,2 @@\n${LINES.join("\n")}\n`,
+}] };
 const ONE_TASK = {
   "GET /api/threads": () => ({ threads: [TASK] }),
   "GET /api/coordinator/board": () => ({ cards: [CARD], inbox: [WAITS] }),
@@ -41,6 +45,7 @@ async function open(answers = {}) {
   await page.settle();
   page.line().open({ chat: "chat-a" }, dashboard("caught_up", { working: false }));
   for (const name of ["project-tools.js", "rebot-home.js", "walkaway.js", "coordinator.js"]) page.load(name);
+  page.loadsParts("diff-view");
   await page.pass(50);
   return page;
 }
@@ -146,21 +151,90 @@ test("a task on the Board opens with what it changed, and Back leads to the othe
   assert.equal(page.$("board-overview").hidden, false);
 });
 
-test("a comment stands at its line, with the number that this line has now", async () => {
-  const page = await open({ ...ONE_TASK, "POST /api/changes/comments": () => ({ ok: true }) });
+/** The Board with its one task open. */
+async function openTask(answers = {}) {
+  const page = await open({ ...ONE_TASK, ...answers });
   page.$("nav-board").click();
   await page.settle();
   page.$("board-view").querySelector(".board-card").click();
   await page.settle();
-  const numbers = page.$("board-changes").querySelectorAll(".board-line");
-  assert.deepEqual(numbers.map((one) => one.textContent), ["7", "", "8"], "a line that is gone has no number");
-  numbers.at(-1).click();
-  const form = page.$("board-changes").querySelector(".diff-inline-editor");
-  form.querySelector("input").value = "Round down";
-  form.dispatchEvent(new Event("submit", { cancelable: true }));
-  await page.settle();
-  const sent = page.asked.find((one) => one.what === "POST /api/changes/comments");
+  const changes = page.$("board-changes");
+  const numbers = () => changes.querySelectorAll(".diff-number");
+  const write = async (text) => {
+    const form = changes.querySelector(".diff-write");
+    form.querySelector("textarea").value = text;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await page.settle();
+  };
+  return { ...page, changes, numbers, write };
+}
+const SAID = { id: "c-1", file_path: "src/price.mjs", line_num: 8, body: "Round down", resolved: false };
+
+test("a comment stands at its line, with the number that this line has now", async () => {
+  const said = [];
+  const { asked, changes, numbers, write, document } = await openTask({
+    "GET /api/changes/comments?target_id=thr-1": () => ({ comments: said }),
+    "POST /api/changes/comments": () => { said.push(SAID); return { ok: true }; },
+  });
+  assert.deepEqual(numbers().map((one) => one.textContent), ["7", "", "8"], "a line that is gone has no number");
+  numbers().at(-1).click();
+  await write("Round down");
+  const sent = asked.find((one) => one.what === "POST /api/changes/comments");
   assert.deepEqual({ ...sent.body }, { target_id: "thr-1", file_path: "src/price.mjs", line_num: 8, body: "Round down" });
+  assert.equal(words(changes.querySelector(".diff-comment p")), "Round down");
+  assert.match(words(changes.querySelector(".board-send")), /Send 1 comment to the agent/);
+  assert.ok(document.activeElement === numbers().at(-1), "the cursor is back at the line, which was drawn again");
+});
+
+test("a comment that could not be kept or removed says why, where it is", async () => {
+  const { changes, numbers, write, settle } = await openTask({
+    "GET /api/changes/comments?target_id=thr-1": () => ({ comments: [SAID] }),
+    "POST /api/changes/comments": () => ({ code: 500, message: "The disk is full." }),
+    "DELETE /api/changes/comments/c-1": () => ({ code: 500, message: "The file is locked." }),
+  });
+  press(changes.querySelector(".diff-comment"), "Remove");
+  await settle();
+  assert.match(words(changes.querySelector(".diff-comment")), /Round down.*The file is locked\./);
+  numbers()[0].click();
+  await write("And here?");
+  assert.match(words(changes.querySelector(".diff-write")), /The disk is full\./);
+  assert.equal(changes.querySelector(".diff-write textarea").value, "And here?");
+});
+
+test("what is written on the Board stays when the agent goes on, and the rest comes afterwards", async () => {
+  let files = CHANGES.files;
+  let news;
+  const stream = new ReadableStream({ start: (line) => { news = () => line.enqueue(new TextEncoder().encode("event: board\ndata: {}\n\n")); } });
+  const { changes, numbers, settle } = await openTask({
+    "GET /api/changes?worktree_id=thr-1": () => ({ files }), "GET /api/coordinator/stream": () => ({ stream }),
+  });
+  numbers()[0].click();
+  changes.querySelector(".diff-write textarea").value = "Half a comm";
+  files = [...CHANGES.files, { ...CHANGES.files[0], path: "src/tax.mjs" }];
+  news();
+  await settle();
+  assert.equal(changes.querySelector(".diff-write textarea").value, "Half a comm");
+  press(changes.querySelector(".diff-write"), "Cancel");
+  await settle();
+  assert.match(words(changes), /It changed 2 files.*src\/tax\.mjs/);
+});
+
+test("a comment on a file that is no longer changed is still there, under its name", async () => {
+  const { changes } = await openTask({ "GET /api/changes/comments?target_id=thr-1": () => ({ comments: [{ ...SAID, file_path: "src/old.mjs" }] }) });
+  const box = changes.querySelectorAll(".board-file").at(-1);
+  assert.match(words(box), /^src\/old\.mjs.*as it was.*on line 8: Round down/);
+});
+
+test("the rest of a long change can be asked for on the Board", async () => {
+  const [file] = CHANGES.files;
+  const { changes, settle } = await openTask({
+    "GET /api/changes?worktree_id=thr-1": () => ({ files: [{ ...file, truncated: true }] }),
+    "GET /api/changes?worktree_id=thr-1&file=src%2Fprice.mjs": () => ({ files: [{ ...file, hunks: [...file.hunks, { header: "@@ -90 +90 @@", lines: ["+last of all"] }] }] }),
+  });
+  assert.doesNotMatch(words(changes), /last of all/);
+  press(changes, "Show all of it");
+  await settle();
+  assert.match(words(changes), /last of all/);
 });
 
 test("what waits for the person has a button that leads there", async () => {

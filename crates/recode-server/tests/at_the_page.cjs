@@ -8,6 +8,10 @@ const { Event } = require("./small_dom.cjs");
 const words = (node) => node.textContent.replace(/\s+/g, " ").trim();
 const isInSight = (node) => !node.closest("[hidden]");
 
+/** All that is written in what is in sight, with the names that a pointer or a screen reader is told. */
+const allInSight = (scope) => scope.querySelectorAll("*").filter(isInSight)
+  .map((one) => [one.title, one.getAttribute("aria-label"), one.placeholder, one.children.length > 0 ? "" : one.textContent].join(" ")).join(" ");
+
 /** An answer of the server that comes when the test gives it. */
 function held() {
   let give;
@@ -53,4 +57,4 @@ async function openWith(files, answers = {}, more = {}) {
 const refused = (message, code = 400) => () => ({ code, message });
 const choose = (field, value) => { field.value = value; field.dispatchEvent(new Event("change", { bubbles: true })); };
 
-module.exports = { choose, held, isInSight, openWith, refused, words };
+module.exports = { allInSight, choose, held, isInSight, openWith, refused, words };

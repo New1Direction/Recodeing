@@ -181,8 +181,8 @@ test("Climb loads when it opens, and the offline worker still caches it", () => 
   const dashboard = dashboardScript();
   assert.match(dashboard, /loadPart\("climb", \{ hasStyle: true \}\)/);
   // Relative, so a part also loads when the page lives under a path (the site's /Recodeing/app/).
-  assert.match(dashboard, /script\.src = `\.\/\$\{name\}\.js`/);
-  assert.match(dashboard, /style\.href = `\.\/\$\{name\}\.css`/);
+  assert.match(dashboard, /loadFile\(`\.\/\$\{name\}\.js`\)/);
+  assert.match(dashboard, /loadFile\(`\.\/\$\{name\}\.css`\)/);
   const worker = read("ui/sw.js");
   assert.match(worker, /"\.\/climb\.js"/);
   assert.match(worker, /"\.\/climb\.css"/);

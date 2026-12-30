@@ -2,8 +2,9 @@
 // The other pages of the Changes panel: the changes step by step, the check for known problems, and the checkpoints.
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { choose, isInSight, refused, words, held } = require("./at_the_page.cjs");
+const { choose, isInSight, refused, words } = require("./at_the_page.cjs");
 const { IN_GIT, PLAIN, SRC, changedFile, hunk, withChanges } = require("./changes_page.cjs");
+const { Event } = require("./small_dom.cjs");
 const { messages } = require("./whole_page.cjs");
 const { oddWords } = require("./writing.cjs");
 
@@ -48,6 +49,25 @@ test("Next and Previous go from file to file, and so does a press on a step", as
   assert.match(text(), /2 of 2/);
 });
 
+test("a step's file opens in the person's own editor, and here where there is none", async () => {
+  let launched = true;
+  const answers = { "POST /api/editor/open": () => ({ launched }), "POST /api/files/read": () => ({ path: "src/price.mjs", content: "a\nb\n" }) };
+  const { press, panel, sent } = await walk(answers, IN_GIT, { files: ["studio-hub.js"] });
+  const isRead = () => sent("POST /api/files/read").some((one) => one.path === "src/price.mjs");
+  await press("Open in editor");
+  assert.deepEqual(sent("POST /api/editor/open"), [{ path: "src/price.mjs", line: 7, column: 1 }], "at the first line that changed");
+  assert.deepEqual([panel.hidden, isRead()], [false, false], "the steps are still there afterwards");
+  launched = false;
+  await press("Open in editor");
+  assert.deepEqual([panel.hidden, isRead()], [true, true]);
+});
+
+test("a step whose file is gone offers no way to open it", async () => {
+  const gone = { ...WALK, steps: [step(1, "src/old.mjs", { status: "D" })] };
+  const { main } = await walk({ "POST /api/changes/tour": () => gone }, IN_GIT, { files: ["studio-hub.js"] });
+  assert.deepEqual(inSight(main(), "header button").map(words), []);
+});
+
 test("other commits are asked for in a sheet, and a range that Git cannot read is refused there", async () => {
   let refuse = true;
   const { panel, press, sheet, asks, field, wrong } = await walk({
@@ -68,6 +88,19 @@ test("other commits are asked for in a sheet, and a range that Git cannot read i
   assert.equal(asks().at(-1).range, "main..HEAD");
 });
 
+test("a sheet over the changes leaves them open, and nothing behind it can be reached", async () => {
+  const { panel, press, sheet, document, of } = await walk({}, IN_GIT, { files: ["agent-ready.js"] });
+  await press("Other commits");
+  assert.deepEqual([panel.inert, of("appShell").inert], [true, true]);
+  sheet().querySelector("input").click();
+  assert.equal(panel.hidden, false, "a press in the sheet is not one beside the changes");
+  document.dispatchEvent(new Event("keydown", { key: "Escape", cancelable: true }));
+  assert.equal(sheet(), null);
+  assert.deepEqual([panel.hidden, panel.inert], [false, false], "Escape closes what is on top");
+  document.dispatchEvent(new Event("keydown", { key: "Escape", cancelable: true }));
+  assert.equal(panel.hidden, true);
+});
+
 test("a summary is asked of the model by a button only, and one that no model wrote says why", async () => {
   const { panel, press, asks } = await walk({
     "POST /api/changes/tour": ({ body }) => (body.synthesize ? { ...WALK, summary_error: "No model is connected." } : WALK),
@@ -81,7 +114,7 @@ test("a summary is asked of the model by a button only, and one that no model wr
 
 test("a line can be commented on and taken back there too, and what was committed only commented on", async () => {
   const { panel, point, rows, press, sent, asks } = await walk({
-    "POST /api/changes/revert-line": () => ({ ...IN_GIT, revert: { safety_checkpoint: null, still_staged: null, staged_was_other: false } }),
+    "POST /api/changes/revert-line": () => ({ ...IN_GIT, files: [SRC], revert: { safety_checkpoint: null, still_staged: null, staged_was_other: false } }),
     "POST /api/changes/tour": ({ body }) => (body.range === "working" ? WALK : { ...WALK, range: body.range, steps: WALK.steps.map((one) => ({ ...one, shown: null })) }),
   });
   rows()[1].querySelector(".diff-number").click();
@@ -235,7 +268,7 @@ test("each checkpoint says what it is, when it was saved and what it does not ha
   await press("Checkpoints");
   const cards = inSight(panel, ".changes-checkpoint").map(words);
   assert.match(cards[0], /^Before reverting src\/limit\.mjs.*1m ago.*Only what that change touched/);
-  assert.match(cards[1], /^before the refactor.*2h ago, 3 files.*Not in it: 2 files.*`db\.lock`/);
+  assert.match(cards[1], /^before the refactor.*2h ago, 3 files.*Not in it: 2 files.*cannot be read: db\.lock\./);
   assert.match(cards[2], /^Checkpoint 1.*Going back stopped half way/);
   assert.doesNotMatch(cards[2], /0 files|null/, "a number that is not known is not said");
   assert.deepEqual(oddWords(panel), []);

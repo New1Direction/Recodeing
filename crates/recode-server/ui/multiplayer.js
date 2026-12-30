@@ -164,7 +164,7 @@
     const card = partOf("article", "rebot-card",
       partOf("div", "rebot-card-top", make("div", "rebot-card-title", room.title), make("span", "bots-pill", room.peer_count > 0 ? `${count(room.peer_count, "person", "people")} here` : "Nobody here")),
       make("div", "rebot-card-meta", `They can ${room.permission === "co_steer" ? "comment and suggest messages" : "comment"}. They see ${room.range === "working" ? "what is not committed yet" : `the changes in ${room.range}`}.`),
-      make("code", "ft-sym", link),
+      make("code", "mp-link", link),
       partOf("div", "rebot-card-actions",
         copyButton("Copy link", link), open,
         btn("Update", "button btn-xs", act(() => api("POST", at(room, "/sync"), { messages: collectTimelineMessages(), refresh_tour: true })), "Shows them the chat on your screen, and its changes, as they are now"),

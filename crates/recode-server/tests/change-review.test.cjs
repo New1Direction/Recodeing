@@ -54,6 +54,16 @@ test("files are grouped so code comes before tests, docs, settings and generated
   assert.equal(g("dist/app.min.js"), "generated");
 });
 
+test("pictures, tables and papers are not called code", () => {
+  for (const path of ["photos/cover.png", "budget.csv", "Letters/offer.PDF", "plan.xlsx", "talk.key", "film.mov", "song.mp3"]) {
+    assert.equal(review.fileGroup(path).label, "Other files", path);
+  }
+  assert.equal(review.fileGroup("ui/logo.svg").id, "other");
+  assert.equal(review.fileGroup("Makefile.am").id, "code", "what is not known is looked at first");
+  const order = review.orderChangedFiles([{ path: "a.png", added: 0, removed: 0 }, { path: "Cargo.toml", added: 1, removed: 0 }, { path: "Cargo.lock", added: 9, removed: 0 }, { path: "b.rs", added: 1, removed: 0 }]);
+  assert.deepEqual(order.map((file) => file.path), ["b.rs", "Cargo.toml", "a.png", "Cargo.lock"]);
+});
+
 test("changed files are ordered by group, then by size, then by path", () => {
   const files = [
     { path: "Cargo.lock", added: 900, removed: 10 },
