@@ -8538,6 +8538,7 @@
         "crates/recode-server/src/session.rs",
         "crates/recode-server/src/session_args.rs",
         "crates/recode-server/src/session/chats_tests.rs",
+        "crates/recode-server/src/session/long_chats_tests.rs",
         "crates/recode-server/tests/chat-actions.test.cjs",
         "crates/recode-server/tests/connection.test.cjs",
         "crates/recode-server/tests/lost-chats.test.cjs",

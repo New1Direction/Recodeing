@@ -152,6 +152,8 @@ impl Chat {
         let mut caught_up = json!({"working": guard.active_turn, "seen": guard.history.last()});
         if guard.history.start_missing() {
             if !resumed {
+                let is_gone = |asked: &&String| !guard.history.lines().contains(asked);
+                first.extend(guard.asked.as_ref().filter(is_gone).cloned());
                 first.extend(guard.handed.told());
             }
             caught_up["taken"] = guard.handed.taken();

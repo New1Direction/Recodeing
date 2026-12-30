@@ -726,9 +726,7 @@ impl LiveChildState {
                 self.stream_text.clear();
             }
             ("user", _) => self.active_turn = true,
-            ("system", "ask") => {
-                self.asked = parsed.get("id").and_then(Value::as_str).map(str::to_owned);
-            }
+            ("system", "ask") => self.asked = Some(line.clone()),
             ("system", "ask_closed") => self.asked = None,
             ("system", "pending") => {
                 let count = parsed["count"].as_u64().unwrap_or(0);

@@ -5,7 +5,7 @@
 //! - Only the newest [`MAX_EVENTS`] are kept. The page is told when the beginning is missing, and says so in an
 //!   export.
 //! - A page that was away gets only what it missed as long as all of that is still kept. Else it gets everything
-//!   that is, and what became of the messages that are not in it (`handed.rs`).
+//!   that is, the question that is open, and what became of the messages that are not in it (`handed.rs`).
 
 const MAX_EVENTS: usize = 1_000;
 
