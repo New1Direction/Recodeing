@@ -42,8 +42,8 @@ node bench/two-chats/film.mjs --recode /path/to/recode --to story.mp4
 - An action that fails counts as slower than every other one. It is never left out.
 - 95 of 100 have to meet the target: 33.3 ms (two frames) for a letter and for "stopping", 50 ms for a chat that comes
   back, for new text, and for the output of a command.
-- Text is timed from the moment it leaves the model, a command's output from the moment the command prints it, and
-  everything else from the key press or the click.
+- Text is timed from the moment it leaves the model, a command's output from the moment the command prints it, Stop from
+  the yes to its question, and everything else from the key press or the click.
 
 ## Limits
 
