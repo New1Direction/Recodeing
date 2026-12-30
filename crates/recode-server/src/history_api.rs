@@ -78,16 +78,22 @@ pub(crate) async fn list_takes(
         let mut summary = |Found { take, excerpt }: Found| {
             let is_here =
                 project_matches_canonical(&take.project_root, &take.cwd, &open, &mut paths);
-            TakeSummary {
-                excerpt,
-                folder: (!is_here).then(|| take.project_root.clone()),
-                ..take_to_summary(&store, &take)
-            }
+            let mut summary = take_to_summary(&store, &take);
+            summary.excerpt = excerpt;
+            summary.folder = (!is_here).then(|| take.project_root.clone());
+            summary
         };
         Ok(found.into_iter().map(&mut summary).collect())
     })
     .await;
 
+    let unread = |why: &str| {
+        let message = format!("Your saved chats could not be read: {why}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "store_unavailable", "message": message }),
+        )
+    };
     let (code, body) = match listed {
         Ok(Ok(mut takes)) => {
             let mut open = chats::saved_ones(&state).await;
@@ -104,10 +110,8 @@ pub(crate) async fn list_takes(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": "memory_unavailable", "message": format!("The chats could not be searched: {why}") }),
         ),
-        Ok(Err(NotSearched::Saved(_))) | Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "store_unavailable", "message": "Your saved chats could not be read." }),
-        ),
+        Ok(Err(NotSearched::Saved(why))) => unread(&why.to_string()),
+        Err(why) => unread(&why.to_string()),
     };
     json_response(&state, code, body)
 }

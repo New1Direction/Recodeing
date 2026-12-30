@@ -4,7 +4,7 @@ use crate::tests::{spawn_test_server, temp_dirs, test_state};
 use recode_core::{Block, Gain, Message, ModelRef};
 use recode_store::{NewTake, Store};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A dashboard whose open folder is `shop`, and another folder `notes`.
@@ -29,7 +29,11 @@ impl Past {
 
     /// A chat in the folder `name`, with a question and its answer.
     fn chat(&self, name: &str, question: &str, answer: &str) -> String {
-        let root = self.path(name).to_string_lossy().into_owned();
+        self.chat_at(&self.path(name), question, answer)
+    }
+
+    fn chat_at(&self, root: &Path, question: &str, answer: &str) -> String {
+        let root = root.to_string_lossy().into_owned();
         let model = ModelRef::parse("anthropic/claude-sonnet-5-6").unwrap();
         let take = self
             .store
@@ -50,10 +54,10 @@ impl Past {
         shared.dirs_override = Some(dirs);
         shared.project_dir = std::sync::RwLock::new(self.path("shop"));
         let (base, token, server) = spawn_test_server(shared).await;
-        let asked = reqwest::Client::new()
-            .get(format!("{base}/api/takes"))
-            .query(query);
-        let answer = asked.bearer_auth(&token).send().await.unwrap();
+        let address = format!("{base}/api/takes");
+        let address = reqwest::Url::parse_with_params(&address, query).unwrap();
+        let asked = reqwest::Client::new().get(address).bearer_auth(&token);
+        let answer = asked.send().await.unwrap();
         let code = answer.status().as_u16();
         let body = answer.json().await.unwrap();
         server.abort();
@@ -180,4 +184,25 @@ async fn a_secret_is_not_shown_where_something_was_found() {
             "{found:?}"
         );
     }
+}
+
+#[test]
+fn the_chats_of_a_folder_are_listed_behind_any_number_of_others() {
+    let past = Past::new();
+    let link = past.path("shop").with_file_name("link");
+    std::os::unix::fs::symlink(past.path("shop"), &link).unwrap();
+    // The first two reads of the listing find only the newest one.
+    let mut own = vec![past.chat("shop", "hello", "hello")];
+    // Those of the same millisecond have no order.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    own.push(past.chat_at(&link, "hello", "hello"));
+    for _ in 0..2_600 {
+        past.chat("notes", "hello", "hello");
+    }
+    own.push(past.chat("shop", "hello", "hello"));
+    own.reverse();
+    let listed = super::find(&past.store, None, Some(&past.path("shop")), "");
+    let listed = listed.unwrap_or_else(|_| panic!("the chats can be read"));
+    let ids: Vec<_> = listed.iter().map(|one| one.take.id.to_string()).collect();
+    assert_eq!(ids, own);
 }
