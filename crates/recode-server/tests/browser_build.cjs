@@ -11,7 +11,7 @@ const ui = (name) => fs.readFileSync(path.join(__dirname, "../ui", name), "utf8"
 
 const wasmCalls = [
   "ws_list_files", "ws_read_file", "ws_write_file", "ws_delete_file", "ws_checkpoint", "ws_rewind", "ws_diff_json",
-  "ws_replace_workspace", "ws_edit_file", "ws_run_tool",
+  "ws_replace_workspace", "ws_edit_file", "ws_run_tool", "ws_commit", "ws_revert_file", "ws_revert_hunk",
 ];
 
 /** The in-browser build with its real `recode-wasm`, and the page's requests to it. `page` is the whole page of

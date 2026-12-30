@@ -6,7 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { resolveObjectURL } = require("node:buffer");
 const vm = require("node:vm");
-const { choose, openWith, words } = require("./at_the_page.cjs");
+const { allInSight, choose, openWith, words } = require("./at_the_page.cjs");
 const { browserBuild } = require("./browser_build.cjs");
 const { oddWords } = require("./writing.cjs");
 
@@ -81,11 +81,86 @@ test("the walk through the changes does not show a file that did not change as n
   const call = await browserBuild(t);
   const before = await call("/api/changes/tour", { range: "working" });
   assert.match(before.overview, /^Nothing has changed yet\./);
-  assert.deepEqual(before.steps.filter((one) => one.added > 0 || /^\+/m.test(one.diff)), []);
+  assert.deepEqual(before.steps.filter((one) => one.added > 0 || one.hunks.some((hunk) => hunk.lines.some((line) => line[0] !== " "))), []);
   await call("/api/apps/create", { name: "Cafe" });
   const after = await call("/api/changes/tour", { range: "working" });
   assert.match(after.overview, /files changed/);
   assert.ok(after.steps.some((one) => one.added > 0));
+});
+
+/** Files of the project as they were kept, and then as they are now. */
+async function changedIn(call, kept, now) {
+  const write = async (files) => { for (const [path, content] of Object.entries(files)) await call("/api/files/write", { path, content }); };
+  await write(kept);
+  const { files } = await call("/api/changes/keep");
+  assert.deepEqual(files, [], "what was kept is not a change any more");
+  await write(now);
+  const read = async (path) => (await call("/api/files/read", { path })).content;
+  return { read, changes: () => call("/api/changes", undefined, "GET") };
+}
+
+test("in the browser version a line, a group and a file are taken back, each with a way to undo it", async (t) => {
+  const call = await browserBuild(t);
+  const lines = Array.from({ length: 20 }, (_, at) => `line ${at + 1}`);
+  const before = `${lines.join("\n")}\n`;
+  const after = before.replace("line 2\n", "second\n").replace("line 18\n", "line 18\nextra\n");
+  const { read, changes } = await changedIn(call, { "a.txt": before }, { "a.txt": after });
+  const view = await changes();
+  assert.deepEqual([view.is_git_repo, view.branch], [false, null], "there is no Git in a browser");
+  const [file] = view.files;
+  assert.deepEqual([file.path, file.added, file.removed, file.hunks.length], ["a.txt", 2, 1, 2]);
+
+  const lineOf = (hunk, text) => file.hunks[hunk].lines.indexOf(text);
+  const steps = [
+    ["revert-line", { hunk_index: 0, line: lineOf(0, "-line 2") }, after.replace("second\n", "line 2\nsecond\n")],
+    ["revert-line", { hunk_index: 1, line: lineOf(1, "+extra") }, after.replace("extra\n", "")],
+    ["revert-hunk", { hunk_index: 1 }, after.replace("extra\n", "")],
+    ["revert-file", {}, before],
+  ];
+  for (const [what, part, expected] of steps) {
+    const { revert } = await call(`/api/changes/${what}`, { path: "a.txt", ...part });
+    assert.equal(await read("a.txt"), expected, what);
+    await call("/api/changes/rewind", { checkpoint_id: revert.safety_checkpoint });
+    assert.equal(await read("a.txt"), after, `${what} is undone`);
+  }
+  const { status, message } = await call("/api/changes/revert-line", { path: "a.txt", hunk_index: 0, line: 0 });
+  assert.equal(status, 400);
+  assert.match(message, /not one that changed/);
+});
+
+test("in the browser version the check names the line of the file, and says it as the server does", async (t) => {
+  const call = await browserBuild(t);
+  const start = Array.from({ length: 9 }, (_, at) => `const n${at} = ${at};\n`).join("");
+  await changedIn(call, { "app.js": start }, { "app.js": `${start}page.innerHTML = name;\n`, "notes.txt": "TODO later\n" });
+  const { summary, findings } = await call("/api/changes/review", {});
+  assert.equal(summary, "Looked at 2 changed files and found 2 possible problems.");
+  assert.deepEqual(findings.map((one) => [one.path, one.line, one.severity]), [["app.js", 10, "bug"], ["notes.txt", 1, "suggestion"]]);
+  const one = await call("/api/changes/review", { path: "notes.txt" });
+  assert.equal(one.summary, "Looked at 1 changed file and found 1 possible problem.");
+});
+
+test("the Changes panel works in the browser version, without a word about Git", async (t) => {
+  const page = await openWith([]);
+  page.loadsParts("diff-view", "changes-view", "changes-tabs");
+  const call = await browserBuild(t, page.page);
+  page.of("standaloneBrowserOs = true");
+  await changedIn(call, { "a.txt": "one\ntwo\n" }, { "a.txt": "one\nzwei\n" });
+  const panel = page.$("changes-modal");
+  const settle = async () => { for (let at = 0; at < 6; at += 1) await page.pass(20); };
+  void page.page.openChangesModal();
+  await settle();
+  assert.match(words(panel), /a\.txt.*two.*zwei/);
+  const seen = [];
+  for (const name of ["Step by step", "Problems", "Checkpoints", "Files"]) {
+    await page.press(name, panel);
+    await settle();
+    seen.push(allInSight(panel));
+    assert.deepEqual(oddWords(panel), [], name);
+  }
+  assert.doesNotMatch(seen.join(" "), /\bgit\b|commit|branch|push|stage|opfs/i);
+  await page.press("Keep changes", panel);
+  await settle();
+  assert.match(words(panel), /Nothing has changed/);
 });
 
 test("an app that the browser version begins has plain words in it", async (t) => {

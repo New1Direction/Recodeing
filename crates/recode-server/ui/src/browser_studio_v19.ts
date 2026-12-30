@@ -3,6 +3,7 @@
  * preview and data, the walk through the changes and the checks. What needs Recodeing on a computer says so.
  */
 
+import { changedFiles } from "./browser_changes";
 import {
   getMountedFolderInfo,
   mountRealLocalFolder,
@@ -269,19 +270,19 @@ void render();
 }
 
 /** The part of the app that a file belongs to, in the order in which a reader needs them. */
-function chapterOf(path: string): { order: number; chapter: string } {
+function chapterOf(path: string): { order: number; chapter: string; narrative: string } {
   const low = path.toLowerCase();
-  if (low.includes("test") || low.includes("spec")) return { order: 4, chapter: "4. Its tests" };
+  if (low.includes("test") || low.includes("spec")) return { order: 4, chapter: "Its tests", narrative: "What is checked." };
   if (low.endsWith(".toml") || low.endsWith(".json") || low.endsWith(".yml") || low.endsWith(".md")) {
-    return { order: 5, chapter: "5. Settings and notes" };
+    return { order: 5, chapter: "Settings and notes", narrative: "What is set, and what is written down." };
   }
   if (low.endsWith(".html") || low.endsWith(".css") || low.includes("ui/")) {
-    return { order: 3, chapter: "3. What it shows" };
+    return { order: 3, chapter: "What it shows", narrative: "What people see of the app." };
   }
   if (low.includes("main.") || low.includes("index.") || low.includes("server.") || low.includes("api")) {
-    return { order: 1, chapter: "1. Where it starts" };
+    return { order: 1, chapter: "Where it starts", narrative: "What runs or opens first." };
   }
-  return { order: 2, chapter: "2. What it does" };
+  return { order: 2, chapter: "What it does", narrative: "What the change does." };
 }
 
 /** Looks whether a page keeps its text. No command runs here, so a check with one stays as it is: not looked at. */
@@ -411,40 +412,30 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
   }
 
   if (pathname === "/api/changes/tour" && method === "POST") {
-    const diff = JSON.parse(mod.ws_diff_json());
-    const changed = Array.isArray(diff?.changed_files) ? diff.changed_files : [];
+    const changed = changedFiles(mod);
     // Without a change there is still something to read: how each file begins, which is not shown as new.
-    const source = changed.length > 0
-      ? changed.map((f: any) => ({
-          path: String(f.path),
-          added: Number(f.additions || 0),
-          removed: Number(f.deletions || 0),
-          diff: String(f.diff || ""),
-        }))
-      : listFiles(mod).map((f) => ({
-          path: f.path,
-          added: 0,
-          removed: 0,
-          diff: f.content.split("\n").slice(0, 28).map((l) => ` ${l}`).join("\n"),
-        }));
-    const sorted = source
-      .map((item: any) => ({ ...item, ...chapterOf(item.path) }))
-      .sort((a: any, b: any) => a.order - b.order || a.path.localeCompare(b.path));
-    const steps = sorted.map((s: any, idx: number) => ({
-      step: idx + 1,
-      total: sorted.length,
-      chapter: s.chapter,
-      path: s.path,
-      added: s.added,
-      removed: s.removed,
-      anchor_line: 1,
-      rationale: changed.length > 0 ? `${s.added} lines are new, ${s.removed} are gone.` : "How this file begins.",
-      diff: s.diff,
-    }));
+    const beginnings = (): typeof changed => listFiles(mod).map(({ path, content }) => {
+      const lines = content.split("\n").slice(0, 28).map((line) => ` ${line}`);
+      const header = `@@ -1,${lines.length} +1,${lines.length} @@`;
+      return { path, status: "M", added: 0, removed: 0, untracked: false, truncated: false, diff: "", hunks: [{ index: 0, header, added: 0, removed: 0, lines }] };
+    });
+    const steps = (changed.length > 0 ? changed : beginnings())
+      .map((file) => ({ file, ...chapterOf(file.path) }))
+      .sort((a, b) => a.order - b.order || a.file.path.localeCompare(b.file.path))
+      .map(({ file, chapter, narrative }, index) => ({
+        ...file,
+        step: index + 1,
+        chapter,
+        anchor_line: 1,
+        headline: file.path.slice(file.path.lastIndexOf("/") + 1),
+        narrative: changed.length > 0 ? narrative : "How this file begins.",
+        symbols: [],
+        risks: [],
+      }));
     const overview = changed.length > 0
       ? `${steps.length === 1 ? "1 file" : `${steps.length} files`} changed. They stand in the order in which the app uses them, its tests and settings last.`
       : "Nothing has changed yet. This is how each file of the app begins.";
-    return json({ ok: true, range: String(body.range || "working"), overview, summary: overview, steps });
+    return json({ ok: true, range: "working", overview, synthesized: false, summary_error: body.synthesize ? "The browser version asks no model for it." : null, steps });
   }
 
   if (pathname === "/api/pins") {
