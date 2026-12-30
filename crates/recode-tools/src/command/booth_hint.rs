@@ -6,6 +6,7 @@
 //! that words its failure differently gets no hint, and a program that prints one of these
 //! messages for another reason gets a hint it did not need.
 
+use recode_core::config::BoothNetwork;
 use std::path::{Path, PathBuf};
 
 /// A confined command's output, and what the booth was told to allow.
@@ -17,18 +18,109 @@ pub(super) struct Refused<'a> {
     pub git_guard: bool,
     /// The credential stores the booth hides from the command.
     pub unreadable: &'a [PathBuf],
-    /// The booth keeps the command off the network, or lets it reach this machine only.
-    pub network_off: bool,
+    pub network: BoothNetwork,
+    /// The ports of Recodeing's own servers, which the command may not reach although its network is on.
+    pub own_ports: &'a [u16],
     pub stdout: &'a str,
     pub stderr: &'a str,
 }
 
-/// What a write the booth refused prints: Seatbelt on macOS; Landlock or a read-only mount on Linux.
-const REFUSED_WRITE: [&str; 3] = [
+/// What a program prints when the booth refused something: Seatbelt on macOS; Landlock, seccomp or a
+/// read-only mount on Linux.
+const REFUSED: [&str; 3] = [
     "Operation not permitted",
     "Permission denied",
     "Read-only file system",
 ];
+
+/// The names Node puts before such a message, which it writes in lower case.
+const ERROR_NAMES: [&str; 3] = ["eperm: ", "eacces: ", "erofs: "];
+
+/// What stands beside a refusal, lower case, when a socket was refused and not a file: a server that may
+/// not start, or a connection.
+const SOCKET_CALLS: [&str; 22] = [
+    // Node.
+    "listen eperm",
+    "listen eacces",
+    "bind eperm",
+    "bind eacces",
+    "connect eperm",
+    // Go, Ruby, Redis, nginx.
+    "listen tcp",
+    "listen udp",
+    "dial tcp",
+    "dial udp",
+    "bind: ",
+    "bind(",
+    "listen: ",
+    "listen(",
+    "connect: ",
+    "connect(",
+    "socket: ",
+    "socket(",
+    "sendto: ",
+    // PostgreSQL, PHP, Python's asyncio.
+    "not bind",
+    "to bind",
+    "to listen",
+    "socketexception",
+];
+
+/// How Python names a refusal. The call that was refused is on one of the lines before.
+const PYTHON_REFUSAL: &str = "PermissionError: [Errno 1] Operation not permitted";
+
+/// How Rust shows a refusal in a `{:?}`, which says neither what was refused nor where.
+const RUST_REFUSAL: &str = "kind: PermissionDenied";
+
+/// Whether `line` says that the system refused something. With a capital this is the system's own text. In
+/// lower case it can be any sentence ("permission denied for table users"), so it counts only as Node writes
+/// it, after the name of the error, or as Go does: at the end, after a colon, on a line that names a path or
+/// a socket.
+fn says_refused(line: &str) -> bool {
+    // ssh was let through, and the other side took none of the ways to log in that it lists.
+    let logins = ["publickey", "password", "keyboard-interactive", "gssapi"];
+    if let Some((_, after)) = line.split_once("Permission denied (")
+        && logins.iter().any(|login| after.starts_with(login))
+    {
+        return false;
+    }
+    if REFUSED.iter().any(|message| line.contains(message)) {
+        return true;
+    }
+    let line = line.to_ascii_lowercase();
+    REFUSED.iter().any(|message| {
+        let message = message.to_ascii_lowercase();
+        line.match_indices(&message).any(|(at, _)| {
+            let (before, after) = (&line[..at], &line[at + message.len()..]);
+            let ends_there = !after.contains(char::is_alphanumeric);
+            ERROR_NAMES.iter().any(|name| before.ends_with(name))
+                || (ends_there
+                    && before.ends_with(": ")
+                    && (before.contains('/') || names_socket_call(before)))
+        })
+    })
+}
+
+/// Whether `line`, which is in lower case, names a call that a server or a connection starts with.
+fn names_socket_call(line: &str) -> bool {
+    SOCKET_CALLS.iter().any(|call| line.contains(call))
+}
+
+/// Whether what `line` says was refused is a socket. `before` are the two lines above it.
+fn refused_a_socket(line: &str, before: [&str; 2]) -> bool {
+    let calls = [".bind(", ".listen(", ".connect(", ".sendto(", "socket("];
+    names_socket_call(&line.to_ascii_lowercase())
+        || (line.trim() == PYTHON_REFUSAL
+            && before
+                .iter()
+                .any(|line| calls.iter().any(|call| line.contains(call))))
+}
+
+/// Whether `line` has `port` as a number of its own.
+fn names_port(line: &str, port: u16) -> bool {
+    line.split(|c: char| !c.is_ascii_digit())
+        .any(|number| number.parse() == Ok(port))
+}
 
 /// What a read inside a hidden store can print besides a refusal: a program that tries several
 /// names for a key reports the last one as missing (`ssh-keygen` does). It counts only on a line
@@ -59,9 +151,9 @@ fn names_store(line: &str, store: &Path) -> bool {
     })
 }
 
-/// What a program prints when it cannot reach the network, lower case. Looked for only while
-/// the booth keeps the network off, when a connection that fails was refused by the booth.
-const REFUSED_NETWORK: [&str; 17] = [
+/// What a program prints when it cannot reach the network or may not be a server, lower case. Looked for
+/// only while the booth keeps the network off, when what fails so was refused by the booth.
+const REFUSED_NETWORK: [&str; 19] = [
     "could not resolve host",
     "error connecting to",
     "enotfound",
@@ -79,8 +171,26 @@ const REFUSED_NETWORK: [&str; 17] = [
     "unable to resolve host",
     "could not translate host name",
     "connect eperm",
+    "listen eperm",
+    "bind eperm",
     "cannot connect to the docker daemon",
 ];
+
+/// What the booth does with the network, for a command that it kept from it.
+fn network_note(network: BoothNetwork) -> &'static str {
+    match network {
+        BoothNetwork::Deny => {
+            "The booth keeps this command off the network. It can neither reach a server nor start one, not even on this machine.\n"
+        }
+        BoothNetwork::Loopback => {
+            "The booth lets this command reach servers on this machine and no others on the network. It cannot start a server.\n"
+        }
+        BoothNetwork::Allow => "",
+    }
+}
+
+/// Why a connection was refused although the network is on.
+const OWN_SERVER_NOTE: &str = "The booth keeps commands away from Recodeing's own servers, such as the dashboard, also when their network is on. Do not look for another way to reach one.\n";
 
 /// Why a write to git's own files was refused inside the project, and what to do about it.
 const GIT_GUARD_NOTE: &str = "In the booth nothing named `.git` can be made or changed, in the project or in the temp folder, and git's hooks, settings (`.git/config`), submodule and worktree folders stay as they are: git runs what they hold later. Committing, branching, stashing and tagging still work, and a folder that holds a repository can be deleted. A command that needs more (`git config`, `git init`, `git clone`, a branch's upstream, a submodule or a worktree) can be sent again with `outside_sandbox: true`.\n";
@@ -99,23 +209,38 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         protected,
         git_guard,
         unreadable,
-        network_off,
+        network,
+        own_ports,
         stdout,
         stderr,
     } = *seen;
-    let network_refused = network_off
+    let network_off = network != BoothNetwork::Allow;
+    let mut network_refused = network_off
         && stdout.lines().chain(stderr.lines()).any(|line| {
             let line = line.to_ascii_lowercase();
             REFUSED_NETWORK.iter().any(|message| line.contains(message))
         });
+    let mut own_server_refused = false;
     let mut hidden: Vec<&Path> = Vec::new();
     let mut writes_refused = false;
     let mut git_refused = false;
+    let mut before = [""; 2];
     for line in stdout.lines().chain(stderr.lines()) {
-        let refused = REFUSED_WRITE.iter().any(|message| line.contains(message));
+        let above = before;
+        before = [above[1], line];
+        let refused = says_refused(line);
+        if line.to_ascii_lowercase().contains("connect eperm")
+            || refused && refused_a_socket(line, above)
+        {
+            network_refused |= network_off;
+            own_server_refused |= own_ports.iter().any(|port| names_port(line, *port));
+            continue;
+        }
         if !refused && !line.contains(HIDDEN_READ) {
             continue;
         }
+        // It can have been a file as well as a socket, so both are explained.
+        network_refused |= network_off && line.contains(RUST_REFUSAL);
         git_refused |= git_guard && refused && names_git(line);
         let named: Vec<&Path> = unreadable
             .iter()
@@ -150,7 +275,10 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
         hint.push_str(GIT_GUARD_NOTE);
     }
     if network_refused {
-        hint.push_str("The booth keeps this command off the network.\n");
+        hint.push_str(network_note(network));
+    }
+    if own_server_refused {
+        hint.push_str(OWN_SERVER_NOTE);
     }
     if writes_refused || network_refused {
         hint.push_str(OUTSIDE_SANDBOX_NOTE);
@@ -196,10 +324,123 @@ mod tests {
             protected: &[],
             git_guard: false,
             unreadable: hidden,
-            network_off,
+            network: match network_off {
+                true => BoothNetwork::Deny,
+                false => BoothNetwork::Allow,
+            },
+            own_ports: &[],
             stdout,
             stderr,
         })
+    }
+
+    #[test]
+    fn a_refused_file_is_recognised_in_lower_case_too() {
+        for stderr in [
+            "Error: EPERM: operation not permitted, open '/etc/x'\n",
+            "Error: EACCES: permission denied, mkdir '/opt/x'\n",
+            "[Error: EROFS: read-only file system, unlink '/x'] {\n",
+            "open /etc/x: operation not permitted\n",
+            "    main_test.go:9: mkdir /opt/x: permission denied\n",
+            "level=error msg=\"open /etc/x: operation not permitted\"\n",
+            "error: failed to create `/opt/x`: Permission denied (os error 13)\n",
+        ] {
+            let hint = hint_with(true, &[], "", stderr).unwrap_or_default();
+
+            assert!(hint.contains("write only under"), "{stderr}: {hint}");
+            assert!(!hint.contains("off the network"), "{stderr}: {hint}");
+        }
+        let hidden = [PathBuf::from("/Users/a/.ssh")];
+        let read = "Error: EPERM: operation not permitted, open '/Users/a/.ssh/id'\n";
+        let hint = hint_with(true, &hidden, "", read).unwrap();
+        assert!(hint.contains("may not read /Users/a/.ssh") && !hint.contains("write only under"));
+    }
+
+    #[test]
+    fn a_server_that_may_not_start_is_the_networks_doing() {
+        for output in [
+            "  error: 'listen EPERM: operation not permitted 127.0.0.1'\n  code: 'EPERM'\n",
+            "Error: bind EPERM 0.0.0.0:5353\n",
+            "panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted\n",
+            "dial tcp 127.0.0.1:80: connect: operation not permitted\n",
+            "Operation not permitted - bind(2) for \"127.0.0.1\" port 0 (Errno::EPERM)\n",
+            "nginx: [emerg] bind() to 0.0.0.0:8080 failed (1: Operation not permitted)\n",
+            "LOG:  could not bind IPv4 address \"127.0.0.1\": Operation not permitted\n",
+            "Failed to listen on 127.0.0.1:8000 (reason: Operation not permitted)\n",
+            "java.net.SocketException: Operation not permitted\n",
+            "ERROR: [Errno 1] error while attempting to bind on address ('127.0.0.1', 80): operation not permitted\n",
+            "    self.socket.bind(self.server_address)\n    ~~~~~~~~~~~~~~~~^^^^\nPermissionError: [Errno 1] Operation not permitted\n",
+            "    s.connect(('127.0.0.1', 80))\nPermissionError: [Errno 1] Operation not permitted\n",
+        ] {
+            for (stdout, stderr) in [(output, ""), ("", output)] {
+                let hint = hint_with(true, &[], stdout, stderr).unwrap_or_default();
+
+                assert!(hint.contains("off the network"), "{output}: {hint}");
+                assert!(hint.contains("`outside_sandbox: true`"), "{output}: {hint}");
+                assert!(!hint.contains("write only under"), "{output}: {hint}");
+            }
+            // With the network on it is something else, and not a file either.
+            assert_eq!(hint_with(false, &[], output, ""), None, "{output}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_does_not_say_what_it_was_gets_both_explanations() {
+        let rust = "called `Result::unwrap()` on an `Err` value: Os { code: 1, kind: PermissionDenied, message: \"Operation not permitted\" }\n";
+
+        let hint = hint_with(true, &[], "", rust).unwrap();
+
+        assert!(hint.contains("write only under"), "{hint}");
+        assert!(hint.contains("off the network"), "{hint}");
+        let hint = hint_with(false, &[], "", rust).unwrap();
+        assert!(!hint.contains("off the network"), "{hint}");
+    }
+
+    #[test]
+    fn what_the_booth_did_not_do_gets_no_hint() {
+        for output in [
+            "ERROR:  permission denied for table users\n",
+            "zsh: permission denied: ./run.sh\n",
+            "test denies::permission denied ... ok\n",
+            "    expected: permission denied\n",
+            "// EPERM means that the operation was not permitted\n",
+            "assert_eq!(text, \"operation not permitted\");\n",
+            "git@github.com: Permission denied (publickey).\n",
+            "Error: listen EADDRINUSE: address already in use 127.0.0.1:3000\n",
+            "Error: connect ECONNREFUSED 127.0.0.1:3000\n",
+        ] {
+            assert_eq!(hint_with(true, &[], output, ""), None, "{output}");
+            assert_eq!(hint_with(false, &[], "", output), None, "{output}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_reaches_this_machine_only_is_told_so() {
+        let hint = |own_ports: &[u16], network, stderr: &str| {
+            booth_hint(&Refused {
+                root: Path::new("/w/app"),
+                writable: &[],
+                protected: &[],
+                git_guard: false,
+                unreadable: &[],
+                network,
+                own_ports,
+                stdout: "",
+                stderr,
+            })
+            .unwrap_or_default()
+        };
+        let listen = "Error: listen EPERM: operation not permitted 127.0.0.1\n";
+        let said = hint(&[], BoothNetwork::Loopback, listen);
+        assert!(said.contains("servers on this machine"), "{said}");
+        assert!(said.contains("cannot start a server"), "{said}");
+
+        // Recodeing's own page is refused although the network is on, and that is not to be got round.
+        let page = "Error: connect EPERM 127.0.0.1:52341 - Local (0.0.0.0:0)\n";
+        let said = hint(&[4000, 52341], BoothNetwork::Allow, page);
+        assert!(said.contains("Recodeing's own servers"), "{said}");
+        assert!(!said.contains("`outside_sandbox: true`"), "{said}");
+        assert_eq!(hint(&[5234], BoothNetwork::Allow, page), "");
     }
 
     #[test]
@@ -211,7 +452,8 @@ mod tests {
                 protected: &[],
                 git_guard,
                 unreadable: &[],
-                network_off: true,
+                network: BoothNetwork::Deny,
+                own_ports: &[],
                 stdout: "",
                 stderr,
             })

@@ -4,14 +4,16 @@ mod environment;
 mod fold;
 mod go_cache;
 mod kept;
+mod npm_cache;
 mod options;
 mod snapshot;
+mod tool_cache;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint};
 pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
-use environment::command_environment_with;
+use environment::{command_environment_with, stop_retries};
 use kept::Kept;
 pub(crate) use kept::OUTPUT_OMITTED;
 pub use options::{Booth, ExecutionOptions, TestRoom};
@@ -76,7 +78,7 @@ pub(crate) fn run_command(
     let mut env = command_environment_with(std::env::vars_os(), options.fast_build_tools);
     options.env_allow.add_to(&mut env);
     let secrets = options.env_allow.secrets();
-    let mut go_cache = None;
+    let mut caches = Vec::new();
     let confinement = match options.booth {
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
@@ -87,13 +89,14 @@ pub(crate) fn run_command(
                 );
             };
             let unreadable = unreadable_requested(&options.unreadable_paths);
-            // A person who lets commands have their own `GOCACHE` has chosen where it is.
-            let cache = match env.iter().any(|(name, _)| name == "GOCACHE") {
-                true => None,
-                false => go_cache::for_command(command, root, &options.writable_roots),
+            let place = tool_cache::Place {
+                root,
+                cwd,
+                writable: &options.writable_roots,
             };
+            let own_caches = tool_cache::for_command(command, &place, &env);
             let mut writable = options.writable_roots.clone();
-            writable.extend(cache.clone());
+            writable.extend(own_caches.iter().map(|(_, cache)| cache.clone()));
             let policy = recode_ffi::JailPolicy {
                 root,
                 writable: &writable,
@@ -107,7 +110,7 @@ pub(crate) fn run_command(
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
-                    go_cache = cache;
+                    caches = own_caches;
                     "requested"
                 }
                 Err(NativeError::Native { status: -4, .. }) if options.booth == Booth::Auto => {
@@ -132,7 +135,14 @@ pub(crate) fn run_command(
             None,
         ))
     };
-    env.extend(go_cache.map(|cache| ("GOCACHE".into(), cache.into_os_string())));
+    env.extend(
+        caches
+            .into_iter()
+            .map(|(name, cache)| (name.into(), cache.into())),
+    );
+    if confinement == "requested" && options.network != BoothNetwork::Allow {
+        stop_retries(&mut env);
+    }
     let process_options = ProcessOptions {
         argv,
         env,
@@ -217,7 +227,8 @@ pub(crate) fn run_command(
             protected: &options.protected_paths,
             git_guard: options.git_guard,
             unreadable: unreadable_requested(&options.unreadable_paths),
-            network_off: options.network != BoothNetwork::Allow,
+            network: options.network,
+            own_ports: &[],
             stdout: &result.stdout,
             stderr: &result.stderr,
         })
