@@ -1,8 +1,6 @@
-/* Styles for Guided Commit-Range File Tours, External-Repo Librarian Cards,
- * the Remote agents modal, and Live Multiplayer Rooms.
- */
+/* Changes step by step, answers about another repository, shared chats, comparing and publishing. */
 
-/* ---- Guided File Tour Panel inside Changes Drawer ---- */
+/* ---- Changes, step by step ---- */
 .ft-panel {
   display: flex;
   flex-direction: column;
@@ -213,37 +211,6 @@
   width: min(640px, 100%);
 }
 
-.orb-tabs {
-  width: fit-content;
-}
-
-.orb-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.orb-driver-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.orb-driver-pill {
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-}
-
-.orb-driver-pill.is-ready {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
 .orb-form-row {
   display: flex;
   align-items: center;
@@ -262,8 +229,8 @@
 }
 
 .mp-team-box {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  justify-items: start;
   gap: 6px;
   padding: 10px 11px;
   border-radius: var(--r-2);
@@ -298,6 +265,11 @@
   flex-wrap: wrap;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.mp-shared-root h2 {
+  margin: 0;
+  font: 600 16px/1.3 var(--font-display);
 }
 
 .mp-room-title {
@@ -508,71 +480,6 @@ body.rc-mode-builder .app-live-url-pill {
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
 }
 
-/* ---- Canonical Proof-Carrying Work Receipt Card ---- */
-.wr-card {
-  margin-top: 12px;
-  padding: 11px 13px;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wr-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.wr-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.wr-pill.is-ok {
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.wr-pill.is-warn {
-  border: 1px solid rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.12);
-  color: #fbbf24;
-}
-
-.wr-pill.is-bad {
-  border: 1px solid rgba(251, 113, 133, 0.42);
-  background: rgba(251, 113, 133, 0.13);
-  color: var(--coral);
-}
-
-.wr-delta {
-  font-size: 12px;
-  font-family: var(--font-mono);
-  color: var(--muted);
-}
-
-.wr-facts {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.wr-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 960px) {
   .workspace-views.has-live-app-dock {
     grid-template-columns: 1fr;
@@ -719,16 +626,11 @@ body.rc-mode-builder .app-live-url-pill {
   text-overflow: ellipsis;
 }
 
-/* 2x Parallel Bake-Off Arena & 1-Click Ship */
-.rc-bake-modal-card {
-  width: min(1140px, 95vw) !important;
-  max-width: 1140px !important;
-}
+/* Two results side by side, and publishing. */
 .rc-bake-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 10px;
 }
 .rc-bake-col {
   border: 1px solid var(--border);
@@ -748,9 +650,8 @@ body.rc-mode-builder .app-live-url-pill {
 }
 .rc-bake-stage {
   height: 310px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: #0a0d13;
+  border-block: 1px solid var(--border-soft);
+  background: var(--bg);
 }
 .rc-bake-iframe {
   width: 100%;
@@ -768,8 +669,7 @@ body.rc-mode-builder .app-live-url-pill {
   color: var(--muted);
 }
 .rc-ship-preflight,
-.rc-ship-result,
-.rc-ship-banner {
+}.rc-ship-result {
   padding: 10px 12px;
   border-radius: var(--r-2);
   font-size: 12.5px;
@@ -779,8 +679,7 @@ body.rc-mode-builder .app-live-url-pill {
   margin: 8px 0;
 }
 .rc-ship-preflight.is-clean,
-.rc-ship-result,
-.rc-ship-banner {
+}.rc-ship-result {
   border: 1px solid rgba(74, 222, 128, 0.34);
   background: rgba(74, 222, 128, 0.1);
 }

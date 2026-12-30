@@ -1,5 +1,5 @@
-//! Per-turn content-addressed Undo & Redo HTTP endpoints (`/api/undo`, `/api/undo/apply`,
-//! `/api/undo/redo`) backing the 1-click `↩ Undo Turn` / `↪ Redo Turn` Work Receipt button.
+//! What an answer changed, and taking it back: `/api/undo`, `/api/undo/apply` and `/api/undo/redo`, for the card under
+//! an answer.
 //!
 //! A damaged journal of turns is left as it is, and every request here answers with what is wrong.
 //!
@@ -27,7 +27,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use recode_core::paths::Dirs;
 use recode_core::{MessageId, TakeId};
-use recode_ext::turn_undo;
+use recode_ext::turn_undo::{self, Since};
 use recode_store::{Store, StoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -69,10 +69,54 @@ async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Res
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let looked = run(&state, |project, data| {
-        Ok(json!(turn_undo::status(project, data)?))
+    let take = match asked_for(&state, &headers) {
+        Some(chat) => chat.open_conversation().await.0,
+        None => None,
+    };
+    let shared = state.clone();
+    let looked = run(&state, move |project, data| {
+        let mut said = json!(turn_undo::status(project, data)?);
+        said["newest"] = newest(&shared, take.as_deref(), project, data)?;
+        Ok(said)
     });
     respond(&state, looked.await)
+}
+
+/// What the newest answer in the conversation `take` changed itself, and which of that has no copy. Null when there is
+/// no answer.
+fn newest(
+    state: &Shared,
+    take: Option<&str>,
+    project: &Path,
+    data: Option<&Path>,
+) -> Result<Value, Refusal> {
+    let take = take.and_then(|take| TakeId::parse(take).ok());
+    let copies = turn_undo::default_undo_base_dir(data);
+    let (Some(chats), Some(file), Some(take), Some(copies)) =
+        (&state.live_manager, &state.config.db_path, take, copies)
+    else {
+        return Ok(Value::Null);
+    };
+    let asked = Store::open(file).and_then(|store| store.last_answered(&take));
+    let Some(asked) = asked.map_err(unread)? else {
+        return Ok(Value::Null);
+    };
+    let began = asked.message.id;
+    let since = Since {
+        messages: &[began.to_string()],
+        from_ms: u64::MAX,
+    };
+    let changed = turn_undo::files_since(project, &copies, since).map_err(Refusal::from)?;
+    let whose = chats.whose(take.as_str(), &(began.unix_ms()..=u64::MAX));
+    let own = |files: Vec<String>| -> Vec<String> {
+        let own = files.into_iter();
+        own.filter(|file| !whose.others.contains(file)).collect()
+    };
+    Ok(json!({ "files": own(changed.files), "missed": own(changed.missed) }))
+}
+
+fn unread(error: StoreError) -> Refusal {
+    Refusal::from(format!("This chat cannot be read: {error}"))
 }
 
 /// Runs `work` with the project and the data folder where it may block.
@@ -138,7 +182,6 @@ fn undo_own(
         let said: Vec<String> = said.chain(turn_undo::missed_text(&status.missed)).collect();
         Refusal::new(StatusCode::CONFLICT, &said.join(" "))
     };
-    let unread = |error: StoreError| Refusal::from(format!("This chat cannot be read: {error}"));
     let (Some(chats), Some(file)) = (&state.live_manager, &state.config.db_path) else {
         return Err(nothing());
     };

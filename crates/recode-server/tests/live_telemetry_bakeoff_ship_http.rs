@@ -524,7 +524,7 @@ async fn live_stream_runtime_telemetry_bakeoff_and_ship_work_end_to_end() {
         git_ship["pr_markdown"]
             .as_str()
             .unwrap_or("")
-            .contains("5-Chapter Architectural File Tour")
+            .contains(" changed, ")
     );
 
     // 7. 1-Click Self-Update status, dismiss, and tag validation endpoints

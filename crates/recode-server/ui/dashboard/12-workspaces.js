@@ -37,6 +37,13 @@ function openChangesModal() {
   renderChangesCommentsBar();
 }
 
+/** Opens the changes at the file `path`. */
+function showChange(path) {
+  selectedDiffPath = path;
+  diffPathPicked = true;
+  openChangesModal();
+}
+
 function renderOnboarding(data) {
   const card = ui["onboarding-card"];
   const actions = ui["onboarding-actions"];

@@ -376,14 +376,6 @@
     flex: 0 0 auto;
   }
 
-  .rail-group-label {
-    display: block !important;
-    margin: 8px 4px 3px;
-    font-size: 10.5px;
-    font-weight: 700;
-    color: var(--dim);
-}
-
   .rail-item {
     width: 100% !important;
     min-height: 40px;

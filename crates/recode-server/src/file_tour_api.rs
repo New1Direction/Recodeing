@@ -1,7 +1,7 @@
-//! Commit-Range & Working-Tree "File Tour" Reviewer (`/api/changes/tour/ranges`,
-//! `/api/changes/tour`). Orders multi-file diffs into a logical 5-chapter architectural narrative
-//! (Contracts -> Core Logic -> API/Transport -> UI -> Verification & Docs) with symbol extraction,
-//! risk callouts, and optional LLM executive synthesis.
+//! Changes, step by step (`/api/changes/tour/ranges`, `/api/changes/tour`): what is not committed yet, or
+//! a range of commits, one file at a time and in the order they build on each other (data and settings, the
+//! main code, how it is called, what people see, tests and documents). Each step names what it changes and
+//! what to look at twice. The model of the open chat can sum it up; when it cannot, `summary_error` says why.
 
 use crate::oracle_model::{self, Ask};
 use crate::{Shared, api_authenticated, json_response, status_response};
@@ -49,7 +49,7 @@ pub(crate) struct TourStep {
     pub removed: usize,
     pub anchor_line: usize,
     pub headline: String,
-    pub narrative: String,
+    pub narrative: &'static str,
     pub symbols: Vec<String>,
     pub risks: Vec<&'static str>,
     pub diff: String,
@@ -67,6 +67,8 @@ pub(crate) struct FileTourPayload {
     pub total_removed: usize,
     pub overview: String,
     pub synthesized: bool,
+    /// Why the model did not sum it up, when it was asked to.
+    pub summary_error: Option<String>,
     pub steps: Vec<TourStep>,
 }
 
@@ -85,7 +87,7 @@ pub(crate) fn validate_range(raw: Option<&str>) -> Result<String, &'static str> 
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~' | '^'))
     {
-        return Err("Invalid git commit range.");
+        return Err("This is not a range of commits. An example is main..HEAD.");
     }
     Ok(s.to_owned())
 }
@@ -116,14 +118,14 @@ async fn list_tour_ranges(State(state): State<Arc<Shared>>, headers: HeaderMap) 
         .unwrap_or_else(|| "HEAD".into());
     let mut presets = vec![json!({
         "id": "working",
-        "label": "Working tree (uncommitted changes)"
+        "label": "Not committed yet"
     })];
     if let Some(last) = git_out(&project, &["log", "-n", "1", "--oneline"]).await {
         let subj = redact_string(last.trim()).0;
         if !subj.is_empty() {
             presets.push(json!({
                 "id": "HEAD~1..HEAD",
-                "label": format!("Last commit ({subj})")
+                "label": format!("The last commit, {subj}")
             }));
         }
     }
@@ -136,7 +138,7 @@ async fn list_tour_ranges(State(state): State<Arc<Shared>>, headers: HeaderMap) 
             let range = format!("{base}..HEAD");
             presets.push(json!({
                 "id": range,
-                "label": format!("Branch vs {base} ({branch})")
+                "label": format!("What {branch} adds to {base}")
             }));
             break;
         }
@@ -231,13 +233,17 @@ pub(crate) async fn generate_tour_for_project(
             Some(t) => t,
             None => git_out(&project, &["diff", "--unified=3"])
                 .await
-                .ok_or_else(|| "Workspace is not a Git repository.".to_string())?,
+                .ok_or_else(|| "Git cannot read the changes in this folder.".to_string())?,
         };
-        (diff_txt, Vec::new(), format!("Working tree on {branch}"))
+        (
+            diff_txt,
+            Vec::new(),
+            format!("Not committed yet, on {branch}"),
+        )
     } else {
         let diff_txt = git_out(&project, &["diff", "--unified=3", range])
             .await
-            .ok_or_else(|| format!("Could not read git diff for `{range}`."))?;
+            .ok_or_else(|| format!("Git cannot read {range} in this folder."))?;
         let log_lines: Vec<String> = git_out(&project, &["log", "--oneline", "-n", "12", range])
             .await
             .unwrap_or_default()
@@ -245,7 +251,7 @@ pub(crate) async fn generate_tour_for_project(
             .map(|l| redact_string(l.trim()).0)
             .filter(|l| !l.is_empty())
             .collect();
-        (diff_txt, log_lines, format!("Commit range {range}"))
+        (diff_txt, log_lines, range.to_owned())
     };
 
     let mut steps = parse_diff_into_steps(&raw_diff);
@@ -264,23 +270,14 @@ pub(crate) async fn generate_tour_for_project(
     }
 
     let mut synthesized = false;
+    let mut summary_error = None;
     let mut overview = if steps.is_empty() {
-        format!("No file changes detected in {range_label}.")
+        "Nothing has changed.".to_owned()
     } else {
-        let chapters: Vec<&str> =
-            steps
-                .iter()
-                .map(|s| s.chapter)
-                .fold(Vec::new(), |mut acc, ch| {
-                    if !acc.contains(&ch) {
-                        acc.push(ch);
-                    }
-                    acc
-                });
         format!(
-            "Guided tour across {total_files} changed file(s) (+{total_added} / -{total_removed}) ordered across {} architectural stage(s): {}.",
-            chapters.len(),
-            chapters.join(" → ")
+            "{} changed, {} added and {total_removed} removed. They are in the order in which they build on each other.",
+            counted(total_files, "file"),
+            counted(total_added, "line"),
         )
     };
 
@@ -307,9 +304,12 @@ pub(crate) async fn generate_tour_for_project(
             ),
             model: None,
         };
-        if let Ok(ans) = oracle_model::ask(state, headers, ask).await {
-            overview = redact_string(ans.text.trim()).0;
-            synthesized = true;
+        match oracle_model::ask(state, headers, ask).await {
+            Ok(ans) => {
+                overview = redact_string(ans.text.trim()).0;
+                synthesized = true;
+            }
+            Err(why) => summary_error = Some(redact_string(&why.to_string()).0),
         }
     }
 
@@ -323,11 +323,13 @@ pub(crate) async fn generate_tour_for_project(
         total_removed,
         overview,
         synthesized,
+        summary_error,
         steps,
     })
 }
 
-fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
+/// Where a file stands in the order of reading, the name of that part, and what it is about.
+pub(crate) fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     let low = path.to_ascii_lowercase();
     if low.contains("test")
         || low.ends_with(".test.js")
@@ -339,8 +341,8 @@ fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     {
         return (
             5,
-            "Verification & Docs",
-            "End the review by checking test coverage, invariants, and updated documentation.",
+            "Tests and documents",
+            "What is checked, and what is written down.",
         );
     }
     if low.contains("/ui/")
@@ -352,8 +354,8 @@ fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     {
         return (
             4,
-            "UI & Client Wiring",
-            "Inspect how user-facing controls, state transitions, and styles consume the backend contract.",
+            "What people see",
+            "Screens and styles, which use the parts before.",
         );
     }
     if low.contains("_api.")
@@ -365,8 +367,8 @@ fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     {
         return (
             3,
-            "API & Transport Boundary",
-            "Check request validation, auth guards, status codes, and CLI/HTTP surface wiring.",
+            "How it is called",
+            "Requests and commands: who may send them, and what comes back.",
         );
     }
     if low.contains("schema")
@@ -379,15 +381,11 @@ fn classify_chapter(path: &str) -> (u8, &'static str, &'static str) {
     {
         return (
             1,
-            "Contracts, Types & Config",
-            "Start here: data structures, dependencies, and configuration define the shape of the change.",
+            "Data and settings",
+            "The rest of the change builds on this.",
         );
     }
-    (
-        2,
-        "Core Engine & Domain Logic",
-        "Review core state transitions, safety invariants, and execution behavior.",
-    )
+    (2, "The main code", "What the change does.")
 }
 
 fn parse_diff_into_steps(raw_diff: &str) -> Vec<TourStep> {
@@ -416,24 +414,9 @@ fn parse_diff_into_steps(raw_diff: &str) -> Vec<TourStep> {
         let risks = detect_risks(&p, &diff_buf);
         let clean_diff = redact_string(&diff_buf).0;
         let (clipped, truncated) = clip_utf8(&clean_diff, MAX_STEP_DIFF_BYTES);
-        let headline = if symbols.is_empty() {
-            format!("{} ({status} · +{added}/-{removed})", short_basename(&p))
-        } else {
-            format!(
-                "{} — {}",
-                short_basename(&p),
-                symbols
-                    .iter()
-                    .take(2)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        let narrative = if symbols.is_empty() {
-            why.to_owned()
-        } else {
-            format!("{why} Touches: {}.", symbols.join(", "))
+        let headline = match symbols.iter().take(2).cloned().collect::<Vec<_>>() {
+            named if named.is_empty() => short_basename(&p).to_owned(),
+            named => format!("{}: {}", short_basename(&p), named.join(", ")),
         };
         steps.push(TourStep {
             step: 0,
@@ -445,7 +428,7 @@ fn parse_diff_into_steps(raw_diff: &str) -> Vec<TourStep> {
             removed,
             anchor_line,
             headline,
-            narrative,
+            narrative: why,
             symbols,
             risks,
             diff: clipped,
@@ -530,6 +513,10 @@ fn parse_diff_into_steps(raw_diff: &str) -> Vec<TourStep> {
     steps
 }
 
+pub(crate) fn counted(how_many: usize, what: &str) -> String {
+    format!("{how_many} {what}{}", if how_many == 1 { "" } else { "s" })
+}
+
 fn short_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -576,10 +563,10 @@ fn detect_risks(path: &str, diff: &str) -> Vec<&'static str> {
     let low_d = diff.to_ascii_lowercase();
     let mut out = Vec::new();
     if low_p.contains("auth") || low_p.contains("gate") || low_d.contains("api_authenticated") {
-        out.push("Auth / Gate");
+        out.push("Access");
     }
     if low_p.contains("sandbox") || low_d.contains("seatbelt") || low_d.contains("command::new") {
-        out.push("Process / Sandbox");
+        out.push("Starts programs");
     }
     if low_p.ends_with("cargo.toml") || low_p.ends_with("package.json") {
         out.push("Dependencies");
@@ -588,7 +575,7 @@ fn detect_risks(path: &str, diff: &str) -> Vec<&'static str> {
         || low_d.contains("create table")
         || low_d.contains("alter table")
     {
-        out.push("Schema");
+        out.push("Database");
     }
     out
 }

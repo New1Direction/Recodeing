@@ -625,10 +625,6 @@
   margin-top: 0;
 }
 
-.models-modal .routing-actions {
-  margin-top: 0;
-}
-
 :root[data-theme-mode="light"] .mp-hint.is-error {
   color: #b91c1c;
 }

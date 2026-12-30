@@ -172,13 +172,14 @@ function formatModelMixSummary(data) {
   }
 }
 
+/** `allowSame` offers a first choice without a model of its own; as text it is the name of that choice. */
 function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel, allowSame) {
   if (!selectEl) return;
   selectEl.replaceChildren();
   if (allowSame) {
     const sameOpt = document.createElement("option");
     sameOpt.value = "";
-    sameOpt.textContent = "Same as lead";
+    sameOpt.textContent = allowSame === true ? "Same as lead" : allowSame;
     selectEl.append(sameOpt);
   }
 

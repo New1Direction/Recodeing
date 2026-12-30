@@ -31,7 +31,7 @@
     return { state, tone, active: state === "RUNNING" || state === "RESUMED", spend };
   }
   globalThis.RecodeHomeRuns = { describe: describeRun, standing };
-  let sheetEl = null, cloudAvailable = null, runMode = "chat", draftText = "";
+  let cloudAvailable = null, runMode = "chat", draftText = "";
 
   function isCloudHost() {
     try {
@@ -86,44 +86,12 @@
     return a;
   }
 
-  function field(placeholder, opts = {}) {
-    const input = make(opts.textarea ? "textarea" : "input", "rebot-input");
-    if (!opts.textarea) input.type = opts.type || "text";
-    for (const k of ["rows", "min", "max", "required"]) if (opts[k]) input[k] = opts[k];
-    input.placeholder = placeholder;
-    input.setAttribute("aria-label", opts.label || placeholder);
-    return input;
-  }
-
   /** A model as the message box names it, without where it comes from. */
   function modelName(model) {
     const id = String(model || "").split("/").pop();
     return typeof friendlyModelName === "function" ? friendlyModelName(id) : id;
   }
   const age = (ms) => (typeof formatRelativeAge === "function" ? formatRelativeAge(ms) : "");
-
-  function closeSheet() {
-    if (sheetEl) { sheetEl.remove(); sheetEl = null; }
-  }
-
-  function openSheet(title, content) {
-    closeSheet();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card");
-    const head = make("div", "rebot-sheet-head");
-    head.append(make("h3", null, title), btn("✕", "button quiet", closeSheet, "Close"));
-    card.append(head, content);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeSheet(); });
-    document.body.append(wrap);
-    sheetEl = wrap;
-    card.querySelector("input, textarea, button")?.focus?.();
-  }
-
-  async function ensureDefaultBot() {
-    const res = await api("POST", "/api/bots/cloud/ensure-bot", {});
-    return res?.bot?.id || null;
-  }
 
   function jumpTo(navId) { document.getElementById(navId)?.click(); }
   function putText(box, text) { box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); }
@@ -199,110 +167,13 @@
     }, HOME_POLL_MS);
   }
 
-  function runSheetForm(form, submitBtn, errEl, work, successTitle) {
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      errEl.hidden = true;
-      submitBtn.disabled = true;
-      submitBtn.setAttribute("aria-busy", "true");
-      try {
-        await work();
-        closeSheet();
-        if (successTitle) globalThis.RecodeAgentReady?.showOutcome?.(successTitle);
-        await refreshHome();
-      } catch (e) {
-        errEl.textContent = e.message;
-        errEl.hidden = false;
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.removeAttribute("aria-busy");
-      }
-    });
-  }
-
-  function makeFormErr() {
-    const err = make("div", "rebot-card-meta");
-    err.style.color = "var(--coral)";
-    err.hidden = true;
-    return err;
-  }
-
-  function openNewPortalModal(ports) {
-    const form = make("form", "rebot-form");
-    const nameIn = field("Preview name (e.g. Checkout App)", { required: true });
-    const portIn = field("Dev server port (e.g. 3000 or 5173)", { type: "number", min: "1024", max: "65535", required: true });
-    const pills = make("div", "rebot-card-actions");
-    for (const p of ports || []) {
-      pills.append(btn(`:${p.port}`, "button quiet", () => {
-        portIn.value = String(p.port);
-        if (!nameIn.value.trim()) nameIn.value = `Dev :${p.port}`;
-      }));
-    }
-    const err = makeFormErr();
-    const submit = btn("Open preview link", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not set up the assistant.");
-      await api("POST", `/api/bots/${encodeURIComponent(botId)}/portals`, { name: nameIn.value.trim(), target_port: Number(portIn.value) });
-    }, "Preview link created");
-    form.append(nameIn, portIn);
-    if (pills.childNodes.length) form.append(make("div", "rebot-card-meta", "Detected listening ports:"), pills);
-    form.append(err, submit);
-    openSheet("New preview link", form);
-  }
-
-  function openNewBoxModal() {
-    const form = make("form", "rebot-form");
-    const nameIn = field("App name (e.g. Team Dashboard)", { required: true });
-    const slugIn = field("URL slug (e.g. dashboard → /box/dashboard/)", { required: true });
-    const cmdIn = field("Start command (uses $PORT, e.g. python3 -m http.server $PORT)", { required: true });
-    const err = makeFormErr();
-    const submit = btn("Create and start app", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not set up the assistant.");
-      await api("POST", `/api/bots/${encodeURIComponent(botId)}/boxes`, {
-        name: nameIn.value.trim(), slug: slugIn.value.trim(), command: cmdIn.value.trim(), auto_start: true,
-      });
-    }, "Always-on app started");
-    form.append(nameIn, slugIn, cmdIn, err, submit);
-    openSheet("New always-on app", form);
-  }
-
-  function openBoxEditModal(box) {
-    const form = make("form", "rebot-form");
-    const area = field(`Say how to change ${box.name}…`, { textarea: true, rows: 3, required: true });
-    const err = makeFormErr();
-    const submit = btn("Send", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const instruction = area.value.trim();
-      if (instruction) await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(box.slug)}/edit`, { instruction });
-    }, `Change sent (${box.name})`);
-    form.append(area, err, submit);
-    openSheet(`Change ${box.name}`, form);
-  }
-
-  async function openEnrollMacModal() {
+  /** Opens one of the sheets for links, apps and Macs. Their file is loaded when the first one is asked for. */
+  async function openCloudSheet(name, ...rest) {
     try {
-      const minted = await api("POST", "/api/bots/cloud/satellites/token", { name: "mac-mini", ttl_secs: 1800 });
-      const body = make("div", "rebot-form");
-      body.append(
-        make("div", "rebot-card-meta", "Run this one-time command on your Mac to connect native macOS/iOS builds over Tailscale:"),
-        make("pre", "rebot-code", minted.command || ""),
-        btn("Copy command", "button primary", async (b) => {
-          try {
-            await navigator.clipboard.writeText(minted.command || "");
-            b.textContent = "Copied";
-            setTimeout(() => { b.textContent = "Copy command"; }, 1600);
-          } catch {}
-        }),
-      );
-      openSheet("Connect a Mac for builds", body);
-    } catch (e) {
-      openSheet("Connect a Mac for builds", make("div", "rebot-card-meta", e.message));
+      await loadPart("cloud-sheets");
+      await globalThis.RecodeCloudSheets[name](...rest);
+    } catch (error) {
+      openSheet("This could not be opened", make("p", null, error.message));
     }
   }
 
@@ -444,7 +315,7 @@
     if (!work.list.childNodes.length) work.list.append(make("div", "rebot-empty", "Nothing running. Describe a task above to start one."));
     bento.append(work.sec);
 
-    const portals = makePanel("rebot-sec-portals", "Preview links", btn("New preview link", "button quiet btn-xs", () => openNewPortalModal(data.ports)));
+    const portals = makePanel("rebot-sec-portals", "Preview links", btn("New preview link", "button quiet btn-xs", () => void openCloudSheet("previewLink", data.ports || [], refreshHome)));
     for (const p of home.portals || []) {
       portals.list.append(makeCard(`${p.name} (:${p.target_port})`, "Live", "ok", null, [
         extLink("Open and comment", withToken(p.url), "button primary btn-xs", `Open ${p.name}`),
@@ -460,13 +331,13 @@
     if (!portals.list.childNodes.length) portals.list.append(make("div", "rebot-empty", "See a page from your dev server on your phone, and tap it to leave a comment."));
     bento.append(labsOnly(portals.sec));
 
-    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("New app", "button quiet btn-xs", openNewBoxModal, "New always-on app"));
+    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("New app", "button quiet btn-xs", () => void openCloudSheet("alwaysOnApp", refreshHome), "New always-on app"));
     for (const b of home.boxes || []) {
       const tone = b.state === "running" ? "ok" : b.state === "failed" ? "bad" : "wait";
       const acts = [];
       if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary btn-xs"));
       acts.push(
-        btn("Change by chat", "button quiet btn-xs", () => openBoxEditModal(b)),
+        btn("Change by chat", "button quiet btn-xs", () => void openCloudSheet("changeApp", b, refreshHome)),
         btn(b.state === "running" ? "Restart" : "Start", "button quiet btn-xs", async (el) => {
           el.disabled = true;
           try {
@@ -480,7 +351,7 @@
     if (!boxes.list.childNodes.length) boxes.list.append(make("div", "rebot-empty", "Keep a dashboard or a small web app running on your server."));
     bento.append(boxes.sec);
 
-    const sats = makePanel("rebot-sec-sats", "Macs for builds", btn("Connect a Mac", "button quiet btn-xs", openEnrollMacModal));
+    const sats = makePanel("rebot-sec-sats", "Macs for builds", btn("Connect a Mac", "button quiet btn-xs", () => void openCloudSheet("buildMac")));
     for (const s of home.satellites || []) {
       sats.list.append(makeCard(s.name, s.online ? "Online" : "Offline", s.online ? "ok" : "wait", `${s.os || "macOS"} on ${s.arch || "arm64"}, ${s.busy || 0} at work`));
     }
@@ -688,10 +559,10 @@
       openNewPortal: async () => {
         openHome();
         const portsRes = await api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] }));
-        openNewPortalModal(portsRes?.ports || []);
+        await openCloudSheet("previewLink", portsRes?.ports || [], refreshHome);
       },
-      openNewBox: () => { openHome(); openNewBoxModal(); },
-      openEnrollMac: () => { openHome(); void openEnrollMacModal(); },
+      openNewBox: () => { openHome(); void openCloudSheet("alwaysOnApp", refreshHome); },
+      openEnrollMac: () => { openHome(); void openCloudSheet("buildMac"); },
     };
     if (isCloudHost() && token()) openHome();
     else if (typeof linkToken === "string" && !location.search) {

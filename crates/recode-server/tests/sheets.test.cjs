@@ -111,11 +111,30 @@ const FLEET = {
   "GET /api/orbs": () => ({ orbs: [AGENT], triggers: [TRIGGER] }),
 };
 
+const ROOM = {
+  id: "r1", token: "mp_1", share_path: "/shared/mp_1", title: "shop", range: "main..HEAD", permission: "co_steer", peer_count: 2,
+  comments: [{ author: "Ann", path: "src/price.mjs", line: 8, body: "Round down" }], pending_steers: [{ author: "Bo", text: "Try floor()" }],
+};
+const ROOMS = { "GET /api/multiplayer/rooms": () => ({ rooms: [ROOM, { ...ROOM, id: "r2", permission: "comment", peer_count: 0, comments: [], pending_steers: [] }] }) };
+
+const VARIANT = { side: "a", spec: { label: "Opus 5.6" }, branch: "bakeoff/b1-a", files_changed: ["a.txt"], insertions: 2, deletions: 1, duration_ms: 1200 };
+const COMPARED = { id: "b1", project_path: "/work/shop", applied_winner: "a", variant_a: { ...VARIANT, status: "COMPLETED", verified: true }, variant_b: { ...VARIANT, side: "b", status: "RUNNING" } };
+const COMPARISONS = { "GET /api/bakeoff": () => ({ bakeoffs: [COMPARED] }), "GET /api/bakeoff/b1": () => ({ bakeoff: COMPARED }) };
+
 /** Each sheet: the script it is in, how it opens, and what the server answers it. */
+const MEMORY = {
+  "GET /api/memory/lessons": () => ({ lessons: [{ id: "lsn_1", topic: "Build", lesson: "Use --locked." }] }),
+  "GET /api/memory/bounce": () => ({ bounce: { enabled: true, threshold_percent: 80, mode: "llm" } }),
+};
+
 const SHEETS = {
   "Remote agents": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open(), FLEET],
   "Remote agents, triggers": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "triggers"), FLEET],
   "Remote agents, where they run": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "connect"), FLEET],
+  "Share this chat": ["multiplayer.js", (page) => page.RecodeMultiplayer.openShareModal(), ROOMS],
+  "Compare two models": ["bakeoff.js", (page) => page.RecodeBakeoff.openModal(), COMPARISONS],
+  "What Recodeing remembers": ["work-receipt.js", (page) => page.RecodeWorkReceipt.openLessonsModal(), MEMORY],
+  "Comment on a change": ["multiplayer.js", (page) => page.RecodeMultiplayer.openCommentSheet({ path: "src/price.mjs", line: 8 }), ROOMS],
 };
 
 for (const [name, [file, show, answers]] of Object.entries(SHEETS)) {

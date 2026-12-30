@@ -1,6 +1,6 @@
 "use strict";
-// Guided Commit-Range "File Tour" Reviewer inside the Changes drawer + External-Repo `/librarian`
-// command bridge (`owner/repo <question>`). Pure DOM construction only.
+// Changes, step by step: one file at a time, in the order they build on each other. And `/librarian owner/repo question`,
+// which asks about another repository.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -37,18 +37,11 @@
     return b;
   }
 
-  function setIco(el, iconName, label, size = 13) {
-    if (typeof globalThis.rcSetIconText === "function") {
-      return globalThis.rcSetIconText(el, iconName, label, size);
-    }
-    el.textContent = label;
-    return el;
-  }
-
   let tourState = null;
   let stepIndex = 0;
   let panelOpen = false;
   let selectedRange = "working";
+  const working = [{ id: "working", label: "Not committed yet" }];
 
   function renderStepDiff(step) {
     const preview = document.getElementById("changes-diff-preview");
@@ -59,16 +52,11 @@
 
     const card = make("div", "diff-hunk ft-diff-card");
     const head = make("div", "diff-hunk-head");
-    const headBtns = make("div", "ft-nav-btns");
-    headBtns.append(
-      btn("↗ Open in Editor", "button quiet btn-xs", () => {
-        globalThis.RecodeStudioHub?.openInEditor?.(step.path, step.anchor_line || 1);
-      }, "Open this file at the exact diff line in Cursor, Zed, VS Code, Xcode, or Files"),
-      btn("Comment for Team", "button secondary btn-xs", () => openTourStepCommentPrompt(step)),
-    );
     head.append(
-      make("span", "diff-hunk-hdr-text", `Stop ${step.step}: ${step.path} (+${step.added}/-${step.removed})`),
-      headBtns,
+      make("span", "diff-hunk-hdr-text", `${step.path}, +${step.added} -${step.removed}`),
+      partOf("div", "ft-nav-btns",
+        btn("Open in editor", "button quiet btn-xs", () => globalThis.RecodeStudioHub?.openInEditor?.(step.path, step.anchor_line || 1), "Opens this file in your editor, at the first changed line"),
+        btn("Comment", "button btn-xs", () => openTourStepCommentPrompt(step))),
     );
     const body = make("div", "diff-hunk-body");
     for (const rawLine of String(step.diff || "").split("\n")) {
@@ -103,123 +91,78 @@
     }
   }
 
-  async function loadTour(host, synthesize = false) {
-    host.replaceChildren(make("div", "ft-loading", "Building architectural File Tour…"));
+  /** Reads the changes in `range`. What is on the screen stays until they are here, and when they cannot be read. */
+  async function readTour(host, range, synthesize = false) {
+    const [found, tour] = await Promise.all([
+      api("GET", "/api/changes/tour/ranges").catch(() => ({ presets: working })),
+      api("POST", "/api/changes/tour", { range, synthesize }),
+    ]);
+    if (range !== selectedRange) stepIndex = 0;
+    selectedRange = range;
+    tourState = tour;
+    stepIndex = Math.min(stepIndex, Math.max(0, (tour.steps?.length || 1) - 1));
+    drawTourCard(host, found.presets || working);
+  }
+
+  async function loadTour(host, range = selectedRange, synthesize = false) {
+    const says = make("p", "ft-loading", synthesize ? "The model reads the changes…" : "Reading the changes…");
+    if (synthesize) host.append(says); else host.replaceChildren(says);
     try {
-      const [rangesRes, tour] = await Promise.all([
-        api("GET", "/api/changes/tour/ranges").catch(() => ({ presets: [] })),
-        api("POST", "/api/changes/tour", { range: selectedRange, synthesize }),
-      ]);
-      tourState = tour;
-      stepIndex = Math.min(stepIndex, Math.max(0, (tour.steps?.length || 1) - 1));
-      drawTourCard(host, rangesRes?.presets || []);
-    } catch (e) {
-      host.replaceChildren(make("div", "ft-loading is-err", e.message));
+      await readTour(host, range, synthesize);
+    } catch (error) {
+      says.classList.add("is-err");
+      says.textContent = error.message;
     }
   }
 
+  function askForCommits(host) {
+    const field = textField({ value: selectedRange === "working" ? "" : selectedRange, placeholder: "HEAD~3..HEAD", required: true });
+    openSheet("Other commits", sheetForm([
+      sheetField("Commits", field, "main..HEAD is what this branch adds to main. HEAD~3..HEAD is the last three commits."),
+    ], "Show the changes", async () => {
+      await readTour(host, field.value.trim());
+      closeSheet();
+    }));
+  }
+
   function drawTourCard(host, presets) {
-    host.replaceChildren();
-    if (!tourState) return;
     const steps = Array.isArray(tourState.steps) ? tourState.steps : [];
-
-    const bar = make("div", "ft-toolbar");
-    const rangeSel = make("select", "rebot-input ft-range-select");
-    rangeSel.setAttribute("aria-label", "File tour commit range");
-    const seen = new Set();
-    for (const p of presets) {
-      seen.add(p.id);
-      const opt = make("option", null, p.label);
-      opt.value = p.id;
-      if (p.id === selectedRange) opt.selected = true;
-      rangeSel.append(opt);
-    }
-    if (!seen.has(selectedRange)) {
-      const customOpt = make("option", null, `Range: ${selectedRange}`);
-      customOpt.value = selectedRange;
-      customOpt.selected = true;
-      rangeSel.append(customOpt);
-    }
-    rangeSel.addEventListener("change", () => {
-      selectedRange = rangeSel.value;
-      stepIndex = 0;
-      void loadTour(host, false);
-    });
-
-    const customBtn = btn("Range…", "button quiet btn-xs", () => {
-      const entered = window.prompt("Enter git commit range (e.g. HEAD~3..HEAD or main..HEAD):", selectedRange);
-      if (entered && entered.trim()) {
-        selectedRange = entered.trim();
-        stepIndex = 0;
-        void loadTour(host, false);
-      }
-    }, "Inspect custom git commit range");
-
-    const aiBtn = btn(tourState.synthesized ? "AI Summary ✓" : "AI Overview", "button secondary btn-xs", () => {
-      void loadTour(host, true);
-    }, "Synthesize architectural overview with active model");
-
-    const shareBtn = btn("Share Live Tour", "button secondary btn-xs", () => {
-      globalThis.RecodeMultiplayer?.openShareModal?.({ range: selectedRange });
-    }, "Create a live Multiplayer link for teammates to inspect and comment on this tour");
-
-    const shipBtn = btn("Ship PR", "button primary btn-xs", () => {
-      globalThis.RecodeShip?.openModal?.("pr");
-    }, "Run pre-flight secret check and commit / ship a GitHub PR with this 5-chapter File Tour");
-    setIco(shipBtn, "ship", "Ship PR", 13);
-
-    bar.append(rangeSel, customBtn, aiBtn, shareBtn, shipBtn);
-    host.append(bar, make("p", "ft-overview", tourState.overview || ""));
-
-    if (steps.length === 0) return;
-    const cur = steps[stepIndex] || steps[0];
-
-    const pills = make("div", "ft-step-pills");
-    steps.forEach((s, idx) => {
-      const p = btn(
-        `${s.step}. ${s.path.split("/").pop()}`,
-        `ft-step-pill${idx === stepIndex ? " is-active" : ""}`,
-        () => {
-          stepIndex = idx;
-          drawTourCard(host, presets);
-        },
-        `${s.chapter} · ${s.path}`,
-      );
-      pills.append(p);
-    });
-    host.append(pills);
-
-    const stopCard = make("article", "ft-stop-card");
-    const stopTop = make("div", "ft-stop-top");
-    const badgeWrap = make("div", "ft-badges");
-    badgeWrap.append(make("span", "ft-chapter-pill", `Stop ${cur.step}/${steps.length} · ${cur.chapter}`));
-    for (const r of cur.risks || []) {
-      badgeWrap.append(make("span", "ft-risk-pill", r));
-    }
-    const navWrap = make("div", "ft-nav-btns");
-    const prevB = btn("← Prev", "button quiet btn-xs", () => {
-      if (stepIndex > 0) { stepIndex -= 1; drawTourCard(host, presets); }
-    });
-    prevB.disabled = stepIndex === 0;
-    const nextB = btn("Next →", "button secondary btn-xs", () => {
-      if (stepIndex + 1 < steps.length) { stepIndex += 1; drawTourCard(host, presets); }
-    });
-    nextB.disabled = stepIndex + 1 >= steps.length;
-    navWrap.append(prevB, nextB);
-    stopTop.append(badgeWrap, navWrap);
-
-    stopCard.append(
-      stopTop,
-      make("strong", "ft-stop-title", cur.headline),
-      make("p", "ft-stop-narrative", cur.narrative),
+    const known = presets.some((one) => one.id === selectedRange) ? presets : [...presets, { id: selectedRange, label: selectedRange }];
+    const ranges = choiceField(known.map((one) => [one.id, one.label]), selectedRange);
+    ranges.classList.add("ft-range-select");
+    ranges.setAttribute("aria-label", "Changes to show");
+    ranges.addEventListener("change", () => void loadTour(host, ranges.value));
+    host.replaceChildren(
+      partOf("div", "ft-toolbar", ranges,
+        btn("Other commits", "button quiet btn-xs", () => askForCommits(host)),
+        btn("Summarize", "button btn-xs", () => void loadTour(host, selectedRange, true), "The model of this chat writes in a few sentences how the changes fit together. This costs one request."),
+        btn("Share", "button btn-xs", () => globalThis.RecodeMultiplayer?.openShareModal?.({ range: selectedRange }), "Makes a link to this chat and these changes, for others to comment on"),
+        btn("Make a pull request", "button primary btn-xs", () => globalThis.RecodeShip?.openModal?.("pr"))),
+      make("p", "ft-overview", tourState.overview || ""),
     );
-    if (Array.isArray(cur.symbols) && cur.symbols.length > 0) {
-      const symRow = make("div", "ft-symbols");
-      for (const sym of cur.symbols) symRow.append(make("code", "ft-sym", sym));
-      stopCard.append(symRow);
-    }
-    host.append(stopCard);
-    renderStepDiff(cur);
+    if (tourState.summary_error) host.append(make("p", "ft-loading is-err", `There is no summary: ${tourState.summary_error}`));
+    if (steps.length === 0) return;
+
+    const go = (at) => { stepIndex = at; drawTourCard(host, presets); };
+    const now = steps[stepIndex];
+    const previous = btn("Previous", "button btn-xs", () => go(stepIndex - 1));
+    previous.disabled = stepIndex === 0;
+    const next = btn("Next", "button btn-xs", () => go(stepIndex + 1));
+    next.disabled = stepIndex + 1 >= steps.length;
+    host.append(
+      partOf("div", "ft-step-pills", ...steps.map((one, at) =>
+        btn(`${one.step}. ${one.path.split("/").pop()}`, `ft-step-pill${at === stepIndex ? " is-active" : ""}`, () => go(at), one.path))),
+      partOf("article", "ft-stop-card",
+        partOf("div", "ft-stop-top",
+          partOf("div", "ft-badges",
+            make("span", "ft-chapter-pill", `${now.step} of ${steps.length}: ${now.chapter}`),
+            ...(now.risks || []).map((risk) => make("span", "ft-risk-pill", risk))),
+          partOf("div", "ft-nav-btns", previous, next)),
+        make("strong", "ft-stop-title", now.headline),
+        make("p", "ft-stop-narrative", now.narrative),
+        partOf("div", "ft-symbols", ...(now.symbols || []).map((symbol) => make("code", "ft-sym", symbol)))),
+    );
+    renderStepDiff(now);
   }
 
   function mountChangesTourButton() {
@@ -232,13 +175,13 @@
     host.hidden = true;
     layout.parentNode?.insertBefore(host, layout);
 
-    const tourBtn = btn("File Tour", "button secondary btn-xs", () => {
+    const tourBtn = btn("Step by step", "button btn-xs", () => {
       panelOpen = !panelOpen;
       host.hidden = !panelOpen;
       tourBtn.classList.toggle("is-open", panelOpen);
-      if (panelOpen) void loadTour(host, false);
-    }, "Walk through changes in logical architectural order across working tree or commit ranges");
-    setIco(tourBtn, "compass", "File Tour", 13);
+      if (panelOpen) void loadTour(host);
+    }, "Goes through the changes one file at a time, in the order they build on each other");
+    globalThis.rcSetIconText?.(tourBtn, "compass", "Step by step", 13);
     tourBtn.id = "changes-tour-btn";
     reviewBtn.parentNode?.insertBefore(tourBtn, reviewBtn);
   }
@@ -255,39 +198,28 @@
     return { repo: target, query: m[2].trim() };
   }
 
+  /** The answer about another repository, or why there is none. */
   function renderExternalLibrarianCard(data, timeline) {
     if (!timeline) return;
     document.getElementById("welcome-hero")?.setAttribute("hidden", "");
-    const card = make("article", "entry assistant ft-lib-entry");
-    const head = make("div", "ft-lib-head");
-    const libTitle = make("strong", null);
-    setIco(libTitle, "book", `Librarian · ${data.repo}`, 14);
-    head.append(
-      libTitle,
-      make("span", "ft-chapter-pill", `${data.commit} · ${data.files_indexed} files · ${data.engine === "llm" ? "AI Synthesis" : "Indexed"}`),
-    );
-    const summary = make("p", "ft-lib-summary", data.summary || "");
-    card.append(head, summary);
-
+    const title = make("strong", null, data.repo);
+    globalThis.rcSetIconText?.(title, "book", data.repo, 14);
+    const head = partOf("div", "ft-lib-head", title);
+    if (data.commit) head.append(make("span", "rebot-card-meta", `Read at ${data.commit}, ${data.files_indexed} ${data.files_indexed === 1 ? "file" : "files"}`));
+    const card = partOf("article", "entry assistant ft-lib-entry", head, make("p", "ft-lib-summary", data.summary || ""));
     const matches = Array.isArray(data.matches) ? data.matches.slice(0, 6) : [];
     if (matches.length > 0) {
-      const list = make("div", "ft-lib-matches");
-      for (const m of matches) {
-        const item = make("div", "ft-lib-match");
-        const cite = make("code", "ft-sym", `${m.path}:${m.line}`);
-        const useB = btn("Cite in prompt", "button quiet tiny", () => {
-          const p = document.getElementById("prompt");
-          if (p) {
-            p.value = `[${data.repo} ${m.path}:${m.line}] ${p.value}`.trim();
-            p.focus();
-          }
+      card.append(partOf("div", "ft-lib-matches", ...matches.map((one) => {
+        const place = `${one.path}:${one.line}`;
+        const quote = btn("Put it in the message box", "button quiet btn-xs", () => {
+          const box = document.getElementById("prompt");
+          if (!box) return;
+          box.value = `[${data.repo} ${place}] ${box.value}`.trim();
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+          box.focus();
         });
-        const top = make("div", "ft-stop-top");
-        top.append(cite, useB);
-        item.append(top, make("pre", "ft-lib-snippet", m.snippet || ""));
-        list.append(item);
-      }
-      card.append(list);
+        return partOf("div", "ft-lib-match", partOf("div", "ft-stop-top", make("code", "ft-sym", place), quote), make("pre", "ft-lib-snippet", one.snippet || ""));
+      })));
     }
     timeline.append(card);
     card.scrollIntoView?.({ behavior: "smooth", block: "end" });
@@ -307,19 +239,12 @@
       // The chat it is asked in, whichever is on the screen by the time the answer comes.
       const here = globalThis.stayHere?.() ?? ((run) => run());
       const thread = document.getElementById("timeline");
-      globalThis.setStatus?.(`Cloning ${parsed.repo}…`);
+      globalThis.setStatus?.(`Reading ${parsed.repo}…`);
       try {
         const res = await api("POST", "/api/librarian/external", parsed);
         renderExternalLibrarianCard(res, thread);
       } catch (e) {
-        renderExternalLibrarianCard({
-          repo: parsed.repo,
-          commit: "error",
-          files_indexed: 0,
-          engine: "local",
-          summary: e.message,
-          matches: [],
-        }, thread);
+        renderExternalLibrarianCard({ repo: parsed.repo, summary: e.message }, thread);
       } finally {
         here(() => globalThis.setStatus?.(active ? "Working" : "Ready"));
       }
@@ -331,7 +256,6 @@
     interceptExternalLibrarian();
     globalThis.RecodeFileTour = {
       open: (range) => {
-        if (range) selectedRange = range;
         document.getElementById("changes-trigger")?.click();
         const host = document.getElementById("changes-tour-panel");
         const b = document.getElementById("changes-tour-btn");
@@ -339,7 +263,7 @@
           panelOpen = true;
           host.hidden = false;
           b.classList.add("is-open");
-          void loadTour(host, false);
+          void loadTour(host, range || selectedRange);
         }
       },
       parseExternalLibrarianInput,

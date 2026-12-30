@@ -1,6 +1,6 @@
 //! End-to-end HTTP integration tests for:
 //! 1. External-Repo Librarian (`/api/librarian/external`)
-//! 2. 5-Chapter Commit-Range File Tour Reviewer (`/api/changes/tour`)
+//! 2. Changes, step by step (`/api/changes/tour`)
 //! 3. Remote agents & Webhook Per-Thread Triggers (`/api/orbs/*`)
 //! 4. Live Multiplayer Shared Thread & File-Tour Comments (`/shared/{token}`, `/api/multiplayer/*`)
 
@@ -43,7 +43,7 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
     run_git(&upstream, &["add", "."]);
     run_git(&upstream, &["commit", "-m", "Add merge_router"]);
 
-    // Create the active project with 2 commits spanning all 5 architectural File Tour chapters
+    // Create the active project with 2 commits with a file for every part of the walk through changes
     let project = temp.path().join("project");
     fs::create_dir_all(project.join("src")).expect("mkdir src");
     fs::create_dir_all(project.join("ui")).expect("mkdir ui");
@@ -167,7 +167,7 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
     assert_eq!(ok_lib["ok"], true, "librarian response: {ok_lib}");
     assert_eq!(ok_lib["matches"][0]["path"], "src/router.rs");
 
-    // 3. Commit-Range File Tour orders steps architecturally (1 -> 2 -> 3 -> 4 -> 5), not alphabetically
+    // 3. The walk goes from what the rest builds on to the tests, not by name
     let tour: Value = client
         .post(format!("{origin}/api/changes/tour"))
         .header("Authorization", &auth_hdr)
@@ -200,7 +200,7 @@ async fn librarian_file_tour_cloud_orbs_and_multiplayer_work_end_to_end() {
             .as_array()
             .expect("risks")
             .iter()
-            .any(|r| r == "Auth / Gate")
+            .any(|r| r == "Access")
     );
 
     // 4. Remote agents + Capability-Token Webhook Trigger

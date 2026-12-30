@@ -166,7 +166,7 @@ class Element extends Node {
     super(tag.toUpperCase());
     Object.assign(this, { className: "", dataset: {}, attributes: {}, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, clientHeight: 0 });
     this.style = { setProperty() {}, removeProperty() {} };
-    if (tag.toUpperCase() === "TEXTAREA") Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
+    if (["TEXTAREA", "INPUT"].includes(tag.toUpperCase())) Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
   }
   get tagName() {
     return this.nodeName;

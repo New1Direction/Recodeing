@@ -43,10 +43,9 @@
 1443 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 835 crates/recode-server/ui/bots.js
-829 crates/recode-server/ui/cloud-multiplayer.css
-8967 crates/recode-server/ui/dashboard.css
+8947 crates/recode-server/ui/dashboard.css
 3987 crates/recode-server/ui/index.html
-1064 crates/recode-server/ui/mobile.css
+1056 crates/recode-server/ui/mobile.css
 1348 crates/recode-server/ui/src/browser_os.ts
 882 crates/recode-server/ui/src/webgpu.ts
 1041 crates/recode-server/ui/swarms.css

@@ -368,7 +368,6 @@
   touch-action: none;
 }
 .project-annotation button { margin-inline: 4px; }
-#project-board .rebot-card-meta { overflow-wrap: anywhere; }
 
 /* ---- several chats (dashboard/11-*.js) ---- */
 
@@ -408,4 +407,75 @@
 
 :root[data-theme-mode="light"] .rail-conv-item.needs-you .rail-conv-age {
   color: #b45309;
+}
+
+/* ---- The card under an answer that changed files ---- */
+.wr-card {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-3);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+}
+
+.wr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wr-files {
+  display: grid;
+}
+
+.wr-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-inline: -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: none;
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.wr-file:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+}
+
+.wr-file span,
+.wr-delta {
+  flex: none;
+  color: var(--muted);
+  font: 12px/1.5 var(--font-mono);
+}
+
+.wr-card :is(.wr-facts, .wr-stays) {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.wr-stays:empty {
+  display: none;
+}
+
+.wr-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wr-actions[hidden] {
+  display: none;
 }

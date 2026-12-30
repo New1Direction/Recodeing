@@ -260,7 +260,7 @@ test("a team that was sent for in a chat reports to its agent", async () => {
 
 test("the receipt and the steps of a plan stand under the reply of their own chat", async () => {
   const { page, a } = await atWork("Plan it", {
-    answers: { "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }) },
+    answers: { "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }), "GET /api/undo": () => ({ newest: { files: ["src/limit.mjs"] } }) },
   });
   page.load("plan-card.js");
   page.load("work-receipt.js");
@@ -272,7 +272,7 @@ test("the receipt and the steps of a plan stand under the reply of their own cha
   assert.ok(page.screen() === before, "they are not in the other chat");
   show(page, "Plan it");
   await page.pass(500);
-  const receipts = page.rows(".wr-card").filter((one) => one.textContent.includes("1 file changed (+4 / -4)"));
+  const receipts = page.rows(".wr-card").filter((one) => one.textContent.includes("src/limit.mjs+4 -4"));
   assert.equal(receipts.length, 1, "the receipt");
   assert.equal(page.rows(".rc-plan-card").length, 1, "the steps");
 });
@@ -280,7 +280,7 @@ test("the receipt and the steps of a plan stand under the reply of their own cha
 test("Undo and Redo on a receipt are for a turn of the chat on the screen", async () => {
   const { page, a } = await atWork("Fix it", {
     answers: {
-      "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }),
+      "GET /api/undo": () => ({ newest: { files: ["src/limit.mjs"] } }),
       "POST /api/undo/apply": () => ({
         ok: true, left: ["notes.md"], outcome: { id: "turn-1", files_changed: ["src/limit.mjs"], missed: ["big.bin"] },
       }),
@@ -294,11 +294,11 @@ test("Undo and Redo on a receipt are for a turn of the chat on the screen", asyn
   await page.pass(500);
   show(page, "Fix it");
   await page.pass(500);
-  buttons(page, "Undo Turn")[0].click();
+  buttons(page, "Undo")[0].click();
   await page.pass(50);
   const [stays] = page.rows(".wr-stays");
   assert.match(stays.textContent, /there is no copy: big\.bin\. Changed by another chat, .*: notes\.md$/);
-  buttons(page, "Redo Turn")[0].click();
+  buttons(page, "Redo")[0].click();
   await page.pass(50);
   assert.equal(stays.textContent, "");
   const asked = page.asked.filter((one) => one.what.startsWith("POST /api/undo"));
@@ -509,7 +509,7 @@ test("what another repository says about a question stands in the chat where it 
   page.load("file-tour.js");
   await say(page, "/librarian tokio-rs/axum how does merge work?");
   await page.settle();
-  assert.match(page.$("state").textContent, /^Cloning tokio-rs\/axum/);
+  assert.match(page.$("state").textContent, /^Reading tokio-rs\/axum/);
   await openAnother(page);
   const before = page.screen();
   later.give({ repo: "tokio-rs/axum", commit: "1a2b3c", files_indexed: 40, engine: "llm", summary: "It joins the routes.", matches: [] });

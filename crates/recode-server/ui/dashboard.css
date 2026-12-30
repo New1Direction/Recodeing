@@ -249,7 +249,7 @@ pre,
 
    Corners follow the theme's own radius: --r-1 inside a part, --r-2 on a part, --r-3 on what holds parts, and --r-4 on the
    message box and what covers the page. */
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn,
   .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill) {
   --b-fill: var(--fill);
@@ -283,7 +283,7 @@ pre,
     filter 0.14s ease;
 }
 
-:is(.btn-xs, .button.btn-xs, .wa-btn.sm, .pill-btn, .threads-filter-btn, .sandbox-quick-btn, .editor-ghost-btn, .files-chip-btn, .wa-toggle-pill, .button.icon-btn,
+:is(.btn-xs, .button.btn-xs, .wa-btn.sm, .pill-btn, .sandbox-quick-btn, .editor-ghost-btn, .files-chip-btn, .wa-toggle-pill, .button.icon-btn,
   .button.crumb-project-btn) {
   height: 28px;
   min-height: 28px;
@@ -330,7 +330,7 @@ pre,
   --b-ink: var(--coral);
 }
 
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn,
   .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill):hover:not(:disabled) {
   background: var(--b-on);
@@ -356,7 +356,7 @@ pre,
 }
 
 /* What is switched on, or open. */
-:is(.button:not(.primary), .wa-btn:not(.primary), .threads-filter-btn, .editor-ghost-btn, .files-icon-btn, .files-chip-btn,
+:is(.button:not(.primary), .wa-btn:not(.primary), .editor-ghost-btn, .files-icon-btn, .files-chip-btn,
   .wa-toggle-pill):is(.active, .is-active, .is-current, [aria-pressed="true"]) {
   --b-fill: var(--mint-soft);
   --b-on: var(--mint-soft);
@@ -383,7 +383,7 @@ pre,
   --b-ink: var(--text);
 }
 
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn,
   .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill):disabled {
   opacity: 0.45;
@@ -398,7 +398,7 @@ pre,
 
 /* One of a few, side by side. */
 :is(.wa-seg, .rebot-mode-seg, .cli-tool-switch, .cli-mode-switch, .field-policy-pills, .field-subtabs, .files-mode-tabs,
-  .bots-tabs, .ms-tabs, .font-pills, .rc-exp-seg) {
+  .bots-tabs, .font-pills, .rc-exp-seg) {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -866,7 +866,7 @@ input[type="checkbox"]:disabled {
   overflow-wrap: anywhere;
 }
 
-:is(.gate-form-row, .toolbox-actions, .verify-presets, .orch-save-bar) {
+:is(.gate-form-row, .toolbox-actions, .verify-presets, .orch-save-bar, .vault-actions, .files-import-actions) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -906,6 +906,7 @@ input[type="checkbox"]:disabled {
 
 .orch-field-pair {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 
 .arena-results {
@@ -1251,7 +1252,7 @@ input[type="checkbox"]:disabled {
   min-width: 0;
 }
 
-.sheet .orch-field {
+.sheet :is(.orch-field, .orch-field-pair) {
   max-width: none;
 }
 
@@ -1262,6 +1263,7 @@ input[type="checkbox"]:disabled {
   line-height: 1.5;
 }
 
+.sheet-wrong,
 .sheet .sheet-wrong {
   color: var(--coral);
 }
@@ -1274,6 +1276,24 @@ input[type="checkbox"]:disabled {
 
 .sheet-pages {
   justify-self: start;
+}
+
+:is(.sheet-row, .mods-list) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sheet-code {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-3);
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .sheet-card:focus {
@@ -1369,7 +1389,8 @@ input[type="checkbox"]:disabled {
 
 .rail-start,
 .rail-nav,
-.rail-tools-list {
+.rail-tools-list,
+.rail-threads-mini {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -1486,12 +1507,6 @@ input[type="checkbox"]:disabled {
   display: grid;
   /* minmax(0, 1fr) stops a long title from widening the column past the rail. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
-}
-
-.rail-threads-mini {
-  display: flex;
-  flex-direction: column;
   gap: 1px;
 }
 
@@ -2079,10 +2094,6 @@ input[type="checkbox"]:disabled {
   margin: 8px 0 0;
 }
 
-.demo-note {
-  border-color: var(--mint-border);
-}
-
 /* Slim Collapsible Receipt Bar */
 .receipt-card {
   border-color: var(--border);
@@ -2090,6 +2101,9 @@ input[type="checkbox"]:disabled {
 }
 
 .receipt-heading {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
   list-style: none;
   cursor: pointer;
   display: flex;
@@ -2233,6 +2247,8 @@ input[type="checkbox"]:disabled {
 .timeline-frame {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .section-title {
@@ -2480,6 +2496,7 @@ input[type="checkbox"]:disabled {
 }
 
 .entry-body li {
+  margin: 6px 0;
   overflow-wrap: anywhere;
 }
 
@@ -2725,6 +2742,8 @@ del.diff-del {
 /* Right Inspector */
 .inspector {
   background: var(--rail);
+  padding: 14px 16px 16px;
+  gap: 14px;
   border-left: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
@@ -2733,6 +2752,7 @@ del.diff-del {
 
 .inspector-card {
   border: 1px solid var(--border-soft);
+  padding: 14px;
   background: var(--panel);
   border-radius: var(--r-3);
   min-width: 0;
@@ -2925,13 +2945,6 @@ del.diff-del {
   overflow-wrap: anywhere;
 }
 
-.swarm-sections {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  min-width: 0;
-}
-
 /* Responsive Breakpoints */
 @media (max-width: 1100px) {
   .app-shell:not(.rail-collapsed) {
@@ -2992,9 +3005,7 @@ del.diff-del {
   .session-config-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .swarm-sections {
-    grid-template-columns: minmax(0, 1fr);
-  }
+
 }
 
 @media (max-width: 420px) {
@@ -3214,18 +3225,6 @@ del.diff-del {
   cursor: pointer;
 }
 
-.mods-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.mods-empty {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--dim);
-}
-
 .mod-chip {
   display: inline-flex;
   align-items: center;
@@ -3351,8 +3350,7 @@ del.diff-del {
   display: none;
 }
 
-.models-modal header,
-.models-modal-head {
+.models-modal header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -3400,33 +3398,6 @@ del.diff-del {
   color: var(--mint);
 }
 
-.routing-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-}
-
-.routing-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  align-items: end;
-}
-
-.routing-grid label,
-.routing-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 0;
-}
-
-.routing-grid select,
 .provider-row input,
 .provider-row select,
 .custom-model-form select,
@@ -3456,36 +3427,6 @@ del.diff-del {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.provider-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.provider-row-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.provider-row-controls {
-  display: grid;
-  grid-template-columns: minmax(110px, 132px) minmax(0, 1fr) auto;
-  gap: 7px;
-  align-items: center;
-}
-
-.provider-row-hint {
-  font-size: 11px;
-  color: var(--dim);
-  line-height: 1.4;
 }
 
 .custom-model-form {
@@ -3536,8 +3477,6 @@ del.diff-del {
     top: 56px;
     width: auto;
   }
-  .routing-grid,
-  .provider-row-controls,
   .custom-model-form {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3836,7 +3775,6 @@ del.diff-del {
 
 select,
 .model-switcher select,
-.routing-grid select,
 .provider-row select,
 .custom-model-form select,
 .changes-checkpoint-bar select {
@@ -3888,7 +3826,6 @@ select option {
   padding: 6px 10px;
 }
 
-.routing-grid select,
 .provider-row select,
 .custom-model-form select,
 .changes-checkpoint-bar select {
@@ -3898,17 +3835,11 @@ select option {
   padding: 8px 12px;
 }
 
-.meter-value,
-.meter-sub,
 .changes-badge,
 .theme-pop-hint,
 .provider-badge,
 .session-state {
   font-variant-numeric: tabular-nums;
-}
-
-.inspector-card {
-  padding: 14px;
 }
 
 .theme-swatch-badge {
@@ -4632,13 +4563,6 @@ select option {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.vault-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .vault-bundle-head {
@@ -5536,10 +5460,6 @@ body.is-resizing * {
   font-size: 12px;
 }
 
-.webgpu-actions {
-  flex-wrap: wrap;
-}
-
 .webgpu-progress-track {
   width: 100%;
   height: 6px;
@@ -5672,13 +5592,6 @@ body.is-resizing * {
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-soft);
   background: color-mix(in srgb, var(--panel) 80%, transparent);
-}
-
-.files-import-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .files-gh-wrap {
@@ -6581,14 +6494,6 @@ body.is-resizing * {
   font-size: 12px;
 }
 
-.byok-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .byok-remember-label {
   display: inline-flex;
   align-items: center;
@@ -6596,12 +6501,6 @@ body.is-resizing * {
   font-size: 11.5px;
   color: var(--muted);
   cursor: pointer;
-}
-
-.byok-btn-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* Git branch + commit bar inside Changes modal */
@@ -6667,11 +6566,6 @@ body.is-resizing * {
   filter:
     drop-shadow(0 6px 20px rgba(0, 0, 0, 0.5))
     drop-shadow(0 0 28px rgba(196, 224, 255, 0.14));
-}
-
-.inspector {
-  padding: 14px 16px 16px;
-  gap: 14px;
 }
 
 .inspector-header {
@@ -7066,6 +6960,7 @@ body.is-resizing * {
 }
 
 .composer-att-thumb {
+  cursor: zoom-in;
   width: 36px;
   height: 36px;
   border-radius: var(--r-1);
@@ -7130,10 +7025,6 @@ body.is-resizing * {
 
 .entry.user .entry-attachments {
   justify-content: flex-end;
-}
-
-.composer-att-thumb {
-  cursor: zoom-in;
 }
 
 /* The full-size viewer. */
@@ -7551,11 +7442,6 @@ body.is-resizing * {
   width: 100%;
 }
 
-.timeline-frame {
-  flex: 1;
-  min-height: 0;
-}
-
 .timeline-frame > .section-title {
   display: none;
 }
@@ -7605,16 +7491,10 @@ body.is-resizing * {
   color: var(--muted);
 }
 
-.demo-note p {
+:is(.mods-empty, .demo-note p) {
   margin: 0;
   font-size: 11.5px;
   color: var(--dim);
-}
-
-.receipt-heading {
-  padding: 5px 10px;
-  font-size: 11.5px;
-  color: var(--muted);
 }
 
 /* Clean Editorial Chat Messages */
@@ -7668,10 +7548,6 @@ body.is-resizing * {
 .entry-body ul {
   padding-left: 20px;
   margin: 8px 0;
-}
-
-.entry-body li {
-  margin: 6px 0;
 }
 
 /* What can be done with a message shows when you are at it, and always under the newest reply. Only the last reply of a
@@ -8331,10 +8207,6 @@ body.is-resizing * {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
-}
-
-.workspace-views.has-live-app-dock .composer-quick-pill {
-  display: none;
 }
 
 /* Unplugged mode's latest meter line, just above the composer. */

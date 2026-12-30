@@ -364,18 +364,6 @@
   width: 100%;
 }
 
-.rebot-code {
-  margin: 0;
-  padding: 12px;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border-soft);
-  background: var(--bg);
-  color: var(--text);
-  font: 12px/1.5 var(--font-mono);
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
 /* Friendly Action Cards Replacing Raw CLI Errors in Chat */
 .rebot-friendly-card {
   display: flex;

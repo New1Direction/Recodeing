@@ -215,7 +215,7 @@ async fn serve_shared_room_html(AxumPath(token): AxumPath<String>) -> Response {
         return (
             StatusCode::NOT_FOUND,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-            "Shared Multiplayer room not found or closed by host.",
+            "This chat is not shared any more.",
         )
             .into_response();
     }
@@ -224,7 +224,7 @@ async fn serve_shared_room_html(AxumPath(token): AxumPath<String>) -> Response {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Recodeing · Live Multiplayer Thread &amp; File Tour</title>
+  <title>A shared chat, Recodeing</title>
   <link rel="stylesheet" href="/dashboard.css" />
   <link rel="stylesheet" href="/rebot-home.css" />
   <link rel="stylesheet" href="/cloud-multiplayer.css" />
@@ -310,7 +310,7 @@ async fn create_room(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(100).collect::<String>())
-        .unwrap_or_else(|| format!("{project_name} · Live Review"));
+        .unwrap_or_else(|| project_name.clone());
 
     let now = now_unix();
     let initial_msgs: Vec<SharedMessage> = req

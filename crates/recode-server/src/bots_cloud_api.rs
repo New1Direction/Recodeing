@@ -62,6 +62,7 @@ fn page_routes() -> Router<Arc<Shared>> {
         .route("/bots-settings.js", get(bots_assets::bots_settings_js))
         .route("/bots.css", get(bots_assets::bots_css))
         .route("/bots-cloud.js", get(bots_assets::bots_cloud_js))
+        .route("/cloud-sheets.js", get(bots_assets::cloud_sheets_js))
         .route("/portal-overlay.js", get(bots_assets::portal_overlay_js))
         .route("/mobile.css", get(bots_assets::mobile_css))
         .route("/mobile.js", get(bots_assets::mobile_js))
