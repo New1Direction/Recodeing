@@ -50,8 +50,28 @@ pub(super) const NOT_OPEN: Refused = (
 
 pub(super) const REPLACED: Refused = (
     "input_rejected",
-    "This page is connected to the chat anew. Your message was not sent and is back in the message box.",
+    "This connection to the chat is not used any more. Your message was not sent and is back in the message box.",
 );
+
+/// What the pages are told once `line` is on its way to the agent, if the page that sent it gave it a name. By that
+/// a page which lost its connection knows whether the message arrived. The agent calls it line `input_line` when it has
+/// no room for it.
+pub(super) fn sent_event(line: &str, input_line: u64) -> Option<String> {
+    let message: Value = serde_json::from_str(line).ok()?;
+    let id = message.get("id")?.as_str().filter(|id| id.len() <= 64)?;
+    let Ok(Some(recode_line::InMessage::User { content, .. })) =
+        recode_line::parse_in_line(line, 1)
+    else {
+        return None;
+    };
+    let [recode_line::InBlock::Text { text }] = content.as_slice() else {
+        return None;
+    };
+    let text = recode_tape::redact::redact_string(text).0;
+    let delivery = message.get("delivery");
+    let more = json!({"id": id, "text": text, "delivery": delivery, "input_line": input_line});
+    Some(event("sent", more))
+}
 
 impl Chat {
     /// Let a page in, and start the agent if it is not there. While an agent is being started anew, or is handed a
@@ -67,13 +87,13 @@ impl Chat {
         if guard.closed {
             return Err(NOT_OPEN);
         }
+        if let Some(before) = &wanted.line {
+            guard.bus.replace(before);
+        }
         if guard.child.is_none() || guard.child_ended {
             let resume_id = guard.active_take_id.clone();
             let started = self.spawn_child_locked(&mut guard, shared, resume_id.as_deref());
             started.map_err(|message| ("error", message))?;
-        }
-        if let Some(before) = &wanted.line {
-            guard.bus.replace(before);
         }
         let Some((sub_id, rx)) = guard.bus.subscribe() else {
             let message = "Too many concurrent subscribers attached to this session.";
@@ -120,7 +140,8 @@ impl Chat {
             let idle = json!({"type": "system", "subtype": "idle", "parent_tool_use_id": null, "session_id": take_id});
             first.push(idle.to_string());
         }
-        first.push(event("caught_up", json!({"working": guard.active_turn})));
+        let caught_up = json!({"working": guard.active_turn, "seen": guard.history.last()});
+        first.push(event("caught_up", caught_up));
         Ok(Joined { sub_id, rx, first })
     }
 

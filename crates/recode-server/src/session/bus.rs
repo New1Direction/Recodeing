@@ -90,7 +90,8 @@ struct Subscriber {
     name: String,
     /// `None` when the page did not keep up, or has another line now.
     to_page: Option<mpsc::Sender<String>>,
-    is_replaced: bool,
+    /// Nothing that the page sends on it reaches the agent any more.
+    is_refused: bool,
 }
 
 #[derive(Default)]
@@ -110,7 +111,7 @@ impl SessionBus {
         let line = Subscriber {
             name: recode_core::RunId::new().to_string(),
             to_page: Some(tx),
-            is_replaced: false,
+            is_refused: false,
         };
         self.subscribers.insert(id, line);
         Some((id, rx))
@@ -123,13 +124,19 @@ impl SessionBus {
     /// The page that knows its line by `name` gets another one.
     pub(super) fn replace(&mut self, name: &str) {
         for one in self.subscribers.values_mut().filter(|one| one.name == name) {
-            (one.to_page, one.is_replaced) = (None, true);
+            (one.to_page, one.is_refused) = (None, true);
         }
     }
 
-    /// Whether the page has another line in the place of this one.
-    pub(super) fn is_replaced(&self, id: u64) -> bool {
-        self.subscribers.get(&id).is_some_and(|one| one.is_replaced)
+    /// Every page has to connect anew before it can send something.
+    pub(super) fn refuse_all(&mut self) {
+        for one in self.subscribers.values_mut() {
+            one.is_refused = true;
+        }
+    }
+
+    pub(super) fn is_refused(&self, id: u64) -> bool {
+        self.subscribers.get(&id).is_some_and(|one| one.is_refused)
     }
 
     pub(super) fn unsubscribe(&mut self, id: u64) {

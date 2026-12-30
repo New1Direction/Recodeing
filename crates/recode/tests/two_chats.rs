@@ -300,6 +300,46 @@ async fn a_page_learns_that_its_message_arrived() {
     assert!(!json!(dash.asked()).to_string().contains("m1"));
 }
 
+/// The agent says which line of its input it has no room for.
+#[tokio::test]
+async fn a_page_learns_which_messages_there_is_no_room_for() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.turn("m1", "hello").await;
+    // The person was in another chat, which the agent is told in a line of its own.
+    let mut long = message("m2", "wait long");
+    long["came_back"] = json!(true);
+    page.send(long).await;
+    page.until(|event| event["type"] == "user").await;
+    for at in 1..=18 {
+        let mut waits = message(&format!("w{at}"), "and this");
+        waits["delivery"] = json!("line_up");
+        page.send(waits).await;
+    }
+    let mut told = page.until(|event| is(event, "input_error")).await;
+    told.extend(page.until(|event| is(event, "input_error")).await);
+    let refused = told.iter().filter(|event| is(event, "input_error"));
+    let refused: Vec<&Value> = refused.map(|event| &event["line"]).collect();
+    let line_of = |id: &str| {
+        let sent = told.iter().find(|event| event["id"] == id);
+        &sent.unwrap_or_else(|| panic!("no {id}: {told:#?}"))["input_line"]
+    };
+    assert_eq!(refused, [line_of("w17"), line_of("w18")]);
+}
+
+#[tokio::test]
+async fn a_page_on_an_empty_chat_comes_back_as_it_was() {
+    let mut dash = Dashboard::new().await;
+    let first = dash.own_chat().await;
+    let (second, _) = open_beside(&dash, &first).await;
+    let mut page = dash.page(&format!("?chat={second}")).await;
+    let told = page.until(|event| is(event, "caught_up")).await;
+    let seen = &told.last().unwrap()["seen"];
+    let ready = ready(&dash, &format!("?chat={second}&seen={seen}")).await;
+    assert_eq!(ready["resumed"], true, "{ready}");
+}
+
 #[tokio::test]
 async fn an_agent_hears_of_the_other_chats_when_the_person_comes_back_to_it() {
     let back = |id: &str, text: &str| json!({"type": "user", "id": id, "came_back": true, "message": {"content": text}});

@@ -97,9 +97,18 @@ async fn a_command_ends_with_the_turn_and_the_model_learns_that() {
     let result = told.iter().find(is_result);
     let result = result.unwrap_or_else(|| panic!("no result: {told:#?}"));
     assert!(result.to_string().contains("begun"), "{result}");
-    let sleep = dashboard::long_sleep();
-    let still = Command::new("pgrep").args(["-f", &sleep]).output();
-    assert_eq!(String::from_utf8(still.unwrap().stdout).unwrap(), "");
+    // It was told to end with the turn. Without that it would go on for much longer than this waits.
+    let still_runs = || {
+        let found = Command::new("pgrep")
+            .args(["-f", &dashboard::long_sleep()])
+            .output();
+        !found.unwrap().stdout.is_empty()
+    };
+    let begun = std::time::Instant::now();
+    while still_runs() {
+        assert!(begun.elapsed() < Duration::from_secs(10), "it goes on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!project.join("new.txt").exists(), "nor the call after it");
 
     // Another model means another agent, which has the conversation as it is saved.
@@ -207,6 +216,29 @@ async fn under_a_spend_ceiling_nothing_is_asked_after_a_reply_was_stopped() {
     let why = told.last().unwrap();
     assert_eq!(why["error_code"], "spend_unknown", "{why}");
     assert_eq!(dash.asked().len(), 1);
+}
+
+/// The person sends a message and stops the agent at once. The message is in the conversation when the agent says that it
+/// took it, and else it is not: then the page puts it back into the box.
+#[tokio::test]
+async fn a_message_that_is_stopped_at_once_is_taken_or_not() {
+    let mut dash = Dashboard::new().await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.turn("m0", "hello").await;
+    for at in 10..20 {
+        let text = format!("wait for number {at}");
+        page.send(message("m", &text)).await;
+        let told = stop(&mut page).await;
+        assert!(self::at(&told, "sent") < self::at(&told, "stopping"));
+        let says = |event: &&Value| event["type"] == "user" && event.to_string().contains(&text);
+        let taken = told.iter().filter(says).count();
+        page.turn("next", "go on").await;
+        let sent = last_request(&dash);
+        let conversation: String = sent.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(conversation.contains("go on"));
+        assert_eq!(conversation.matches(&text).count(), taken, "{conversation}");
+    }
 }
 
 #[tokio::test]

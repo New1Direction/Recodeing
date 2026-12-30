@@ -9,7 +9,7 @@ use axum::extract::ws::WebSocket;
 use futures_util::StreamExt;
 use recode_gate::programs::Program;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::Ordering};
 use tokio::{
@@ -92,14 +92,19 @@ struct LiveChildState {
     stream_thinking: String,
     stream_text: String,
     active_turn: bool,
-    /// How many messages its agent has not taken yet, as it said last.
-    waits: u64,
+    /// How many messages wait at its agent, as it said last. `None` until one has said so.
+    waits: Option<u64>,
+    /// The messages that its agent was handed and has not read yet, by their line in its input.
+    unread: VecDeque<u64>,
+    /// Its agent was told to stop the turn, and has not ended it yet.
+    is_stopping: bool,
     /// The question that waits for the person.
     asked: Option<String>,
     /// What other chats changed that the pages were told of since the last message: the chat and the file.
     told: HashSet<(String, String)>,
     first_sent: bool,
     sent_bytes: usize,
+    sent_lines: u64,
     /// How many lines its agent has said.
     heard: usize,
     /// Where its agent keeps the output of the command it runs.
@@ -130,8 +135,16 @@ impl LiveChildState {
         self.stream_thinking.clear();
         self.stream_text.clear();
         self.active_turn = false;
-        self.waits = 0;
+        self.is_stopping = false;
+        self.waits = self.waits.map(|_| 0);
+        self.unread.clear();
         self.asked = None;
+    }
+
+    /// Whether its agent has more to do when it says that a turn is over: a message waits there, or is on its way.
+    fn goes_on(&self) -> bool {
+        self.waits
+            .is_some_and(|waits| waits > 0 || !self.unread.is_empty())
     }
 
     /// The output is that of the agent that was there, or of the conversation.
@@ -158,24 +171,6 @@ async fn to_the_end<T: Send + 'static>(
 ) -> Result<T, &'static str> {
     let done = tokio::spawn(work).await;
     done.unwrap_or(Err("Could not restart the agent session."))
-}
-
-/// What the pages are told once `line` is on its way to the agent, if the page that sent it gave it a name. By that
-/// a page which lost its connection knows whether the message arrived.
-fn sent_event(line: &str) -> Option<String> {
-    let message: Value = serde_json::from_str(line).ok()?;
-    let id = message.get("id")?.as_str().filter(|id| id.len() <= 64)?;
-    let Ok(Some(recode_line::InMessage::User { content, .. })) =
-        recode_line::parse_in_line(line, 1)
-    else {
-        return None;
-    };
-    let [recode_line::InBlock::Text { text }] = content.as_slice() else {
-        return None;
-    };
-    let text = recode_tape::redact::redact_string(text).0;
-    let more = json!({"id": id, "text": text, "delivery": message.get("delivery")});
-    Some(event("sent", more))
 }
 
 /// The answer to an input that does not go to the agent.
@@ -320,12 +315,11 @@ impl Chat {
         let epoch = guard.generation;
         guard.stdin = Some(stdin);
         guard.child = Some(child);
+        guard.end_turn();
         guard.first_sent = false;
-        guard.sent_bytes = 0;
+        (guard.sent_bytes, guard.sent_lines) = (0, 0);
         guard.heard = 0;
         guard.child_ended = false;
-        guard.stream_thinking.clear();
-        guard.stream_text.clear();
 
         let reader = live_reader_loop(self.clone(), shared.clone(), stdout, stderr, epoch);
         guard.reader_task = Some(tokio::spawn(reader));
@@ -486,26 +480,6 @@ impl Chat {
         }
     }
 
-    /// Another conversation in the place of this one: the saved one `take_id`, or an empty one.
-    pub(crate) async fn open_in_place(
-        self: &Arc<Self>,
-        shared: &Arc<Shared>,
-        take_id: Option<String>,
-        history: History,
-    ) -> Result<(), &'static str> {
-        let _io = self.input_lock.lock().await;
-        self.stop_current_child().await;
-        let mut guard = self.inner.lock().await;
-        guard.history = history.in_place_of(&guard.history);
-        guard.end_turn();
-        guard.told.clear();
-        guard.active_take_id = take_id.clone();
-        guard
-            .tell_pages(&event("replaced", json!({"take_id": take_id})))
-            .await;
-        self.spawn_child_locked(&mut guard, shared, take_id.as_deref())
-    }
-
     /// Whether its agent has nothing to do, and could be cut off in its next turn for what it was sent or has said. Those
     /// limits are for one run of the program: another one goes on with the saved conversation.
     async fn is_spent(&self, next: usize) -> bool {
@@ -524,7 +498,7 @@ impl Chat {
     ) -> Result<(), (&'static str, &'static str)> {
         let _io = self.input_lock.lock().await;
         if let Some(from) = from
-            && self.inner.lock().await.bus.is_replaced(from)
+            && self.inner.lock().await.bus.is_refused(from)
         {
             return Err(attach::REPLACED);
         }
@@ -534,12 +508,17 @@ impl Chat {
         let is_stop = matches!(message, Some(recode_line::InMessage::StopTurn));
         let is_cut = is_stop || matches!(message, Some(recode_line::InMessage::Cut));
         let is_message = matches!(message, Some(recode_line::InMessage::User { .. }));
-        let has_begun = {
+        let (has_begun, is_stopping) = {
             let guard = self.inner.lock().await;
-            guard.first_sent && guard.child.is_some() && !guard.child_ended
+            let is_there = guard.child.is_some() && !guard.child_ended;
+            (guard.first_sent && is_there, guard.is_stopping)
         };
         if size > MAX_INPUT_LINE || !valid_input(line, has_begun) {
             return Err(REJECTED);
+        }
+        if is_stop && is_stopping {
+            // It was meant for the same turn. The agent would drop what it was sent after the first one.
+            return Ok(());
         }
         if is_message && self.is_spent(size + REREAD_LINE.len()).await {
             self.stop_current_child().await;
@@ -587,19 +566,21 @@ impl Chat {
             return Err(REJECTED);
         }
 
-        if is_message {
+        {
             // Before the agent can answer, so that the pages get it before what the agent makes of it.
             let mut guard = self.inner.lock().await;
-            guard.active_turn = true;
-            guard.told.clear();
-            if let Some(sent) = sent_event(line) {
-                guard.record(sent).await;
-            }
-        }
-        if is_stop {
-            // Its place among the messages says which of them came before it: those that wait are not run.
-            let mut guard = self.inner.lock().await;
-            if guard.active_turn {
+            guard.sent_lines += if rereads { 2 } else { 1 };
+            if is_message {
+                guard.active_turn = true;
+                guard.told.clear();
+                let input_line = guard.sent_lines;
+                guard.unread.push_back(input_line);
+                if let Some(sent) = attach::sent_event(line, input_line) {
+                    guard.record(sent).await;
+                }
+            } else if is_stop && guard.active_turn {
+                // Its place among the messages says which of them came before it: those that wait are not run.
+                guard.is_stopping = true;
                 guard.record(event("stopping", json!({}))).await;
             }
         }
@@ -674,26 +655,24 @@ async fn live_reader_loop(
                 break;
             }
             None => {
-                {
-                    let mut guard = chat.inner.lock().await;
-                    if guard.generation != generation {
-                        return;
-                    }
-                    guard.child_ended = true;
-                    guard.end_turn();
-                    guard.stdin = None;
-                    guard.child = None;
-                }
-                if check.result {
+                let end = if check.result {
                     let message =
                         "Session ended. Send a message or resume a saved session to continue.";
-                    let closed = event("closed", json!({"message": message}));
-                    chat.inner.lock().await.tell_pages(&closed).await;
+                    event("closed", json!({"message": message}))
                 } else {
                     let message = stop_reason::ended_without_result(stderr.take()).await;
-                    let error = event("error", json!({"message": message}));
-                    chat.inner.lock().await.record(error).await;
+                    event("error", json!({"message": message}))
+                };
+                let mut guard = chat.inner.lock().await;
+                if guard.generation != generation {
+                    return;
                 }
+                guard.child_ended = true;
+                guard.end_turn();
+                guard.stdin = None;
+                guard.child = None;
+                // What is sent after this is for the next agent, and what was sent before was not run.
+                guard.record(end).await;
                 break;
             }
         }
@@ -711,6 +690,8 @@ impl LiveChildState {
             if let Some(sid) = parsed.get("session_id").and_then(Value::as_str) {
                 self.active_take_id = Some(sid.to_string());
             }
+            // It says nothing before it has read its first message.
+            self.unread.pop_front();
             return self.tell_pages(&line).await;
         }
         if kind == "stream_event" {
@@ -743,11 +724,17 @@ impl LiveChildState {
             }
             ("system", "ask_closed") => self.asked = None,
             ("system", "pending") => {
-                self.waits = parsed["count"].as_u64().unwrap_or(0);
-                self.active_turn |= self.waits > 0;
+                let count = parsed["count"].as_u64().unwrap_or(0);
+                if count > self.waits.unwrap_or(0) {
+                    self.unread.pop_front();
+                }
+                self.waits = Some(count);
+                self.active_turn |= count > 0;
             }
-            // The agent goes on with the next message.
-            ("system", "turn_finished") if self.waits > 0 => {}
+            ("system", "input_error") => self.unread.retain(|line| parsed["line"] != *line),
+            ("system", "turn_finished") if self.goes_on() => self.is_stopping = false,
+            // It was, until this message is there.
+            ("system", "idle") if self.goes_on() => return,
             ("system", "idle" | "turn_finished" | "turn_failed") | ("result", _) => self.end_turn(),
             _ => {}
         }

@@ -62,7 +62,7 @@ impl History {
     }
 
     /// The number of the newest line.
-    fn last(&self) -> u64 {
+    pub(super) fn last(&self) -> u64 {
         self.before + self.lines.len() as u64
     }
 

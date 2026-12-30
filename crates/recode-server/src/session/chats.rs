@@ -16,7 +16,7 @@
 //! - A chat that is not saved, or that has no message yet, is gone once it is closed.
 
 use super::changed::{Changed, Claims, Whose};
-use super::{Chat, LiveChildState, RuntimeOrchEnv, to_the_end};
+use super::{Chat, LiveChildState, RuntimeOrchEnv, event, to_the_end};
 use crate::session::history::History;
 use crate::{Shared, json_response};
 use axum::http::{HeaderMap, StatusCode};
@@ -83,6 +83,46 @@ pub(crate) async fn saved_ones(state: &Shared) -> HashMap<String, Value> {
         }
     }
     saved
+}
+
+impl Chat {
+    /// Another conversation in the place of this one: the saved one `take_id`, or an empty one.
+    pub(crate) async fn open_in_place(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        take_id: Option<String>,
+        history: History,
+    ) -> Result<(), &'static str> {
+        let _io = self.input_lock.lock().await;
+        self.open_locked(shared, take_id, history).await
+    }
+
+    /// An empty conversation in the place of this one, in another folder. What a page sent before, and what it sends
+    /// before it knows, was not written for the agent there.
+    async fn begin_again(self: &Arc<Self>, shared: &Arc<Shared>) -> Result<(), &'static str> {
+        let _io = self.input_lock.lock().await;
+        self.inner.lock().await.bus.refuse_all();
+        self.open_locked(shared, None, History::default()).await
+    }
+
+    /// The caller holds the `input_lock`.
+    async fn open_locked(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        take_id: Option<String>,
+        history: History,
+    ) -> Result<(), &'static str> {
+        self.stop_current_child().await;
+        let mut guard = self.inner.lock().await;
+        guard.history = history.in_place_of(&guard.history);
+        guard.end_turn();
+        guard.told.clear();
+        guard.active_take_id = take_id.clone();
+        guard
+            .tell_pages(&event("replaced", json!({"take_id": take_id})))
+            .await;
+        self.spawn_child_locked(&mut guard, shared, take_id.as_deref())
+    }
 }
 
 impl LiveSessionManager {
@@ -219,10 +259,7 @@ impl LiveSessionManager {
             let _one = chats.one_at_a_time.lock().await;
             let others = std::mem::take(&mut chats.open().others);
             join_all(others.iter().map(|chat| chat.close())).await;
-            let current = chats.current();
-            current
-                .open_in_place(&shared, None, History::default())
-                .await
+            chats.current().begin_again(&shared).await
         })
         .await;
     }
