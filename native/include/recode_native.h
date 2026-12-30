@@ -266,6 +266,13 @@ typedef struct rcn_jail_opts {
                                           its work began. A symlink on the way to it took the place of a
                                           directory since then, and gives RCN_E_INVAL. Only one in "/" is
                                           followed, where just the system makes any */
+  const uint16_t *refused_ports;       /* ports, the list ended by a 0, that the command may not connect to
+                                          although its network is on: where a server listens that it must
+                                          not reach. They are refused at every address, so on other machines
+                                          too. Only when rcn_jail_caps.net_refuse is 1; may be NULL */
+  const char *const *refused_sockets;  /* NULL-terminated absolute paths of Unix sockets the command may not
+                                          connect to, nor move or change. One may not exist yet. Only when
+                                          rcn_jail_caps.net_refuse is 1; may be NULL */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {
@@ -273,6 +280,7 @@ typedef struct rcn_jail_caps {
   int32_t net_deny;      /* 1 = network can be turned off */
   int32_t net_loopback;  /* 1 = network can be limited to this machine */
   int32_t hide_reads;    /* 1 = reads of chosen paths can be refused (unreadable_paths) */
+  int32_t net_refuse;    /* 1 = chosen servers can be refused (refused_ports, refused_sockets) */
   char mechanism[64];    /* "seatbelt", "landlock+seccomp", "seccomp", "none", ... */
   char detail[192];      /* one line for `recode doctor`, for example "Landlock ABI 5, seccomp yes" */
 } rcn_jail_caps;

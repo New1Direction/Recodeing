@@ -101,6 +101,8 @@ pub(crate) fn run_command(
                 unreadable,
                 git_guard: options.git_guard,
                 network: options.network,
+                refused_ports: &[],
+                refused_sockets: &[],
             };
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {

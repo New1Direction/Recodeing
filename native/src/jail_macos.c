@@ -87,8 +87,16 @@ static const char PROFILE_BASE[] =
  * them would let a server started in the booth be reached from other machines, which is not
  * "limited to this machine". The price is that a command cannot run an IP server of its own in a
  * loopback booth, and that a UDP socket receives only once it is connect()ed to its one peer.
- * Unix sockets under the writable areas (see emit_network) still work. */
-static const char PROFILE_NET_LOOPBACK[] = "(allow network-outbound (remote ip \"localhost:*\"))\n";
+ * Unix sockets under the writable areas (see emit_network) still work.
+ *
+ * The rule names the whole family, and takes listening back in the next line, for the sake of
+ * emit_refused. In a profile that had "(allow network-outbound (remote ip ...))" here and no rule
+ * for a Unix socket after it, a rule that denies a port held for a few numbers and not for most.
+ * After this form, and after "(allow network*)", it held for every port tried, with and without
+ * such rules (macOS 26.5; tests/test_jail_ports.c tries it in the profiles used here). */
+static const char PROFILE_NET_LOOPBACK[] =
+    "(allow network* (remote ip \"localhost:*\"))\n"
+    "(deny network-bind network-inbound (local ip \"*:*\"))\n";
 
 /* Network on: sockets of every kind, plus the services name resolution and TLS trust go through. */
 static const char PROFILE_NET_ALLOW[] =
@@ -113,6 +121,9 @@ static const char PROFILE_NET_ALLOW[] =
  * in a crash. */
 #define SB_MAX_PATH_FILTERS 1024u
 #define SB_MAX_PATH_BYTES 65536u
+/* Refused ports are filters too, though without a parameter. No machine runs this many servers
+ * that a command must be kept from. */
+#define SB_MAX_PORTS 256u
 
 enum { SB_OK = 0, SB_NOMEM = -1, SB_TOO_BIG = -2 };
 
@@ -177,6 +188,28 @@ static void emit_network(seatbelt *sb, int32_t network, const rcn_strlist *areas
     }
   }
   /* Anything else, RCN_NET_DENY included, adds nothing: (deny default) already covers network*. */
+}
+
+/* Servers the command must not reach although its network is on. A port is refused at every address:
+ * "localhost:PORT" would miss 127.0.0.1 written as an IPv6 address (checked on macOS 26.5), and
+ * Seatbelt takes no other host. Last among the network rules, because later rules win. */
+static void emit_refused(seatbelt *sb, const rcn_jail_plan *plan) {
+  if (plan->network == RCN_NET_DENY) return; /* everything is refused already */
+  if (plan->ports.len > SB_MAX_PORTS) sb->too_big = 1;
+  if (plan->ports.len > 0) {
+    sb_emit(sb, "(deny network-outbound");
+    for (size_t i = 0; i < plan->ports.len; i++) {
+      sb_emit(sb, " (remote ip \"*:");
+      sb_emit(sb, plan->ports.items[i]);
+      sb_emit(sb, "\")");
+    }
+    sb_emit(sb, ")\n");
+  }
+  for (size_t i = 0; i < plan->sockets.len; i++) {
+    sb_emit(sb, "(deny network-outbound (remote unix-socket");
+    sb_emit_path(sb, "subpath", plan->sockets.items[i]);
+    sb_emit(sb, "))\n");
+  }
 }
 
 /* Protected paths. Seatbelt judges a path by name, so denying the path alone is not enough: the
@@ -298,19 +331,20 @@ static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps) {
 static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strlist *temps) {
   /* A protected path costs two filters at the least, an unreadable one three. Saying no here
    * spares a hostile list the work of having its parents collected first. */
-  if (plan->guarded.len + plan->hidden.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
+  if (plan->guarded.len + plan->hidden.len + plan->sockets.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
   rcn_strlist areas = {0};   /* everywhere the command may write */
-  rcn_strlist pinned = {0};  /* protected and unreadable paths: neither may change or move */
+  rcn_strlist pinned = {0};  /* protected and unreadable paths, and refused sockets: none may change or move */
   rcn_strlist parents = {0}; /* every directory above one of them, and the areas: they stay where they are */
   int bad = (plan->mode == RCN_JAIL_WORKSPACE_WRITE && add_all(&areas, &plan->roots) != 0) ||
             add_all(&areas, temps) != 0 || add_all(&pinned, &plan->guarded) != 0 ||
-            add_all(&pinned, &plan->hidden) != 0;
+            add_all(&pinned, &plan->hidden) != 0 || add_all(&pinned, &plan->sockets) != 0;
   for (size_t i = 0; !bad && i < pinned.len; i++) bad = add_parents(&parents, pinned.items[i]) != 0;
   bad = bad || add_areas(&parents, &areas) != 0;
   if (!bad) {
     sb_emit(sb, PROFILE_BASE);
     sb_emit_rule(sb, "(allow file-write*", "subpath", &areas);
     emit_network(sb, plan->network, &areas);
+    emit_refused(sb, plan);
     /* Last, because later rules win: over the writable areas, and over "(allow file-read*)". An
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */
@@ -385,6 +419,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->net_deny = usable;
   caps->net_loopback = usable;
   caps->hide_reads = usable;
+  caps->net_refuse = usable;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s", usable ? "seatbelt" : "none");
   snprintf(caps->detail, sizeof caps->detail, "%s", detail);
 }
@@ -419,7 +454,7 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   } else if (built == SB_NOMEM) {
     snprintf(why, why_cap, "out of memory while building the Seatbelt profile");
   } else if (built == SB_TOO_BIG) {
-    snprintf(why, why_cap, "the roots, protected and unreadable paths are too many or too long for one Seatbelt profile");
+    snprintf(why, why_cap, "the roots, protected and unreadable paths and refused ports are too many or too long for one Seatbelt profile");
   } else {
     rc = enter_sandbox(&sb, why, why_cap);
   }

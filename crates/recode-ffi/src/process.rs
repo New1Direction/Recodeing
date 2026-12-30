@@ -91,6 +91,8 @@ struct JailOpts {
     unreadable_paths: *const *const c_char,
     git_guard_root: *const c_char,
     project_root: *const c_char,
+    refused_ports: *const u16,
+    refused_sockets: *const *const c_char,
 }
 
 #[repr(C)]
@@ -99,6 +101,7 @@ struct NativeJailCaps {
     net_deny: i32,
     net_loopback: i32,
     hide_reads: i32,
+    net_refuse: i32,
     mechanism: [c_char; 64],
     detail: [c_char; 192],
 }
@@ -279,6 +282,8 @@ pub struct JailCapabilities {
     pub net_loopback: bool,
     /// Reads of chosen paths can be refused ([`JailPolicy::unreadable`]).
     pub hide_reads: bool,
+    /// Chosen servers can be refused while the network is on ([`JailPolicy::refused_ports`]).
+    pub net_refuse: bool,
     pub mechanism: String,
     pub detail: String,
 }
@@ -290,6 +295,7 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         net_deny: 0,
         net_loopback: 0,
         hide_reads: 0,
+        net_refuse: 0,
         mechanism: [0; 64],
         detail: [0; 192],
     };
@@ -308,6 +314,7 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         net_deny: caps.net_deny == 1,
         net_loopback: caps.net_loopback == 1,
         hide_reads: caps.hide_reads == 1,
+        net_refuse: caps.net_refuse == 1,
         mechanism: text(&caps.mechanism),
         detail: text(&caps.detail),
     })
@@ -318,6 +325,13 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
 pub fn can_hide_reads() -> bool {
     static HIDES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HIDES.get_or_init(|| probe_jail().is_ok_and(|caps| caps.hide_reads))
+}
+
+/// Whether this host's booth can keep a command from chosen servers while its network is on
+/// ([`JailPolicy::refused_ports`]): Seatbelt can, Landlock cannot. Probed once.
+pub fn can_refuse_servers() -> bool {
+    static REFUSES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REFUSES.get_or_init(|| probe_jail().is_ok_and(|caps| caps.net_refuse))
 }
 
 /// SHA-256 from the native library, for redacted journal records.
@@ -516,6 +530,8 @@ pub fn wrap_jail_with_protected(
         unreadable: &[],
         git_guard: false,
         network: BoothNetwork::Deny,
+        refused_ports: &[],
+        refused_sockets: &[],
     };
     wrap_jail_with_policy(exe, &policy, argv)
 }
@@ -540,6 +556,12 @@ pub struct JailPolicy<'a> {
     pub git_guard: bool,
     /// What the command may reach over the network.
     pub network: BoothNetwork,
+    /// Ports the command may not connect to although its network is on, at any address: where a
+    /// server listens that it must not reach. Only where [`can_refuse_servers`]: elsewhere a
+    /// non-empty list is refused.
+    pub refused_ports: &'a [u16],
+    /// Unix sockets the command may not connect to, move or change, under the same condition.
+    pub refused_sockets: &'a [PathBuf],
 }
 
 /// The native `RCN_NET_*` value for a network setting.
@@ -584,6 +606,17 @@ pub fn wrap_jail_with_policy(
         .map(|path| c_string(path.as_os_str(), "unreadable path"))
         .collect::<Result<Vec<_>, _>>()?;
     let unreadable_ptrs = pointers(&unreadable_strings);
+    // A 0 ends the native list.
+    if policy.refused_ports.contains(&0) {
+        return Err(NativeError::Invalid("refused port"));
+    }
+    let refused_ports = [policy.refused_ports, &[0]].concat();
+    let refused_sockets = policy
+        .refused_sockets
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "refused socket"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let refused_socket_ptrs = pointers(&refused_sockets);
     let args = c_strings(argv, "argument")?;
     let args_ptrs = pointers(&args);
     let opts = JailOpts {
@@ -607,6 +640,8 @@ pub fn wrap_jail_with_policy(
             ptr::null()
         },
         project_root: root.as_ptr(),
+        refused_ports: refused_ports.as_ptr(),
+        refused_sockets: refused_socket_ptrs.as_ptr(),
     };
     let mut raw = ptr::null_mut();
     checked(

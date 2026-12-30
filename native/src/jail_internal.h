@@ -31,6 +31,8 @@ typedef struct rcn_jail_plan {
   rcn_strlist guarded; /* protected paths; the tail of one may not exist yet */
   rcn_strlist hidden;  /* unreadable paths; the tail of one may not exist yet */
   rcn_strlist git;     /* not empty: nothing named `.git`, nor git's code paths, may be made or changed */
+  rcn_strlist ports;   /* refused ports, each as its decimal digits */
+  rcn_strlist sockets; /* refused Unix sockets; the tail of one may not exist yet */
 } rcn_jail_plan;
 
 /* 1 when `path` is `dir` itself or lies beneath it. Both are resolved absolute paths. */
