@@ -111,8 +111,30 @@ const FLEET = {
   "GET /api/orbs": () => ({ orbs: [AGENT], triggers: [TRIGGER] }),
 };
 
+const SHIP = {
+  project_name: "cafe", suggested_slug: "cafe", is_web_app: true, is_git_repo: true, branch: "main", has_remote: true, gh_available: true,
+  changed_files: ["index.html"], insertions: 3, deletions: 1, secret_scan_clean: true, secret_findings: [],
+  suggested_commit_message: "Update index.html", suggested_pr_title: "Update index.html", suggested_pr_body: "The menu is longer.", published_apps: [],
+};
+const PUBLISH = { "GET /api/ship/preflight": () => SHIP };
+const CHECKS = {
+  "GET /api/pins": () => ({ pins: [
+    { id: "pin_1", title: "UI state pin (index.html)", kind: "web_dom", target: "index.html", must_contain: ["Menu"], last_passed: false, last_detail: "The page has no Menu." },
+    { id: "pin_2", title: "Command check: npm test", kind: "shell_cmd", target: "npm test", must_contain: [], last_passed: true, last_detail: "Command exited 0." },
+    { id: "pin_3", title: "Prices are round", kind: "web_dom", target: "prices.html", must_contain: ["Total"], last_passed: null, last_detail: null },
+  ] }),
+};
+const ALERTS = { "GET /api/bots/cloud/alerts": () => ({ configured: true, format: "ntfy", masked_url: "https://ntfy.sh/recode-1…", has_token: true, dashboard_url: "https://box.example.net", bots_wired: 1 }) };
+
 /** Each sheet: the script it is in, how it opens, and what the server answers it. */
 const SHEETS = {
+  "New app": ["app-creator.js", (page) => page.RecodeAppCreator.openNewApp("a cafe"), {}],
+  "Publish": ["ship.js", (page) => page.RecodeShip.openModal("app"), PUBLISH],
+  "Publish, changes": ["ship.js", (page) => page.RecodeShip.openModal("pr"), PUBLISH],
+  "Standing checks": ["pins.js", (page) => page.RecodePins.openModal(), CHECKS],
+  "Draw on a screenshot": ["visual-intake.js", (page) => page.RecodeVisualIntake.openAnnotator(""), {}],
+  "Add a project": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openAddProject(), { "GET /api/bots/cloud/projects": () => ({ gh_authenticated: true, gh_user: "octo", projects: [] }) }],
+  "Alerts on your phone": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openPhoneAlerts(), ALERTS],
   "Remote agents": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open(), FLEET],
   "Remote agents, triggers": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "triggers"), FLEET],
   "Remote agents, where they run": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "connect"), FLEET],

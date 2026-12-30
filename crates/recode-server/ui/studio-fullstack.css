@@ -139,29 +139,6 @@
   white-space: nowrap;
 }
 
-/* Built-In Full-Stack App DB Inspector Drawer */
-.rc-db-drawer {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-height: 190px;
-  overflow-y: auto;
-}
-
-.rc-db-col-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: var(--r-2);
-  background: var(--card);
-  border: 1px solid var(--border-soft);
-  font-size: 12px;
-}
-
 /* Behavioral Pins Receipt Badges */
 .rc-pin-ok {
   color: #4ade80;
@@ -400,15 +377,6 @@
   flex-shrink: 0;
 }
 
-.rc-dev-source-sel {
-  width: auto;
-  max-width: 176px;
-  height: 26px;
-  padding: 2px 24px 2px 8px;
-  font-size: 11.5px;
-  border-radius: var(--r-2);
-}
-
 .rc-lead-head-row {
   display: flex;
   align-items: center;
@@ -528,29 +496,6 @@
   white-space: nowrap;
 }
 
-.rc-dev-logs-list {
-  max-height: 190px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  border-radius: var(--r-2);
-  background: rgba(0, 0, 0, 0.35);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.rc-dev-log-line {
-  color: var(--muted);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.rc-dev-log-line.is-error {
-  color: #fca5a5;
-}
-
 .rc-plan-card {
   display: flex;
   flex-direction: column;
@@ -630,4 +575,24 @@
   font-size: 11.5px;
   color: var(--muted);
   line-height: 1.35;
+}
+
+/* A field with a button at its side. */
+.field-with-button {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.field-with-button > .orch-field {
+  flex: 1 1 auto;
+}
+
+/* An address to go to or to copy: it is long, so it breaks. */
+.sheet-address {
+  flex: 1 1 auto;
+  align-self: center;
+  color: var(--mint);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
