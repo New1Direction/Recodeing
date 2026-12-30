@@ -7,8 +7,7 @@ use crate::pair::{PairPresetArg, resolve_pair_from_env};
 use crate::permissions::{Permissions, UserChoice};
 use crate::providers::{anthropic_key_is_set, resolve_dashboard_provider_and_model, saved_default};
 use crate::{
-    dashboard, model_switch, permissions, press, provider_arg_name, sign_in, terminal_safe,
-    update_check,
+    dashboard, permissions, press, provider_arg_name, sign_in, terminal_safe, update_check,
 };
 use anyhow::{Context, Result, bail};
 use recode_core::Coded;
@@ -45,15 +44,6 @@ pub(crate) async fn run(cmd: Command) -> Result<()> {
         "live"
     };
     let (settings, perms) = settings_and_permissions(&wanted, &place.project)?;
-    let available_models = if mode == "live" {
-        model_switch::discover_server_models(
-            models.provider_name(),
-            models.model.as_deref(),
-            settings.as_ref(),
-        )
-    } else {
-        Vec::new()
-    };
     let first = FirstView::of(&wanted, mode, settings.as_ref(), models.partner.as_ref());
     let gate_mode = if wanted.demo {
         "free"
@@ -71,7 +61,7 @@ pub(crate) async fn run(cmd: Command) -> Result<()> {
         child_args,
         intro,
         db_path: first.db_path,
-        available_models,
+        available_models: Vec::new(),
         port: wanted.port,
         exit_after_session: wanted.exit_after_session,
         initial_theme: first.theme,

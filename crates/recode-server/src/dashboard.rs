@@ -8,6 +8,7 @@
 //!   until it is done.
 
 use crate::closing;
+use crate::model_lists_api::{self, ModelLists};
 use crate::project_switch::RoutingSelectionState;
 use crate::routes::router;
 use crate::shared::{ThemeSelection, default_agent_run_semaphore, default_http_client};
@@ -87,6 +88,7 @@ impl Dashboard {
         )
         .map_err(DashboardError::Bots)?;
         let provider_detector = Arc::new(provider_detect::Detector::default());
+        let model_lists = ModelLists::for_mode(&config.intro.mode);
         let state = Arc::new(Shared {
             origin: ep.origin,
             host: ep.host,
@@ -121,6 +123,7 @@ impl Dashboard {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+            model_lists,
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
             http_client: default_http_client(),
@@ -160,6 +163,8 @@ impl Dashboard {
             Some(bots) => Some(bots.spawn_controller().map_err(DashboardError::Listener)?),
             None => None,
         };
+        // The address is open: the models are asked for beside the first page.
+        model_lists_api::ask_when_due(&state);
         let app = router(state.clone());
         let ends = EndSignals::listen().map_err(DashboardError::Listener)?;
         let (stop_taking, no_more) = tokio::sync::oneshot::channel::<()>();

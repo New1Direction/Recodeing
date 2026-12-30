@@ -244,7 +244,8 @@ async fn sign_in_through_the_loopback_listener_connects_and_disconnect_removes_i
         &json!({
             "id": "chatgpt", "name": "ChatGPT plan", "method": "sign_in", "connected": true,
             "auth_mode": "chatgpt", "masked": null, "account": "person@example.com",
-            "base_url": null
+            "base_url": null,
+            "list": { "asked_at": null, "answered_at": null, "asking": false, "problem": null }
         })
     );
     let plan_models: Vec<(&str, &str)> = body["models"]
@@ -575,7 +576,8 @@ async fn the_providers_list_has_the_agreed_shape_and_gemini_connects_like_the_ot
                 "auth_mode",
                 "masked",
                 "account",
-                "base_url"
+                "base_url",
+                "list"
             ]
         );
         assert!(matches!(
@@ -603,7 +605,8 @@ async fn the_providers_list_has_the_agreed_shape_and_gemini_connects_like_the_ot
             "claude-sonnet-5-6",
             "claude-opus-5-5",
             "claude-sonnet-5-5",
-            "claude-haiku-5-5"
+            "claude-haiku-5-5",
+            "claude-fable-5-2"
         ]
     );
     assert!(

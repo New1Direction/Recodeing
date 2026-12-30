@@ -8,13 +8,13 @@ use recode_core::{Channel, Coded, Message, ModelRequest, Provider};
 use recode_llm::claude_agent::testkit::{FakeClaude, FakeScenario};
 use recode_llm::claude_agent::{ClaudeAgentConfig, ClaudeAgentState, StateStore, probe};
 use recode_llm::connect::{Choice, Lookups, connect};
-use recode_llm::live_models::{AskError, Menus, Question, Row, questions};
+use recode_llm::live_models::{AskError, Menus, Question, Row, is_due, questions};
 use recode_llm::plan_list::Refreshed;
 use recode_llm::worst_case::worst_case_cost_micro_usd;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const KEY: &str = "sk-test-SECRET-9f3a";
 
@@ -235,6 +235,21 @@ async fn what_is_not_set_up_is_not_asked() {
     let two = [(Choice::Anthropic, true), (Choice::Openrouter, true)];
     assert_eq!(asked(&["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"]), two);
     assert_eq!(asked(&["LOCAL_API_KEY"]), [(Choice::Local, true)]);
+}
+
+#[test]
+fn the_accounts_are_asked_again_after_ten_minutes_on_the_clock_also_when_the_computer_slept() {
+    let now = SystemTime::now();
+    let minutes = |count: u64| Duration::from_secs(count * 60);
+    assert!(is_due(None, now), "never asked");
+    assert!(!is_due(Some(now), now));
+    assert!(!is_due(Some(now - minutes(9)), now));
+    assert!(is_due(Some(now - minutes(10)), now));
+    assert!(is_due(Some(now - minutes(8 * 60)), now), "after a night");
+    assert!(
+        is_due(Some(now + minutes(60)), now),
+        "the clock was set back"
+    );
 }
 
 #[tokio::test]

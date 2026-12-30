@@ -21,7 +21,7 @@
 //!   `routing.connections.chatgpt.base_url`; a change needs a restart. A project's settings
 //!   file is never asked.
 
-use crate::{Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, json_response, model_lists_api, status_response};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -35,9 +35,10 @@ use recode_llm::chatgpt::{
     Attempt, CALLBACK_PATH, CALLBACK_PORT, CONNECTION, ChatGptAuth, ChatGptError, Endpoints,
     PlanModel, Revocation,
 };
+use recode_llm::connect::Choice;
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -160,6 +161,22 @@ impl ChatGptManager {
         cache.loading = false;
     }
 
+    /// Counts the changes of the signed-in account, for a list that is asked for meanwhile.
+    pub(crate) fn account_now(&self) -> u64 {
+        self.models_cache().epoch
+    }
+
+    /// Keeps the list that was asked for while `account` was signed in. `false` when that changed since.
+    pub(crate) fn keep_models(&self, account: u64, models: &[PlanModel]) -> bool {
+        let mut cache = self.models_cache();
+        let same = cache.epoch == account;
+        if same {
+            cache.models = Some(models.to_vec());
+            cache.failed = None;
+        }
+        same
+    }
+
     /// Stop a waiting sign-in and wait until its listener has let go of the port.
     async fn stop_waiting(&self) {
         let task = {
@@ -174,18 +191,22 @@ impl ChatGptManager {
         }
     }
 
-    fn finish(&self, generation: u64, result: Result<(), String>) {
+    /// Ends the sign-in `generation`. `ask` starts the question for the new account's models: before the
+    /// page is told that the sign-in is over, so its next look finds that question running.
+    fn finish(&self, generation: u64, result: Result<(), String>, ask: impl FnOnce()) {
         let mut sign_in = self.sign_in();
         if sign_in.generation != generation {
             return;
+        }
+        self.forget_models();
+        if result.is_ok() {
+            ask();
         }
         sign_in.task = None;
         sign_in.phase = match result {
             Ok(()) => Phase::Idle,
             Err(message) => Phase::Failed(message),
         };
-        drop(sign_in);
-        self.forget_models();
     }
 
     async fn listen(
@@ -194,13 +215,18 @@ impl ChatGptManager {
         listener: TcpListener,
         attempt: Attempt,
         auth: ChatGptAuth,
+        dashboard: Weak<Shared>,
     ) {
         let result = wait_for_browser(listener, &attempt, &auth, self.sign_in_timeout)
             .await
             .unwrap_or_else(|| {
                 Err("The sign-in timed out after ten minutes. Start it again.".into())
             });
-        self.finish(generation, result);
+        self.finish(generation, result, || {
+            if let Some(state) = dashboard.upgrade() {
+                model_lists_api::ask_about(&state, Choice::Chatgpt);
+            }
+        });
     }
 
     /// `{"state", "message", "account"}` as the status route returns it.
@@ -360,9 +386,13 @@ pub(crate) async fn start(State(state): State<Arc<Shared>>, headers: HeaderMap) 
         sign_in.generation += 1;
         sign_in.phase = Phase::Waiting;
         let generation = sign_in.generation;
-        sign_in.task = Some(tokio::spawn(
-            manager.clone().listen(generation, listener, attempt, auth),
-        ));
+        sign_in.task = Some(tokio::spawn(manager.clone().listen(
+            generation,
+            listener,
+            attempt,
+            auth,
+            Arc::downgrade(&state),
+        )));
     }
     json_response(
         &state,

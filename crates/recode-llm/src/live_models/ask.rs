@@ -14,7 +14,7 @@ use recode_core::paths::Dirs;
 use recode_core::{CancellationToken, Coded, LlmError};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The longest a provider may take for its whole list. A plan's program has thirty seconds of its own.
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +30,16 @@ pub fn background_is_off() -> bool {
         let raw = raw.trim();
         !raw.is_empty() && raw != "0" && !raw.eq_ignore_ascii_case("false")
     })
+}
+
+/// How old the last round of asks is when the next one is due.
+const DUE_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Whether the accounts are to be asked again at `now`, when they were last asked at `last`. It goes by the
+/// clock on the wall, so the time that a laptop sleeps counts. One that was set back makes it due.
+pub fn is_due(last: Option<SystemTime>, now: SystemTime) -> bool {
+    let age = last.and_then(|last| now.duration_since(last).ok());
+    age.is_none_or(|age| age >= DUE_AFTER)
 }
 
 /// Why a connection did not say which models it has.

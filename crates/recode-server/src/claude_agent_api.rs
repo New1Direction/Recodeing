@@ -9,8 +9,8 @@
 //!
 //! # Limits
 //!
-//! - Passive `GET /status` and `GET /api/providers` read `claude-agent.json` only and never spawn
-//!   `claude`.
+//! - `GET /status` reads `claude-agent.json` only and never starts `claude`. A plan that is connected is
+//!   asked for its models again by `model_lists_api`.
 //! - Never reads `~/.claude/.credentials.json` and never stores any token or secret.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
@@ -23,8 +23,9 @@ use recode_llm::claude_agent::probe::validate_probe;
 use recode_llm::claude_agent::{
     ClaudeAgentConfig, ClaudeAgentError, ClaudeAgentState, StateStore, probe,
 };
+use recode_llm::connect::Choice;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The dashboard's side of the `claude-agent` connection.
@@ -41,6 +42,11 @@ impl ClaudeAgentManager {
             executable_override: Some(path),
             last_error: Mutex::new(None),
         }
+    }
+
+    /// The program to run instead of the one on `PATH`. Only tests have one.
+    pub(crate) fn program(&self) -> Option<&Path> {
+        self.executable_override.as_deref()
     }
 
     fn set_last_error(&self, err: Option<(String, String)>) {
@@ -190,6 +196,7 @@ pub(crate) async fn connect(State(state): State<Arc<Shared>>, headers: HeaderMap
             match save_res {
                 Ok(Ok(())) => {
                     state.claude_agent.set_last_error(None);
+                    state.model_lists.was_answered(Choice::ClaudeAgent);
                     json_response(
                         &state,
                         StatusCode::OK,
