@@ -25,10 +25,10 @@ const DEFAULT_SUBTITLE = "Local";
 const DEFAULT_EMPTY_TITLE = "What are we building?";
 const DEFAULT_PLACEHOLDER = "Ask anything… (/ commands, @ files)";
 const FONT_LABELS = {
-  "clean-sans": "Clean Sans",
+  "clean-sans": "Clean sans",
   geometric: "Geometric",
   editorial: "Editorial",
-  "studio-mono": "Studio Mono",
+  "studio-mono": "Studio mono",
 };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 let receiptTracker = new globalThis.WorkReceipt();

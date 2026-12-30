@@ -34,15 +34,10 @@
     try {
       localStorage.setItem(CLEAR_LABELS_KEY, on ? "1" : "0");
     } catch {}
-    document.querySelectorAll("[data-clear-labels-toggle]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-      btn.classList.toggle("is-clear-on", on);
-      btn.textContent = on ? "Labels: On" : "Clear Labels";
-    });
     if (announce) {
       showOutcome(
-        on ? "Clear Labels Mode enabled" : "Clear Labels Mode off",
-        on ? "Text labels and persistent controls are now visible on screen." : "Returned to compact icon layout.",
+        on ? "Buttons show their names" : "Buttons show signs only",
+        on ? "Also those that come up under the mouse only." : "Hold the mouse on one to read its name.",
         "ok",
       );
     }
@@ -128,7 +123,6 @@
     }
     // 3) A panel over the page: only the one on top
     const closers = [
-      ["shortcuts-modal", "shortcuts-close-btn"],
       ["models-modal", "models-close"],
       ["changes-modal", "changes-close"],
       ["handoff-modal", "handoff-close"],
@@ -250,7 +244,7 @@
       },
       {
         name: "recode.set_clear_labels",
-        description: "Enable or disable Clear Labels Mode (adds text labels to icon buttons and keeps hover controls visible).",
+        description: "Show or hide the names of the buttons (text beside the signs, and the buttons that come up under the mouse only).",
         readOnlyHint: false,
         inputSchema: { type: "object", properties: { enabled: { type: "boolean" } }, required: ["enabled"] },
         execute: async (args) => ({ ok: true, clear_labels: setClearLabels(Boolean(args?.enabled), true) }),
@@ -271,7 +265,7 @@
       },
       {
         name: "recode.get_ui_state",
-        description: "Inspect current Recodeing UI view, Clear Labels state, last action outcome, and accessibility health.",
+        description: "Inspect current Recodeing UI view, whether buttons show their names, last action outcome, and accessibility health.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
         execute: async () => ({

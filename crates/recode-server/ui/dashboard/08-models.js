@@ -155,7 +155,6 @@ function closeTransientPopovers(except = "") {
   if (except !== "changes-modal") closeChangesModal();
   if (except !== "perm-popover") closePermPopover();
   if (except !== "handoff-modal") closeHandoffModal();
-  if (except !== "shortcuts-modal") closeShortcutsModal();
   if (except !== "cmdk-modal") closeCmdk();
 }
 globalThis.RecodeClosePopovers = closeTransientPopovers;
@@ -184,9 +183,9 @@ function formatModelMixSummary(data) {
     data?.orchestrator_model ||
     (ui["model"]?.textContent && ui["model"].textContent !== "—" ? ui["model"].textContent : "") ||
     "Default";
-  const subModel = data?.subagent_model ? data.subagent_model : "Same as Lead";
+  const subModel = data?.subagent_model ? data.subagent_model : "the same";
   if (ui["insp-orch-models"]) {
-    ui["insp-orch-models"].textContent = safe(`Lead: ${leadModel} · Helpers: ${subModel}`);
+    ui["insp-orch-models"].textContent = safe(`Lead: ${leadModel}, helpers: ${subModel}`);
   }
 }
 

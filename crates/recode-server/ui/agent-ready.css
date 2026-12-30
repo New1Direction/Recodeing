@@ -1,6 +1,5 @@
 /* Agent-Ready & Human-Clear UX Layer:
- *  1) Clear Labels Mode ("Make Actions Visually Recognizable") — explicit labels on icon buttons,
- *     persistent visibility for hover-only controls, and unmistakable focus/selection contrast.
+ *  1) Buttons that show their names, for who wants them.
  *  2) Calm, zero-layout-shift Action Outcome HUD (role="status") for unambiguous confirmation.
  */
 
@@ -107,7 +106,7 @@
   }
 }
 
-/* ---- Clear Labels Mode ("Make Actions Visually Recognizable") ---- */
+/* ---- Buttons that show their names ---- */
 :root[data-clear-labels="on"] button:focus-visible,
 :root[data-clear-labels="on"] a:focus-visible,
 :root[data-clear-labels="on"] input:focus-visible,
@@ -117,53 +116,27 @@
   outline-offset: 2px !important;
 }
 
-/* Surface explicit text labels next to ambiguous icon-only buttons */
-:root[data-clear-labels="on"] #rail-toggle,
-:root[data-clear-labels="on"] #theme-trigger,
-:root[data-clear-labels="on"] #composer-mic-btn,
-:root[data-clear-labels="on"] #send,
-:root[data-clear-labels="on"] #notify-toggle-btn {
+/* The name of a button that has only a sign. */
+:root[data-clear-labels="on"] :is(.icon-btn, #composer-mic-btn, #send, #notify-toggle-btn)[aria-label] {
   width: auto !important;
   padding-inline: 10px !important;
   gap: 6px !important;
-  border-radius: 999px!important;
 }
 
-:root[data-clear-labels="on"] #rail-toggle::after {
-  content: "Sidebar";
+:root[data-clear-labels="on"] :is(.icon-btn, #composer-mic-btn, #send, #notify-toggle-btn)[aria-label]::after {
+  content: attr(aria-label);
   font: 600 12px/1 var(--font-ui);
+  white-space: nowrap;
 }
 
-:root[data-clear-labels="on"] #theme-trigger::after {
-  content: "Theme";
-  font: 600 12px/1 var(--font-ui);
-}
-
-:root[data-clear-labels="on"] #composer-mic-btn::after {
-  content: "Voice";
-  font: 600 12px/1 var(--font-ui);
-}
-
-:root[data-clear-labels="on"] #send::after {
-  content: "Send";
-  font: 700 12px/1 var(--font-ui);
-}
-
-:root[data-clear-labels="on"] #notify-toggle-btn::after {
-  content: "Alerts";
-  font: 600 12px/1 var(--font-ui);
-}
-
-/* Keep secondary / hover-only actions persistently visible in Clear Labels mode */
+/* What else comes up under the mouse only. */
 :root[data-clear-labels="on"] .entry-footer,
-/* Keep secondary / hover-only actions persistently visible in Clear Labels mode */:root[data-clear-labels="on"] #changes-trigger {
+:root[data-clear-labels="on"] #changes-trigger {
   opacity: 1 !important;
   visibility: visible !important;
 }
 
-/* Unmistakable active tab marker in Clear Labels mode */
+/* The page that is open. */
 :root[data-clear-labels="on"] .rail-item.active {
   box-shadow: inset 3px 0 0 var(--mint);
 }
-
-/* Subtle pill inside Rebot Home hero to toggle Clear Labels */

@@ -59,7 +59,7 @@ function syncModelSwitcher(provider, model, options) {
     const name = hasOwnLabel
       ? opt.label.replace(` (${groupName})`, "")
       : friendlyModelName(opt.model);
-    el.textContent = safe(recommended.has(`${opt.provider}::${opt.model}`) ? `${name} · Recommended` : name);
+    el.textContent = safe(recommended.has(`${opt.provider}::${opt.model}`) ? `${name}, recommended` : name);
     el.dataset.note = safe(opt.model);
     if (isInUse(opt)) matchedIndex = idx;
     if (!groups.has(opt.provider)) {

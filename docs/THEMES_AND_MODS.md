@@ -40,9 +40,9 @@ In the dashboard:
 1. Click the palette button in the top bar (its tooltip says "Themes, typography & mods"). The
    Appearance panel opens.
 2. Click **Reload** to read the theme folders again. The server does not need a restart.
-3. Under **Customize → Colours & fonts**, click a theme card or a typography pill: Clean Sans,
-   Geometric, Editorial or Studio Mono.
-4. **Show custom ASCII banner when idle** turns the banner on or off.
+3. Under **Customize → Colours & fonts**, click a theme card or a typography pill: Clean sans,
+   Geometric, Editorial or Studio mono.
+4. **Show the banner of the theme in an empty chat** turns the banner on or off.
 
 Clicking a theme saves `ui.theme` to your own settings file and removes `ui.font`; clicking a font
 saves `ui.font`. The terminal UI reads the same `ui.theme`, so the choice changes its default too.

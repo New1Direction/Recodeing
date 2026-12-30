@@ -6,6 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { atWork, dashboard, openPage } = require("./whole_page.cjs");
 const { Event } = require("./small_dom.cjs");
+const { oddWords } = require("./writing.cjs");
 
 const NOTHING = {
   "GET /api/takes": () => ({ takes: [] }),
@@ -202,21 +203,10 @@ test("Plugins is a screen, says how to get one, and shows what one asks for", as
   assert.match(words(screen), /Notes.*storage/);
 });
 
-// Names keep their capitals; nothing else has them inside a label.
-const NAMES = /\b(Claude Code|Codex|Pi|Recodeing|Linux|WebMCP|Chrome|AGENTS\.md|DESIGN\.md|JSON|Auto|Plan|Team|Fast|Run now|Ctrl-C|CLI|Mac|GitHub|Git)\b/g;
-
-test("all screens write their buttons and headings the same way", async () => {
+// The side bar, the chat, the panels and every screen, as they are before anything was opened.
+test("the whole page writes its buttons, headings and hints the same way", async () => {
   const page = await open();
-  const odd = [];
-  for (const { panel, label } of Object.values(page.of("getViewMap()")).filter(({ label }) => label !== "Chat")) {
-    for (const node of panel?.querySelectorAll("button, h1, h2, h3, h4, summary, option") ?? []) {
-      for (const part of node.children.length > 0 ? node.querySelectorAll("*") : [node]) {
-        const text = part.children.length > 0 ? "" : words(part).replace(NAMES, "");
-        if (/^\+ |[·—•]|\b[A-Z]{4,}\b/.test(text) || /\b[A-Z][a-z]/.test(text.replace(/^\W*\w+/, ""))) odd.push(`${label}: ${words(part)}`);
-      }
-    }
-  }
-  assert.deepEqual(odd, []);
+  assert.deepEqual(oddWords(page.document.body), []);
 });
 
 test("what is on or off looks the same on every screen", async () => {

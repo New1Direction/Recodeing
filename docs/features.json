@@ -9140,9 +9140,6 @@
       "duplicated_in": [],
       "maintenance": "medium",
       "claims": {
-        "dialogs": [
-          "shortcuts-modal"
-        ],
         "page_slash_commands": [
           "/split",
           "/sidebar"
@@ -10562,7 +10559,7 @@
           "GET /studio-fullstack.css"
         ],
         "mac_menu_items": [
-          "Create New App (Live Split)…"
+          "New App…"
         ],
         "settings_written_by_the_dashboard": [
           "ui.recent_workspaces"
@@ -10827,7 +10824,7 @@
           "GET /visual-intake.js"
         ],
         "mac_menu_items": [
-          "Snap Screen & Draw-Over…"
+          "Draw on a Screenshot…"
         ]
       }
     },
@@ -12538,7 +12535,7 @@
           "GET /ship.js"
         ],
         "mac_menu_items": [
-          "Ship & Publish…"
+          "Publish…"
         ]
       }
     },
@@ -13779,6 +13776,7 @@
       "default_state": "on",
       "files": [
         "packaging/macos/RecodeingApp.swift",
+        "packaging/macos/RecodeingFolders.swift",
         "packaging/macos/RecodeingPage.swift",
         "packaging/macos/Recodeing.entitlements"
       ],
@@ -13807,8 +13805,8 @@
           "Hide Recodeing",
           "Quit Recodeing",
           "File",
-          "New Conversation",
-          "Open Project…",
+          "New Chat",
+          "Open Folder…",
           "Open Recent",
           "Edit",
           "Undo",
@@ -13820,14 +13818,14 @@
           "Window",
           "Minimize",
           "Close",
-          "No Recent Projects",
-          "\\(url.lastPathComponent) — \\(url.path)",
+          "No Recent Folders",
+          "\\(url.lastPathComponent), \\(url.path)",
           "Clear Menu",
           "View",
-          "Command Palette…",
-          "Toggle Sidebar",
+          "Search…",
+          "Show or Hide Sidebar",
           "Reload Page",
-          "Clear Labels Mode",
+          "Show Button Names",
           "Actual Size",
           "Zoom In",
           "Zoom Out",
@@ -13950,11 +13948,11 @@
       "maintenance": "medium",
       "claims": {
         "mac_menu_items": [
-          "Recodeing · Starting…",
-          "Idle — ready for tasks",
-          "Quick Prompt / Launch remote agent…",
-          "2x Parallel Bake-Off…",
-          "Open Recodeing Window"
+          "Recodeing is starting…",
+          "No command is running",
+          "Write to the Agent…",
+          "Compare Two Models…",
+          "Show Window"
         ]
       }
     },

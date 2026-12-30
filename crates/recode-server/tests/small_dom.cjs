@@ -271,6 +271,10 @@ class Element extends Node {
     if (deep) copy.append(...this.childNodes.map((one) => (one instanceof Element ? one.cloneNode(true) : new Text(one.data))));
     return copy;
   }
+  setRangeText(text, from, to) {
+    this.value = this.value.slice(0, from) + text + this.value.slice(to);
+    this.setSelectionRange(from, from + text.length);
+  }
   setSelectionRange(from, to, direction = "none") {
     Object.assign(this, { selectionStart: from, selectionEnd: to, selectionDirection: direction });
   }

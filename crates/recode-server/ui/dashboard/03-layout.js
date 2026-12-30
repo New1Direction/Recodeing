@@ -45,25 +45,25 @@ function syncComposerReadyState() {
 function offlineWords(ended, hadConnection) {
   if (ended) {
     return {
-      placeholder: "Session ended — start a new session or click Use Browser OS",
-      bar: "This server session ended.",
+      placeholder: "This session has ended. Start Recodeing again, or work in the browser",
+      bar: "This session has ended.",
     };
   }
   if (hadConnection && globalThis.joinsAgain?.()) {
     return {
-      placeholder: "Disconnected — connecting again. You can go on writing",
-      bar: "Connection lost. Connecting again. What the agent did meanwhile is unknown until then, and nothing is resent.",
+      placeholder: "Connecting again. You can go on writing",
+      bar: "The connection is lost and is being made again. What the agent did meanwhile is not known until then, and nothing is sent again by itself.",
     };
   }
   if (hadConnection) {
     return {
-      placeholder: "Disconnected — reload the page to rejoin the session",
-      bar: "Connection lost. Whether the last run finished is unknown, and nothing is resent. Reload the page to rejoin, and check the chat before sending again.",
+      placeholder: "Not connected. Load the page again to go on",
+      bar: "The connection is lost. Whether the last answer was finished is not known, and nothing is sent again by itself. Load the page again, and look at the chat before you send.",
     };
   }
   return {
-    placeholder: "Session link expired or missing — open the terminal link or click Use Browser OS",
-    bar: "Session link expired or missing after server restart.",
+    placeholder: "Open the link that Recodeing shows in the terminal, or work in the browser",
+    bar: "This page has no session: Recodeing was started again, or the address has no key in it.",
   };
 }
 
@@ -77,7 +77,7 @@ function controls() {
   const locked = finishing || ended || !(isChat || canSend);
   // A message to a chat that does not connect again by itself connects it. While that happens nothing is sent.
   ui.send.disabled = locked || !(isChat ? connected || !joinsAgain() : canSend || pendingAction);
-  ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
+  ui.send.title = active ? "Send to the agent at work (Enter), or for after it is done (⌘Enter)" : "Send (Enter)";
   if (ui["send-later"]) {
     ui["send-later"].hidden = !active;
     ui["send-later"].disabled = locked;
@@ -341,7 +341,7 @@ function syncSplitLayout() {
   }
 
   if (ui["split-label"]) {
-    ui["split-label"].textContent = secondary ? `Split: ${map[secondary]?.shortLabel || secondary}` : "Split";
+    ui["split-label"].textContent = secondary ? `With ${map[secondary]?.shortLabel || secondary}` : "Split";
   }
   if (ui["split-trigger"]) {
     ui["split-trigger"].classList.toggle("active", Boolean(secondary));
@@ -349,7 +349,7 @@ function syncSplitLayout() {
   if (ui["split-bar-label"] && secondary) {
     const leftName = map[currentView]?.label || currentView;
     const rightName = map[secondary]?.label || secondary;
-    ui["split-bar-label"].textContent = `${leftName}  |  ${rightName}`;
+    ui["split-bar-label"].textContent = `${leftName} and ${rightName}`;
   }
   document.querySelectorAll(".split-choice").forEach((btn) => {
     btn.classList.toggle("active", Boolean(secondary && btn.dataset.splitTarget === secondary));

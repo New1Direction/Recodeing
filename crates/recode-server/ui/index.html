@@ -391,7 +391,6 @@
             class="button icon-btn"
             id="shortcuts-trigger"
             aria-haspopup="dialog"
-            aria-expanded="false"
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
           >
@@ -501,7 +500,7 @@
                 class="split-menu"
                 id="split-menu"
                 role="menu"
-                aria-label="Split workspace side-by-side"
+                aria-label="Open a second screen beside this one"
                 hidden
               >
                 <button
@@ -510,8 +509,8 @@
                   role="menuitem"
                   data-split-target="files"
                 >
-                  <strong>Files &amp; Editor</strong>
-                  <span>Browse and edit files side-by-side</span>
+                  <strong>Files</strong>
+                  <span>Browse and edit files next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -519,8 +518,8 @@
                   role="menuitem"
                   data-split-target="field"
                 >
-                  <strong>Live Browser</strong>
-                  <span>Open a live preview alongside chat</span>
+                  <strong>Browser</strong>
+                  <span>A page that you and the agent can use, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -528,8 +527,8 @@
                   role="menuitem"
                   data-split-target="sandbox"
                 >
-                  <strong>Sandbox Terminal</strong>
-                  <span>Run isolated Linux commands side-by-side</span>
+                  <strong>Sandbox</strong>
+                  <span>A Linux machine in this page, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -538,7 +537,7 @@
                   data-split-target="swarms"
                 >
                   <strong>Swarms</strong>
-                  <span>Multi-agent board, roster &amp; live graph beside chat</span>
+                  <span>Agents working side by side, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -548,8 +547,8 @@
                   data-split-target="swap"
                   hidden
                 >
-                  <strong>Swap left / right</strong>
-                  <span>Flip primary and split panes</span>
+                  <strong>Swap sides</strong>
+                  <span>The chat on the other side</span>
                 </button>
                 <button
                   type="button"
@@ -559,8 +558,8 @@
                   data-split-target="off"
                   hidden
                 >
-                  <strong>Close split pane</strong>
-                  <span>Return to single full-width workspace</span>
+                  <strong>Close the split view</strong>
+                  <span>Back to one screen</span>
                 </button>
               </div>
             </div>
@@ -603,25 +602,25 @@
                   type="button"
                   class="button quiet tiny"
                   id="split-equal-btn"
-                  title="Reset split panes to 50 / 50"
+                  title="Make both sides the same width"
                 >
-                  50/50
+                  Same width
                 </button>
                 <button
                   type="button"
                   class="button quiet tiny"
                   id="split-swap-btn"
-                  title="Swap left and right panes"
+                  title="The chat on the other side"
                 >
-                  Swap
+                  Swap sides
                 </button>
                 <button
                   type="button"
                   class="button quiet tiny"
                   id="split-close-btn"
-                  title="Close split pane (⌘\)"
+                  title="Close the split view (⌘\)"
                 >
-                  ✕ Close
+                  Close
                 </button>
               </div>
             </div>
@@ -676,7 +675,7 @@
               <section class="demo-note" id="demo-note" hidden>
                 <strong>Demo mode</strong>
                 <p>
-                  No AI provider is contacted. Scripted multi-file Git showcase — click “Build TTL cache &amp; rate limiter” to try it.
+                  No AI provider is contacted. The answers are a script with several files: click “Build TTL cache &amp; rate limiter” to see it.
                 </p>
               </section>
 
@@ -890,20 +889,20 @@
                   class="slash-palette at-palette"
                   id="at-palette"
                   role="listbox"
-                  aria-label="Mention workspace files"
+                  aria-label="Files to mention"
                   hidden
                 ></div>
                 <div class="composer-attachments" id="composer-attachments" hidden></div>
                 <div class="composer-bang-pill" id="composer-bang-pill" hidden>
-                  ! Shell · runs locally (Enter to execute)
+                  A command of your shell: Enter runs it on this computer
                 </div>
                 <div class="composer-ralph-pill" id="composer-ralph-pill" hidden>
                   <span id="composer-ralph-label">Ralph 1/5</span>
                   <button type="button" class="button quiet tiny" id="composer-ralph-stop-btn">Stop loop</button>
                 </div>
                 <div class="composer-offline-bar" id="composer-offline-bar" hidden>
-                  <span id="composer-offline-msg">Session link expired or missing.</span>
-                  <button type="button" class="button quiet tiny" id="composer-browser-os-btn">Use Browser OS</button>
+                  <span id="composer-offline-msg">This page has no session.</span>
+                  <button type="button" class="button quiet tiny" id="composer-browser-os-btn">Work in the browser</button>
                 </div>
                 <textarea
                   id="prompt"
@@ -992,7 +991,7 @@
                     </p>
                   </button>
                   <div class="orch-menu-divider" role="separator"></div>
-                  <div class="orch-menu-title">Model orchestration</div>
+                  <div class="orch-menu-title">Two models together</div>
                   <button
                     type="button"
                     class="orch-pair-choice"
@@ -1005,7 +1004,7 @@
                       <strong>Opus + Gemini Neon</strong>
                     </div>
                     <p>
-                      Opus leads · Neon helps, steps in when stuck, and
+                      Opus leads. Neon helps, steps in when it is stuck, and
                       reviews the changes.
                     </p>
                   </button>
@@ -1021,7 +1020,7 @@
                       <strong>Gemini Neon + Opus</strong>
                     </div>
                     <p>
-                      Gemini Neon leads · Opus helps, steps in when stuck,
+                      Gemini Neon leads. Opus helps, steps in when it is stuck,
                       and reviews the changes.
                     </p>
                   </button>
@@ -1030,7 +1029,7 @@
                     class="orch-config-btn"
                     id="orch-open-models"
                   >
-                    Mix lead &amp; helper models →
+                    Choose other models
                   </button>
                 </div>
 
@@ -1273,9 +1272,9 @@
                       type="button"
                       class="pill-btn mic-pill"
                       id="composer-mic-btn"
-                      aria-label="Voice dictation"
+                      aria-label="Dictate"
                       aria-pressed="false"
-                      title="Voice dictation (click to start/stop)"
+                      title="Speak instead of typing. Press again to stop"
                     >
                       <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="7" y="2.5" width="6" height="10" rx="3" />
@@ -1306,8 +1305,8 @@
                       type="submit"
                       class="button primary composer-send-btn"
                       id="send"
-                      aria-label="Send task"
-                      title="Send (⌘/Ctrl+Enter)"
+                      aria-label="Send"
+                      title="Send (Enter)"
                       disabled
                     >
                       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
@@ -2322,7 +2321,7 @@
                     aria-label="Back"
                     disabled
                   >
-                    ←
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l-5 5 5 5" /></svg>
                   </button>
                   <button
                     type="button"
@@ -2331,7 +2330,7 @@
                     aria-label="Forward"
                     disabled
                   >
-                    →
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
                   </button>
                   <button
                     type="button"
@@ -2340,7 +2339,7 @@
                     aria-label="Reload"
                     disabled
                   >
-                    ↻
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M14 3v3.2h-3.2" /></svg>
                   </button>
                 </div>
                 <form class="field-url-form" id="field-url-form">
@@ -2913,7 +2912,7 @@
                         <button type="button" class="editor-status-btn" id="editor-wrap-btn" aria-pressed="false" title="Toggle word wrap">
                           Wrap
                         </button>
-                        <span class="editor-shortcuts-hint">⌘S · ⌘F · ⌘/ · ⌘L</span>
+                        <span class="editor-shortcuts-hint">⌘S saves, ⌘F finds, ⌘L sends to the chat</span>
                       </div>
                     </div>
                   </div>
@@ -2951,8 +2950,8 @@
                   class="button quiet icon-btn tiny"
                   id="notify-toggle-btn"
                   aria-pressed="false"
-                  aria-label="Toggle desktop notifications"
-                  title="Notify when long tasks finish"
+                  aria-label="Tell me when an agent is done"
+                  title="A notification when a long task is done"
                 >
                   <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                     <path d="M15 8a5 5 0 0 0-10 0c0 4.5-2 5.8-2 5.8h14S15 12.5 15 8z" />
@@ -3089,7 +3088,7 @@
       <div class="theme-pop-head">
         <div>
           <strong>Appearance</strong>
-          <small id="theme-active-summary">Prism Craft · Clean Sans</small>
+          <small id="theme-active-summary"></small>
         </div>
         <div class="theme-pop-actions">
           <button type="button" class="button quiet btn-xs" id="theme-reload">
@@ -3099,7 +3098,7 @@
             type="button"
             class="button quiet btn-xs"
             id="theme-close"
-            aria-label="Close appearance menu"
+            aria-label="Close appearance"
           >
             ✕
           </button>
@@ -3139,7 +3138,7 @@
 
           <div class="theme-pop-section" id="backdrop-controls">
             <div class="theme-pop-label">
-              <span>Backdrop &amp; Lighting</span>
+              <span>Backdrop and light</span>
             </div>
             <label class="ascii-toggle-row">
               <input type="checkbox" id="backdrop-toggle" checked />
@@ -3170,7 +3169,7 @@
             </div>
             <div class="font-pills" id="font-pills">
               <button type="button" class="font-pill active" data-font="clean-sans">
-                Clean Sans
+                Clean sans
               </button>
               <button type="button" class="font-pill" data-font="geometric">
                 Geometric
@@ -3179,14 +3178,14 @@
                 Editorial
               </button>
               <button type="button" class="font-pill" data-font="studio-mono">
-                Studio Mono
+                Studio mono
               </button>
             </div>
           </div>
 
           <label class="ascii-toggle-row">
             <input type="checkbox" id="ascii-toggle" checked />
-            <span>Show custom ASCII banner when idle</span>
+            <span>Show the banner of the theme in an empty chat</span>
           </label>
         </details>
         <details class="theme-pop-group" name="appearance-customize">
@@ -3455,7 +3454,7 @@
       <div class="changes-toolbar">
         <div class="secondary-actions">
           <button type="button" class="button primary btn-xs" id="checkpoint-save-btn">
-            + Save checkpoint
+            Save a checkpoint
           </button>
           <button
             type="button"
@@ -3539,7 +3538,7 @@
         <strong id="changes-comments-count">0 review comments</strong>
         <div class="secondary-actions">
           <button type="button" class="button primary btn-xs" id="changes-comments-send-btn">
-            Address all in Chat
+            Send all to the chat
           </button>
           <button type="button" class="button quiet btn-xs" id="changes-comments-clear-btn">
             Clear
@@ -3700,49 +3699,6 @@
         In the chat: <code>/perm ask</code>, <code>/perm project</code> or <code>/perm full</code>.
       </div>
     </aside>
-
-    <div
-      class="cmdk-backdrop"
-      id="shortcuts-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="shortcuts-title"
-      hidden
-    >
-      <div class="shortcuts-dialog">
-        <div class="shortcuts-head">
-          <div>
-            <h2 id="shortcuts-title">Quick Guide &amp; Shortcuts</h2>
-            <p>Essential controls for new and experienced workflows.</p>
-          </div>
-          <button type="button" class="button quiet tiny" id="shortcuts-close-btn">
-            Esc
-          </button>
-        </div>
-
-        <div class="shortcuts-grid">
-          <div class="shortcuts-group">
-            <h3>Chat &amp; Input</h3>
-            <div class="shortcut-row"><span>Command palette</span><kbd>⌘K</kbd></div>
-            <div class="shortcut-row"><span>Send, or steer the running turn</span><kbd>Enter</kbd></div>
-            <div class="shortcut-row"><span>Queue a message for after the turn</span><kbd>⌘Enter</kbd></div>
-            <div class="shortcut-row"><span>Recall prompt history</span><kbd>↑ / ↓</kbd></div>
-            <div class="shortcut-row"><span>Cycle mode (Quick / Standard / Thorough / Plan)</span><kbd>Shift+Tab</kbd></div>
-            <div class="shortcut-row"><span>Mention files or run commands</span><kbd>@file · /cmd</kbd></div>
-            <div class="shortcut-row"><span>Run zero-token local shell command</span><kbd>!command</kbd></div>
-          </div>
-          <div class="shortcuts-group">
-            <h3>Workspace &amp; Editor</h3>
-            <div class="shortcut-row"><span>Toggle left sidebar</span><kbd>⌘B</kbd></div>
-            <div class="shortcut-row"><span>Toggle session details</span><kbd>⌘I</kbd></div>
-            <div class="shortcut-row"><span>Toggle side-by-side split pane</span><kbd>⌘\</kbd></div>
-            <div class="shortcut-row"><span>Send editor selection to Chat</span><kbd>⌘L</kbd></div>
-            <div class="shortcut-row"><span>Find &amp; replace / Save file</span><kbd>⌘F · ⌘S</kbd></div>
-            <div class="shortcut-row"><span>Open this quick guide</span><kbd>?</kbd></div>
-          </div>
-        </div>
-      </div>
-    </div>
 
     <div
       class="cmdk-backdrop"

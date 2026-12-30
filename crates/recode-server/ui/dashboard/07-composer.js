@@ -687,6 +687,11 @@ document.addEventListener("keydown", (event) => {
     toggleRail();
     return;
   }
+  if (hasMod && event.shiftKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    globalThis.RecodeVisualIntake?.openAnnotator?.("");
+    return;
+  }
   if (hasMod && !event.shiftKey && event.key.toLowerCase() === "i") {
     event.preventDefault();
     toggleInspector();
@@ -714,9 +719,9 @@ document.addEventListener("keydown", (event) => {
       tag === "TEXTAREA" ||
       tag === "SELECT" ||
       Boolean(activeEl?.isContentEditable);
-    if (!isEditable && ui["shortcuts-modal"]?.hidden) {
+    if (!isEditable && !openedSheet) {
       event.preventDefault();
-      openShortcutsModal();
+      openShortcuts();
       return;
     }
   }

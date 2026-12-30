@@ -49,10 +49,10 @@ const asks = (page) => page.asked.filter(({ what }) => what === "GET /api/provid
 test("a list that was asked for in the background takes the place of the old one, and the chat keeps its model", async () => {
   const page = await openWith([plan(DECEMBER, { asking: true }), plan(DECEMBER, { asking: true }), plan(TODAY)]);
   const select = page.$("model-select");
-  assert.ok(names(select).includes("Opus 5.5 · Recommended"), names(select).join());
+  assert.ok(names(select).includes("Opus 5.5, recommended"), names(select).join());
   await page.pass(1000);
   await page.pass(1000);
-  assert.deepEqual(names(select).slice(0, 3), ["Fable 5.2", "Opus 5.6 · Recommended", "Sonnet 5.6"]);
+  assert.deepEqual(names(select).slice(0, 3), ["Fable 5.2", "Opus 5.6, recommended", "Sonnet 5.6"]);
   assert.equal(select.value, "0", "the chat still has Fable");
   assert.equal(page.asked.filter(({ what }) => what === "POST /api/model").length, 0);
   const before = asks(page);
@@ -75,7 +75,7 @@ test("an answer that comes while the person chooses another model is not shown o
   assert.equal(page.$("model-select").value, "1", "the choice stays");
   page.of("pendingAction = null");
   await page.pass(1000);
-  assert.deepEqual(names(page.$("model-select")).slice(1, 2), ["Opus 5.6 · Recommended"]);
+  assert.deepEqual(names(page.$("model-select")).slice(1, 2), ["Opus 5.6, recommended"]);
   assert.equal(page.$("model-select").value, "1");
 });
 
@@ -97,7 +97,7 @@ test("a page that was left open reads the lists again when the person comes back
   page.window("focus");
   await page.settle();
   assert.equal(asks(page), before + 1);
-  assert.ok(names(page.$("model-select")).includes("Opus 5.6 · Recommended"));
+  assert.ok(names(page.$("model-select")).includes("Opus 5.6, recommended"));
 });
 
 // ---- the pair -----------------------------------------------------------------------------------------------------
@@ -133,7 +133,7 @@ test("the pair's buttons and rows are named after the list, and use what they na
   const page = await openWith([both], { "POST /api/orchestrator/models": ({ body }) => ({ ...both, orchestrator_provider: body.provider, orchestrator_model: body.model, subagent_provider: body.subagent_provider, subagent_model: body.subagent_model }) });
   assert.equal(page.$("pair-opus-neon").textContent, "Opus 5.6 + Gemini 4 Neon");
   assert.equal(page.$("pair-neon-opus").textContent, "Gemini 4 Neon + Opus 5.6");
-  assert.match(page.$("orch-pair-opus-neon").textContent, /Opus 5\.6 \+ Gemini 4 Neon\s+Opus 5\.6 leads · Gemini 4 Neon helps/);
+  assert.match(page.$("orch-pair-opus-neon").textContent, /Opus 5\.6 \+ Gemini 4 Neon\s+Opus 5\.6 leads\. Gemini 4 Neon helps/);
   assert.deepEqual(names(page.$("model-select")).slice(-2), ["Claude Opus 5.6 leads, Gemini 4 Neon helps", "Gemini 4 Neon leads, Claude Opus 5.6 helps"]);
   page.$("pair-opus-neon").click();
   await page.settle();
@@ -184,7 +184,7 @@ test("the panel says when the models were asked for, why that failed, and asks a
   await page.settle();
   assert.equal(page.$("models-checked-when").textContent, "Checked just now");
   assert.equal(page.$("models-checked-why").textContent, "");
-  assert.ok(names(page.$("model-select")).includes("Opus 5.6 · Recommended"));
+  assert.ok(names(page.$("model-select")).includes("Opus 5.6, recommended"));
   answer = { code: 500 };
   page.$("models-checked-refresh").click();
   await page.settle();
@@ -206,7 +206,7 @@ test("a key that is being typed stays while the lists change, and goes when it w
   const typed = box();
   typed.value = "sk-or-half-ty";
   await page.pass(1000);
-  assert.ok(names(page.$("model-select")).includes("Opus 5.6 · Recommended"));
+  assert.ok(names(page.$("model-select")).includes("Opus 5.6, recommended"));
   isNode(box(), typed, "the same box");
   assert.equal(typed.value, "sk-or-half-ty");
   const save = async () => {

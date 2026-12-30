@@ -36,7 +36,7 @@ final class CloudWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         webView = WKWebView(frame: frame, configuration: configuration)
         super.init()
 
-        window.title = "Recodeing Cloud — \(url.host ?? "Cloud Box")"
+        window.title = "Cloud, \(url.host ?? "no address")"
         window.minSize = NSSize(width: 720, height: 480)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .windowBackgroundColor

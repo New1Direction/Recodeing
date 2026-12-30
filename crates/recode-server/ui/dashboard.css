@@ -7821,59 +7821,11 @@ body.is-resizing * {
 }
 
 /* ================================================================
-   Unified Frameless Obsidian Parity (#labs, #sandbox, #cli, #field, #rl)
-   & Keyboard Shortcuts Quick Guide Modal (#shortcuts-modal)
+   The keyboard shortcuts
    ================================================================ */
 
-.shortcuts-dialog {
-  width: min(640px, calc(100vw - 24px));
-  max-height: calc(100vh - 72px);
-  overflow-y: auto;
-  border-radius: var(--r-3);
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
-  padding: 20px 22px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.shortcuts-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.shortcuts-head h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 500;
-  letter-spacing: -0.025em;
-  color: var(--text);
-}
-
-.shortcuts-head p {
-  margin: 3px 0 0;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.shortcuts-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 24px;
-}
-
 .shortcuts-group h3 {
-  margin: 0 0 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--dim);
+  margin: 0 0 4px;
 }
 
 .shortcut-row {
@@ -7891,8 +7843,10 @@ body.is-resizing * {
   border-bottom: 0;
 }
 
-.shortcut-row span {
-  color: var(--muted);
+.shortcut-keys {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
 }
 
 .shortcut-row kbd {
@@ -7917,10 +7871,6 @@ body.is-resizing * {
   #cli-view,
   #field-view {
     padding: 16px 14px 36px;
-  }
-  .shortcuts-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
   }
 }
 

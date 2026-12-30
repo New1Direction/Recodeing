@@ -337,8 +337,8 @@ test("the page names the models of the chat on the screen", async () => {
     "POST /api/orchestrator/models": ({ headers }) => mixes[headers["x-recode-chat"]],
   });
   const says = () => [page.$("model-select").value, page.$("insp-orch-models").textContent];
-  const first = ["0", "Lead: claude-opus-5-5 · Helpers: Same as Lead"];
-  const second = ["1", "Lead: claude-sonnet-5-6 · Helpers: gemini-4-neon"];
+  const first = ["0", "Lead: claude-opus-5-5, helpers: the same"];
+  const second = ["1", "Lead: claude-sonnet-5-6, helpers: gemini-4-neon"];
   assert.deepEqual(says(), first);
   await openAnother(page);
   assert.deepEqual(says(), first, "a new chat has the models of the one it was opened from");

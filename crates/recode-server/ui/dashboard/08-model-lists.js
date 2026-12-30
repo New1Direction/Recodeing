@@ -82,7 +82,7 @@ function drawPairNames(data) {
     if (ui[`pair-${pair}`]) ui[`pair-${pair}`].textContent = `${lead} + ${helper}`;
     const [title, text] = ["strong", "p"].map((part) => ui[`orch-pair-${pair}`]?.querySelector(part));
     if (title) title.textContent = `${lead} + ${helper}`;
-    if (text) text.textContent = `${lead} leads · ${helper} helps, steps in when stuck, and reviews the changes.`;
+    if (text) text.textContent = `${lead} leads. ${helper} helps, steps in when it is stuck, and reviews the changes.`;
   }
 }
 

@@ -350,8 +350,6 @@ const ui = Object.fromEntries(
     "split-close-btn",
     "sidebar-handoff-session",
     "shortcuts-trigger",
-    "shortcuts-modal",
-    "shortcuts-close-btn",
     "composer-at-btn",
     "composer-slash-btn",
     "composer-offline-bar",

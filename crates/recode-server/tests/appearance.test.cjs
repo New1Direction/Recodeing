@@ -480,7 +480,6 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
     "function openWorkspacePopover()",
     "function openChangesModal()",
     "function openPermPopover()",
-    "function openShortcutsModal()",
     "function openCmdk()",
   ]) {
     const idx = dashboard.indexOf(opener);
@@ -558,7 +557,6 @@ test("opening Models, Themes, or Studio mutually closes every other transient po
     closeVaultPopover() {},
     closeMemoryPopover() {},
     closeHandoffModal() {},
-    closeShortcutsModal() {},
     closeCmdk() {},
   };
   ctx.window = ctx;

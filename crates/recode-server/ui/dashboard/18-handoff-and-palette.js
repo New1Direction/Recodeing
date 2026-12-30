@@ -286,7 +286,7 @@ function searchEntries() {
   action(labels ? "Hide the extra button labels" : "Show a label on every button", "", "clear labels accessibility vision readable text hover", () => parts.RecodeAgentReady?.setClearLabels(!labels, true));
   const tools = document.getElementById("rail-tools-toggle")?.getAttribute("aria-expanded") === "true";
   action(`${tools ? "Hide" : "Show"} the tools in the side bar`, "", "expand collapse folder", press("rail-tools-toggle"));
-  action("Keyboard shortcuts", "", "help keys guide quickstart", () => openShortcutsModal(), "?");
+  action("Keyboard shortcuts", "", "help keys guide quickstart", () => openShortcuts(), "?");
   if (globalThis.location?.protocol === "https:") {
     action("Copy the private link to this page", "To open it on a phone or another computer", "cloud token iphone qr tailscale url", () => void copyPrivateLink());
   }
@@ -429,30 +429,42 @@ function chooseFound(one) {
   one?.run();
 }
 
-function openShortcutsModal() {
-  const modal = ui["shortcuts-modal"];
-  if (!modal) return;
-  closeTransientPopovers("shortcuts-modal");
-  modal.hidden = false;
-  ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "true");
-  ui["shortcuts-close-btn"]?.focus();
-}
+// The names of the keys, the command key first: it is Ctrl on a keyboard that has none.
+const COMMAND = /Mac|iP/.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl";
+const SHORTCUTS = {
+  Chat: [
+    ["Send, or steer the agent that works", "Enter"],
+    ["Send when the agent is done, or allow what it asks for", COMMAND, "Enter"],
+    ["A new line", "Shift", "Enter"],
+    ["What you wrote before", "↑", "↓"],
+    ["Quick, standard, thorough or only a plan", "Shift", "Tab"],
+    ["A file, a command, or a command of your shell", "@", "/", "!"],
+  ],
+  Everywhere: [
+    ["Search chats, files and actions", COMMAND, "K"],
+    ["Show or hide the side bar", COMMAND, "B"],
+    ["Show or hide the details of the chat", COMMAND, "I"],
+    ["Open or close a second screen beside this one", COMMAND, "\\"],
+    ...["Chat", "History", "Rules and tools", "Sandbox", "CLI", "Browser", "Files"].map((name, at) => [`Go to ${name}`, COMMAND, String(at + 1)]),
+    ["Draw on a screenshot", COMMAND, "Shift", "S"],
+    ["Show or hide the names of the buttons", COMMAND, "Shift", "L"],
+    ["Close what is open", "Esc"],
+    ["These shortcuts", "?"],
+  ],
+  "In a file": [
+    ["Save", COMMAND, "S"],
+    ["Find and replace", COMMAND, "F"],
+    ["Send the marked text to the chat", COMMAND, "L"],
+    ["Make the lines a comment, or no longer", COMMAND, "/"],
+  ],
+};
 
-function closeShortcutsModal() {
-  const modal = ui["shortcuts-modal"];
-  if (!modal) return;
-  modal.hidden = true;
-  ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "false");
+function openShortcuts() {
+  closeTransientPopovers();
+  const row = ([what, ...keys]) => partOf("div", "shortcut-row", textIn("span", what), partOf("span", "shortcut-keys", ...keys.map((key) => textIn("kbd", key))));
+  openSheet("Keyboard shortcuts", partOf("div", "sheet-form", ...Object.entries(SHORTCUTS).map(([group, rows]) => partOf("section", "shortcuts-group", textIn("h3", group), ...rows.map(row)))));
 }
-
-ui["shortcuts-trigger"]?.addEventListener("click", () => {
-  if (ui["shortcuts-modal"]?.hidden) openShortcutsModal();
-  else closeShortcutsModal();
-});
-ui["shortcuts-close-btn"]?.addEventListener("click", closeShortcutsModal);
-ui["shortcuts-modal"]?.addEventListener("click", (event) => {
-  if (event.target === ui["shortcuts-modal"]) closeShortcutsModal();
-});
+ui["shortcuts-trigger"]?.addEventListener("click", openShortcuts);
 
 /** What had the focus before Search was opened. It gets it back, with the cursor where it was. */
 let beforeSearch = null;

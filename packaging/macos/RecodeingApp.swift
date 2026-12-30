@@ -239,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var status: NSTextField!
     var restartButton: NSButton!
     var cloudWindow: CloudWindow?
-    private var recentMenu: NSMenu!
+    var recentMenu: NSMenu!
     var server: Process?
     var serverGeneration = 0
     var origin: String?
@@ -394,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         content.addSubview(status)
 
         restartButton = NSButton(
-            title: "Restart Session", target: self, action: #selector(restartLocalSession(_:)))
+            title: "Start Again", target: self, action: #selector(restartLocalSession(_:)))
         restartButton.bezelStyle = .rounded
         restartButton.keyEquivalent = "\r"
         restartButton.translatesAutoresizingMaskIntoConstraints = false
@@ -444,11 +444,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(
-            withTitle: "New Conversation",
+            withTitle: "New Chat",
             action: #selector(newConversationFromMenu(_:)), keyEquivalent: "n")
         fileMenu.addItem(.separator())
         fileMenu.addItem(
-            withTitle: "Open Project…", action: #selector(openProjectPanel(_:)),
+            withTitle: "Open Folder…", action: #selector(openProjectPanel(_:)),
             keyEquivalent: "o")
         let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recentMenu = NSMenu(title: "Open Recent")
@@ -491,73 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.mainMenu = main
     }
 
-    @objc private func openProjectPanel(_ sender: Any?) {
-        showLocalMac(nil)
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose any folder to work in"
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            self?.switchProject(to: url)
-        }
-    }
-
-    @objc private func openRecentProject(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        switchProject(to: url)
-    }
-
-    @objc private func clearRecentProjectsMenu(_ sender: Any?) {
-        clearRecentProjects()
-        rebuildRecentMenu()
-    }
-
-    private func rebuildRecentMenu() {
-        guard let recentMenu else { return }
-        recentMenu.removeAllItems()
-        let projects = loadRecentProjects()
-        if projects.isEmpty {
-            let empty = NSMenuItem(title: "No Recent Projects", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            recentMenu.addItem(empty)
-            return
-        }
-        for url in projects {
-            let item = NSMenuItem(
-                title: "\(url.lastPathComponent) — \(url.path)",
-                action: #selector(openRecentProject(_:)),
-                keyEquivalent: "")
-            item.representedObject = url
-            recentMenu.addItem(item)
-        }
-        recentMenu.addItem(.separator())
-        recentMenu.addItem(
-            withTitle: "Clear Menu", action: #selector(clearRecentProjectsMenu(_:)),
-            keyEquivalent: "")
-    }
-
-    func switchProject(to directory: URL) {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
-            isDir.boolValue
-        else { return }
-        showLocalMac(nil)
-        // The page changes the folder itself, and asks before that ends the work of an agent. It then
-        // says which folder is open with "syncWorkspace".
-        guard server?.isRunning == true, !webView.isHidden else { return startServer(in: directory) }
-        webView.callAsyncJavaScript(
-            "return await globalThis.recodeSwitchWorkspace(path)",
-            arguments: ["path": directory.path], in: nil, in: .page
-        ) { [weak self] result in
-            // A page that cannot do it: the server starts again there.
-            if case .failure = result { self?.startServer(in: directory) }
-        }
-    }
-
-    private func startServer(in directory: URL) {
+    func startServer(in directory: URL) {
         Launch.writeProject(directory)
         recordRecentProject(directory)
         rebuildRecentMenu()
@@ -571,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         origin = nil
         pending = Data()
         let name = directory.lastPathComponent
-        window.title = "Recodeing — \(name)"
+        window.title = name
         webView.isHidden = true
         restartButton?.isHidden = true
         status.stringValue = "Opening \(name)…"
@@ -641,9 +575,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         let launch = Launch.read()
         if launch.arguments.contains("--demo") {
-            window.title = "Recodeing — Demo"
+            window.title = "Demo"
         } else {
-            window.title = "Recodeing — \(launch.directory.lastPathComponent)"
+            window.title = launch.directory.lastPathComponent
             recordRecentProject(launch.directory)
             rebuildRecentMenu()
         }
@@ -727,7 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         guard !isQuitting && !isRestarting else { return }
         show(
             problem:
-                "Recodeing stopped (code \(code)). Press Restart Session below to resume, or check ~/Library/Logs/Recodeing.log."
+                "Recodeing stopped (code \(code)). Press Start Again below to go on, or look in ~/Library/Logs/Recodeing.log."
         )
     }
 
@@ -797,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             Launch.writeProject(url)
             recordRecentProject(url)
             rebuildRecentMenu()
-            window.title = "Recodeing — \(url.lastPathComponent)"
+            window.title = url.lastPathComponent
         case "syncModel":
             guard let provider = payload["provider"] as? String,
                 let model = payload["model"] as? String
