@@ -132,7 +132,7 @@ test("a bar chart draws a bar per value, a legend for two series and its axis", 
   }
   // Each bar names its value in a tooltip.
   const tips = find(svg, "title").map((t) => t.textContent);
-  assert.ok(tips.includes("Tue · Before: 30 s"), tips.join("|"));
+  assert.ok(tips.includes("Tue, Before: 30 s"), tips.join("|"));
   // Series take the fixed colour slots in order.
   const groups = find(svg, "g").map((g) => g.getAttribute("class")).filter(Boolean);
   assert.deepEqual(groups, ["cv-c1", "cv-c2"]);
@@ -188,7 +188,7 @@ test("pie and donut charts draw a slice per value and a legend with shares", () 
     const svg = svgOf(box);
     assert.equal(find(svg, "path").length, 3, type);
     const legend = find(svg, "text").map((t) => t.textContent).join("|");
-    assert.ok(legend.includes("Rust  6 files · 60%"), legend);
+    assert.ok(legend.includes("Rust  6 files, 60%"), legend);
     if (type === "donut") assert.ok(legend.includes("10"), "the donut shows the total");
   }
   const whole = render("chart", JSON.stringify({ type: "pie", labels: ["All", "None"], values: [5, 0] }));

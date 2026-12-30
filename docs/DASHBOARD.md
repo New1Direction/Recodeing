@@ -858,7 +858,7 @@ When an E2E verification command (`playwright`, `cypress`, `maestro`, `vitest`, 
 under `.recode/captures/`) produces recordings or failure screenshots, the page surfaces an
 evidence card directly in the chat timeline. Video cards support HTTP `Range` scrubbing
 (`206 Partial Content`), playback speed controls (`0.5×`, `1×`, `2×`), single-frame stepping
-(`◀ Frame` / `Frame ▶`), and **Grab frame to chat**, which snapshots the current decoded `<video>`
+(**Frame back**, **Frame on**), and **Add this frame to the message**, which snapshots the current decoded `<video>`
 frame as a PNG attachment in the composer.
 
 **Limits:** Only plain project-relative paths without symbolic links and outside protected

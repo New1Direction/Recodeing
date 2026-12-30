@@ -165,3 +165,78 @@ test("the panel that restyles a part of the page has the name of its command", a
   assert.equal(panel.getAttribute("aria-label"), "Restyle one part of the page");
   assert.deepEqual(oddWords(panel), []);
 });
+
+// ---- a comment on a preview --------------------------------------------------------------------------
+
+/** A page with the button for comments in it, as somebody with the link sees it. */
+async function preview(answers = {}) {
+  const page = await openWith([], answers);
+  let root;
+  page.document.createElement("div").constructor.prototype.attachShadow = function attachShadow() {
+    root = page.document.createElement("div");
+    return root;
+  };
+  page.document.currentScript = { dataset: { kind: "portal", targetId: "p1", botId: "bot-1", name: "Cafe" } };
+  page.page.CSS = { escape: String };
+  page.load("portal-overlay.js");
+  const press = (name) => page.press(name, root);
+  await press("Comment");
+  const part = Object.assign(page.document.createElement("button"), { textContent: "Pay" });
+  page.document.body.append(part);
+  part.click();
+  await page.settle();
+  return { ...page, root, press, box: root.querySelector("textarea"), read: () => words(root) };
+}
+const SEND = "POST /api/bots/bot-1/portal-feedback";
+
+test("a comment on a preview is sent with its part, and one that is empty or refused says so", async () => {
+  let answer = { code: 403, error: "expired", message: "This link has ended." };
+  const { root, press, box, sent, read } = await preview({ [SEND]: () => answer });
+  assert.deepEqual(oddWords(root), []);
+  await press("Send comment");
+  assert.match(read(), /Write what should change first\./);
+  box.value = "Greener";
+  await press("Send comment");
+  assert.match(read(), /Not sent\. This link has ended\./);
+  assert.equal(box.value, "Greener");
+  answer = { ok: true };
+  await press("Send comment");
+  assert.match(read(), /Sent\. The bot gets it\./);
+  assert.deepEqual(sent(SEND).map((one) => one.comment), ["Greener", "Greener"]);
+  assert.deepEqual(oddWords(root), []);
+});
+
+// ---- on a phone --------------------------------------------------------------------------------------
+
+/** The page at an address of its own, as a phone opens it. `key` is what signs this phone in. */
+async function atItsAddress(key) {
+  const page = await openWith([]);
+  Object.assign(page.page.location, { protocol: "https:", hostname: "box.example.net", origin: "https://box.example.net", hash: "" });
+  for (const store of [page.page.localStorage, page.page.sessionStorage]) {
+    for (const name of ["recode-session-token", "recode-cloud-token", "recode.cloud_token"]) store.removeItem(name);
+  }
+  if (key) page.page.sessionStorage.setItem("recode-session-token", key);
+  page.load("mobile.js");
+  await page.settle();
+  return page;
+}
+
+test("a phone that is not signed in is asked for its link, in a field with a name", async () => {
+  const { document, press, field, wrong } = await atItsAddress("");
+  const card = document.querySelector(".mobile-cloud-connect");
+  assert.deepEqual(oddWords(card), []);
+  field("Your private link", card).value = "https://box.example.net/";
+  await press("Sign in", card);
+  assert.equal(wrong(card), "This is not the whole link. It ends with # and 64 characters.");
+});
+
+test("the private link can be copied by hand when the browser does not let the page", async () => {
+  const key = "a".repeat(64);
+  const { page, document, press, field, sheet } = await atItsAddress(key);
+  const menu = [...document.querySelectorAll(".mobile-drawer-quick")].at(-1);
+  assert.deepEqual(oddWords(menu), []);
+  page.navigator.clipboard = { writeText: async () => { throw new Error("no"); } };
+  await press("Copy private link", menu);
+  assert.equal(field("Link").value, `https://box.example.net/#${key}`);
+  assert.deepEqual(oddWords(sheet()), []);
+});
