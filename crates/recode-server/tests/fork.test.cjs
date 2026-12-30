@@ -124,7 +124,7 @@ test("each saved reply on the page knows its id, and a helper's has none", () =>
   const render = new Function(
     "streaming", "entry",
     `const safe = String, ralphState = {}, writeReply = () => {};
-     const flushStreamingNow = () => {}, resetStreaming = () => {};
+     const flushStreamingNow = () => {}, resetStreaming = () => {}, timeOf = () => {}, catchingUp = false;
      ${body}
      return renderStoredOrLiveMessage;`,
   )(streaming, () => { made.push(row()); return made.at(-1); });

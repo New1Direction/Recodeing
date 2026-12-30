@@ -426,7 +426,8 @@ function renderReviewDetail(doc, detail) {
         continue;
       }
     }
-    const line = el(doc, "div", all[i].trim() ? "review-line" : "review-line review-blank");
+    const isItem = all[i].startsWith("- ");
+    const line = el(doc, "div", isItem ? "review-line review-item" : all[i].trim() ? "review-line" : "review-line review-blank");
     appendInline(doc, line, all[i]);
     wrap.append(line);
   }
@@ -436,12 +437,14 @@ function renderReviewDetail(doc, detail) {
 // The answers a permission request may offer: "Allow once" and "Deny", and between them, for a
 // command that asks to run outside the sandbox, "Always allow <program> outside the sandbox".
 // Returns null for any other set, so the page never shows an answer it cannot explain.
+const NETWORK_HERE = "Allow the network in this folder";
 const ALWAYS_OUTSIDE_SANDBOX = /^Always allow ([A-Za-z0-9][A-Za-z0-9._+-]{0,63}) outside the sandbox$/;
 
 function permissionAnswers(options) {
   if (!Array.isArray(options) || options[0] !== "Allow once" || options[options.length - 1] !== "Deny") return null;
   if (options.length === 2) return { always: null, program: null };
   const middle = options.length === 3 && typeof options[1] === "string" ? options[1] : "";
+  if (middle === NETWORK_HERE) return { always: middle, program: null };
   const program = ALWAYS_OUTSIDE_SANDBOX.exec(middle)?.[1];
   return program ? { always: middle, program } : null;
 }

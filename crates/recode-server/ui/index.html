@@ -667,44 +667,6 @@
                 </p>
               </section>
 
-              <section
-                class="review-card"
-                id="question"
-                aria-label="Decision required"
-                aria-live="polite"
-                hidden
-              >
-                <div class="review-header">
-                  <span class="review-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" >
-                      <path d="M10 2.5L16.2 5v4.8c0 3.9-2.6 6.7-6.2 7.8C6.4 16.5 3.8 13.7 3.8 9.8V5L10 2.5z" fill="currentColor" fill-opacity="0.16" />
-                      <path d="M10 7.5v3.5M10 13.8h.01" />
-                    </svg>
-                  </span>
-                  <div>
-                    <span class="eyebrow" id="question-kind"
-                      >DECISION REQUIRED</span
-                    >
-                    <h2 id="question-title"></h2>
-                  </div>
-                </div>
-                <pre id="question-detail" class="review-detail" hidden></pre>
-                <p class="review-hint" id="question-hint"></p>
-                <div class="review-actions" id="question-options"></div>
-                <form class="other-answer" id="other-answer" hidden>
-                  <label for="other-value">Another answer</label>
-                  <div>
-                    <input
-                      id="other-value"
-                      maxlength="2048"
-                      autocomplete="off"
-                    /><button class="button secondary" type="submit">
-                      Answer
-                    </button>
-                  </div>
-                </form>
-              </section>
-
               <details
                 class="receipt-card"
                 id="receipt"
@@ -774,18 +736,16 @@
                     </p>
                     <div class="main-chat-card" id="main-chat-card" hidden>
                       <div class="main-chat-info">
-                        <strong>Previous session</strong>
-                        <small id="main-chat-meta">Latest continuous conversation in this workspace</small>
+                        <strong>Go on with your last chat</strong>
+                        <small id="main-chat-meta"></small>
                       </div>
-                      <div class="main-chat-controls">
-                        <label class="main-chat-auto" for="main-chat-auto-toggle">
-                          <input type="checkbox" id="main-chat-auto-toggle" />
-                          <span>Auto-resume</span>
-                        </label>
-                        <button type="button" class="button secondary btn-xs" id="main-chat-resume-btn">
-                          Resume →
-                        </button>
-                      </div>
+                      <label class="main-chat-auto" for="main-chat-auto-toggle" title="Open the last chat whenever Recodeing starts">
+                        <input type="checkbox" id="main-chat-auto-toggle" />
+                        <span>At every start</span>
+                      </label>
+                      <button type="button" class="button secondary" id="main-chat-resume-btn">
+                        Open
+                      </button>
                     </div>
                     <div class="suggestions" id="suggestions">
                       <button
@@ -835,6 +795,29 @@
                 </div>
               </div>
 
+              <section class="review-card" id="question" aria-label="The agent asks" aria-live="polite" hidden>
+                <h2 id="question-title"></h2>
+                <pre id="question-detail" class="review-detail" hidden></pre>
+                <p class="review-hint" id="question-hint"></p>
+                <div class="review-foot">
+                  <div class="review-actions" id="question-options"></div>
+                  <button type="button" class="pill-btn" id="question-ways" title="Choose what the agent may do without asking" hidden>
+                    Ask less often…
+                  </button>
+                  <form class="other-answer" id="other-answer" hidden>
+                    <input
+                      id="other-value"
+                      maxlength="2048"
+                      autocomplete="off"
+                      placeholder="Another answer"
+                      aria-label="Another answer"
+                    /><button class="button secondary" type="submit">
+                      Answer
+                    </button>
+                  </form>
+                </div>
+              </section>
+
               <section
                 class="editor-context"
                 id="editor-context"
@@ -843,7 +826,7 @@
               >
                 <div class="editor-context-heading">
                   <div>
-                    <span class="eyebrow">FROM YOUR EDITOR</span>
+                    <span class="eyebrow">From your editor</span>
                     <h2 id="editor-path"></h2>
                   </div>
                   <button type="button" class="button quiet" id="editor-dismiss">

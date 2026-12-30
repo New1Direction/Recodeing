@@ -1211,6 +1211,7 @@ input[type="checkbox"]:disabled {
   margin-left: 6px;
 }
 
+.composer:not(.has-input) .composer-send-btn,
 .composer .composer-send-btn:disabled {
   --b-fill: var(--fill-on);
   --b-ink: var(--dim);
@@ -1560,43 +1561,25 @@ input[type="checkbox"]:disabled {
   margin-bottom: 10px;
 }
 
-/* Permission / Question Review Card */
+/* What the agent asks stands at the message box, where the answer is given. */
 .review-card {
-  padding: 14px;
-  border-color: var(--violet);
+  padding: 14px 16px;
+  border-radius: var(--r-4);
   background: var(--card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.26);
 }
 
-.review-header {
-  display: flex;
-  gap: 11px;
-  align-items: flex-start;
-}
-
-.review-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-2);
-  background: var(--mint-soft);
-  border: 1px solid var(--mint-border);
-  color: var(--mint);
-  flex: 0 0 28px;
+.review-card h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--violet);
   display: block;
-}
-
-.review-header h2 {
-  font-size: 15px;
-  margin: 3px 0 0;
-  overflow-wrap: anywhere;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 .review-detail,
@@ -1616,41 +1599,45 @@ input[type="checkbox"]:disabled {
 }
 
 .review-hint {
+  margin: 10px 0 0;
   font-size: 12px;
   color: var(--muted);
-  margin: 10px 0;
+}
+
+.review-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .review-actions {
+  flex: 1;
+  min-width: min(100%, 260px);
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
 
 .other-answer {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.other-answer label {
-  display: block;
-  margin-bottom: 5px;
-}
-
-.other-answer div {
+  flex: 1 0 100%;
   display: flex;
   gap: 8px;
+}
+
+.other-answer[hidden] {
+  display: none;
 }
 
 .other-answer input {
   min-width: 0;
   flex: 1;
+  height: 28px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--r-2);
   color: var(--text);
-  padding: 7px 10px;
+  padding: 0 10px;
 }
 
 /* Thread Timeline */
@@ -4641,21 +4628,12 @@ select option {
   margin: 20px auto 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 10px 13px;
+  padding: 10px 12px 10px 14px;
   border-radius: var(--r-3);
   border: 1px solid var(--border);
   background: var(--panel);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.045),
-    0 6px 18px rgba(0, 0, 0, 0.18);
   text-align: left;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-
-.main-chat-card:hover {
-  border-color: rgba(255, 255, 255, 0.15);
 }
 
 .main-chat-card[hidden] {
@@ -4683,13 +4661,6 @@ select option {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.main-chat-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
 }
 
 .main-chat-auto {
@@ -7768,11 +7739,24 @@ body.is-resizing * {
 }
 
 .conversation {
-  max-width: 792px;
-  padding: 12px 24px 16px;
+  --chat-width: 744px;
+  --chat-edge: 24px;
+  padding: 12px 0 16px;
   height: calc(100vh - 46px);
   min-height: 0;
   gap: 8px;
+}
+
+.conversation > * {
+  box-sizing: border-box;
+  width: min(100% - 2 * var(--chat-edge), var(--chat-width));
+  margin-inline: auto;
+}
+
+/* The wheel scrolls the thread from anywhere beside it, and its bar stands at the edge of the window. A surface of its
+   own stays as wide as the message box. */
+.conversation > .timeline-frame:not(.mat-host) {
+  width: 100%;
 }
 
 .timeline-frame {
@@ -7898,23 +7882,61 @@ body.is-resizing * {
   margin: 6px 0;
 }
 
-/* What can be done with a message shows when you are at it, and always under the newest reply. */
+/* What can be done with a message shows when you are at it, and always under the newest reply. Only the last reply of a
+   turn keeps a line for it: beside the others it stands over the thread. */
+.entry:is(.user, .assistant) {
+  position: relative;
+}
+
 .entry-footer {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 2px;
-  margin: 6px 0 0 -8px;
+  border-radius: var(--r-2);
+  background: var(--bg);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.14s ease;
 }
 
-.entry:is(:hover, :focus-within, .assistant:last-child) .entry-footer {
+.entry.user .entry-footer {
+  top: auto;
+  right: 100%;
+  bottom: 4px;
+  margin-right: 8px;
+  background: none;
+}
+
+.entry.assistant:is(:last-child, :has(+ .entry.user)):not(.streaming) .entry-footer {
+  position: static;
+  margin: 6px 0 0 -8px;
+  background: none;
+}
+
+.entry:is(:hover, :focus-within, .assistant:last-child:not(.streaming)) .entry-footer {
   opacity: 1;
+  pointer-events: auto;
+}
+
+/* The browser may not draw what is outside a row that it skips, and a message's buttons are. */
+.entry.user.is-measured {
+  content-visibility: visible;
 }
 
 @media (hover: none) {
-  .entry-footer {
+  .entry.user .entry-footer {
+    position: static;
+    justify-content: flex-end;
+    margin: 4px -8px 0 0;
+  }
+
+  .entry:is(.user, .assistant:has(+ .entry.user)) .entry-footer {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 
@@ -8161,6 +8183,7 @@ body.is-resizing * {
   }
 
   .conversation {
+    --chat-edge: 0px;
     padding: 10px 14px 14px;
     height: auto;
     min-height: calc(100dvh - 46px);
@@ -9319,16 +9342,16 @@ body.is-resizing * {
    Id selectors outrank the theme and material layers on purpose. Compact mode keeps its own
    tighter spacing, and every material toggle still controls fills and borders. */
 #timeline {
-  --chat-column: 46rem;
-  --chat-pad-x: clamp(18px, 4vw, 44px);
-  --chat-turn-gap: 30px;
+  --chat-column: var(--chat-width);
+  --chat-turn-gap: 28px;
   --chat-enter: 260ms cubic-bezier(0.16, 1, 0.3, 1);
   scroll-padding-bottom: 32px;
+  scrollbar-gutter: stable both-edges;
   overscroll-behavior: contain;
 }
 
 :root:not([data-mat-compact="on"]) #timeline {
-  padding: 28px var(--chat-pad-x) 40px;
+  padding: 24px var(--chat-edge) 32px;
 }
 
 /* Every row sits in the same centred column, however wide the window gets. */
@@ -9357,20 +9380,20 @@ body.is-resizing * {
 /* Your message: a soft bubble on the right of the column, with space above to start a turn. */
 :root:not([data-mat-compact="on"]) #timeline > .entry.user {
   width: fit-content;
-  max-width: min(85%, var(--chat-column));
-  margin: var(--chat-turn-gap) 0 18px auto;
-  padding: 13px 18px;
-  border-radius: 20px 20px var(--r-1) 20px;
+  max-width: min(80%, var(--chat-column) * 0.8);
+  margin: var(--chat-turn-gap) max(0px, (100% - var(--chat-column)) / 2) 14px auto;
+  padding: 11px 16px;
+  border-radius: var(--r-4) var(--r-4) var(--r-1) var(--r-4);
 }
 
 #timeline > .entry.user:first-child {
   margin-top: 4px;
 }
 
-/* The reply: roomier padding, longer lines of text, more space between paragraphs. */
+/* The reply: its text starts where the text of the message box does. */
 :root:not([data-mat-compact="on"]) #timeline > .entry.assistant {
-  margin-block: 14px 8px;
-  padding: 18px 22px 16px;
+  margin-block: 6px;
+  padding: 8px 16px;
   border-radius: var(--r-3);
 }
 
@@ -9401,8 +9424,8 @@ body.is-resizing * {
    into a closed "View activity" row; its steps (thinking, commands, retries, failures) open on
    click. Blocking errors are separate warnings, never folded in here. */
 :root:not([data-mat-compact="on"]) #timeline > .entry.activity-group {
-  margin-block: 8px 4px;
-  padding: 2px 4px;
+  margin-block: 0;
+  padding: 0 6px;
   border-radius: var(--r-3);
 }
 
@@ -9835,6 +9858,10 @@ code.activity-target {
 .review-rendered .review-line {
   white-space: pre-wrap;
 }
+.review-rendered .review-item {
+  padding-left: 1ch;
+  text-indent: -1ch;
+}
 .review-rendered .review-blank {
   height: 6px;
 }
@@ -9865,11 +9892,11 @@ code.activity-target {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-#question .review-actions {
+#question .review-foot {
   position: sticky;
   bottom: -14px;
   margin-bottom: -14px;
-  padding: 10px 0 14px;
+  padding: 12px 0 14px;
   background: var(--card);
   z-index: 1;
 }

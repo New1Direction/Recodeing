@@ -273,11 +273,11 @@
 /* ---- layout ---------------------------------------------------------------------------------- */
 
 :root[data-mat-layout] .conversation {
-  max-width: var(--mat-width, 792px);
+  --chat-width: calc(var(--mat-width, 792px) - 48px);
 }
 
 :root[data-mat-layout="full"] .conversation {
-  max-width: none;
+  --chat-width: 100%;
 }
 
 /* A floating island: the conversation and composer lift off the edges of the window. */

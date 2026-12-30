@@ -63,7 +63,7 @@ const ui = Object.fromEntries(
     "cut",
     "finish",
     "question",
-    "question-kind",
+    "question-ways",
     "question-title",
     "question-detail",
     "question-hint",

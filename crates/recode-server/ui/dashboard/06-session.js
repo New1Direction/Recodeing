@@ -77,25 +77,29 @@ function waitingWords() {
   return [question.kind === "permission" ? "Approval needed" : "Answer needed", "Waiting for your decision"];
 }
 
+/** How far each answer to a permission question goes. */
+function howFar(options, shownChange) {
+  const { always, program } = globalThis.RecodeChangeReview?.permissionAnswers?.(options) ?? {};
+  const once = `${shownChange ? "This is exactly what would change. " : ""}Allow once is for only this one.`;
+  if (program) return `${once} Always allow is for every ${program} command in this project.`;
+  if (always) return `${once} The other answer lets every command in this folder use the internet. They stay in the sandbox.`;
+  return once;
+}
+
 /** Shows what the agent of the chat on the screen asks, if it asks something. */
 function drawQuestion() {
   if (isAway()) return;
   ui.question.hidden = !question;
   if (!question) return;
   const { kind, options, allowOther, title, detail, other, isAnswered } = question;
-  ui["question-kind"].textContent =
-    kind === "permission" ? "PERMISSION REQUEST" : "AGENT QUESTION";
   ui["question-title"].textContent = safe(title);
   ui["question-detail"].hidden = !detail;
   ui["question-detail"].textContent = safe(detail || "");
   const shownChange = showQuestionDetail(kind, detail);
-  ui["question-hint"].textContent = isAnswered
-    ? "Answer sent. Waiting for the agent to confirm it closed the request."
-    : kind !== "permission"
-      ? "Choose an option or dismiss the question."
-      : shownChange
-        ? "Above is exactly what would change. Approval applies once."
-        : `Read the complete proposed call before deciding. Allow once covers this call only.${options.length === 3 ? " Always allow covers every later command of that program in this project." : ""}`;
+  const hint = isAnswered ? "Answer sent. The agent has not taken it yet." : kind === "permission" ? howFar(options, shownChange) : "";
+  ui["question-hint"].hidden = !hint;
+  ui["question-hint"].textContent = hint;
+  ui["question-ways"].hidden = kind !== "permission";
   ui["question-options"].replaceChildren();
   options.forEach((option) => {
     const button = document.createElement("button");
@@ -105,12 +109,15 @@ function drawQuestion() {
     button.addEventListener("click", () => answer(option));
     ui["question-options"].append(button);
   });
-  const dismiss = document.createElement("button");
-  dismiss.type = "button";
-  dismiss.className = "button quiet";
-  dismiss.textContent = "Dismiss";
-  dismiss.addEventListener("click", () => answer(null, true));
-  ui["question-options"].append(dismiss);
+  // Closing a permission question counts as no, and "Deny" says so.
+  if (kind !== "permission") {
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "button quiet";
+    dismiss.textContent = "Dismiss";
+    dismiss.addEventListener("click", () => answer(null, true));
+    ui["question-options"].append(dismiss);
+  }
   ui["other-answer"].hidden = !(kind === "choice" && allowOther);
   ui["other-value"].value = other;
   for (const input of ui.question.querySelectorAll("button, input")) input.disabled = Boolean(isAnswered);
@@ -186,7 +193,7 @@ function showMeter(event) {
   window.RecodeBackdrop?.updateGasStationBoard(latestMeterSnapshot);
 }
 
-function renderStoredOrLiveMessage(event) {
+function renderStoredOrLiveMessage(event, isSaved = catchingUp) {
   if (event.type === "user" && event.message && Array.isArray(event.message.content)) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
@@ -216,6 +223,7 @@ function renderStoredOrLiveMessage(event) {
     flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
+    const at = event.created_ms ?? (isSaved ? null : Date.now());
     // What a fork from this reply names. A helper's reply is not part of the saved conversation.
     const replyId = event.parent_tool_use_id ? "" : safe(event.message.id || "");
     for (const block of event.message.content) {
@@ -238,11 +246,12 @@ function renderStoredOrLiveMessage(event) {
           writeReply(streaming.textEl, block.text);
           streaming.textEl.classList.remove("streaming");
           streaming.textEl.dataset.replyId = replyId;
+          timeOf(at, streaming.textEl.querySelector(".entry-time") ?? undefined);
           streaming.textEl = null;
           streaming.textContent = "";
           usedTextEl = true;
         } else {
-          entry("assistant", "Recode", "agent", block.text, "", { markdown: true }).dataset.replyId = replyId;
+          entry("assistant", "Recode", "agent", block.text, "", { markdown: true, at }).dataset.replyId = replyId;
         }
       } else if (block.type === "tool_use") {
         const useKey = block.id || block.name || null;

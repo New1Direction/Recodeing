@@ -143,45 +143,30 @@ async function loadSavedTakes() {
   }
 }
 
-function updateMainChatCard(takes) {
-  const card = ui["main-chat-card"];
-  const meta = ui["main-chat-meta"];
-  const toggle = ui["main-chat-auto-toggle"];
-  if (toggle) {
-    try {
-      toggle.checked = window.localStorage?.getItem("recode.autoMainChat") === "1";
-    } catch {
-      toggle.checked = false;
-    }
+/** Whether the person wants the last chat to be open whenever the page is. */
+function opensLastChat() {
+  try {
+    return window.localStorage?.getItem("recode.autoMainChat") === "1";
+  } catch {
+    return false;
   }
+}
+
+/** Offers in an empty chat to go on with the last one, unless that is open already and stands in the list on the left. */
+function updateMainChatCard(takes) {
   const latest = Array.isArray(takes) && takes.length > 0 ? takes[0] : null;
   latestMainTakeId = latest?.id || null;
-  if (!card) return;
+  if (ui["main-chat-auto-toggle"]) ui["main-chat-auto-toggle"].checked = opensLastChat();
   // Only as the page is opened. An empty chat later on is one that the person began.
   const isFirstLook = sessionMode === "live" && !autoMainChatCheckedOnce;
   if (isFirstLook) autoMainChatCheckedOnce = true;
-  if (!latest || sessionMode !== "live" || firstSent || entries > 0) {
-    card.hidden = true;
-    return;
-  }
-  const label = safe(latest.title || latest.preview || "Previous workspace thread");
-  const statusTag = latest.verified_pass
-    ? " · ✓ Verified"
-    : latest.rl_grade === "verified_fail"
-      ? " · ✗ Check failed"
-      : "";
-  const msgCount = Number(latest.message_count || 0);
-  if (meta) meta.textContent = `${label} · ${msgCount} ${msgCount === 1 ? "message" : "messages"}${statusTag}`;
-  card.hidden = false;
-  if (isFirstLook) {
-    let shouldAuto = false;
-    try {
-      shouldAuto = window.localStorage?.getItem("recode.autoMainChat") === "1";
-    } catch {
-      shouldAuto = false;
-    }
-    if (shouldAuto && latest.id && !active) void resumeTake(latest.id);
-  }
+  const isEmpty = sessionMode === "live" && !firstSent && entries === 0;
+  if (ui["main-chat-card"]) ui["main-chat-card"].hidden = !(latest && isEmpty && !latest.open);
+  if (!latest || !isEmpty) return;
+  const age = formatRelativeAge(latest.updated_ms);
+  const name = safe(latest.title || latest.preview || "Your last chat");
+  if (ui["main-chat-meta"]) ui["main-chat-meta"].textContent = age ? `${name}, ${age} ago` : name;
+  if (isFirstLook && opensLastChat() && !active) void resumeTake(latest.id);
 }
 
 function renderTakesInto(listEl, takes, compact) {
@@ -306,7 +291,7 @@ function showConversation(data) {
   if (data.take?.id) takeId = data.take.id;
   startMissing = data.start_missing === true;
   const msgs = Array.isArray(data.messages) ? data.messages : [];
-  for (const msg of msgs) renderStoredOrLiveMessage(msg);
+  for (const msg of msgs) renderStoredOrLiveMessage(msg, true);
   if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
   ended = finishing = active = firstSent = false;
   switchView("session");

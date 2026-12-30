@@ -350,14 +350,19 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
+/** Puts `text` in the message box, in place of what is there, as if it had been typed. */
+function putInBox(text) {
+  ui.prompt.value = text;
+  ui.prompt.dispatchEvent(new Event("input", { bubbles: true }));
+  ui.prompt.focus();
+  ui.prompt.setSelectionRange(text.length, text.length);
+}
+
 ui.suggestions?.addEventListener("click", (event) => {
   const button = event.target?.closest?.(".suggestion");
-  if (!button || !button.dataset.prompt) return;
-  ui.prompt.value = button.dataset.prompt;
-  ui.prompt.focus();
+  if (button?.dataset.prompt) putInBox(button.dataset.prompt);
 });
 ui.cut.addEventListener("click", () => {
-  if (!confirm("Stop the agent? You can go on in this chat. Actions already started may still have effects.")) return;
   if (ralphState.active) stopRalphLoop("Cancelled with Stop.");
   if (!send({ type: "stop_turn" })) {
     entry("warning", "The agent was not stopped", "not sent", "The page is not connected to it.");
@@ -380,6 +385,10 @@ ui.finish.addEventListener("click", () => {
       controls();
     }
   }
+});
+ui["question-ways"].addEventListener("click", (event) => {
+  event.stopPropagation();
+  openPermPopover();
 });
 ui["other-answer"].addEventListener("submit", (event) => {
   event.preventDefault();

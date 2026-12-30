@@ -424,18 +424,16 @@
   function decorateQuestionButtons(container) {
     if (!container) return;
     const buttons = Array.from(container.querySelectorAll?.("button") || []);
-    let choiceIdx = 0;
+    let place = 0;
     for (const b of buttons) {
+      place += 1;
       if (b.dataset?.rcKeycap === "1") continue;
       const label = (b.textContent || "").trim();
       let hint = "";
       if (label === "Allow once") hint = "⌘↵";
       else if (label === "Deny") hint = "N";
       else if (label === "Dismiss") hint = "Esc";
-      else if (choiceIdx < 5) {
-        choiceIdx += 1;
-        hint = String(choiceIdx);
-      }
+      else if (place <= 5) hint = String(place);
       if (!hint) continue;
       b.dataset.rcKeycap = "1";
       b.dataset.rcOptionLabel = label;
@@ -485,7 +483,7 @@
           const m = document.getElementById(id);
           if (m && !m.hidden) return false;
         }
-        const dismissBtn = findByLabel("Dismiss");
+        const dismissBtn = findByLabel("Dismiss") ?? findByLabel("Deny");
         if (dismissBtn) {
           ev.preventDefault();
           dismissBtn.click();
