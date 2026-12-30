@@ -144,8 +144,12 @@ Run a shell command and return its output.
 - A command sent with `outside_sandbox: true` runs outside the booth only after the person
   approves that call. Its result then starts with a line saying so. Without an approval it does
   not run at all; a later command that does not ask runs inside the booth again. When a confined
-  command's output shows a refused write or a failed network lookup, the result ends with a line
-  that names this input. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
+  command's output shows a refused write, a failed network lookup or a server that could not start, the
+  result ends with a line that names this input. See [leaving the sandbox](SAFETY.md#leaving-the-sandbox).
+- When the person allowed [the network in this folder](SAFETY.md#the-network-of-a-folder), such a command runs in
+  the booth with the network on first, and the result says so. Sent again as it was, it is put to the person.
+- In the booth, commands that use Go or npm get [a cache of the project's own](REFERENCE.md#go-in-the-booth), and with
+  the network off npm, pip, cargo and uv do not retry.
 - Commands run in the foreground. Background jobs are not supported.
 - If `timeout_ms` runs out while the command's output is waiting to be read, the runner reads it
   and waits up to 250 ms more, once, for the command to exit: on macOS a command on a terminal is

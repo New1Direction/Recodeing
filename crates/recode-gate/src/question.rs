@@ -122,7 +122,7 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
     }
     if offers_network {
         detail.push_str(&format!(
-            "\n\"{OPTION_ALLOW_NETWORK}\" runs this command in the sandbox instead, with the network on, and later commands here too, without asking. They still write only in this folder. `recode access network off` takes it back.\n"
+            "\n\"{OPTION_ALLOW_NETWORK}\" runs this command in the sandbox instead, with the network on, and later commands here too, without asking. They still cannot change files elsewhere, but they can send what they read to other computers. `recode access network off` takes it back.\n"
         ));
     }
     if let Some(program) = outside_sandbox_program {

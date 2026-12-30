@@ -228,6 +228,9 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
     for line in stdout.lines().chain(stderr.lines()) {
         let above = before;
         before = [above[1], line];
+        // curl names the port it could not reach, and not the reason.
+        own_server_refused |= own_ports.iter().any(|port| names_port(line, *port))
+            && line.to_ascii_lowercase().contains("failed to connect");
         let refused = says_refused(line);
         if line.to_ascii_lowercase().contains("connect eperm")
             || refused && refused_a_socket(line, above)
@@ -447,6 +450,10 @@ mod tests {
         };
         let listen = "Error: listen EPERM: operation not permitted 127.0.0.1\n";
         let said = hint(&[], BoothNetwork::Loopback, listen);
+        // curl does not say why it could not connect.
+        let curl = "curl: (7) Failed to connect to 127.0.0.1 port 61243 after 0 ms: Couldn't connect to server";
+        assert!(hint(&[61243], BoothNetwork::Allow, curl).contains("own servers"));
+        assert_eq!(hint(&[61244], BoothNetwork::Allow, curl), "");
         assert!(said.contains("servers on this machine"), "{said}");
         assert!(said.contains("cannot start a server"), "{said}");
 

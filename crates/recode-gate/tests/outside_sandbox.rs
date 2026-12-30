@@ -593,6 +593,7 @@ async fn the_network_is_offered_for_the_folder_right_after_allow_once() {
         "{detail}"
     );
     assert!(detail.contains("recode access network off"), "{detail}");
+    assert!(detail.contains("send what they read"), "{detail}");
 
     // The caller did not say so, or the command does not ask to leave.
     let not = outside(&gate, &world, "npm ci").await;

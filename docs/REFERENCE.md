@@ -115,14 +115,19 @@ One choice, for the terminal and the dashboard. It lasts until you make another:
 
 | Level | Questions | Commands |
 | --- | --- | --- |
-| `recode access ask` | Before every change and command | In the sandbox, without the network |
+| `recode access ask` | Before every change and command | In the sandbox, without the network unless you [allow it for the folder](#network-of-a-folder) |
 | `recode access project` | Outside the project, before changing one of the project's commands (skills), and before destructive or outward-facing commands | The same. This is what you get when you choose nothing |
 | `recode access full` | None | No sandbox: with your ordinary permissions, and the network |
 
-`recode access` alone says what is in force. `/access full` in the terminal changes the conversation you are in, and
-the page's permission menu does the same. `recode --full-access` is for one run. The choice is kept as `gate.mode` and
+`recode access` alone says what is in force. `/access full` in the terminal (or `/perm full`) changes the
+conversation you are in, and the page's permission menu does the same. `recode --full-access` is for one run. The choice is kept as `gate.mode` and
 `booth.mode` in your settings file, so `--gate` and `--booth` still win for one run, and a project's file cannot make
 it. A [spending limit](#spend-ceiling) holds at every level.
+
+<a id="network-of-a-folder"></a>`recode access network on` lets the commands of the folder you are in use the network, inside the sandbox, and
+`recode access network off` takes that back. It is the answer **Allow the network in this folder** that the agent's
+question offers, and it is kept for that folder ([what it allows, and its limits](SAFETY.md#the-network-of-a-folder)).
+`/access network on` does it for the conversation you are in as well.
 
 **Limits:** with `full`, whatever the agent reads can lead it to do anything you can do on this computer, such as
 delete files outside the project or send your files somewhere. The gate still blocks the few commands it knows to be
@@ -145,27 +150,37 @@ settings file) runs commands without it, and a run on a machine that cannot conf
 says so at the start. `--booth off` runs commands with your ordinary permissions. `--booth auto`
 reports when it falls back to an unconfined command. With a booth on, the agent can ask to run
 one command outside it (`outside_sandbox: true` on `execute_command`); you are asked first in
-every mode, and "always allow" answers are kept per project in `outside-sandbox.json` in your
-data folder ([leaving the sandbox](SAFETY.md#leaving-the-sandbox)). The booth restricts writes and network, not
+every mode, and lasting answers are kept per project in `outside-sandbox.json` and
+`sandbox-network.json` in your data folder ([leaving the sandbox](SAFETY.md#leaving-the-sandbox)). The booth restricts writes and network, not
 reads; the project and the temporary folders remain writable (`TMPDIR`, plus the per-user temp
 folder on macOS, or `/tmp` and `/dev/shm` on Linux). When a confined command's output shows a
-refused write ("Operation not permitted", "Permission denied" or "Read-only file system"), its
+refused write ("Operation not permitted", "Permission denied" or "Read-only file system", in any case), its
 result ends with a `--- booth ---` line naming the project and the temp folder, so the model puts
-build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. The line is added on those
-words alone, so a command that prints them for another reason gets it too. Review changes before
+build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. A failed name lookup or connection, and a
+server that could not start (`listen EPERM`), get a line about the network instead while it is off or
+`loopback`. The lines are added on those
+words alone, so a command that prints them for another reason gets one too. Review changes before
 using them.
 
+A command without the network fails at once instead of trying again: npm, pip, cargo and uv get
+`npm_config_fetch_retries=0`, `PIP_RETRIES=0`, `CARGO_NET_RETRY=0` and `UV_HTTP_RETRIES=0` there. Name one of them in
+`booth.env_allow` to pass on your own. **Limits:** other programs, and options that a command or a project gives
+itself, keep their retries.
+
 Commands in the booth have no network unless you choose otherwise. `--booth-network`, then
-`booth.network` in your settings, then `deny` decide what they may reach: `deny` nothing,
+[your answer for the folder](#network-of-a-folder), then `booth.network` in your settings, then `deny` decide what
+they may reach: `deny` nothing,
 `loopback` services on this machine only, `allow` the whole network, including name lookups and
 TLS certificate checks. When it is not `deny`, the line a run without the terminal UI starts with
 on stderr names it and where it came from, such as `network allow (flag)`; the terminal UI shows
 it on the welcome screen and in the prompt's label, or in the top line when the screen is too small
 for the label. A project's settings file can only make it stricter.
 `--booth-network` with the booth off is refused before anything runs, because commands outside the
-booth already have your whole network. Worktree tasks use the same network; a swarm's check and a
+booth already have your whole network. Worktree tasks and helpers use the same network, but not your answer for
+the folder; a swarm's check and a
 bot's verify command always run with it off and with no extra folders but
-[Go's cache](#go-in-the-booth). `recode acp` reads `booth.network` from your settings and has no flag.
+[Go's and npm's caches](#go-in-the-booth). `recode acp` reads your answer for the folder and `booth.network`, and has
+no flag.
 
 `booth.writable` in your settings lists more folders commands in the booth may write, besides the
 project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
@@ -205,10 +220,18 @@ gets its first one, and you can delete them any time. If `booth.writable` includ
 worktree has a cache of its own. A script that starts Go from a folder without a `go.mod` is not noticed;
 set `GOCACHE` to a folder in the project or the temp folder there. Downloading modules needs the network.
 
+<a id="npm-in-the-booth"></a>**npm in the booth:** npm keeps downloads in `~/.npm`, which is read-only there, and then says that the folder
+"contains root-owned files". That is not so, and nothing needs `sudo`. A command that uses `npm` or `npx`, or that runs in a
+folder with a `package.json`, gets a cache of its own for that project in `~/.cache/recode/npm`, for the same reasons
+and with the same rules as Go's. If `booth.writable` includes `~/.npm`, or `booth.env_allow` names
+`npm_config_cache`, that one is used. **Limits:** packages are downloaded once more for each project. `npm install
+--global` still needs a folder outside the project. pip, pnpm, bun and cargo need none of this.
+
 **Booth network and folder limits:** `loopback` works only on macOS. Where the booth cannot enforce
 it, as on Linux, a run that asks for it stops before anything runs (with the booth off it is not
 checked).
-Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
+On macOS, commands cannot open the ports of [Recodeing's own servers](SAFETY.md#recodeings-own-servers) under
+`loopback` or `allow`. Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
 and a command cannot run an IP server of its own. Model requests are made by `recode` itself,
 outside the booth, and do not depend on this setting. `booth.writable` folders are read when the
 run starts; a folder created later is not added until the next run.
