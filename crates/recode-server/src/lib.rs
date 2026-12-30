@@ -27,6 +27,7 @@ mod default_model;
 mod field_api;
 mod files_api;
 mod folder_copies;
+mod folder_network;
 mod gemini_agent_api;
 mod home_reach;
 mod labs;

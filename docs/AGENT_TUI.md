@@ -39,7 +39,7 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
   - `/model` (or `/models`): open the interactive model & provider picker modal (`↑`/`↓` + `Enter`), or pass `/model <provider/model | index>` directly.
   - `/resume`: open an interactive picker of the project's 12 newest saved conversations (takes) or pass `/resume <take-id | index>` to reload its full history live.
   - `/effort`: pick or set reasoning effort (`auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
-  - `/access [ask | project | full]`: say or change [what the agent may do without asking](REFERENCE.md#how-much-the-agent-may-do), for this conversation and the next ones.
+  - `/access [ask | project | full | network on|off]`, or `/perm`: say or change [what the agent may do without asking](REFERENCE.md#how-much-the-agent-may-do), for this conversation and the next ones.
   - `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` (or `/until off`): arm or disarm the autonomous Keep-Rolling verification loop mid-conversation.
   - `/web` (or `/studio`): teleport the active saved conversation directly into Web / Desktop Studio with auto-resume.
   - `/undo [list | id]` and `/redo`: revert or re-apply the files of a turn, not an app's saved data (stored outside the repo so `git status` stays clean, even in non-Git projects). Refused while a turn runs in the project, also in another process. A turn in which Recodeing was killed goes back [up to the call that was running](REFERENCE.md#taking-back-a-turn), and you are told which one that was. `recode undo` does the same [from the command line](REFERENCE.md#taking-back-a-turn).

@@ -2,6 +2,7 @@
 
 use crate::commands;
 use crate::mapping::{self, ToolCalls};
+use crate::permission;
 use crate::prompt::{PromptError, prompt_text};
 use agent_client_protocol::v1::schema::{
     ContentBlock, PromptResponse, RequestPermissionRequest, SessionId, SessionNotification,
@@ -364,12 +365,12 @@ fn ask_permission(
     let permission = RequestPermissionRequest::new(
         id.clone(),
         ToolCallUpdate::new(request.call_id.clone(), fields),
-        mapping::permission_options(),
+        permission::permission_options(&request.question),
     );
     // Sent here, in order after the updates above; only the wait for the answer runs apart.
     let reply = connection.send_request(permission);
     permissions.spawn(async move {
-        let answer = mapping::permission_answer(reply.block_task().await);
+        let answer = permission::permission_answer(reply.block_task().await);
         // An error means the turn stopped waiting; that call did not run.
         let _ = request.answer(answer);
     });

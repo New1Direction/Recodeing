@@ -27,6 +27,7 @@ mod compaction;
 mod delegate;
 mod error;
 pub mod eval;
+mod folder_network;
 mod helper_output;
 mod history;
 pub mod imorb;
@@ -393,6 +394,8 @@ pub struct Agent {
     execution: recode_tools::ExecutionOptions,
     /// The programs the person allowed to run outside the sandbox.
     outside_sandbox: outside_sandbox::OutsideSandbox,
+    /// Whether the person lets this folder's commands use the network, in the sandbox.
+    folder_network: folder_network::FolderNetwork,
     session: Option<Session>,
     guidance_checked: bool,
     pending_guidance: Option<String>,

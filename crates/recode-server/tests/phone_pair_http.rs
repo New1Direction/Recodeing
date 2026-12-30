@@ -102,6 +102,10 @@ async fn qr_phone_pairing_single_use_ticket_remote_proxy_and_revocation_work_end
         .expect("start json");
     assert_eq!(started["active"], true);
     assert_eq!(started["ticket_active"], true);
+    // Commands are kept from the dashboard and from what it opens for the phone.
+    let servers =
+        recode_ext::own_servers::running(&temp.path().join("recode-home/data/servers")).unwrap();
+    assert_eq!(servers.ports.len(), 2, "{servers:?}");
     let pair_url = started["selected_url"]
         .as_str()
         .expect("selected_url")

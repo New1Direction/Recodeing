@@ -3,6 +3,7 @@
 use crate::plain_chat::bounded_input_line;
 use crate::terminal::terminal_safe;
 use recode_core::{Answer, Question};
+use recode_gate::OPTION_ALLOW_NETWORK;
 use std::io::{self, Write};
 
 pub(crate) fn prompt_permission(question: &Question) -> Answer {
@@ -10,7 +11,11 @@ pub(crate) fn prompt_permission(question: &Question) -> Answer {
     if let Some(detail) = &question.detail {
         eprintln!("{}", terminal_safe(detail));
     }
-    eprint!("Allow? [y/N] ");
+    let offers_network = question.options.iter().any(|o| o == OPTION_ALLOW_NETWORK);
+    match offers_network {
+        true => eprint!("Allow? [y/N, or network for \"{OPTION_ALLOW_NETWORK}\"] "),
+        false => eprint!("Allow? [y/N] "),
+    }
     if io::stderr().flush().is_err() {
         return Answer::Unavailable;
     }
@@ -18,8 +23,18 @@ pub(crate) fn prompt_permission(question: &Question) -> Answer {
     match io::stdin().read_line(&mut answer) {
         Ok(0) | Err(_) => Answer::Unavailable,
         Ok(_) => Answer::Chose {
-            value: answer.trim().to_string(),
+            value: typed_permission(&answer, offers_network),
         },
+    }
+}
+
+/// What was typed, as the gate reads it. `network` is short for the answer of that name where it is offered.
+fn typed_permission(typed: &str, offers_network: bool) -> String {
+    match typed.trim() {
+        word if offers_network && word.eq_ignore_ascii_case("network") => {
+            OPTION_ALLOW_NETWORK.to_string()
+        }
+        typed => typed.to_string(),
     }
 }
 

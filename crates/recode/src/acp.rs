@@ -8,6 +8,7 @@
 //! `session/request_permission`. So the `approval_unavailable` refusal, meant for runs that
 //! cannot ask, does not apply here.
 
+use crate::folder_network::FolderNetwork;
 use crate::permissions::{self, Permissions, UserChoice};
 use crate::providers::saved_default;
 use crate::{
@@ -192,7 +193,8 @@ fn permissions_for(
     args: &AcpArgs,
     loaded: &SessionSettings,
     settings: &Settings,
-) -> Result<Permissions, OpenError> {
+    root: &Path,
+) -> Result<(Permissions, FolderNetwork), OpenError> {
     let perms = permissions::resolve(
         false,
         args.gate,
@@ -203,11 +205,14 @@ fn permissions_for(
     perms
         .host_network_check()
         .map_err(|error| failed("booth_network_unsupported", format!("{error:#}")))?;
+    let read = (loaded.loaded.as_ref(), settings);
+    let folder_network = FolderNetwork::of_run(&perms, !args.no_save, read, root);
+    let perms = perms.with_folder(&folder_network.rule);
     eprintln!("[acp: {}]", perms.summary());
     if let Some(notice) = perms.host_booth_notice(false) {
         eprintln!("[acp: {}]", crate::terminal_safe(&notice));
     }
-    Ok(perms)
+    Ok((perms, folder_network))
 }
 
 /// Builds a session's agent. With `resume`, it goes on in that saved conversation, as `--resume`
@@ -230,7 +235,7 @@ async fn open(
     let dirs = Dirs::from_env().ok();
     let loaded = SessionSettings::load(dirs.as_ref(), &root)?;
     let settings = &loaded.settings;
-    let perms = permissions_for(&args, &loaded, settings)?;
+    let (perms, folder_network) = permissions_for(&args, &loaded, settings, &root)?;
     let (provider, model) =
         model_for(&args, settings).map_err(|error| OpenError::NoModel(format!("{error:#}")))?;
     let home = std::env::var_os("HOME")
@@ -238,6 +243,7 @@ async fn open(
         .unwrap_or_else(|| root.clone());
     let mut agent = Agent::new(provider, model, &root, &home).map_err(agent_error)?;
     configure(&mut agent, &args, &loaded, &perms, &root, &home)?;
+    folder_network.give_to(&mut agent);
     match dirs.clone() {
         Some(user_dirs) => {
             crate::riff_cli::enable(&mut agent, user_dirs, settings, &Default::default());
@@ -334,7 +340,7 @@ fn configure(
     agent.set_execution_options(ExecutionOptions {
         booth: perms.booth.into(),
         launcher: Some(launcher),
-        network: perms.network,
+        network: perms.run_network,
         writable_roots,
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,

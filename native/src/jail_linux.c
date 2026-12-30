@@ -387,6 +387,9 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->net_loopback = 0;
   /* Landlock grants reads by place, beneath a directory, and has no way to take one back. */
   caps->hide_reads = 0;
+  /* Landlock can only list the ports a command may connect to, not one that it may not, and says
+   * nothing about Unix sockets by name. */
+  caps->net_refuse = 0;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s",
            landlock && seccomp ? "landlock+seccomp" : landlock ? "landlock" : seccomp ? "seccomp" : "none");
   if (landlock) {
@@ -402,7 +405,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
 
 rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
   /* An early answer for the caller. The launcher checks again, with the command's TMPDIR. */
-  if (plan->hidden.len > 0 || plan->git.len > 0) return RCN_E_UNSUPPORTED;
+  if (plan->hidden.len > 0 || plan->git.len > 0 || plan->ports.len > 0 || plan->sockets.len > 0) return RCN_E_UNSUPPORTED;
   rcn_strlist temps = {0};
   rcn_status status = RCN_OK;
   if (collect_temp_dirs(plan, &temps, 0) != 0) {
@@ -425,6 +428,10 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   }
   if (plan->git.len > 0) {
     snprintf(why, why_cap, "Landlock cannot keep `.git` read-only inside a writable area");
+    return -1;
+  }
+  if (plan->ports.len > 0 || plan->sockets.len > 0) {
+    snprintf(why, why_cap, "Landlock cannot refuse one port or socket while the network is on");
     return -1;
   }
   rcn_strlist temps = {0};

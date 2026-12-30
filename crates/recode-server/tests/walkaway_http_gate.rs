@@ -57,9 +57,11 @@ async fn start_dashboard(
         ui_dir: None,
         pressings_origin: None,
     };
-    // Walk Away is a labs feature, so this run turns labs on.
+    // Walk Away is a labs feature, so this run turns labs on. What the dashboard notes stays beside the
+    // project, not in the folders of whoever runs the test.
     let labs_on = CloudBindOptions {
         labs: Some(true),
+        recode_home: Some(repo.path().join(".git/recode-home")),
         ..CloudBindOptions::from_env()
     };
     let dashboard = Dashboard::bind_with_cloud(config, labs_on)

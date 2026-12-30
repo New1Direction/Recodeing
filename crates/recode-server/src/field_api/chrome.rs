@@ -1,6 +1,7 @@
 //! Finding Chrome, starting it and listing its tabs.
 
 use super::{FieldSession, Profile, VIEWPORT_HEIGHT, VIEWPORT_WIDTH};
+use crate::Shared;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -133,11 +134,12 @@ async fn first_page(client: &reqwest::Client, port: u16) -> Option<(String, Stri
 
 /// A fresh `profile` is removed when this fails.
 pub(super) async fn spawn_chrome_once(
-    client: &reqwest::Client,
+    state: &Shared,
     bin: &Path,
     profile: Profile,
     visible: bool,
 ) -> Result<FieldSession, String> {
+    let client = &state.http_client;
     std::fs::create_dir_all(profile.path())
         .map_err(|e| format!("Failed creating the Field Chrome profile: {e}"))?;
 
@@ -163,6 +165,8 @@ pub(super) async fn spawn_chrome_once(
     let port = parsed_ws
         .port()
         .ok_or_else(|| "Chrome DevTools URL missing port.".to_string())?;
+    // Whoever drives this browser can open the dashboard in it.
+    let record = state.note_server(port).map_err(|error| error.to_string())?;
 
     let Some((target_id, page_ws)) = first_page(client, port).await else {
         let _ = child.kill().await;
@@ -181,6 +185,7 @@ pub(super) async fn spawn_chrome_once(
         cdp_port: port,
         active_target_id: target_id,
         profile,
+        _record: record,
         visible,
         url: "about:blank".to_string(),
         title: "New Agent Tab".to_string(),

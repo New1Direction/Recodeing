@@ -3377,7 +3377,7 @@
     },
     {
       "id": "booth-environment",
-      "name": "What a command's environment holds: a fixed list, booth.env_allow, a Go cache",
+      "name": "What a command's environment holds: a fixed list, booth.env_allow, a Go and an npm cache, no retries without the network",
       "group": "safety",
       "tier": "core",
       "part": "always",
@@ -3392,11 +3392,14 @@
       "files": [
         "crates/recode-tools/src/command/environment.rs",
         "crates/recode-tools/src/command/env_allow.rs",
-        "crates/recode-tools/src/command/go_cache.rs"
+        "crates/recode-tools/src/command/go_cache.rs",
+        "crates/recode-tools/src/command/tool_cache.rs",
+        "crates/recode-tools/src/command/npm_cache.rs"
       ],
       "tests": [
         "crates/recode/tests/env_allow_cli.rs",
-        "crates/recode/tests/go_in_booth.rs"
+        "crates/recode/tests/go_in_booth.rs",
+        "crates/recode/tests/tools_in_booth.rs"
       ],
       "depends_on": [
         "sandbox-booth"
@@ -3726,7 +3729,7 @@
     },
     {
       "id": "outside-sandbox",
-      "name": "A command may ask to run outside the sandbox; the person can allow a program per project",
+      "name": "A command may ask to run outside the sandbox; the person can allow the network for the folder, or a program outside",
       "group": "safety",
       "tier": "core",
       "part": "always",
@@ -3740,13 +3743,18 @@
       "files": [
         "crates/recode-gate/src/outside_sandbox.rs",
         "crates/recode-agent/src/outside_sandbox.rs",
-        "crates/recode-ext/src/allowed_outside.rs"
+        "crates/recode-ext/src/allowed_outside.rs",
+        "crates/recode/src/folder_network.rs",
+        "crates/recode-agent/src/folder_network.rs",
+        "crates/recode-ext/src/folder_network.rs",
+        "crates/recode-server/src/folder_network.rs"
       ],
       "tests": [
         "crates/recode-gate/tests/outside_sandbox.rs",
         "crates/recode-agent/tests/outside_sandbox.rs",
         "crates/recode/tests/outside_sandbox_cli.rs",
-        "crates/recode-tools/tests/outside_sandbox.rs"
+        "crates/recode-tools/tests/outside_sandbox.rs",
+        "crates/recode-agent/tests/folder_network.rs"
       ],
       "depends_on": [
         "sandbox-booth",
@@ -3930,7 +3938,8 @@
         "crates/recode-ffi/src/process.rs",
         "crates/recode-tools/src/command/options.rs",
         "crates/recode-tools/src/command/booth_hint.rs",
-        "crates/recode-core/src/booth_platform.rs"
+        "crates/recode-core/src/booth_platform.rs",
+        "crates/recode-ext/src/own_servers.rs"
       ],
       "tests": [
         "native/tests/test_jail.c",
@@ -3939,7 +3948,9 @@
         "crates/recode/tests/booth_places.rs",
         "crates/recode-tools/tests/replaced_project.rs",
         "crates/recode-core/tests/booth_defaults.rs",
-        "crates/recode/tests/go_in_booth.rs"
+        "crates/recode/tests/go_in_booth.rs",
+        "native/tests/test_jail_ports.c",
+        "crates/recode/tests/own_servers.rs"
       ],
       "depends_on": [
         "native-process-layer"
@@ -7966,7 +7977,8 @@
         "crates/recode-acp/src/prompt.rs",
         "crates/recode-acp/src/error.rs",
         "crates/recode/src/acp.rs",
-        "crates/recode-agent/src/replay.rs"
+        "crates/recode-agent/src/replay.rs",
+        "crates/recode-acp/src/permission.rs"
       ],
       "tests": [
         "crates/recode/tests/acp_cli.rs",
@@ -9793,7 +9805,8 @@
           "recode --full-access"
         ],
         "terminal_slash_commands": [
-          "/access"
+          "/access",
+          "/perm"
         ],
         "page_webmcp_tools": [
           "recode.set_permission_mode"

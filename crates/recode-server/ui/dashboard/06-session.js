@@ -79,11 +79,13 @@ function waitingWords() {
 
 /** How far each answer to a permission question goes. */
 function howFar(options, shownChange) {
-  const { always, program } = globalThis.RecodeChangeReview?.permissionAnswers?.(options) ?? {};
-  const once = `${shownChange ? "This is exactly what would change. " : ""}Allow once is for only this one.`;
-  if (program) return `${once} Always allow is for every ${program} command in this project.`;
-  if (always) return `${once} The other answer lets every command in this folder use the internet. They stay in the sandbox.`;
-  return once;
+  const { network, program } = globalThis.RecodeChangeReview?.permissionAnswers?.(options) ?? {};
+  return [
+    shownChange && "This is exactly what would change.",
+    "Allow once is for only this one.",
+    network && "Allow the network lets every command in this folder use the internet, and they stay in the sandbox.",
+    program && `Always allow is for every ${program} command in this project.`,
+  ].filter(Boolean).join(" ");
 }
 
 /** Shows what the agent of the chat on the screen asks, if it asks something. */

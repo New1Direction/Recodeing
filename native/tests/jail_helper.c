@@ -103,6 +103,24 @@ static int helper_ip(int type, const char *host, const char *port) {
   return result;
 }
 
+/* Connect to each port of the list `ports` ("80,81") at `host`, an IPv4 or IPv6 address, and print a
+ * letter for each: w when it worked, r when it was refused, b for anything else. */
+static int helper_reach(const char *host, const char *ports) {
+  for (const char *p = ports; p != NULL && *p != '\0'; p = strchr(p, ',') != NULL ? strchr(p, ',') + 1 : NULL) {
+    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons((uint16_t)strtoul(p, NULL, 10))};
+    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = v4.sin_port};
+    int is_v4 = inet_pton(AF_INET, host, &v4.sin_addr) == 1;
+    if (!is_v4 && inet_pton(AF_INET6, host, &v6.sin6_addr) != 1) return BROKEN;
+    int fd = socket(is_v4 ? AF_INET : AF_INET6, SOCK_STREAM, 0);
+    int rc = -1;
+    if (fd >= 0) rc = is_v4 ? connect(fd, (struct sockaddr *)&v4, sizeof v4) : connect(fd, (struct sockaddr *)&v6, sizeof v6);
+    putchar("wrb"[verdict(rc)]);
+    if (fd >= 0) close(fd);
+  }
+  putchar('\n');
+  return WORKED;
+}
+
 /* Start a TCP connection without waiting for the answer. That is enough to learn whether the jail
  * lets the attempt leave, and it cannot hang on an address nobody answers at. */
 static int helper_tcp_start(const char *host, const char *port) {
@@ -267,6 +285,7 @@ int helper_main(int argc, char **argv) {
   if (strcmp(op, "tcp") == 0) return helper_ip(SOCK_STREAM, a, b);
   if (strcmp(op, "udp") == 0) return helper_ip(SOCK_DGRAM, a, b);
   if (strcmp(op, "tcpstart") == 0) return helper_tcp_start(a, b);
+  if (strcmp(op, "reach") == 0) return helper_reach(a, b);
 #ifdef __APPLE__
   /* An atomic exchange of two names: a rename in both directions at once. */
   if (strcmp(op, "swap") == 0) return verdict(renamex_np(a, b, RENAME_SWAP));

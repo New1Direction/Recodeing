@@ -81,8 +81,9 @@ impl Agent {
             duration_ms,
         });
         on_update(Update::ToolResult(&output));
-        if let Some(notice) = self.outside_sandbox.take_notice() {
-            on_update(Update::Notice(&notice));
+        let programs = self.outside_sandbox.take_notice();
+        for notice in programs.iter().chain(&self.folder_network.take_notices()) {
+            on_update(Update::Notice(notice));
         }
         if call.name == "ask_choice"
             && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
@@ -199,6 +200,8 @@ impl Agent {
             self.execution.booth,
             recode_tools::Booth::Auto | recode_tools::Booth::Required
         );
+        let mut kept_in = self.tries_inside_first(call, &facts);
+        facts.outside_sandbox &= !kept_in;
         // A tool can report several paths rather than a single `input.path`. Apply the same
         // swarm restrictions to every prepared read and write before the tool can run.
         if !matches!(self.profile, AgentProfile::Normal)
@@ -254,11 +257,15 @@ impl Agent {
         } else {
             spec
         };
-        let request = GateRequest::new(call, gate_spec, &facts);
+        let offers_network = self.folder_network.is_offered(self.execution.network);
+        let request = GateRequest::new(call, gate_spec, &facts).offers_network(offers_network);
         let refused = self.admit(request, (can_ask, approvals), ask, cancel);
         if let Some(refused) = refused.await? {
             return Ok(BuiltinPrepared::Finish(refused));
         }
+        // The person may have allowed the network instead of what the call asked for.
+        kept_in |= self.folder_network.takes_kept_in(call);
+        facts.outside_sandbox &= !kept_in;
         // Everything in the scratch folder was made during this session.
         if scratch.is_none()
             && let Some(refusal) = self.refusal_until_read(&prepared)
@@ -273,6 +280,9 @@ impl Agent {
         // The gate allowed a call that asked to leave the sandbox: the person said yes
         // to this call, or had already allowed its programs.
         options.outside_sandbox_approved = facts.outside_sandbox;
+        options.kept_in_sandbox = kept_in;
+        options.network = self.command_network();
+        self.note_run_inside(call, &facts);
         // Only tools that may spawn a sandboxed command need credential-store deny lists.
         let needs_command_unreadable = match call.name.as_str() {
             "execute_command" | "write_file" => true,

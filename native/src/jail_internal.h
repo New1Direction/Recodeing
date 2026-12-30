@@ -33,6 +33,8 @@ typedef struct rcn_jail_plan {
   rcn_strlist git;     /* not empty: nothing named `.git`, nor git's code paths, may be made or changed */
   rcn_strlist home;    /* the person's home folder: empty, or one path */
   rcn_strlist kept;    /* more of it that stays as it is; the tail of one may not exist yet, or be a link */
+  rcn_strlist ports;   /* refused ports, each as its decimal digits */
+  rcn_strlist sockets; /* refused Unix sockets; the tail of one may not exist yet */
 } rcn_jail_plan;
 
 /* The home folder, when a writable root is it or holds it: then only a part of that root may be written, see home_root

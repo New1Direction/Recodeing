@@ -79,6 +79,9 @@ pub struct ExecutionOptions {
     /// The person approved this one command to run outside the booth. Set for a single call,
     /// after the gate allowed it; it has no effect on a command that did not ask.
     pub outside_sandbox_approved: bool,
+    /// This one command asked to run outside the booth and stays in it, because the person allowed the
+    /// network in this folder instead. Its result says so.
+    pub kept_in_sandbox: bool,
 }
 
 impl ExecutionOptions {

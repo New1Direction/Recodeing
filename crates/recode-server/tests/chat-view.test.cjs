@@ -9,6 +9,7 @@ const ended = [system("turn_finished", { stop_reason: "end_turn" }), system("idl
 const caughtUp = dashboard("caught_up", { working: false });
 const DETAIL = "```sh\ngh pr list\n```\nin `/work/shop`\n\nWhy you are being asked:\n- it asks to run outside the sandbox\n";
 const ALWAYS = "Always allow gh outside the sandbox";
+const NETWORK = "Allow the network in this folder";
 const permission = (options, title = "Run this command outside the sandbox?") =>
   system("ask", { id: "q1", question: { kind: "permission", title, detail: DETAIL, options, allow_other: false } });
 
@@ -55,7 +56,7 @@ test("a question of the agent stands between the thread and the message box", as
 });
 
 test("the key that stands on an answer gives that answer", async () => {
-  for (const options of [["Allow once", ALWAYS, "Deny"], ["Allow once", "Deny"]]) {
+  for (const options of [["Allow once", NETWORK, ALWAYS, "Deny"], ["Allow once", ALWAYS, "Deny"], ["Allow once", "Deny"]]) {
     for (const wanted of options) {
       const { page, a } = await atWork();
       page.load("change-review.js");
@@ -93,13 +94,18 @@ test("why the agent asks is a list, and closing a permission question is saying 
 });
 
 test("the network can be allowed for the folder in the question itself", async () => {
-  const { page, a } = await atWork();
-  page.load("change-review.js");
-  a.keep(permission(["Allow once", "Allow the network in this folder", "Deny"], "Let this command use the internet?"));
-  assert.equal(page.$("question").hidden, false);
-  assert.match(page.$("question-hint").textContent, /in this folder.*stay in the sandbox/);
-  page.$("question-options").children[1].click();
-  assert.equal(a.got.at(-1).value, "Allow the network in this folder");
+  for (const [between, said] of [
+    [[NETWORK], /only this one.*in this folder.*stay in the sandbox\.$/],
+    [[NETWORK, ALWAYS], /only this one.*in this folder.*stay in the sandbox.*every gh command in this project/],
+  ]) {
+    const { page, a } = await atWork();
+    page.load("change-review.js");
+    a.keep(permission(["Allow once", ...between, "Deny"]));
+    assert.equal(page.$("question").hidden, false);
+    assert.match(page.$("question-hint").textContent, said);
+    page.$("question-options").children[1].click();
+    assert.equal(a.got.at(-1).value, NETWORK);
+  }
 });
 
 test("a question that is no permission has no way to fewer questions", async () => {

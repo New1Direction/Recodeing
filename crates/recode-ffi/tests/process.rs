@@ -171,6 +171,8 @@ fn jail_wrapper_hides_paths_only_where_the_host_can() {
             home: None,
             home_kept: &[],
             network: BoothNetwork::Deny,
+            refused_ports: &[],
+            refused_sockets: &[],
         };
         wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &args)
     };
@@ -230,6 +232,8 @@ fn a_link_that_took_the_place_of_a_folder_above_the_project_is_refused() {
         home: None,
         home_kept: &[],
         network: BoothNetwork::Deny,
+        refused_ports: &[],
+        refused_sockets: &[],
     };
     let wrapped = || wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &["true".into()]);
     let as_it_was = wrapped().unwrap();
@@ -324,5 +328,65 @@ fn file_metadata_queries_detect_clean_and_marked_regular_files() {
         if chmod_status.success() {
             assert!(recode_ffi::file_has_acls(&acl_file).unwrap());
         }
+    }
+}
+
+#[test]
+fn servers_a_command_must_not_reach_go_into_the_jail_or_are_refused() {
+    use recode_core::config::BoothNetwork;
+    use recode_ffi::{JailPolicy, NativeError, wrap_jail_with_policy};
+    use std::path::{Path, PathBuf};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let socket = [root.join("tui.sock")];
+    let wrap = |refused_ports: &[u16], refused_sockets: &[PathBuf]| {
+        let policy = JailPolicy {
+            root: &root,
+            writable: &[],
+            protected: &[],
+            unreadable: &[],
+            git_guard: false,
+            home: None,
+            home_kept: &[],
+            network: BoothNetwork::Allow,
+            refused_ports,
+            refused_sockets,
+        };
+        wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &["true".into()])
+    };
+
+    // The native list ends at a 0, so one in the middle would drop what follows without a word.
+    assert!(matches!(
+        wrap(&[8080, 0, 9090], &[]),
+        Err(NativeError::Invalid("refused port"))
+    ));
+    let nul = PathBuf::from(OsString::from_vec(b"bad\0path".to_vec()));
+    assert!(matches!(
+        wrap(&[], &[nul]),
+        Err(NativeError::Invalid("refused socket"))
+    ));
+
+    let caps = recode_ffi::probe_jail().unwrap();
+    assert_eq!(recode_ffi::can_refuse_servers(), caps.net_refuse);
+    if !caps.fs_confine {
+        return;
+    }
+    assert!(!wrap(&[], &[]).unwrap().contains(&"--no-port".into()));
+    let wrapped = wrap(&[8080, 9090], &socket);
+    if cfg!(target_os = "macos") {
+        let wrapped = wrapped.unwrap();
+        let given = |name: &str| -> Vec<OsString> {
+            let pairs = wrapped.windows(2).filter(|pair| pair[0] == name);
+            pairs.map(|pair| pair[1].clone()).collect()
+        };
+        assert_eq!(given("--no-port"), ["8080", "9090"]);
+        assert_eq!(given("--no-socket"), [socket[0].as_os_str()]);
+    } else {
+        // Landlock cannot refuse one server among all, so the request is refused, never ignored.
+        assert!(
+            matches!(wrapped, Err(NativeError::Native { status: -4, .. })),
+            "{wrapped:?}"
+        );
     }
 }

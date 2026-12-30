@@ -32,8 +32,9 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/effort", "Pick or set reasoning effort (auto|low..max)"),
     (
         "/access",
-        "What the agent may do without asking (ask | project | full)",
+        "What the agent may do without asking (ask | project | full | network on|off)",
     ),
+    ("/perm", "The same as /access"),
     (
         "/until",
         "Keep rolling until check passes (/until <cmd> | off)",
@@ -465,8 +466,12 @@ impl AppState {
             return Some(self.rewind_slash(&trimmed["/rewind".len()..]));
         }
 
-        if trimmed == "/access" || trimmed.starts_with("/access ") {
-            return Some(self.access_slash(&trimmed["/access".len()..]));
+        for name in ["/access", "/perm"] {
+            if let Some(rest) = trimmed.strip_prefix(name)
+                && (rest.is_empty() || rest.starts_with(' '))
+            {
+                return Some(self.access_slash(rest));
+            }
         }
 
         if trimmed == "/effort" || trimmed.starts_with("/effort ") {

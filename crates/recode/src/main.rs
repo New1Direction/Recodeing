@@ -26,6 +26,7 @@ mod eval_cli;
 mod evaluation;
 mod fixtures_cli;
 mod flags;
+mod folder_network;
 use flags::{BoothArg, BoothNetworkArg, GateArg, ProviderArg, provider_arg_name};
 mod github_cli;
 mod helper_print;
@@ -117,7 +118,7 @@ fn main() -> Result<()> {
 
 async fn run_command(command: Command) -> Result<()> {
     match command {
-        Command::Access { level } => access::command(level),
+        Command::Access { what, switch } => access::command(what, switch),
         Command::Capabilities => line::print_capabilities(),
         cmd @ (Command::Dashboard { .. } | Command::Desktop { .. }) => {
             dashboard_start::run(cmd).await
@@ -204,14 +205,18 @@ async fn run_cli(mut args: Args) -> Result<()> {
     let run_settings = RunSettings::load(&folders.cwd, &args.spend)?;
     let settings = &run_settings.settings;
     let (perms, mcp_notice) = permissions::for_run(&args, &run_settings)?;
+    let settings_read = (run_settings.loaded.as_ref(), settings);
+    let folder_network =
+        folder_network::FolderNetwork::of_run(&perms, !args.no_save, settings_read, &folders.cwd);
     let choice = ModelChoice::of_run(&args, &folders.cwd).await?;
     let provider = make_provider_with_settings(choice.provider, args.mock.as_deref(), settings)?;
     let booth_writable = perms.booth_writable(&settings.booth, &folders.home)?;
     let connection = choice.connected(provider, args.mock.is_some())?;
     let allowed = Allowed {
-        modes: perms,
+        modes: perms.with_folder(&folder_network.rule),
         booth_writable,
         mcp_notice,
+        folder_network,
     };
     if args.eval {
         return eval_cli::run(&args, settings, connection).await;

@@ -68,7 +68,7 @@ redirect Recodeing's host Git operations to another repository or run attacker G
 on Linux as well as macOS; unregistered folders are refused. A command may
 write inside the project's `.git` folder, so it can commit, branch, stash and tag. On macOS the sandbox keeps what git runs or
 follows later as it is, by name, in every place a command may write: the project, folders you
-add with `booth.writable`, the temp folder, and for Go commands [a build cache of the project's
+add with `booth.writable`, the temp folder, and for Go and npm commands [a cache of the project's
 own](REFERENCE.md#go-in-the-booth). Nothing named `.git` can be made or changed: a repository
 has hooks and settings of its own, and once it is listed in the project's index a plain `git
 status` runs them. The temp folder is covered because a repository built there could be moved
@@ -112,8 +112,8 @@ fails inside the booth; the agent is told why, and can ask to run that command
 your ssh agent, so a credential kept there (the `gh` token by default, or what git's
 `osxkeychain` helper stores) is within its reach. Hard links made before the run, backups and
 synced copies of a store are not covered, and of the links in a store only those directly inside
-it that lead elsewhere in your home folder are followed (32 at most, among its first 256 entries). The network is off inside it unless you pass `--booth-network` or set
-`booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
+it that lead elsewhere in your home folder are followed (32 at most, among its first 256 entries). The network is off inside it unless you pass `--booth-network`, [allow it for
+the folder](#the-network-of-a-folder) or set `booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
 commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,
 `--full-auto` or your settings file) with either MCP selection flag, because the booth cannot
@@ -235,6 +235,8 @@ needs the network or a file outside the project. The agent can send such a comma
   no mode answers for you. The question shows the exact command and the folder it runs in.
 - **Allow once** runs that one call outside the booth. **Allow this exact command for the rest
   of the take** (terminal only) does what it says. **Deny** refuses it; the agent may go on.
+- **Allow the network in this folder** keeps the command inside the booth and turns the network on
+  for this folder's commands, from now on ([below](#the-network-of-a-folder)).
 - **Always allow `<program>` outside the sandbox** is offered for a plainly named program, such
   as `gh` in `gh pr list`. It is saved for this project in
   `~/.local/share/recode/outside-sandbox.json` (or under `RECODE_HOME/data`), and later commands
@@ -275,9 +277,61 @@ Limits:
 - The terminal question shows the first 4000 characters of a command and says so when it is
   longer. Read the whole command before you allow one that long.
 - The saved list is keyed by the project's folder path. A work copy, a swarm worker and a helper
-  do not read it.
+  do not read it, nor the answer about the network.
 - A command that asked and was approved is not undone or rolled back by the booth: review what
   it is about to do before you allow it.
+
+### The network of a folder
+
+Most commands that ask to leave the booth want the network and nothing else. **Allow the network in this
+folder** is the smaller yes: the command runs inside the booth with the network on, and so do later commands in
+this folder, without a question. They still cannot change files elsewhere. `recode access network on|off` and
+`/access network on|off` in the terminal do the same ahead of time or take it back.
+
+The answer is kept in `sandbox-network.json`, next to `outside-sandbox.json`, for the terminal, the page, single
+runs and editors. It is offered only where it would count: not when the network is on already, when
+`--booth-network` was given, or when the project's own settings ask for `deny` or `loopback`. Those stay
+stricter than your answer.
+
+While it holds, a command that asks to leave the booth runs in it first, and its result says so. When the same
+command asks again, that was not enough, and you get the question as it was, without this answer. Programs you
+always allow outside still leave.
+
+Limits:
+
+- A command with the network on can send whatever it can read to any computer: the project, and the rest of your
+  files except the credential stores that macOS hides. On Linux it can read those too. On macOS it can reach
+  the keychain and your ssh agent, as with `--booth-network allow`.
+- It is on or off. There is no list of addresses.
+- A command that ran in the booth first and then outside it has run twice.
+- A folder is its path. A folder in it, a linked worktree and a moved folder each have an answer of their own.
+- Helpers, swarm workers and worktree tasks keep the network the run was started with, without your answer.
+- Another conversation that is already open sees a change at its next start. The page starts its agents again.
+- A file that cannot be read allows nothing and is left as it is. You are told, and an answer you give meanwhile
+  lasts for that conversation.
+
+### Recodeing's own servers
+
+A command with the network on could otherwise open the dashboard's port, look for its token, and give itself more
+rights than you did. On macOS the booth refuses it every port on which one of your Recodeing programs listens: the
+dashboard that started it or another one, its phone and invitation doors, its preview browser, and the
+terminal's MCP socket. Other servers on this machine can be reached as before. Each of them notes its port in
+`servers` in your data folder while it runs. Commands cannot write there, and notes of programs that are gone
+are removed. When the notes cannot be read, a command with the network on does not start.
+
+**This does not hold on Linux.** Its sandbox cannot refuse single ports, so there a command with the network on
+can reach the dashboard. Leave the network off on Linux while a dashboard is open, if that matters to you.
+
+Limits:
+
+- The ports are read when a command starts. One that is already running can reach a dashboard you open later.
+- A refused port is refused on every computer, not only this one, for as long as the dashboard runs. The
+  dashboard's port is a random high one unless you choose it.
+- Only programs of this version with the same data folder are known: not an older Recodeing, nor one started with
+  another `RECODE_HOME`.
+- A program of yours outside the booth that passes connections on, such as a local proxy or Docker, can be asked
+  to open the port for a command.
+- A command that runs outside the booth can reach everything.
 
 ## What a project cannot do on its own
 
@@ -537,8 +591,9 @@ In the first two rows it also skips the question about a public key in the app's
 Such a request needs the token of the dashboard. No page of the dashboard sends the parameter. A paired phone
 cannot: what it may ask for is a fixed list, without these requests. A command of the agent is not given the
 token, and in the sandbox with its network off it cannot reach the dashboard. With the network on
-(`loopback` or `allow`), or outside the sandbox, it could, because a program that runs as you can find the
-token, for example in the environment of Recodeing's own processes.
+(`loopback` or `allow`) it still cannot [on macOS](#recodeings-own-servers). On Linux, or outside the sandbox, it
+could, because a program that runs as you can find the token, for example in the environment of Recodeing's own
+processes.
 
 **Limits:** it knows the shapes above and those below, no others, and does not see into archives. An address
 that can only be reached with a password that you type, or through a remote helper of its own

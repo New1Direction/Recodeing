@@ -223,16 +223,19 @@ test("an edit shows unchanged lines as context, not as removed and added", () =>
   assert.ok(shown.includes("+    check()"));
 });
 
-test("a permission request may offer once and no, and one lasting answer about the sandbox", () => {
-  assert.deepEqual(review.permissionAnswers(["Allow once", "Deny"]), { always: null, program: null });
-  assert.deepEqual(
-    review.permissionAnswers(["Allow once", "Always allow gh outside the sandbox", "Deny"]),
-    { always: "Always allow gh outside the sandbox", program: "gh" },
-  );
-  assert.equal(
-    review.permissionAnswers(["Allow once", "Always allow cargo-nextest outside the sandbox", "Deny"]).program,
-    "cargo-nextest",
-  );
+test("a permission request may offer once and no, and lasting answers about the sandbox between them", () => {
+  const NETWORK = "Allow the network in this folder";
+  const program = (name) => `Always allow ${name} outside the sandbox`;
+  for (const [between, network, name] of [
+    [[], false, null],
+    [[program("gh")], false, "gh"],
+    [[program("cargo-nextest")], false, "cargo-nextest"],
+    [[NETWORK], true, null],
+    [[NETWORK, program("npm")], true, "npm"],
+  ]) {
+    const options = ["Allow once", ...between, "Deny"];
+    assert.deepEqual(review.permissionAnswers(options), { network, program: name }, JSON.stringify(options));
+  }
 });
 
 test("any other set of permission answers is refused", () => {
@@ -246,6 +249,9 @@ test("any other set of permission answers is refused", () => {
     ["Allow once", "Always allow ../gh outside the sandbox", "Deny"],
     ["Allow once", "Always allow <b>gh</b> outside the sandbox", "Deny"],
     ["Allow once", "Always allow gh outside the sandbox", "Always allow npm outside the sandbox", "Deny"],
+    ["Allow once", "Allow the network in this folder", "Allow the network in this folder", "Deny"],
+    ["Allow once", "Always allow gh outside the sandbox", "Allow the network in this folder", "Deny"],
+    ["Allow once", "Allow the network in this folder", "Allow write_file for the rest of the take", "Deny"],
     ["Allow once", 7, "Deny"],
   ]) {
     assert.equal(review.permissionAnswers(options), null, JSON.stringify(options));

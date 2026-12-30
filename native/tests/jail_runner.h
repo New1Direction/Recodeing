@@ -42,6 +42,8 @@ static struct {
   const char *const *hidden;
   const char *home;
   const char *const *kept;
+  const uint16_t *ports;
+  const char *const *sockets;
 } g_jail;
 
 #define CMD(...) ((const char *const[]){__VA_ARGS__, NULL})
@@ -150,7 +152,9 @@ static int in_jail_silently(const char *cwd, const char *const *cmd) {
                         .protected_paths = g_jail.guards,
                         .unreadable_paths = g_jail.hidden,
                         .home_root = g_jail.home,
-                        .home_kept = g_jail.kept};
+                        .home_kept = g_jail.kept,
+                        .refused_ports = g_jail.ports,
+                        .refused_sockets = g_jail.sockets};
   char **argv = NULL;
   rcn_status status = rcn_jail_wrap(g_self, &opts, cmd, &argv);
   if (status != RCN_OK) {
@@ -182,6 +186,8 @@ static void use_jail(int32_t mode, int32_t network, const char *const *roots, co
   g_jail.hidden = NULL;
   g_jail.home = NULL;
   g_jail.kept = NULL;
+  g_jail.ports = NULL;
+  g_jail.sockets = NULL;
 }
 
 static int exists(const char *path) {

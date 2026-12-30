@@ -31,6 +31,8 @@ pub struct Dashboard {
     listener: TcpListener,
     state: Arc<Shared>,
     token: String,
+    /// Keeps commands from the listener while it is open.
+    record: Option<recode_ext::own_servers::Record>,
 }
 
 impl Dashboard {
@@ -133,11 +135,15 @@ impl Dashboard {
             http_client: default_http_client(),
             bots,
         });
+        let address = ep.listener.local_addr();
+        let port = address.map_err(DashboardError::Listener)?.port();
+        let record = state.note_server(port)?;
         labs::open_saved_runs(&state);
         Ok(Self {
             listener: ep.listener,
             state,
             token,
+            record,
         })
     }
 
@@ -152,6 +158,7 @@ impl Dashboard {
 
     /// Serve until interrupted.
     pub async fn serve(self) -> Result<(), DashboardError> {
+        let _record = self.record;
         let state = self.state;
         let sched_state = state.clone();
         let scheduler_task = tokio::spawn(async move {

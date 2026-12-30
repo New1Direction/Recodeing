@@ -138,6 +138,10 @@ try:
     assert os.path.exists(outside)
     send('/access project\r', 'works freely in the project')
     send('/access\r', 'sandbox: required')
+    send('/perm network on\r', 'may use the network now')
+    send('/perm\r', 'network for commands: on')
+    send('/access network off\r', 'have no network now')
+    send('/perm network maybe\r', 'Use /access network on')
 finally:
     child.kill()
     child.wait()
@@ -233,5 +237,100 @@ async fn the_dashboard_keeps_the_choice_and_starts_with_it() {
     assert!(
         kept.contains("\"workspace\"") && !kept.contains("\"off\""),
         "{kept}"
+    );
+}
+
+#[tokio::test]
+async fn the_page_turns_the_network_of_a_folder_on_and_off() {
+    let mut dash = Dashboard::new().await;
+    let file = dash.top.path().join("state/data/sandbox-network.json");
+    let off = json!({"commands": "deny", "from": "default"});
+    assert_eq!(dash.get("permissions").await["network"], off);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connect = format!("please add to /dev/tcp/127.0.0.1/{port}");
+    dash.turn(&connect).await;
+    assert!(listener.accept().is_err(), "the network is off");
+
+    let (status, shown) = dash
+        .call("permissions", json!({"network": "folder_on"}))
+        .await;
+    assert_eq!(status, 200, "{shown}");
+    let on = json!({"commands": "allow", "from": "folder"});
+    assert_eq!(
+        (&shown["network"], &shown["restarted"]),
+        (&on, &json!(true))
+    );
+    assert_eq!(dash.get("permissions").await["network"], on);
+    let project = dash.top.path().join("project").canonicalize().unwrap();
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["projects"][project.to_str().unwrap()], "allow");
+    // The agent that was running has it, too.
+    dash.turn(&connect).await;
+    assert!(listener.accept().is_ok(), "the network is on");
+
+    // The same answer again starts nothing anew, and a word that is no answer changes nothing.
+    let (_, shown) = dash
+        .call("permissions", json!({"network": "folder_on"}))
+        .await;
+    assert_eq!(shown["restarted"], false);
+    let unknown = json!({"network": "everywhere", "ultraspeed": true});
+    let (status, _) = dash.call("permissions", unknown).await;
+    assert_eq!(status, 400);
+    assert_eq!(dash.get("permissions").await["ultraspeed"], false);
+
+    let (_, shown) = dash
+        .call("permissions", json!({"network": "folder_off"}))
+        .await;
+    assert_eq!(
+        (&shown["network"], &shown["restarted"]),
+        (&off, &json!(true))
+    );
+    dash.turn(&connect).await;
+    assert!(listener.accept().is_err());
+
+    // A file that cannot be read is left alone, and the page is told.
+    std::fs::write(&file, "{ not json").unwrap();
+    let (status, answer) = dash
+        .call("permissions", json!({"network": "folder_on"}))
+        .await;
+    assert_eq!(status, 500, "{answer}");
+    assert_eq!(answer["code"], "state_file_damaged", "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .contains("sandbox-network.json")
+    );
+    let shown = dash.get("permissions").await["network"].clone();
+    assert_eq!(shown["commands"], "deny");
+    assert!(
+        shown["problem"]
+            .as_str()
+            .unwrap()
+            .contains("could not be read")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
+}
+
+#[tokio::test]
+async fn the_projects_own_limit_stands_above_the_page() {
+    let dash = Dashboard::with(|top, _| {
+        let folder = top.join("project/.recode");
+        std::fs::create_dir(&folder).unwrap();
+        let settings = r#"{"booth": {"network": "deny"}}"#;
+        std::fs::write(folder.join("settings.json"), settings).unwrap();
+    })
+    .await;
+    let (status, shown) = dash
+        .call("permissions", json!({"network": "folder_on"}))
+        .await;
+    assert_eq!(status, 200);
+    let held = json!({"commands": "deny", "from": "project"});
+    assert_eq!(
+        (&shown["network"], &shown["restarted"]),
+        (&held, &json!(false))
     );
 }

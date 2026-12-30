@@ -103,6 +103,8 @@ struct FieldSession {
     cdp_port: u16,
     active_target_id: String,
     profile: Profile,
+    /// Keeps commands from the browser's DevTools port.
+    _record: Option<recode_ext::own_servers::Record>,
     visible: bool,
     url: String,
     title: String,
@@ -197,7 +199,7 @@ impl FieldManager {
                 Some(folder) => Profile::Kept(folder.clone()),
                 None => Profile::fresh(state)?,
             };
-            match spawn_chrome_once(&state.http_client, &bin, profile, visible).await {
+            match spawn_chrome_once(state, &bin, profile, visible).await {
                 Ok(sess) => {
                     let mut guard = self.inner.lock().await;
                     guard.session = Some(sess);

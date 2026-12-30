@@ -13,6 +13,7 @@ use axum::extract::{ConnectInfo, Path as AxumPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
+use recode_ext::own_servers::Record;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -29,8 +30,9 @@ struct BridgeAppState {
     key: String,
 }
 
+/// The record keeps commands from the listener for as long as the bridge runs.
 pub(super) fn spawn_bridge_server(
-    listener: TcpListener,
+    (listener, record): (TcpListener, Option<Record>),
     dashboard: Arc<Shared>,
     key: String,
     shutdown: Arc<StopSignal>,
@@ -58,6 +60,7 @@ pub(super) fn spawn_bridge_server(
         .with_state(app_state);
 
     tokio::spawn(async move {
+        let _record = record;
         let svc = router.into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, svc)
             .with_graceful_shutdown(async move {
@@ -518,7 +521,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(StopSignal::default());
         let state = crate::tests::test_state("demo", None);
-        spawn_bridge_server(listener, state, "key".into(), Arc::clone(&stop));
+        spawn_bridge_server((listener, None), state, "key".into(), Arc::clone(&stop));
 
         // The server has not had its turn yet.
         stop.stop();

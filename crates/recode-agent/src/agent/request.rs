@@ -5,13 +5,14 @@ use crate::*;
 impl Agent {
     /// Unplugged mode's own prompt for the next request, after the context file was written. `None` in every other mode.
     pub(super) fn unplugged_prompt(&mut self) -> Option<String> {
+        let network = self.command_network();
         let state = self.unplugged.as_mut()?;
         state.meter.start();
         state.write_comp(&self.messages, self.execution.booth);
         Some(unplugged::system_prompt(
             &self.root,
             state.comp_path(),
-            unplugged::sandbox_sentence(self.execution.booth, self.execution.network),
+            unplugged::sandbox_sentence(self.execution.booth, network),
         ))
     }
 

@@ -71,7 +71,7 @@ The names under `routing.connections` that are read are `anthropic`, `openai`, `
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `booth.mode` | `"required"` | `required`: a command runs in the sandbox or not at all. `auto`: without it where there is none, and the run says so. `off`: with your ordinary permissions |
-| `booth.network` | `"deny"` | What commands in the sandbox may reach: `deny` nothing, `loopback` this computer, `allow` everything |
+| `booth.network` | `"deny"` | What commands in the sandbox may reach: `deny` nothing, `loopback` this computer, `allow` everything. [Your answer for a folder](REFERENCE.md#network-of-a-folder) stands above it |
 | `booth.writable` | `[]` | More folders that commands may write, besides the project and the temp folders. They have to exist |
 | `booth.env_allow` | `[]` | More [environment variables for commands](REFERENCE.md#more-variables-for-commands), by exact name |
 | `booth.report_shell_changes` | `true` | Tell the model which files a command added, changed or deleted |

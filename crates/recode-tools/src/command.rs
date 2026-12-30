@@ -4,20 +4,23 @@ mod environment;
 mod fold;
 mod go_cache;
 mod kept;
+mod npm_cache;
 mod options;
 mod snapshot;
+mod tool_cache;
 
 use crate::live_stream::run_with_live_stream;
-use booth_hint::{Refused, booth_hint};
+use booth_hint::{Refused, booth_hint, kept_in_note};
 pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
-use environment::command_environment_with;
+use environment::{command_environment_with, stop_retries};
 use kept::Kept;
 pub(crate) use kept::OUTPUT_OMITTED;
 pub use options::{Booth, ExecutionOptions, TestRoom};
 use recode_core::config::BoothNetwork;
 use recode_core::paths::Dirs;
 use recode_core::{Display, ToolOutput};
+use recode_ext::own_servers::{self, Servers};
 use recode_ffi::{NativeError, ProcessOptions};
 use recode_gate::home_folder::BoothHome;
 use serde_json::json;
@@ -58,6 +61,17 @@ fn booth_refused(what: &str, options: &ExecutionOptions) -> ToolOutput {
     ToolOutput::error(text).with_data(json!({"booth": "refused", "code": BOOTH_UNAVAILABLE}))
 }
 
+/// Where Recodeing itself listens, for a command whose network is on: whoever reaches the dashboard can answer
+/// for the person. `Err` says why that could not be found out. Only a booth that can refuse single servers gets
+/// a list (macOS). On Linux nothing keeps a command with the network away from them.
+fn servers_to_refuse(network: BoothNetwork) -> Result<Servers, String> {
+    if network == BoothNetwork::Deny || !recode_ffi::can_refuse_servers() {
+        return Ok(Servers::default());
+    }
+    let dirs = Dirs::from_env().map_err(|error| error.to_string())?;
+    own_servers::running(&dirs.own_servers_dir()).map_err(|error| error.to_string())
+}
+
 /// Whether a confined command's result is the jail launcher's own failure to start the sandbox,
 /// rather than anything the command did: it never ran.
 fn jail_did_not_start(exit_code: Option<i32>, stderr: &str) -> bool {
@@ -90,8 +104,10 @@ pub(crate) fn run_command(
     let mut env = command_environment_with(std::env::vars_os(), options.fast_build_tools);
     options.env_allow.add_to(&mut env);
     let secrets = options.env_allow.secrets();
-    let mut go_cache = None;
     let home = options.home_folder();
+    let wide = recode_ext::home_folder::wide(root, home.as_deref());
+    let mut caches = Vec::new();
+    let mut own_ports = Vec::new();
     let confinement = match options.booth {
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
@@ -102,13 +118,24 @@ pub(crate) fn run_command(
                 );
             };
             let unreadable = unreadable_requested(&options.unreadable_paths);
-            // A person who lets commands have their own `GOCACHE` has chosen where it is.
-            let cache = match env.iter().any(|(name, _)| name == "GOCACHE") {
-                true => None,
-                false => go_cache::for_command(command, root, &options.writable_roots),
+            let servers = match servers_to_refuse(options.network) {
+                Ok(servers) => servers,
+                Err(error) => {
+                    let what = format!(
+                        "the command could not be kept from Recodeing's own servers, so it did not run: {error}"
+                    );
+                    return booth_refused(&what, options);
+                }
             };
+            let place = tool_cache::Place {
+                root,
+                cwd,
+                writable: &options.writable_roots,
+                holds_home: wide.is_some(),
+            };
+            let own_caches = tool_cache::for_command(command, &place, &env);
             let mut writable = options.writable_roots.clone();
-            writable.extend(cache.clone());
+            writable.extend(own_caches.iter().map(|(_, cache)| cache.clone()));
             let kept = kept_in_home(root, &writable, home.as_deref());
             let policy = recode_ffi::JailPolicy {
                 root,
@@ -119,11 +146,14 @@ pub(crate) fn run_command(
                 home: kept.as_ref().map(|kept| kept.home.as_path()),
                 home_kept: kept.as_ref().map_or(&[], |kept| &kept.kept),
                 network: options.network,
+                refused_ports: &servers.ports,
+                refused_sockets: &servers.sockets,
             };
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
-                    go_cache = cache;
+                    caches = own_caches;
+                    own_ports = servers.ports;
                     "requested"
                 }
                 Err(NativeError::Native { status: -4, .. }) if options.booth == Booth::Auto => {
@@ -140,7 +170,6 @@ pub(crate) fn run_command(
         Booth::Vm => return ToolOutput::error("the VM command could not be prepared"),
     };
     // Nothing looks through a whole home folder to see what one command changed in it.
-    let wide = recode_ext::home_folder::wide(root, home.as_deref());
     let before_snapshot = if options.skip_shell_change_report || wide.is_some() {
         None
     } else {
@@ -150,7 +179,14 @@ pub(crate) fn run_command(
             None,
         ))
     };
-    env.extend(go_cache.map(|cache| ("GOCACHE".into(), cache.into_os_string())));
+    env.extend(
+        caches
+            .into_iter()
+            .map(|(name, cache)| (name.into(), cache.into())),
+    );
+    if confinement == "requested" && options.network != BoothNetwork::Allow {
+        stop_retries(&mut env);
+    }
     let process_options = ProcessOptions {
         argv,
         env,
@@ -236,13 +272,17 @@ pub(crate) fn run_command(
             git_guard: options.git_guard,
             unreadable: unreadable_requested(&options.unreadable_paths),
             holds_home: wide.is_some(),
-            network_off: options.network != BoothNetwork::Allow,
+            network: options.network,
+            own_ports: &own_ports,
             stdout: &result.stdout,
             stderr: &result.stderr,
         })
     {
         text.push_str(&hint);
         hinted = true;
+    }
+    if options.kept_in_sandbox && confinement == "requested" {
+        text.push_str(&kept_in_note(hinted, result.exit_code != Some(0)));
     }
     if wide.is_some() && !options.skip_shell_change_report {
         text.push_str(CHANGES_NOT_LOOKED_FOR);

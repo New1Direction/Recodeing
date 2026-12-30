@@ -56,6 +56,7 @@ impl Agent {
             withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
             outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
+            folder_network: crate::folder_network::FolderNetwork::default(),
             session: None,
             history_store: None,
             history_read_enabled: false,

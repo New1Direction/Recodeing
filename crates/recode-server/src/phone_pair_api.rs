@@ -12,6 +12,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
+use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -311,9 +312,19 @@ async fn start_pairing(
                 );
             }
         };
+        let record = match state.note_server(local_port) {
+            Ok(record) => record,
+            Err(e) => {
+                return json_response(
+                    &state,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": e.code(), "message": e.to_string() }),
+                );
+            }
+        };
         let shutdown = Arc::new(StopSignal::default());
         phone_bridge::spawn_bridge_server(
-            listener,
+            (listener, record),
             Arc::clone(&state),
             key.clone(),
             Arc::clone(&shutdown),

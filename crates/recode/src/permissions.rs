@@ -7,9 +7,10 @@
 //! booth, with no network. It still asks before writing outside the project and before
 //! destructive or outward-facing commands, and a run that cannot ask refuses those.
 //!
-//! The booth's network comes from `--booth-network`, then `booth.network` in the settings the run
-//! acts on (a project's file can only make it stricter), then `deny`. `--booth-network` with the
-//! booth off is refused: commands outside the booth already have the whole network.
+//! The booth's network comes from `--booth-network`, then the person's answer for this folder
+//! (`folder_network`), then `booth.network` in their settings, then `deny`; a project's file can
+//! only make it stricter. `--booth-network` with the booth off is refused: commands outside the
+//! booth already have the whole network.
 //!
 //! `booth.writable` names more folders confined commands may write. Each entry is an absolute
 //! path or starts with `~/`, and names a folder that exists; anything else stops the run before a
@@ -22,6 +23,7 @@
 //! Limits: a project's `gate.rules` still apply, and an `allow` rule there skips the question.
 
 use crate::args::Args;
+use crate::folder_network::FolderNetwork;
 use crate::run_settings::RunSettings;
 use crate::{BoothArg, BoothNetworkArg, GateArg};
 use anyhow::{Result, anyhow, bail};
@@ -31,6 +33,7 @@ use recode_core::config::{
     BoothMode, BoothNetwork, BoothSettings, GateMode, GateSettings, Settings,
 };
 use recode_core::paths::Dirs;
+use recode_ext::folder_network::{NetworkFrom, NetworkRule};
 use recode_ext::settings::LoadedSettings;
 use recode_tools::EnvAllow;
 use std::cell::Cell;
@@ -58,6 +61,10 @@ pub(crate) enum Source {
     FullAuto,
     Flag,
     Settings,
+    /// The person's answer for the folder. Only the network has one.
+    Folder,
+    /// A limit in the project's own settings file. Only the network has one.
+    Project,
     Default,
 }
 
@@ -67,6 +74,8 @@ impl Source {
             Source::FullAuto => "full-auto",
             Source::Flag => "flag",
             Source::Settings => "your settings",
+            Source::Folder => "your answer for this folder",
+            Source::Project => "this project's settings",
             Source::Default => "default",
         }
     }
@@ -82,6 +91,8 @@ pub(crate) struct Permissions {
     /// What a command inside the booth may reach over the network.
     pub(crate) network: BoothNetwork,
     pub(crate) network_from: Source,
+    /// The same without the person's answer for the folder. Helpers, swarm workers and worktree tasks have this.
+    pub(crate) run_network: BoothNetwork,
 }
 
 /// What the user's own settings file chose. `None` means nobody chose, so the default applies.
@@ -122,6 +133,7 @@ pub(crate) struct Allowed {
     pub(crate) booth_writable: Vec<PathBuf>,
     /// What to say about the MCP servers, which no booth confines.
     pub(crate) mcp_notice: Option<String>,
+    pub(crate) folder_network: FolderNetwork,
 }
 
 /// The modes of a run from the command line and what to say of its MCP servers. Refused when this
@@ -159,6 +171,7 @@ pub(crate) fn resolve(
             booth_from: Source::FullAuto,
             network,
             network_from,
+            run_network: network,
         });
     }
     let (gate, gate_from) = match (gate, user.gate) {
@@ -178,6 +191,7 @@ pub(crate) fn resolve(
         booth_from,
         network,
         network_from,
+        run_network: network,
     })
 }
 
@@ -403,8 +417,28 @@ impl Permissions {
         Ok(Self {
             network: flag.into(),
             network_from: Source::Flag,
+            run_network: flag.into(),
             ..self
         })
+    }
+
+    /// The network that a flag chose.
+    pub(crate) fn network_flag(&self) -> Option<BoothNetwork> {
+        (self.network_from == Source::Flag).then_some(self.network)
+    }
+
+    /// What the person answered for the folder of the run, and the project's limit on that.
+    pub(crate) fn with_folder(self, rule: &NetworkRule) -> Self {
+        let network_from = match rule.from {
+            NetworkFrom::Folder => Source::Folder,
+            NetworkFrom::Project if rule.commands != self.network => Source::Project,
+            _ => self.network_from,
+        };
+        Self {
+            network: rule.commands,
+            network_from,
+            ..self
+        }
     }
 
     /// The folders `booth.writable` adds for confined commands, checked. None with the booth off,
@@ -583,7 +617,8 @@ impl Permissions {
             Source::Flag | Source::FullAuto => {
                 bail!("--booth required cannot confine MCP servers; no server was started")
             }
-            Source::Settings => bail!(
+            // Only the network is ever decided by a folder's answer or a project.
+            Source::Settings | Source::Folder | Source::Project => bail!(
                 "booth.mode is required in your settings file, and the booth cannot confine MCP \
                  servers; no server was started. Pass --booth auto or --booth off for this run."
             ),
