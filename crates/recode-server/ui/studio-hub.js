@@ -60,8 +60,6 @@
   let toastEl = null;
   let toastTimer = null;
   let mcpActiveCount = 0;
-  let mcpBackdropEl = null;
-  let mcpBodyEl = null;
 
   function showUpdateToast(message, isError = false, actionLabel = "", onAction = null) {
     if (toastTimer) clearTimeout(toastTimer);
@@ -72,7 +70,7 @@
     toastEl.className = isError ? "rc-update-toast rc-update-toast-err" : "rc-update-toast";
     toastEl.replaceChildren(make("span", null, message));
     if (actionLabel && typeof onAction === "function") {
-      const act = make("button", "button quiet", actionLabel);
+      const act = make("button", "button btn-xs", actionLabel);
       act.type = "button";
       act.addEventListener("click", () => {
         toastEl.hidden = true;
@@ -104,19 +102,19 @@
       updatePillWrapEl.id = "rc-update-pill-wrap";
       updatePillWrapEl.hidden = true;
 
-      updateMainBtnEl = make("button", "rc-update-btn");
+      updateMainBtnEl = make("button", "button btn-xs");
       updateMainBtnEl.type = "button";
       updateMainBtnEl.id = "rc-update-one-click-btn";
-      updateMainBtnEl.title = "1-Click SHA-256 verified update and automatic restart";
+      updateMainBtnEl.title = "Loads the new version, checks that it is the published one (SHA-256), and starts again";
       updateMainBtnEl.addEventListener("click", () => {
         applyOneClickUpdate();
       });
 
-      updateDismissBtnEl = make("button", "rc-update-dismiss", "×");
+      updateDismissBtnEl = make("button", "button icon-btn", "✕");
       updateDismissBtnEl.type = "button";
       updateDismissBtnEl.id = "rc-update-dismiss-btn";
-      updateDismissBtnEl.title = "Dismiss update notice for this version";
-      updateDismissBtnEl.setAttribute("aria-label", "Dismiss update notice");
+      updateDismissBtnEl.title = "Not now. Hides this notice for this version";
+      updateDismissBtnEl.setAttribute("aria-label", "Close");
       updateDismissBtnEl.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         if (updateBusy) return;
@@ -125,7 +123,9 @@
           await api("POST", "/api/update/dismiss");
           if (updateState) updateState.dismissed = true;
           syncActivityDot();
-        } catch {}
+        } catch (err) {
+          showUpdateToast(`This could not be saved, so the notice comes back. ${err.message}`, true);
+        }
       });
 
       updatePillWrapEl.append(updateMainBtnEl, updateDismissBtnEl);
@@ -189,18 +189,18 @@
       setBtnLabel(updateMainBtnEl, "refresh", `Updating to ${ver}…`, 13);
       updateDismissBtnEl.hidden = true;
     }
-    showUpdateToast(`Downloading & verifying Recodeing ${ver}…`);
+    showUpdateToast(`Loading Recodeing ${ver} and checking it…`);
     try {
       const res = await api("POST", "/api/update/apply", {});
       const installed = res.installed_version || ver;
       if (wrap) {
-        setBtnLabel(updateMainBtnEl, "check", `Updated to ${installed} — Restarting…`, 13);
+        setBtnLabel(updateMainBtnEl, "check", `Starting ${installed}…`, 13);
       }
       const isMacShell =
         document.documentElement.dataset.shell === "mac-app" &&
         Boolean(globalThis.webkit?.messageHandlers?.recodeWindow);
       if (isMacShell) {
-        showUpdateToast(`✓ Updated to ${installed} — Relaunching Recodeing…`);
+        showUpdateToast(`Recodeing ${installed} is installed. It starts again now.`);
         setTimeout(() => {
           globalThis.webkit.messageHandlers.recodeWindow.postMessage({
             action: "relaunchApp",
@@ -210,7 +210,7 @@
         return;
       }
       if (res.can_relaunch_server) {
-        showUpdateToast(`✓ Updated to ${installed} — Restarting Studio server…`);
+        showUpdateToast(`Recodeing ${installed} is installed. It starts again now.`);
         await api("POST", "/api/update/relaunch", {});
         await waitForRelaunchedServerAndReload();
         return;
@@ -222,14 +222,14 @@
         updateState.mac_app_outdated = false;
       }
       renderUpdatePill();
-      showUpdateToast(`✓ Installed Recodeing ${installed}. Restart Recodeing to use the new build.`);
+      showUpdateToast(`Recodeing ${installed} is installed. Start Recodeing again to use it.`);
     } catch (err) {
       updateBusy = false;
       renderUpdatePill();
       showUpdateToast(
-        `Update failed: ${err?.message || "check connection"}`,
+        `The update was not installed. ${err?.message || "Is this computer online?"}`,
         true,
-        "Retry",
+        "Try again",
         () => applyOneClickUpdate(),
       );
     }
@@ -241,7 +241,7 @@
     const autoApply = Boolean(opts.autoApply);
     if (!token()) return null;
     try {
-      if (notifyUpToDate) showUpdateToast("Checking GitHub Releases for updates…");
+      if (notifyUpToDate) showUpdateToast("Looking for a newer release…");
       const path = refresh ? "/api/update/status?refresh=1" : "/api/update/status";
       const st = await api("GET", path);
       updateState = st;
@@ -255,19 +255,19 @@
           await applyOneClickUpdate();
         } else if (notifyUpToDate) {
           showUpdateToast(
-            `Recodeing ${ver} is available (installed: ${st.current_version}).`,
+            `Recodeing ${ver} is out. You have ${st.current_version}.`,
             false,
             `Update to ${ver}`,
             () => applyOneClickUpdate(),
           );
         }
       } else if (notifyUpToDate) {
-        showUpdateToast(`✓ Recodeing ${st.current_version || ""} is up to date.`);
+        showUpdateToast(`You have the newest release, ${st.current_version || "it is up to date"}.`);
       }
       return st;
     } catch (err) {
       if (notifyUpToDate) {
-        showUpdateToast(`Could not check for updates: ${err?.message || "offline"}`, true);
+        showUpdateToast(`Newer releases could not be looked up. ${err?.message || "Is this computer online?"}`, true);
       }
       return null;
     }
@@ -364,7 +364,7 @@
         () => openMcpModal()),
       buildMenuItem("pin", "Standing checks", "Know when a page or a command breaks", "",
         () => globalThis.RecodePins?.openModal?.()),
-      buildMenuItem("compass", "Walk through the changes", "In the order that explains them", "",
+      buildMenuItem("compass", "Step by step", "A walk through the changes, in the order that explains them", "",
         () => globalThis.RecodeFileTour?.open?.("working")),
       buildMenuItem("book", "What it has learned", "Notes from earlier chats here", "",
         () => globalThis.RecodeWorkReceipt?.openLessonsModal?.()),
@@ -382,7 +382,7 @@
       labsOnly(buildMenuItem(
         "phone", "Connect a phone", "Try the app and steer from it", phoneLive,
         () => globalThis.RecodePhonePair?.openModal?.())),
-      buildMenuItem("voice", "Talk to it", "Speak instead of typing", "",
+      buildMenuItem("voice", "Voice, sharing and notifications", "Speak instead of typing, or send a link to this chat", "",
         () => void globalThis.RecodeRoamVoice?.open?.()),
     );
 
@@ -458,7 +458,7 @@
     try {
       watchSource = new EventSource(`/api/workspace/watch?token=${encodeURIComponent(tok)}`);
       watchSource.onmessage = () => {
-        // External save in Cursor/Zed/VS Code/Xcode -> instant Live Split App Preview hot-reload!
+        // A file was saved in another editor.
         globalThis.RecodeAppCreator?.reloadPreview?.();
       };
       watchSource.onerror = () => {
@@ -495,157 +495,78 @@
     } catch {}
   }
 
-  function renderMcpCatalog(cat) {
-    if (!mcpBodyEl) return;
-    mcpActiveCount = Number(cat?.active_count) || 0;
-    mcpBodyEl.replaceChildren();
-    for (const p of cat?.presets || []) {
-      const card = make("div", "rc-mcp-card");
-      const top = make("div", "rc-mcp-card-top");
-      const meta = make("div", "rc-mcp-meta");
-      const titleRow = make("div", "rc-mcp-title-row");
-      titleRow.append(
-        ico(p.icon || "plug", 15),
-        make("strong", null, p.title || p.id),
-        make("span", "rc-mcp-cat", p.category || "MCP"),
-      );
-      if (p.installed) {
-        const stText = p.disabled ? "Paused" : p.secret_configured ? "Active" : "Needs Key";
-        const stCls = p.disabled || !p.secret_configured ? "rc-mcp-pill warn" : "rc-mcp-pill ok";
-        titleRow.append(make("span", stCls, stText));
-      }
-      meta.append(titleRow, make("p", "rc-mcp-desc", p.description || ""));
+  // ---- connected tools ----------------------------------------------------------------------------------------------
 
-      let secretInput = null;
-      if (p.secret_env) {
-        secretInput = make("input", "rc-mcp-secret-input");
-        secretInput.type = "password";
-        secretInput.autocomplete = "off";
-        secretInput.placeholder = p.secret_configured
-          ? `${p.secret_env} saved in 0600 lockbox (paste to rotate)`
-          : `${p.secret_env} (${p.secret_hint || "paste token"})`;
-        meta.append(secretInput);
-      }
-
-      const actions = make("div", "rc-mcp-actions");
-      if (!p.installed) {
-        const addBtn = make("button", "button primary", "Install");
-        addBtn.type = "button";
-        addBtn.addEventListener("click", async () => {
-          addBtn.disabled = true;
-          try {
-            const secret = secretInput?.value?.trim() || undefined;
-            const res = await api("POST", "/api/mcp/install", { preset: p.id, secret });
-            renderMcpCatalog(res.catalog);
-            showUpdateToast(`✓ Installed ${p.title} MCP server.`);
-          } catch (err) {
-            addBtn.disabled = false;
-            showUpdateToast(`Install failed: ${err?.message || "error"}`, true);
-          }
-        });
-        actions.append(addBtn);
-      } else {
-        if (secretInput) {
-          const keyBtn = make("button", "button quiet", "Save Key");
-          keyBtn.type = "button";
-          keyBtn.addEventListener("click", async () => {
-            const secret = secretInput.value.trim();
-            if (!secret) {
-              secretInput.focus();
-              return;
-            }
-            keyBtn.disabled = true;
-            try {
-              const res = await api("POST", "/api/mcp/install", { preset: p.id, secret });
-              renderMcpCatalog(res.catalog);
-              showUpdateToast(`✓ Saved ${p.secret_env} in 0600 lockbox.`);
-            } catch (err) {
-              keyBtn.disabled = false;
-              showUpdateToast(`Could not save key: ${err?.message || "error"}`, true);
-            }
-          });
-          actions.append(keyBtn);
-        }
-        const toggleBtn = make("button", "button quiet", p.disabled ? "Enable" : "Pause");
-        toggleBtn.type = "button";
-        toggleBtn.addEventListener("click", async () => {
-          toggleBtn.disabled = true;
-          try {
-            const res = await api("POST", "/api/mcp/toggle", { name: p.id, disabled: !p.disabled });
-            renderMcpCatalog(res.catalog);
-          } catch (err) {
-            toggleBtn.disabled = false;
-            showUpdateToast(`Toggle failed: ${err?.message || "error"}`, true);
-          }
-        });
-        const rmBtn = make("button", "button quiet", "Remove");
-        rmBtn.type = "button";
-        rmBtn.addEventListener("click", async () => {
-          rmBtn.disabled = true;
-          try {
-            const res = await api("POST", "/api/mcp/remove", { name: p.id });
-            renderMcpCatalog(res.catalog);
-            showUpdateToast(`Removed ${p.title} MCP server.`);
-          } catch (err) {
-            rmBtn.disabled = false;
-            showUpdateToast(`Remove failed: ${err?.message || "error"}`, true);
-          }
-        });
-        actions.append(toggleBtn, rmBtn);
-      }
-      top.append(meta, actions);
-      card.append(top);
-      mcpBodyEl.append(card);
+  async function openMcpModal() {
+    const box = partOf("div", "sheet-form", make("p", null, "Loading…"));
+    openSheet("Connected tools", box);
+    try {
+      renderTools(box, await api("GET", "/api/mcp/catalog"));
+    } catch (err) {
+      box.replaceChildren(make("p", "sheet-wrong", err.message));
     }
   }
 
-  async function openMcpModal() {
-    if (!mcpBackdropEl) {
-      mcpBackdropEl = make("div", "rc-mcp-backdrop");
-      const modal = make("div", "rc-mcp-modal");
-      modal.setAttribute("role", "dialog");
-      modal.setAttribute("aria-label", "1-Click MCP Integrations");
-      const hdr = make("div", "rc-mcp-header");
-      const hdrCopy = make("div", "rc-mcp-header-copy");
-      const hdrTitle = make("h3", "rc-ico-inline");
-      hdrTitle.append(ico("plug", 16), make("span", null, "1-Click Integrations (MCP)"));
-      hdrCopy.append(
-        hdrTitle,
-        make(
-          "p",
-          null,
-          "Install verified MCP servers in 1 click. API tokens stay in the owner-only (0600) mcp-secrets.json lockbox — never in settings.json.",
-        ),
-      );
-      const closeBtn = make("button", "button quiet", "Close");
-      closeBtn.type = "button";
-      closeBtn.addEventListener("click", () => {
-        mcpBackdropEl.hidden = true;
-      });
-      hdr.append(hdrCopy, closeBtn);
-      mcpBodyEl = make("div", "rc-mcp-list");
-      modal.append(hdr, mcpBodyEl);
-      mcpBackdropEl.append(modal);
-      mcpBackdropEl.addEventListener("click", (ev) => {
-        if (ev.target === mcpBackdropEl) mcpBackdropEl.hidden = true;
-      });
-      document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && mcpBackdropEl && !mcpBackdropEl.hidden) {
-          mcpBackdropEl.hidden = true;
+  function renderTools(box, cat) {
+    mcpActiveCount = Number(cat?.active_count) || 0;
+    const others = (cat?.custom_servers || []).map((one) => (one.disabled ? `${one.name} (paused)` : one.name));
+    box.replaceChildren(
+      make("p", null, "What the agent can use besides your files (MCP). A key stays on this computer, in a file that only you can read, and not in your settings."),
+      partOf("div", "rebot-list", ...(cat?.presets || []).map((one) => toolCard(box, one))));
+    if (others.length > 0) box.append(make("p", null, `From your own settings: ${others.join(", ")}.`));
+  }
+
+  function toolCard(box, one) {
+    const isMissingKey = !one.secret_configured;
+    const [state, tone] = one.disabled ? ["Paused", " tone-wait"] : isMissingKey ? ["Needs a key", " tone-wait"] : ["On", " tone-ok"];
+    const top = partOf("div", "rebot-card-top", ico(one.icon || "plug", 15), make("strong", "rebot-card-title", one.title || one.id));
+    if (one.category) top.append(make("span", "bots-pill", one.category));
+    if (one.installed) top.append(make("span", `bots-pill${tone}`, state));
+    const card = partOf("article", "rebot-card", top, make("div", "rebot-card-meta", one.description || ""));
+
+    const key = one.secret_env ? textField({ type: "password", value: "", autocomplete: "off", placeholder: isMissingKey ? one.secret_hint || "" : "Saved. Write a new one to replace it" }) : null;
+    if (key) card.append(sheetField(`Key (${one.secret_env})`, key));
+
+    const wrong = make("p", "sheet-wrong");
+    wrong.setAttribute("role", "alert");
+    wrong.hidden = true;
+    const buttons = partOf("div", "rebot-card-actions");
+    /** A button that changes the tool: the others wait, and what went wrong stands under them. */
+    const add = (name, title, ask, done = "") => {
+      const b = make("button", "button btn-xs", name);
+      b.type = "button";
+      b.title = title;
+      b.addEventListener("click", async () => {
+        for (const other of buttons.children) other.disabled = true;
+        wrong.hidden = true;
+        try {
+          const { catalog } = await ask();
+          renderTools(box, catalog);
+          if (done) showMagicToast(done, "", "ok");
+        } catch (err) {
+          wrong.textContent = err.message;
+          wrong.hidden = false;
+          for (const other of buttons.children) other.disabled = false;
         }
       });
-      document.body.append(mcpBackdropEl);
+      buttons.append(b);
+    };
+    const secret = () => key?.value.trim() || undefined;
+    if (!one.installed) {
+      add("Connect", "The agent can use it from now on", () => api("POST", "/api/mcp/install", { preset: one.id, secret: secret() }), `${one.title} is connected`);
+    } else {
+      if (key) {
+        add("Save key", "Replaces the one that is saved", async () => {
+          if (!secret()) throw new Error("Write the key first.");
+          return api("POST", "/api/mcp/install", { preset: one.id, secret: secret() });
+        }, "The key is saved");
+      }
+      add(one.disabled ? "Turn on" : "Pause", one.disabled ? "The agent can use it again" : "The agent cannot use it until you turn it on again",
+        () => api("POST", "/api/mcp/toggle", { name: one.id, disabled: !one.disabled }));
+      add("Remove", "Takes it off the list of the agent", () => api("POST", "/api/mcp/remove", { name: one.id }), `${one.title} is removed`);
     }
-    mcpBackdropEl.hidden = false;
-    mcpBodyEl.replaceChildren(make("p", "rc-mcp-desc", "Loading integrations catalog…"));
-    try {
-      const cat = await api("GET", "/api/mcp/catalog");
-      renderMcpCatalog(cat);
-    } catch (err) {
-      mcpBodyEl.replaceChildren(
-        make("p", "rc-mcp-desc", `Could not load catalog: ${err?.message || "offline"}`),
-      );
-    }
+    card.append(buttons, wrong);
+    return card;
   }
 
   async function maybeAutoResumeInitialTake() {

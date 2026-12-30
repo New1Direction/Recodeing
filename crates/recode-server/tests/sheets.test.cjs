@@ -137,6 +137,13 @@ const phone = (active) => ({
   }),
 });
 
+const tool = (id, more) => ({ id, title: "GitHub", icon: "code", category: "Source & PRs", description: "Reads repositories.", secret_env: "GITHUB_TOKEN", secret_hint: "ghp_...", secret_configured: false, installed: true, disabled: false, ...more });
+const TOOLS = { "GET /api/mcp/catalog": () => ({
+  active_count: 2,
+  presets: [tool("a"), tool("b", { installed: false }), tool("c", { secret_configured: true }), tool("d", { disabled: true, secret_env: null })],
+  custom_servers: [{ name: "mine", disabled: true, transport: "stdio" }],
+}) };
+
 /** Each sheet: the script it is in, how it opens, and what the server answers it. */
 const SHEETS = {
   "New app": ["app-creator.js", (page) => page.RecodeAppCreator.openNewApp("a cafe"), {}],
@@ -148,6 +155,7 @@ const SHEETS = {
   "Alerts on your phone": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openPhoneAlerts(), ALERTS],
   "Connect a phone": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(true)],
   "Connect a phone, code used": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(false)],
+  "Connected tools": ["studio-hub.js", (page) => page.RecodeStudioHub.openMcpModal(), TOOLS],
   "Remote agents": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open(), FLEET],
   "Remote agents, triggers": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "triggers"), FLEET],
   "Remote agents, where they run": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "connect"), FLEET],
