@@ -227,7 +227,8 @@ still issue further model calls or run tools. A question may still need an answe
 
 When the connection drops, or you load the page again, the page finds back to your chats by itself and shows
 what it missed. The agents work on meanwhile, also when you close the tab, and end with the dashboard. A
-message is never sent again by itself: one that did not arrive is back in the message box. There is no rollback.
+message is never sent again by itself: one that did not arrive is back in the message box. When the page cannot
+tell whether one arrived, it says so, and you should look before you send it again. There is no rollback.
 
 ### Several chats at once
 
@@ -262,13 +263,14 @@ Limits:
 - An agent reads the settings, skills and MCP servers when it starts. A change of them reaches new chats, and not
   the agents that are there already.
 - A shared link shows the chat that was opened last when the guest came. It says nothing of the others.
-- Another project closes all chats of this one. Text that you had not sent is then in the message box.
+- Another project closes all chats of this one. Text that you had not sent is then in the message box. So is a
+  message that an agent may just have taken: the page says so then.
 - Pictures in the message box are gone after a reload. The text is kept.
 - When the dashboard was started again its link is a new one. The page says so and keeps your text, but
   you have to open the new link.
 
 The page's part is tested with `crates/recode-server/tests/open-chats.test.cjs`, `many-chats.test.cjs`,
-`rejoin.test.cjs` and `chat-actions.test.cjs`, the dashboard's with `crates/recode/tests/two_chats.rs`, and both
+`lost-chats.test.cjs`, `rejoin.test.cjs` and `chat-actions.test.cjs`, the dashboard's with `crates/recode/tests/two_chats.rs`, and both
 together in Chrome with [`bench/two-chats`](../bench/two-chats/README.md).
 
 Limits of the approval preview: it is drawn from the call's own input. An edit's removed lines

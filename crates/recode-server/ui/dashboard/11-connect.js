@@ -16,6 +16,9 @@ const RETRY_MOST_MS = 5_000;
 let retryDelay = RETRY_FIRST_MS;
 let retryTimer = 0;
 
+/** What the page says of a chat that it does not connect again by itself. */
+const COMES_BACK = ["Disconnected", "Your next message connects this chat again"];
+
 /** What the server accepts from a page that has been here before, while it serves chats. */
 const lineProtocols = () => [`recode-v1r.${authToken}`];
 
@@ -35,13 +38,13 @@ function connectSocket(protocols) {
   const settled = new Promise((done) => { settle = done; });
   // It speaks for its chat until another line takes its place.
   const on = (run) => inThisChat((event) => { if (socket === line) run(event); });
+  const before = statusWords;
   drawConnection();
   socket.addEventListener("open", on(() => {
     ready = false;
     connected = true;
     hadSessionConnection = true;
     drawConnection();
-    setStatus("Preparing", "Waiting for the local session details");
     controls();
   }));
   socket.addEventListener("message", on((event) => {
@@ -58,6 +61,7 @@ function connectSocket(protocols) {
         "inspect before retrying",
         "The dashboard could not read an event.",
       );
+      setStatus(...COMES_BACK);
       line.close();
     }
     if (ready && !catchingUp) settle();
@@ -74,7 +78,6 @@ function connectSocket(protocols) {
     settle();
     drawConnection();
     if (joinsAgain()) {
-      drawStatus();
       rejoinLater();
     } else if (!ended && chatId === null && sessionMode !== "live") {
       renderReceipt(
@@ -90,8 +93,8 @@ function connectSocket(protocols) {
         "outcome may be unknown",
         "The session is not automatically restarted. Actions already started may still have had effects.",
       );
-    } else if (!ended && !hadSessionConnection) {
-      setStatus("Disconnected", "Your next message connects this chat again");
+    } else if (!ended && statusWords === before) {
+      setStatus(...COMES_BACK);
     }
     controls();
   }));
@@ -124,6 +127,7 @@ function drawConnection() {
   ui["connection-text"].textContent = connected
     ? "Connected"
     : hadSessionConnection || (authChecked && !chatId) ? "Disconnected" : "Connecting";
+  drawStatus();
 }
 
 /** Connects the chats whose line dropped again, after a while. */
@@ -152,9 +156,16 @@ async function rejoinNow() {
   if (!isRefused && !answer) rejoinLater();
 }
 
+/** The page cannot get back to the chat at hand, and is not told what became of the messages on their way. */
+function loseChat() {
+  giveBack(waiting.filter(isOnItsWay), "Message not confirmed", CANNOT_TELL);
+  endOfAgent();
+}
+
 /** The dashboard was started again, and this page's link is not valid any more. */
 function loseLink() {
   rejoins = false;
+  loseChat();
   entry("warning", "This page's link is no longer valid", "dashboard restarted", "Open the new link from the terminal. Your saved chats are there, and what is in the box is still here.");
   setStatus("Link unavailable", "Open the private link from the launching terminal");
   controls();
@@ -166,7 +177,7 @@ const linkName = () => authToken.slice(0, 16);
 
 /** Keeps in the tab what it takes to open the chats again after the page is loaded again. */
 function keepChats() {
-  if (sessionMode !== "live") return;
+  if (sessionMode !== "live" && sessionMode !== "unknown") return;
   const chats = openChats.map((chat) => {
     const its = stateOf(chat);
     const { value, selectionStart, selectionEnd } = chat.places.prompt;
@@ -197,7 +208,8 @@ function keepChatsSoon() {
 thePlaces.prompt?.addEventListener("input", keepChatsSoon);
 window.addEventListener("pagehide", keepChats);
 
-/** Opens the chats again that this tab had before the page was loaded again. False when it had none with this link. */
+/** Opens the chats again that this tab had before the page was loaded again. False when the page is still to be connected
+    as a new one is: the tab had none with this link, or none that can be asked for. */
 function takeUpChats() {
   let kept;
   try {
@@ -205,12 +217,13 @@ function takeUpChats() {
   } catch {
     return false;
   }
-  if (kept?.link !== linkName() || !kept.chats.some((one) => one.chatId)) return false;
+  if (kept?.link !== linkName()) return false;
+  const isNew = !kept.chats.some((one) => one.chatId || one.takeId);
   // The page was made with one chat, which is on the screen.
   const first = at;
   const known = kept.chats.map((one) => [one.isShown ? first : newChat(), one]);
   openChats = known.map(([chat]) => chat);
-  sessionMode = "live";
+  if (!isNew) sessionMode = "live";
   for (const [chat, one] of known) {
     chat.wasLeft = one.wasLeft;
     inChat(chat, () => {
@@ -220,11 +233,11 @@ function takeUpChats() {
       ui.prompt.value = one.draft;
       ui.prompt.setSelectionRange(...one.cursor);
       giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "The page was loaded again before it went out. It is back in the box.");
-      joinHere();
+      if (!isNew || chat !== first) joinHere();
     });
   }
   drawChat();
-  return true;
+  return !isNew;
 }
 
 const rejoinSoon = () => { if (retryTimer) void rejoinNow(); };
@@ -260,15 +273,16 @@ function onChatEvent(event) {
       if (!ready) rejoins = false;
       // This page began with the chat, and is not told anything else about it.
       if (event.chat) [chatId, sessionMode] = [event.chat, "live"];
-      endOfAgent();
+      if (ready) endOfAgent();
+      else loseChat();
       entry("warning", "Session interrupted", "inspect before retrying", event.message);
       setStatus("Interrupted", "Your next message starts the agent again");
       controls();
       break;
     case "closed":
-      endOfAgent();
       // The person ended it, or the link of this page did not last longer.
       ended = finishing || event.link_ended === true;
+      endOfAgent();
       if (ended) setStatus("Session ended", safe(event.message));
       else setStatus(restingLabel(), "Your next message starts the agent again");
       controls();
@@ -277,11 +291,14 @@ function onChatEvent(event) {
       // Closed on the server, as chats are that rest. What was said in it is saved.
       chatId = seen = null;
       if (takeId) joinHere();
-      else setStatus("Not started", "Your next message starts the agent");
+      else {
+        loseChat();
+        setStatus("Not started", "Your next message starts the agent");
+      }
       controls();
       break;
     case "caught_up":
-      catchUp(event.working === true);
+      catchUp(event);
       break;
   }
 }
@@ -291,16 +308,18 @@ function endOfAgent() {
   resetStreaming();
   finalizeActiveToolRows();
   settleActivity();
-  active = stopping = false;
+  active = stopping = finishing = false;
   question = answerLine = null;
   drawQuestion();
   giveUp((message) => message.isSent);
 }
 
 /** The page has everything that was said until now. */
-function catchUp(isWorking) {
+function catchUp({ working, seen: newest }) {
+  const isWorking = working === true;
   catchingUp = false;
-  seen ??= 0;
+  // A chat that nothing was said in has a number too.
+  seen = newest ?? seen ?? 0;
   retryDelay = RETRY_FIRST_MS;
   const wasStopping = stopping;
   active = isWorking;
@@ -320,8 +339,8 @@ function catchUp(isWorking) {
   loadAfterTurn();
 }
 
-/** What the page says of an agent that does nothing: that its last turn failed, if it did. */
-const restingLabel = () => (statusWords[0] === "Turn failed" ? "Turn failed" : "Ready");
+/** What the page says of an agent that does nothing: that its last turn failed or broke off, if it did. */
+const restingLabel = () => (/^(Turn failed|Interrupted)$/.test(statusWords[0]) ? statusWords[0] : "Ready");
 
 /** What the page shows of the project changed with a turn. While the page catches up it is loaded once, at the end. */
 function loadAfterTurn() {

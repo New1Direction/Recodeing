@@ -214,7 +214,7 @@ const messages = (line) => line.got.filter((one) => one.type === "user").map((on
 /** The dashboard passes the page's last message on, and the agent takes it. */
 function takes(line, { waits = false } = {}) {
   const { id, delivery, message } = line.got.filter((one) => one.type === "user").at(-1);
-  if (id) line.keep(dashboard("sent", { id, delivery, text: message.content }));
+  if (id) line.keep(dashboard("sent", { id, delivery, text: message.content, input_line: line.got.length }));
   if (!waits) line.keep(user(message.content, delivery));
 }
 

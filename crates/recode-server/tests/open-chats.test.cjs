@@ -371,6 +371,18 @@ test("Stop says at once that the agent is stopping, and the same agent takes the
   assert.equal(page.lines.length, 1);
 });
 
+test("the page says that the agent works once it has the correction, and not only when the model answers", async () => {
+  const { page, a } = await atWork();
+  page.$("cut").click();
+  a.keep(dashboard("stopping"));
+  await say(page, "keep the old name");
+  takes(a, { waits: true });
+  a.keep(system("pending", { count: 1 }), system("turn_finished", { stop_reason: "cancelled" }), system("pending", { count: 0 }));
+  assert.equal(page.$("state").textContent, "Stopped");
+  a.keep(user("keep the old name"));
+  assert.equal(page.$("state").textContent, "Working");
+});
+
 test("Stop that could not be sent does not say that the agent is stopping", async () => {
   const { page, a } = await atWork();
   a.send = () => { throw new Error("gone"); };
@@ -464,17 +476,6 @@ test("an answer that the agent refuses can be given again, whoever else sent it 
   assert.equal(first().disabled, true, "that was about something else");
   says(9, "field `value` is not a valid answer to the open question");
   assert.equal(first().disabled, false);
-});
-
-test("a message that the agent has no room for is back in the box", async () => {
-  const { page, a } = await atWork();
-  for (const text of ["one more", "and one more"]) {
-    await say(page, text);
-    takes(a, { waits: true });
-  }
-  a.keep(system("input_error", { error_code: "bad_field", line: 18, error: "input line 18, `message`: live queue is full" }));
-  assert.equal(page.$("prompt").value, "and one more");
-  assert.equal(page.rows(".entry.user").length, 2);
 });
 
 test("a stop that came too late changes nothing about the messages that wait", async () => {

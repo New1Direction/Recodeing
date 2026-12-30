@@ -268,7 +268,8 @@ function onEvent(event) {
       globalThis.forgetRefused?.(event.refused);
       putBackRefused(event.refused);
       if (sessionMode === "live") {
-        if (typeof event.refused !== "string") globalThis.askAgain?.();
+        // A stop that was meant for the turn of that message has nothing to stop either.
+        if (typeof event.refused !== "string" || !active) globalThis.askAgain?.();
       } else {
         finishing = true;
         for (const input of ui.question.querySelectorAll("button, input")) input.disabled = true;
@@ -406,7 +407,7 @@ function onEvent(event) {
           event.error_code || "error",
           event.error || "The agent rejected an input.",
         );
-        if (/live queue is full/.test(event.error)) globalThis.refuseNewest?.();
+        if (/live queue is full/.test(event.error)) globalThis.haveNoRoom?.(event.line);
         // Lines that others sent are counted too, so the number may be another one.
         if (question && answerLine !== null && (event.line === answerLine || /open question|accepts an answer/.test(event.error))) {
           answerLine = null;
@@ -422,6 +423,8 @@ function onEvent(event) {
   }
   if (event.type === "user" || event.type === "assistant") {
     renderStoredOrLiveMessage(event);
+    // A correction that waited for the end of a turn: nothing else says so before the model answers.
+    if (event.type === "user" && textBlocks(event.message?.content)) setStatus("Working", "The agent is processing your task");
   } else if (event.type === "result") {
     resetStreaming();
     finalizeActiveToolRows();

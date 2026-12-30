@@ -14,7 +14,13 @@
 /** What is known of a message on its way before the server tells what was said. It tells all of it again. */
 const UNKNOWN = { isSent: false, sent: undefined, isStopped: false };
 
+/** Said of a message when the page is not told what became of it. */
+const CANNOT_TELL = "The connection dropped, and the page cannot tell whether it arrived. It is back in the box: check the chat before you send it again.";
+
 const WAITS_FOR = { punch_in: "waits for the next step", line_up: "waits for the end of this turn" };
+
+/** Whether the person sent `message` on this page, and it went out. */
+const isOnItsWay = ({ isMine, out }) => isMine && out !== undefined;
 
 /** A name for a message. `randomUUID` is missing on a page that came over plain HTTP from another computer. */
 const newName = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (part) => part.toString(16).padStart(2, "0")).join("");
@@ -83,10 +89,10 @@ function showAsSent(message) {
 }
 
 /** The server has a message, from this page or from another one. The agent gets it next. */
-function noteSent({ id, text, delivery }) {
+function noteSent({ id, text, delivery, input_line: inputLine }) {
   const known = waiting.find((message) => message.id === id);
   if (known) {
-    Object.assign(known, { isSent: true, sent: text });
+    Object.assign(known, { isSent: true, sent: text, inputLine });
     const lacksPictures = chatImages.splitImageRefs(text).images.length > known.images.length;
     if (known.isMine && (text !== known.out || lacksPictures)) showAsSent(known);
     if (known.row) tagWaiting(known);
@@ -94,7 +100,7 @@ function noteSent({ id, text, delivery }) {
     return;
   }
   const startedTurn = !active && !waiting.length;
-  const message = { id, typed: text, images: [], shown: chatImages.splitImageRefs(text), delivery, startedTurn, isSent: true, sent: text };
+  const message = { id, typed: text, images: [], shown: chatImages.splitImageRefs(text), delivery, startedTurn, isSent: true, sent: text, inputLine };
   waiting = [...waiting, message];
   showWaiting(message);
 }
@@ -160,7 +166,7 @@ function noteStop() {
 
 /** The person stops the agent. A message that is not out yet would start its next turn. */
 function holdBack() {
-  giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "The agent was stopped before it went out. It is back in the box.");
+  giveBack(waiting.filter(({ isMine, out }) => isMine && out === undefined), "Message not sent", "The agent was stopped before it went out. It is back in the box.");
   if (sessionMode !== "live") noteStop();
 }
 
@@ -178,10 +184,9 @@ function giveUp(isLost, why = "The agent stopped before it took your message.") 
   giveBack(mine, "Not run", `${why} It is back in the box.`);
 }
 
-/** The agent has no room for the message that came to it last. */
-function refuseNewest() {
-  const newest = waiting.findLast((message) => message.isSent);
-  giveUp((message) => message === newest, "Too many messages wait already.");
+/** The agent has no room for the message that came to it as the line `inputLine` of its input. */
+function haveNoRoom(inputLine) {
+  giveUp((message) => message.isSent && message.inputLine === inputLine, "Too many messages wait already.");
 }
 
 /** The server refused the message that went out as `text`. */
@@ -194,21 +199,23 @@ function forgetRefused(text) {
 
 /** The page has all that the server knows. A message the server does not know never arrived. */
 function findLost() {
-  const why = startMissing
-    ? "The connection dropped, and the page cannot tell whether it arrived. It is back in the box: check the chat before you send it again."
-    : "The connection dropped before it arrived. It is back in the box.";
-  const isLost = ({ out, isSent, row }) => (out !== undefined && !isSent) || (isSent && !row);
-  giveBack(waiting.filter(isLost), "Message not sent", why);
+  const lost = waiting.filter(({ out, isSent, row }) => (out !== undefined && !isSent) || (isSent && !row));
+  const isKnown = !startMissing && !lost.some(({ wasInAnother }) => wasInAnother);
+  giveBack(lost, "Message not sent", isKnown ? "The connection dropped before it arrived. It is back in the box." : CANNOT_TELL);
 }
 
-/** What the page has of the conversation does not go on from here, and is drawn again. What is not out yet stays. */
-function drawAgain() {
+/** What the page has of the conversation does not go on from here, and is drawn again. What is not out yet stays, unless
+    `isAnother` conversation is in the chat now: that must not get what was not written for it. */
+function drawAgain(isAnother) {
+  // What somebody else sent is told again.
+  waiting = waiting.filter(({ isMine }) => isMine);
+  if (isAnother) giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "Another conversation is in this chat now. It is back in the box.");
   if (entries) clearTimelineEntries();
   question = answerLine = null;
   active = false;
   drawQuestion();
   const notSent = waiting.filter((message) => !message.isSent);
-  for (const message of waiting) Object.assign(message, UNKNOWN, { row: null, startedTurn: false });
+  for (const message of waiting) Object.assign(message, UNKNOWN, { row: null, startedTurn: false, wasInAnother: message.wasInAnother || isAnother });
   for (const message of notSent) showWaiting(message);
 }
 
@@ -223,12 +230,16 @@ function holdMessages() {
 /** Ends when what was asked for before in this chat is done, and no other project is being opened. */
 const whatRuns = () => Promise.allSettled([pendingAction, projectOpened]);
 
+/** Ends when nothing connects the chat at hand any more. */
+async function whenConnected() {
+  const here = stayHere();
+  for (let work; (work = here(() => connecting)); ) await work;
+}
+
 /** Does `run` in this chat once all that was sent before is out, what the page does now is done and the chat is connected. */
 function inTurn(run) {
   const before = whatRuns();
-  const here = stayHere();
-  const connected = async () => { for (let work; (work = here(() => connecting)); ) await work; };
-  const mine = sending.then(() => before).then(connected).then(inThisChat(run));
+  const mine = sending.then(() => before).then(inThisChat(whenConnected)).then(inThisChat(run));
   sending = mine.catch(() => {});
   return mine;
 }

@@ -357,7 +357,7 @@ async function switchModel(provider, model) {
     });
     postMacShellMessage({ action: "syncModel", provider: data.provider, model: data.model });
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -402,7 +402,7 @@ async function switchOrchestrator(mode, effortOverride) {
       controls();
     });
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -422,10 +422,12 @@ function showReady(event) {
   // Everything up to `caught_up` was said before the page joined.
   catchingUp = event.mode === "live";
   if (typeof event.chat === "string") chatId = event.chat;
-  if (typeof event.take_id === "string") takeId = event.take_id;
+  // It may also be the same one, of which the page missed more than the dashboard keeps.
+  const isAnother = event.resumed === false && (takeId === null ? seen !== null : takeId !== event.take_id);
+  if (typeof event.take_id === "string" || isAnother) takeId = event.take_id;
   if (typeof event.line === "string") lineId = event.line;
   if (typeof event.role === "string") role = event.role;
-  if (event.resumed === false) drawAgain();
+  if (event.resumed === false) drawAgain(isAnother);
   // What is being written now comes whole, into the row that has the beginning of it.
   else Object.assign(streaming, { thinkingText: "", dirtyThinking: false, textContent: "", dirtyText: false });
   startMissing = event.start_missing === true;

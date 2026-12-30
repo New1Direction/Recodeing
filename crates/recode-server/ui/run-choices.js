@@ -108,8 +108,10 @@ async function sendKeepRolling(until) {
       renderKeepRollingUi();
     });
   } finally {
-    here(() => setStatus("Ready", "Waiting for your next instruction"));
-    pendingAction = null;
+    here(() => {
+      setStatus("Ready", "Waiting for your next instruction");
+      pendingAction = null;
+    });
   }
 }
 

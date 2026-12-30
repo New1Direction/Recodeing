@@ -341,10 +341,12 @@ function renderProvidersModal(data) {
 
 async function loadProviders(syncToolbar = false, known = availableModels) {
   const here = globalThis.stayHere?.() ?? ((run) => run());
+  // The answer says which model the chat has. One that is only just being opened has no name to ask with yet.
+  await globalThis.whenConnected?.();
   try {
     const res = await fetch("/api/providers", {
       credentials: "same-origin",
-      headers: apiHeaders(false),
+      headers: here(() => apiHeaders(false)),
     });
     if (!res.ok) return;
     const data = await res.json();
@@ -414,7 +416,7 @@ async function connectProvider(payload) {
   } catch {
     setModelsFeedback("Network error while saving provider credentials.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -455,7 +457,7 @@ async function manageCustomModel(action, provider, model) {
   } catch {
     setModelsFeedback("Network error while updating custom models.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -525,7 +527,7 @@ async function applyOrchestratorModels() {
   } catch {
     setModelsFeedback("Network error while saving model routing.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 
@@ -564,7 +566,7 @@ async function applyFrontierPairing(direction, opts = {}) {
       `Connect ${missing.join(" and ")} below to activate Opus 5.5 + Gemini 4 Neon.`,
       "error",
     );
-    pendingAction = null;
+    here(() => { pendingAction = null; });
     return;
   }
 
@@ -640,7 +642,7 @@ async function applyFrontierPairing(direction, opts = {}) {
   } catch {
     setModelsFeedback("Network error while activating SOTA pairing.", "error");
   } finally {
-    pendingAction = null;
+    here(() => { pendingAction = null; });
   }
 }
 

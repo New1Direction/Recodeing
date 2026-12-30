@@ -15,7 +15,10 @@ function setStatus(label, description = "One local agent session") {
 function drawStatus() {
   if (isAway()) return;
   const isDown = joinsAgain() && !connected && hadSessionConnection;
-  const [label, description] = isDown ? ["Disconnected", "Connecting again. Nothing is resent"] : statusWords;
+  // What was said before is not there yet.
+  const isComing = connected && (!ready || catchingUp);
+  const [label, description] = isDown ? ["Disconnected", "Connecting again. Nothing is resent"]
+    : isComing ? ["Preparing", "Waiting for the local session details"] : statusWords;
   wallpaper?.setStatus(label);
   // The script that shows the output of a running command asks for that of this chat.
   ui.state.dataset.chat = chatName();

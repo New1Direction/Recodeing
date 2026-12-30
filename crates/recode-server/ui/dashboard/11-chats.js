@@ -294,7 +294,6 @@ function drawChat() {
     heard.abort();
   }
   drawConnection();
-  drawStatus();
   drawQuestion();
   lastReceiptRenderKey = "";
   ui.receipt.hidden = !receiptTracker.last;
@@ -386,6 +385,7 @@ async function openHere(headers) {
   }
   const why = data.message || (res ? `The dashboard answered HTTP ${res.status}.` : "The dashboard could not be reached.");
   here(() => {
+    loseChat();
     const isGone = data.error === "take_not_found";
     // Nothing was said in it, so nothing of it was saved.
     if (isGone && !firstSent && !activeThreadTitle) {
@@ -447,6 +447,10 @@ globalThis.recodeForgetOtherChats = () => {
   if (sessionMode !== "live") return;
   const old = [shown, ...openChats.filter((chat) => chat !== shown)];
   const chat = newChat();
+  if (old.some((one) => stateOf(one).waiting.some(isOnItsWay))) {
+    const why = "Another project was opened before the page was told that the agent took it. It is in the box: check before you send it again.";
+    showMagicToast("Message not confirmed", why, "");
+  }
   takeUnsent(chat, old);
   show(chat);
   for (const one of old) letGo(one);
@@ -470,6 +474,6 @@ async function takeOther(id) {
 
 /** Forks the chat at hand. What is sent meanwhile goes to the copy. */
 function forkHere(row, note) {
-  pendingAction = forkThread(row, note).finally(() => { pendingAction = null; });
+  pendingAction = forkThread(row, note).finally(inThisChat(() => { pendingAction = null; }));
   return pendingAction;
 }
