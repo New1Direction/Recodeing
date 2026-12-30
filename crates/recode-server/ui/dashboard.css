@@ -9429,6 +9429,11 @@ body.is-resizing * {
   border-radius: var(--r-3);
 }
 
+/* The room below its steps belongs to the row. It must not leave it, or the row is shorter each time it is measured anew. */
+#timeline > .entry.activity-group {
+  display: flow-root;
+}
+
 :root[data-mat-protect="on"] #timeline > .entry.activity-group {
   background: color-mix(in srgb, var(--bg) 26%, transparent) !important;
   padding: 2px 4px;
