@@ -297,6 +297,7 @@ async fn the_page_turns_the_network_of_a_folder_on_and_off() {
         .call("permissions", json!({"network": "folder_on"}))
         .await;
     assert_eq!(status, 500, "{answer}");
+    assert_eq!(answer["code"], "state_file_damaged", "{answer}");
     assert!(
         answer["error"]
             .as_str()

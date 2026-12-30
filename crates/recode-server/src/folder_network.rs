@@ -5,11 +5,32 @@
 
 use crate::Shared;
 use crate::project_settings::load_applied;
+use recode_core::Coded;
 use recode_core::config::{BoothNetwork, Settings};
-use recode_ext::folder_network::{self, NetworkRule};
+use recode_ext::folder_network::{self, FolderNetworkError, NetworkRule};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::sync::Arc;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NetworkError {
+    #[error(transparent)]
+    File(#[from] FolderNetworkError),
+    #[error("There is no data folder to keep the answer in.")]
+    NoFolder,
+    #[error("Who decides about the network could not be read: {0}")]
+    Stopped(#[from] tokio::task::JoinError),
+}
+
+impl Coded for NetworkError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::File(error) => error.code(),
+            Self::NoFolder => "folder_network_no_data_folder",
+            Self::Stopped(_) => "folder_network_interrupted",
+        }
+    }
+}
 
 /// What a running agent gets on its command line.
 fn flag(args: &[OsString]) -> Option<BoothNetwork> {
@@ -58,10 +79,9 @@ fn read(state: &Shared) -> Shown {
     Shown { rule, problem }
 }
 
-pub(crate) async fn shown(state: &Arc<Shared>) -> Result<Shown, String> {
+pub(crate) async fn shown(state: &Arc<Shared>) -> Result<Shown, NetworkError> {
     let state = state.clone();
-    let shown = tokio::task::spawn_blocking(move || read(&state)).await;
-    shown.map_err(|_| "Could not read who decides about the network.".to_string())
+    Ok(tokio::task::spawn_blocking(move || read(&state)).await?)
 }
 
 /// `folder_on` or `folder_off`.
@@ -74,18 +94,17 @@ pub(crate) fn valid_choice(raw: &str) -> Option<bool> {
 }
 
 /// Keeps the person's answer for the current project. Says whether that changed what commands may reach.
-pub(crate) async fn keep(state: &Arc<Shared>, allowed: bool) -> Result<bool, String> {
+pub(crate) async fn keep(state: &Arc<Shared>, allowed: bool) -> Result<bool, NetworkError> {
     let state = state.clone();
     let kept = tokio::task::spawn_blocking(move || {
-        let Some(dirs) = state.resolve_dirs() else {
-            return Err("There is no data folder to keep the answer in.".to_string());
-        };
+        let dirs = state.resolve_dirs().ok_or(NetworkError::NoFolder)?;
         let before = read(&state).rule;
-        let file = dirs.sandbox_network_file();
-        folder_network::set(&file, &state.current_project(), allowed)
-            .map_err(|error| error.to_string())?;
+        folder_network::set(
+            &dirs.sandbox_network_file(),
+            &state.current_project(),
+            allowed,
+        )?;
         Ok(read(&state).rule != before)
     });
-    let kept = kept.await;
-    kept.unwrap_or_else(|_| Err("Could not keep the answer.".to_string()))
+    kept.await?
 }

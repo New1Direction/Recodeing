@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use recode_core::Coded;
 use recode_ext::access::{self, Access};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -146,8 +147,8 @@ fn available_modes_json() -> serde_json::Value {
     ])
 }
 
-fn failed(error: impl Into<String>) -> Response {
-    let body = Json(json!({ "error": error.into() }));
+fn failed(error: &crate::folder_network::NetworkError) -> Response {
+    let body = Json(json!({ "error": error.to_string(), "code": error.code() }));
     (StatusCode::INTERNAL_SERVER_ERROR, body).into_response()
 }
 
@@ -160,7 +161,7 @@ async fn permission_answer(
 ) -> Response {
     let network = match crate::folder_network::shown(state).await {
         Ok(network) => network,
-        Err(error) => return failed(error),
+        Err(error) => return failed(&error),
     };
     let mut answer = permission_payload(perm, restarted);
     answer["network"] = network.json();
@@ -291,7 +292,7 @@ pub(crate) async fn set_permissions(
             }
             match crate::folder_network::keep(&state, allowed).await {
                 Ok(changed) => changed,
-                Err(error) => return failed(error),
+                Err(error) => return failed(&error),
             }
         }
     };
