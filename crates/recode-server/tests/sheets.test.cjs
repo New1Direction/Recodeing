@@ -126,6 +126,17 @@ const CHECKS = {
 };
 const ALERTS = { "GET /api/bots/cloud/alerts": () => ({ configured: true, format: "ntfy", masked_url: "https://ntfy.sh/recode-1…", has_token: true, dashboard_url: "https://box.example.net", bots_wired: 1 }) };
 
+const phone = (active) => ({
+  "POST /api/phone-pair": () => ({
+    active: true, ticket_active: active, selected_url: "http://box.example.net:1/pair/t",
+    candidates: [
+      { kind: "tailscale", label: "Tailscale MagicDNS", pair_url: "http://box.example.net:1/pair/t" }, { kind: "tailscale", label: "Tailscale IPv4", pair_url: "http://192.0.2.1:1/pair/t" },
+      { kind: "lan", label: "Same Wi-Fi (LAN)", pair_url: "http://192.0.2.2:1/pair/t" }, { kind: "loopback", label: "This Mac (Simulator / Local)", pair_url: "http://127.0.0.1:1/pair/t" },
+    ],
+    paired_devices: [{ id: "phone_1", label: "iPhone", remote_ip: "192.0.2.9" }],
+  }),
+});
+
 /** Each sheet: the script it is in, how it opens, and what the server answers it. */
 const SHEETS = {
   "New app": ["app-creator.js", (page) => page.RecodeAppCreator.openNewApp("a cafe"), {}],
@@ -135,6 +146,8 @@ const SHEETS = {
   "Draw on a screenshot": ["visual-intake.js", (page) => page.RecodeVisualIntake.openAnnotator(""), {}],
   "Add a project": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openAddProject(), { "GET /api/bots/cloud/projects": () => ({ gh_authenticated: true, gh_user: "octo", projects: [] }) }],
   "Alerts on your phone": ["cloud-onboard.js", (page) => page.RecodeCloudOnboard.openPhoneAlerts(), ALERTS],
+  "Connect a phone": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(true)],
+  "Connect a phone, code used": ["phone-pair.js", (page) => page.RecodePhonePair.openModal(), phone(false)],
   "Remote agents": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open(), FLEET],
   "Remote agents, triggers": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "triggers"), FLEET],
   "Remote agents, where they run": ["orb-fleet.js", (page) => page.RecodeOrbFleet.open("", "connect"), FLEET],

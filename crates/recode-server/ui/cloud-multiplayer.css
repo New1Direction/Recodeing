@@ -718,3 +718,9 @@ body.rc-mode-builder .app-live-name {
     grid-template-columns: 1fr;
   }
 }
+
+/* Connect a phone: a camera reads the code best with light around it. */
+.rc-phone-code {
+  align-self: center;
+  border-radius: var(--r-2);
+}

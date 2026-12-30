@@ -49,7 +49,7 @@ test("the phone says what it could not read, and does not call it zero", () => {
   const line = page.RecodePhoneRemote.pulseLine({
     project_name: "app", branch: null, changed_files: null, orbs_count: 0, pins_count: 2, runtime_errors: null,
   });
-  assert.equal(line, "app · branch unknown · changed files unknown · 0 remote agents · 2 pins · runtime errors unknown");
+  assert.equal(line, "app, branch unknown, changed files unknown, 0 remote agents, 2 standing checks, errors in the app unknown");
 });
 
 test("a snapshot of the screen is shown through a media ticket too", async () => {
@@ -76,14 +76,14 @@ test("no picture or frame of the page is loaded from a blob: address, which its 
   }
 });
 
-test("pins that all pass are not shown as a failure", () => {
+test("checks that all hold are not shown as a failure", () => {
   const { page } = load("phone-remote.js", {});
   const { pinsLine } = page.RecodePhoneRemote;
   // What `verify_pins` in pins_api.rs answers.
   const said = (total, passed) => ({ ...pinsLine({ ok: passed === total, total, passed, failed: total - passed }) });
-  assert.deepEqual(said(3, 3), { good: true, text: "Pins verified: 3/3 passed." });
-  assert.deepEqual(said(3, 2), { good: false, text: "Pins verified: 2/3 passed." });
-  assert.deepEqual(said(0, 0), { good: true, text: "No Behavioral Pins configured yet." });
+  assert.deepEqual(said(3, 3), { good: true, text: "3 of 3 standing checks hold." });
+  assert.deepEqual(said(3, 2), { good: false, text: "2 of 3 standing checks hold." });
+  assert.deepEqual(said(0, 0), { good: true, text: "There are no standing checks yet. Add them on your computer." });
 });
 
 // ---- the sheet to draw on -------------------------------------------------------------------------
