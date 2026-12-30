@@ -387,3 +387,12 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+
+/* The browser version: its folder and its model, at the edge of the page and under a sheet that is open. */
+.browser-setup {
+  position: fixed;
+  right: 14px;
+  bottom: calc(var(--mobile-tabbar-h, 0px) + 14px);
+  z-index: 900;
+  max-width: calc(100vw - 28px);
+}
