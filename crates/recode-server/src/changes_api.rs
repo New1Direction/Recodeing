@@ -147,7 +147,9 @@ async fn changes_view_for(
         false => Ok(None),
     };
     let plain = match &changes {
-        Ok(None) => plain::changes(state, &target_dir).await,
+        Ok(None) => plain::changes(state, &target_dir)
+            .await
+            .map_err(|why| why.to_string()),
         _ => Ok(plain::Plain::default()),
     };
     let (changes, plain) = match changes.and_then(|changes| Ok((changes, plain?))) {
@@ -282,8 +284,25 @@ async fn changed_files(
         true => collect_changed_files(project).await.map(|(files, _)| files),
         false => plain::changes(state, project)
             .await
-            .map(|found| found.files),
+            .map(|found| found.files)
+            .map_err(|why| why.to_string()),
     }
+}
+
+/// What agents changed in `project`, as one diff in Git's form. `None` in a project with a repository.
+pub(crate) async fn diff_without_repository(
+    state: &Shared,
+    project: &Path,
+) -> Result<Option<String>, plain::ChangesUnknown> {
+    if plain::has_repository(state, project) {
+        return Ok(None);
+    }
+    let of_file = |file: view::ChangedFileView| {
+        let (path, diff) = (&file.path, file.diff.trim_end());
+        format!("diff --git a/{path} b/{path}\n{diff}\n")
+    };
+    let found = plain::changes(state, project).await?;
+    Ok(Some(found.files.into_iter().map(of_file).collect()))
 }
 
 #[derive(Debug, Default, Deserialize)]

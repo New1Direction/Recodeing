@@ -11,6 +11,9 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../ui");
 const source = fs.readFileSync(path.join(ui, "changes-panel.js"), "utf8");
+/** The elements that the page looks up when it starts. `ui` has no other. */
+const start = fs.readFileSync(path.join(ui, "dashboard/01-start.js"), "utf8");
+const KNOWN = new Set([...start.matchAll(/^\s+"([\w-]+)",$/gm)].map(([, id]) => id));
 
 /** An element that remembers what was put into it. */
 function element() {
@@ -37,7 +40,7 @@ function panel(answer = {}) {
   elements["changes-keep-bar"].hidden = true;
   const did = { sent: [], said: [] };
   const page = vm.createContext({
-    ui: Object.fromEntries(IDS.map((id) => [id, elements[id]])),
+    ui: Object.fromEntries(IDS.filter((id) => KNOWN.has(id)).map((id) => [id, elements[id]])),
     document: { createElement: element, getElementById: (id) => elements[id] ?? null },
     safe: String,
     standaloneBrowserOs: null,
@@ -85,6 +88,14 @@ test("nothing there belongs to commits, and a repository has all of it", () => {
   };
   assert.deepEqual(shown(plain), { commit: false, keep: true, stage: false });
   assert.deepEqual(shown({ ...plain, is_git_repo: true, branch: "main" }), { commit: true, keep: false, stage: true });
+});
+
+test("the panel takes from `ui` only what the page looks up", () => {
+  for (const part of ["changes-panel.js", "change-review.js"]) {
+    const code = fs.readFileSync(path.join(ui, part), "utf8");
+    const taken = [...code.matchAll(/\bui\["([\w-]+)"\]/g)].map(([, id]) => id);
+    assert.deepEqual(taken.filter((id) => !KNOWN.has(id)), [], part);
+  }
 });
 
 test("no text of the panel asks for git in a folder without a repository", () => {

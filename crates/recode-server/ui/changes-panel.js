@@ -210,7 +210,8 @@ async function keepChanges() {
 function showWaysToKeep(isPlain, count) {
   const keep = document.getElementById("changes-keep-bar");
   const button = document.getElementById("changes-keep-btn");
-  if (ui["changes-commit-bar"]) ui["changes-commit-bar"].hidden = isPlain;
+  const commit = document.getElementById("changes-commit-bar");
+  if (commit) commit.hidden = isPlain;
   if (isPlain && ui["changes-pr-bar"]) ui["changes-pr-bar"].hidden = true;
   if (!keep || !button) return;
   keep.hidden = !isPlain;

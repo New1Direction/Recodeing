@@ -28,6 +28,17 @@ use std::sync::Arc;
 /// So many of the files without a copy are named; the others are counted.
 const MOST_NAMES: usize = 20;
 
+/// Why nobody knows what agents changed.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct ChangesUnknown(String);
+
+impl Coded for ChangesUnknown {
+    fn code(&self) -> &'static str {
+        "changes_unknown"
+    }
+}
+
 /// What there is to show.
 #[derive(Default)]
 pub(super) struct Plain {
@@ -68,8 +79,10 @@ fn undo_folder(state: &Shared) -> Option<PathBuf> {
     state.resolve_dirs().map(|dirs| dirs.data.join("undo"))
 }
 
-pub(super) async fn changes(state: &Shared, project: &Path) -> Result<Plain, String> {
-    let found = changed_files(state, project).await?;
+pub(super) async fn changes(state: &Shared, project: &Path) -> Result<Plain, ChangesUnknown> {
+    let found = changed_files(state, project)
+        .await
+        .map_err(ChangesUnknown)?;
     let mut notes = Vec::new();
     if !found.without_a_copy.is_empty() {
         notes.push(without_a_copy(&found.without_a_copy));
