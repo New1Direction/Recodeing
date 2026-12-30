@@ -1,6 +1,6 @@
 {
  "format": "recode-released-names@v1",
- "release": "v1.35.0",
+ "release": "v1.36.0",
  "names": {
   "features": [
    "acp-agent",
@@ -1239,8 +1239,10 @@
    "answer",
    "bounce",
    "cut",
+   "reread_memory",
    "shutdown",
    "shutdown_after_turn",
+   "stop_turn",
    "unsend",
    "user"
   ],
