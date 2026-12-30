@@ -9137,11 +9137,13 @@
         "crates/recode-server/ui/dashboard/22-files-search.js",
         "crates/recode-server/ui/dashboard/23-files-controls.js",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/src/files_api.rs"
+        "crates/recode-server/src/files_api.rs",
+        "crates/recode-tools/src/project_files.rs"
       ],
       "tests": [
         "crates/recode-server/src/files_api.rs",
-        "crates/recode-server/src/tests/files.rs"
+        "crates/recode-server/src/tests/files.rs",
+        "crates/recode-tools/src/project_files_tests.rs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -11779,10 +11781,13 @@
         "crates/recode-server/ui/dashboard/27-gate-and-automations.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/automations_api.rs",
+        "crates/recode-server/src/automations_api/runs.rs",
         "crates/recode-server/src/checks.rs"
       ],
       "tests": [
-        "crates/recode-server/src/tests/parity.rs"
+        "crates/recode-server/src/tests/parity.rs",
+        "crates/recode-server/src/scheduler_tests.rs",
+        "crates/recode-server/tests/rules-and-automations.test.cjs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -11794,9 +11799,8 @@
       "maintenance": "medium",
       "claims": {
         "automation_presets": [
-          "nightly-test-triage",
-          "repo-health-audit",
-          "dependency-check"
+          "Run the tests",
+          "List what is not committed"
         ],
         "http_routes_dashboard": [
           "GET|POST /api/automations",
