@@ -142,23 +142,26 @@ fn a_file_or_a_part_of_it_is_taken_back_and_undo_brings_it_again() {
             part.map(str::as_bytes),
         )
     };
-    let code = |result: Result<(), TakeBackError>| recode_core::Coded::code(&result.unwrap_err());
+    let code =
+        |result: Result<String, TakeBackError>| recode_core::Coded::code(&result.unwrap_err());
     assert_eq!(code(back("a.txt", Some("other"), None)), "changed_since");
     assert_eq!(code(back("b.txt", None, None)), "not_changed");
     assert_eq!(code(back("../a.txt", None, None)), "not_changed");
 
     back("a.txt", Some("ONE\nTWO\n"), Some("one\nTWO\n")).unwrap();
     assert_eq!(folder.changed()[0], "a.txt: one\ntwo\n -> one\nTWO\n");
-    back("a.txt", Some("one\nTWO\n"), None).unwrap();
+    let rest = back("a.txt", Some("one\nTWO\n"), None).unwrap();
     assert_eq!(folder.changed(), ["new.txt: none -> new"]);
-    back("new.txt", Some("new"), None).unwrap();
+    let new = back("new.txt", Some("new"), None).unwrap();
     assert!(folder.changed().is_empty());
     assert_eq!(folder.read("new.txt"), None);
 
-    for expected in [Some("new"), Some("new")] {
-        undo_with_base(&folder.root, &folder.undo, None).unwrap();
-        assert_eq!(folder.read("new.txt").as_deref(), expected);
-    }
+    // The id that comes back is of that one, whatever was taken back after it.
+    undo_with_base(&folder.root, &folder.undo, Some(&rest)).unwrap();
+    assert_eq!(folder.read("a.txt").unwrap(), "one\nTWO\n");
+    assert_eq!(folder.read("new.txt"), None);
+    undo_with_base(&folder.root, &folder.undo, Some(&new)).unwrap();
+    assert_eq!(folder.read("new.txt").as_deref(), Some("new"));
     assert_eq!(folder.read("a.txt").unwrap(), "one\nTWO\n");
     // What was taken back belongs to the turn's message, so a rewind of that knows both.
     let since = crate::turn_undo::Since {

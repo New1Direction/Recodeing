@@ -154,6 +154,27 @@ async fn a_change_is_taken_back_whole_or_in_part() {
 }
 
 #[tokio::test]
+async fn undo_of_a_revert_undoes_that_one_and_not_what_came_after_it() {
+    let (place, folder) = notes().await;
+    an_agent_changed_three_files(&place, &folder);
+    let changes = place.get("/api/changes").await;
+    let shown = &file(&changes, "new.txt")["shown"];
+    let whole = json!({ "path": "new.txt", "shown": shown });
+    let changes = place.post("/api/changes/revert-file", whole).await;
+    let id = changes["revert"]["undo"].as_str();
+    let id = id.unwrap_or_else(|| panic!("there is no id in {}", changes["revert"]));
+    assert!(!folder.join("new.txt").exists());
+
+    turn(&place, &folder, || {
+        swap(&folder.join("list.txt"), "line 9\n", "line nine\n")
+    });
+    place.post("/api/undo/apply", json!({ "id": id })).await;
+    assert_eq!(fs::read_to_string(folder.join("new.txt")).unwrap(), "new\n");
+    let list = fs::read_to_string(folder.join("list.txt")).unwrap();
+    assert!(list.contains("line nine\n"), "the agent's work stays");
+}
+
+#[tokio::test]
 async fn kept_changes_are_the_new_start() {
     let (place, folder) = notes().await;
     an_agent_changed_three_files(&place, &folder);

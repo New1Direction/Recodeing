@@ -288,14 +288,15 @@ impl recode_core::Coded for TakeBackError {
 }
 
 /// Makes `path` what it was at the start, or `part`: its content without one change. `seen` is what the file held when
-/// the person decided that, `None` for a file that was gone. Refused while a turn runs.
+/// the person decided that, `None` for a file that was gone. Refused while a turn runs. Gives back the id of the turn
+/// that this is entered as: undoing that one brings the change back, whatever came after it.
 pub fn take_back(
     project_root: &Path,
     base_undo_dir: &Path,
     path: &str,
     seen: Option<&[u8]>,
     part: Option<&[u8]>,
-) -> Result<(), TakeBackError> {
+) -> Result<String, TakeBackError> {
     let bucket = project_bucket_dir(base_undo_dir, project_root);
     let blobs = bucket.join("blobs");
     let opened = Opened::to_move_files(&bucket, project_root, "taking back");
@@ -338,8 +339,9 @@ pub fn take_back(
     let number = order::next(&bucket);
     let taken_back = opened.move_files(project_root, "taken back", |journal| {
         let ms = now_ms();
+        let id = journal.free_id(ms);
         journal.push_undo(TurnUndoEntry {
-            id: journal.free_id(ms),
+            id: id.clone(),
             created_ms: ms,
             order: number,
             label: format!("Took back changes in {path}"),
@@ -367,7 +369,7 @@ pub fn take_back(
                 expected,
             }],
             turns: Vec::new(),
-            result: (),
+            result: id,
         })
     });
     taken_back.map_err(TakeBackError::Refused)

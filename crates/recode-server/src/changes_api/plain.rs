@@ -310,8 +310,8 @@ pub(super) async fn take_back(
         turn_undo::take_back(&project, &undo, &path, now.as_deref(), part.as_deref())
     });
     match taken.await {
-        // Undo brings it back, as it does with a turn.
-        Ok(Ok(())) => Ok(json!({ "safety_checkpoint": null, "undo": true })),
+        // Undoing the turn with this id brings it back.
+        Ok(Ok(turn)) => Ok(json!({ "safety_checkpoint": null, "undo": turn })),
         Ok(Err(error @ TakeBackError::Refused(_))) => {
             let status = StatusCode::CONFLICT;
             Err(refusal(status, error.code(), &error.to_string()))
