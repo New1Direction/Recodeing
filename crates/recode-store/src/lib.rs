@@ -113,9 +113,9 @@ pub use error::StoreError;
 pub use export::{EXPORT_FORMAT, ExportedMessage, ExportedTake, ImportMode, TakeExport};
 pub use flush::CommitCounts;
 pub use journal::{
-    CallError, ModelCallDone, ModelCallFailure, ModelCallId, ModelCallRecord, ModelCallStart,
-    ModelCallState, Recovery, Resolution, RunOutcome, RunRecord, RunState, ToolCallEnd,
-    ToolCallRecord, ToolIntent, ToolOutcome, ToolResult,
+    CallError, MessageMark, ModelCallDone, ModelCallFailure, ModelCallId, ModelCallRecord,
+    ModelCallStart, ModelCallState, Recovery, Resolution, RunOutcome, RunRecord, RunState,
+    ToolCallEnd, ToolCallRecord, ToolIntent, ToolOutcome, ToolResult,
 };
 pub use messages::{BouncePoint, IndexText, StoredMessage};
 pub use monitor::{

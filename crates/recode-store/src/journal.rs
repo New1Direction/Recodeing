@@ -830,18 +830,6 @@ impl Store {
         self.read(|conn| require_run(conn, run))
     }
 
-    /// Every run of a take, oldest first.
-    pub fn runs(&self, take: &TakeId) -> Result<Vec<RunRecord>> {
-        self.read(|conn| {
-            require_take_exists(conn, take)?;
-            query_runs(
-                conn,
-                &format!("SELECT {RUN_COLUMNS} FROM runs WHERE take_id = ?1 ORDER BY seq"),
-                [take.as_str()],
-            )
-        })
-    }
-
     /// Journal a model request as `sent`. **Call this before the request leaves**, and send the
     /// request only after it returns: once this has returned, the row is on disk.
     ///
@@ -1135,6 +1123,8 @@ impl Store {
     }
 }
 
+mod pages;
 mod recover;
+pub use pages::MessageMark;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,565 @@
+//! Looking at the events: a part of the timeline, a filtered list, one event, and sums.
+
+use super::write::{CROWD, LEVELS, ROWS, mark};
+use super::{Index, Result};
+use crate::event::{Crowd, Event, Kind, Lane, State};
+use recode_core::Usage;
+use rusqlite::types::{ToSql, Value};
+use rusqlite::{OptionalExtension as _, Row, params, params_from_iter};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+const COLUMNS: &str = "e.id, e.kind, e.track, e.by, e.turn, e.parent, e.start, e.until, e.state, n.name, e.label, e.of \
+                       FROM events e JOIN names n ON n.id = e.name";
+/// How many ids a search looks at before it checks the time.
+const SEARCHED_AT_ONCE: i64 = 20_000;
+/// How long a search may take before it says where to go on.
+const SEARCH_TIME: Duration = Duration::from_millis(40);
+/// Pauses shorter than this do not split what is shown as one piece of work, in microseconds.
+const SHORT_PAUSE: u64 = 5_000_000;
+const MOST_PIECES: usize = 1_000;
+
+/// Which events are wanted. An empty list means all.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    pub kinds: Vec<Kind>,
+    pub states: Vec<State>,
+    /// Who did it, by number.
+    pub by: Vec<u32>,
+    /// The tool, the model, or the kind of the message or helper.
+    pub names: Vec<String>,
+    /// A part of the name or label. Capitals do not matter.
+    pub text: String,
+}
+
+/// Events in the order they began.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct List {
+    pub events: Vec<Event>,
+    /// The id to go on after. `None` at the end.
+    pub next: Option<i64>,
+}
+
+/// A part of the timeline.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Window {
+    pub events: Vec<Event>,
+    /// Rows where there is too much for one event at a time.
+    pub crowds: Vec<Crowd>,
+}
+
+/// A request in numbers. What nobody reported is `None`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Numbers {
+    pub step: u32,
+    /// When the first word of the reply came.
+    pub first: Option<u64>,
+    pub usage: Usage,
+    /// In micro-dollars, by the price list.
+    pub cost: Option<u64>,
+    pub hash: String,
+    pub stop: Option<String>,
+    pub code: Option<String>,
+    /// How many tokens the model can take in.
+    pub context: Option<u64>,
+}
+
+/// A message as a request carried it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Sent {
+    /// The same in two requests when it is the same message in the same place.
+    pub link: i64,
+    pub digest: String,
+    pub message: String,
+    pub bytes: u64,
+}
+
+/// Sums over everything that began in a part of the timeline.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Totals {
+    pub requests: u64,
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub cache_write: Option<u64>,
+    pub reasoning: Option<u64>,
+    /// In micro-dollars. At least this much, when there are requests [`Self::without_cost`].
+    pub cost: Option<u64>,
+    pub without_cost: u64,
+    /// Processor time of processes that calls started, in microseconds, and the most memory one of them had, in bytes.
+    pub cpu: Option<u64>,
+    pub peak: Option<u64>,
+}
+
+/// Somebody who did something: the main agent or a helper.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Agent {
+    pub by: u32,
+    pub event: i64,
+    pub kind: String,
+    pub label: String,
+    pub state: State,
+}
+
+/// How many events have a name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Name {
+    pub kind: Kind,
+    pub name: String,
+    pub count: u64,
+    pub failed: u64,
+}
+
+/// What is in the index.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Summary {
+    pub events: u64,
+    pub failures: u64,
+    pub turns: u64,
+    /// How many of the turns were recorded. Of the others only the journal is known.
+    pub recorded: u64,
+    /// How many rows each lane has.
+    pub lanes: Vec<(Lane, u32)>,
+    pub names: Vec<Name>,
+    /// The helpers, the last ones first when there are very many.
+    pub agents: Vec<Agent>,
+    /// From when to when something happened. What is between two of these is a long pause.
+    pub busy: Vec<(u64, u64)>,
+    pub is_open: bool,
+    /// Events that are known to be missing, lines that are damaged, and lines of a later version.
+    pub lost: u64,
+    pub damaged: u64,
+    pub unknown: u64,
+    pub is_full: bool,
+}
+
+fn event(row: &Row<'_>) -> rusqlite::Result<Event> {
+    let track: i64 = row.get(2)?;
+    Ok(Event {
+        id: row.get(0)?,
+        kind: Kind::from_number(row.get(1)?).unwrap_or(Kind::Gap),
+        lane: Lane::from_number(track / ROWS).unwrap_or(Lane::Agent),
+        row: u32::try_from(track % ROWS).unwrap_or(0),
+        by: row.get(3)?,
+        turn: row.get(4)?,
+        parent: row.get(5)?,
+        start: row.get(6)?,
+        end: row.get(7)?,
+        state: State::from_number(row.get(8)?).unwrap_or(State::Unknown),
+        name: row.get(9)?,
+        label: row.get(10)?,
+        of: row.get(11)?,
+    })
+}
+
+/// A time as SQLite can hold it.
+fn stored(time: u64) -> i64 {
+    i64::try_from(time).unwrap_or(i64::MAX)
+}
+
+impl Filter {
+    /// The conditions, each with an `AND` before it, and their values.
+    fn conditions(&self) -> (String, Vec<Value>) {
+        let mut sql = String::new();
+        let mut values = Vec::new();
+        let mut among = |column: &str, mut numbers: Vec<i64>| {
+            numbers.sort_unstable();
+            numbers.dedup();
+            if !numbers.is_empty() {
+                let list: Vec<String> = numbers.iter().map(i64::to_string).collect();
+                // The words of the index of failures, which is only used for the same ones.
+                let _ = write!(sql, " AND {column} IN ({})", list.join(", "));
+            }
+        };
+        among(
+            "e.kind",
+            self.kinds.iter().map(|kind| kind.number()).collect(),
+        );
+        among(
+            "e.state",
+            self.states.iter().map(|state| state.number()).collect(),
+        );
+        among("e.by", self.by.iter().map(|by| i64::from(*by)).collect());
+        if !self.names.is_empty() {
+            let marks = vec!["?"; self.names.len()].join(", ");
+            let _ = write!(
+                sql,
+                " AND e.name IN (SELECT id FROM names WHERE name IN ({marks}))"
+            );
+            values.extend(self.names.iter().cloned().map(Value::Text));
+        }
+        let text = self.text.trim();
+        if !text.is_empty() {
+            let escaped = text.replace('\\', "\\\\").replace('%', "\\%");
+            let like = format!("%{}%", escaped.replace('_', "\\_"));
+            sql.push_str(" AND (e.label LIKE ? ESCAPE '\\' OR n.name LIKE ? ESCAPE '\\')");
+            values.extend([Value::Text(like.clone()), Value::Text(like)]);
+        }
+        (sql, values)
+    }
+}
+
+impl Index {
+    fn events(&self, sql: &str, values: impl IntoIterator<Item = Value>) -> Result<Vec<Event>> {
+        let mut read = self.db.prepare_cached(sql)?;
+        let events = read.query_map(params_from_iter(values), event)?;
+        Ok(events.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn last_id(&self) -> Result<i64> {
+        let sql = "SELECT coalesce(max(id), 0) FROM events";
+        Ok(self.db.query_row(sql, (), |row| row.get(0))?)
+    }
+
+    /// The event with this id.
+    pub fn event(&self, id: i64) -> Result<Option<Event>> {
+        let sql = format!("SELECT {COLUMNS} WHERE e.id = ?");
+        Ok(self.events(&sql, [Value::Integer(id)])?.pop())
+    }
+
+    /// The events with these ids.
+    pub fn those(&self, ids: &[i64]) -> Result<Vec<Event>> {
+        let mut found = Vec::with_capacity(ids.len());
+        for id in ids {
+            found.extend(self.event(*id)?);
+        }
+        Ok(found)
+    }
+
+    /// What this event has as parts of it, in order, at most `limit`.
+    pub fn parts(&self, id: i64, limit: u32) -> Result<Vec<Event>> {
+        let sql = format!("SELECT {COLUMNS} WHERE e.parent = ? ORDER BY e.id LIMIT {limit}");
+        self.events(&sql, [Value::Integer(id)])
+    }
+
+    /// The event that the conversation knows by the id `of`: a call, a message, or the request that a message answers.
+    pub fn find(&self, of: &str) -> Result<Option<Event>> {
+        let sql =
+            format!("SELECT {COLUMNS} WHERE e.mark = ? AND e.of = ? ORDER BY e.by, e.id LIMIT 1");
+        let values = [Value::Integer(mark(of)), Value::Text(of.to_owned())];
+        Ok(self.events(&sql, values)?.pop())
+    }
+
+    /// Events after the one with the id `after`, at most `limit`. A search that takes long ends early and says where to
+    /// go on.
+    pub fn list(&self, filter: &Filter, after: i64, limit: u32) -> Result<List> {
+        let last = self.last_id()?;
+        let (conditions, values) = filter.conditions();
+        let sql = format!(
+            "SELECT {COLUMNS} WHERE e.id > ? AND e.id <= ?{conditions} ORDER BY e.id LIMIT ?"
+        );
+        let begun = Instant::now();
+        let (mut events, mut from) = (Vec::new(), after);
+        while from < last {
+            let until = from.saturating_add(SEARCHED_AT_ONCE).min(last);
+            let left = i64::from(limit) - events.len() as i64;
+            let mut all = vec![Value::Integer(from), Value::Integer(until)];
+            all.extend(values.iter().cloned());
+            all.push(Value::Integer(left));
+            let found = self.events(&sql, all)?;
+            let is_full = found.len() as i64 == left;
+            events.extend(found);
+            from = match events.last() {
+                Some(event) if is_full => event.id,
+                _ => until,
+            };
+            if is_full || begun.elapsed() > SEARCH_TIME {
+                break;
+            }
+        }
+        let next = (from < last).then_some(from);
+        Ok(List { events, next })
+    }
+
+    /// The first event after the one with the id `after` that `filter` lets through.
+    pub fn next(&self, after: i64, filter: &Filter) -> Result<Option<Event>> {
+        self.nearest("e.id > ?", "ORDER BY e.id", after, filter)
+    }
+
+    /// The last event before the one with the id `before` that `filter` lets through.
+    pub fn previous(&self, before: i64, filter: &Filter) -> Result<Option<Event>> {
+        self.nearest("e.id < ?", "ORDER BY e.id DESC", before, filter)
+    }
+
+    fn nearest(&self, side: &str, order: &str, id: i64, filter: &Filter) -> Result<Option<Event>> {
+        let (conditions, values) = filter.conditions();
+        let sql = format!("SELECT {COLUMNS} WHERE {side}{conditions} {order} LIMIT 1");
+        let values = std::iter::once(Value::Integer(id)).chain(values);
+        Ok(self.events(&sql, values)?.pop())
+    }
+
+    /// The last event that began at `time` or before it.
+    pub fn at(&self, time: u64) -> Result<Option<Event>> {
+        let mut last = None;
+        for track in self.tracks()? {
+            last = last.max(self.reaching(track, time)?.map(|(id, _)| id));
+        }
+        last.map_or(Ok(None), |id| self.event(id))
+    }
+
+    fn tracks(&self) -> Result<Vec<i64>> {
+        let mut read = self
+            .db
+            .prepare_cached("SELECT track FROM tracks ORDER BY track")?;
+        let tracks = read.query_map((), |row| row.get(0))?;
+        Ok(tracks.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The last event of a track that began at `time` or before it: its id, and which one of the track it is.
+    fn reaching(&self, track: i64, time: u64) -> Result<Option<(i64, i64)>> {
+        let mut read = self.db.prepare_cached(
+            "SELECT id, nth FROM events WHERE track = ?1 AND start <= ?2 \
+             ORDER BY start DESC, id DESC LIMIT 1",
+        )?;
+        let found = read.query_row(params![track, stored(time)], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        });
+        Ok(found.optional()?)
+    }
+
+    /// What there is between `from` and `until`. A row with more than `most` events is summed up.
+    pub fn window(&self, from: u64, until: u64, most: u32) -> Result<Window> {
+        let (mut events, mut crowds) = (Vec::new(), Vec::new());
+        let sql = format!(
+            "SELECT {COLUMNS} WHERE e.track = ? AND e.start BETWEEN ? AND ? \
+               AND (e.until IS NULL OR e.until >= ?)"
+        );
+        for track in self.tracks()? {
+            let Some((_, last)) = self.reaching(track, until)? else {
+                continue;
+            };
+            let reaching = self.reaching(track, from)?;
+            let first = reaching.map_or(0, |(_, nth)| nth);
+            if last - first < i64::from(most.max(1)) {
+                let start = match reaching {
+                    Some((id, _)) => self.start(id)?,
+                    None => 0,
+                };
+                let values = [track, start, stored(until), stored(from)];
+                events.extend(self.events(&sql, values.map(Value::Integer))?);
+            } else {
+                self.crowds(track, first, last, most, &mut crowds)?;
+            }
+        }
+        events.sort_unstable_by_key(|event| event.id);
+        Ok(Window { events, crowds })
+    }
+
+    fn start(&self, id: i64) -> Result<i64> {
+        let mut read = self
+            .db
+            .prepare_cached("SELECT start FROM events WHERE id = ?1")?;
+        Ok(read.query_row([id], |row| row.get(0))?)
+    }
+
+    fn crowds(
+        &self,
+        track: i64,
+        first: i64,
+        last: i64,
+        most: u32,
+        into: &mut Vec<Crowd>,
+    ) -> Result<()> {
+        let (mut level, mut size) = (1, CROWD);
+        while level < LEVELS && (last - first) / size >= i64::from(most) {
+            level += 1;
+            size *= CROWD;
+        }
+        let mut read = self.db.prepare_cached(
+            "SELECT start, until, count, failed, busy FROM crowds \
+             WHERE level = ?1 AND track = ?2 AND nth BETWEEN ?3 AND ?4 ORDER BY nth",
+        )?;
+        let found = read.query_map(params![level, track, first / size, last / size], |row| {
+            Ok(Crowd {
+                lane: Lane::from_number(track / ROWS).unwrap_or(Lane::Agent),
+                row: u32::try_from(track % ROWS).unwrap_or(0),
+                start: row.get(0)?,
+                until: row.get(1)?,
+                count: row.get(2)?,
+                failed: row.get(3)?,
+                busy: row.get(4)?,
+            })
+        })?;
+        for crowd in found {
+            into.push(crowd?);
+        }
+        Ok(())
+    }
+
+    /// The numbers of a request.
+    pub fn request(&self, event: i64) -> Result<Option<Numbers>> {
+        let mut read = self.db.prepare_cached(
+            "SELECT step, first, input, output, cache_read, cache_write, reasoning, searches, cost, hash, stop, code, \
+               context FROM requests WHERE event = ?1",
+        )?;
+        let found = read.query_row([event], |row| {
+            Ok(Numbers {
+                step: row.get(0)?,
+                first: row.get(1)?,
+                usage: Usage {
+                    input: row.get(2)?,
+                    output: row.get(3)?,
+                    cache_read: row.get(4)?,
+                    cache_write: row.get(5)?,
+                    reasoning: row.get(6)?,
+                    web_searches: row.get(7)?,
+                },
+                cost: row.get(8)?,
+                hash: row.get(9)?,
+                stop: row.get(10)?,
+                code: row.get(11)?,
+                context: row.get(12)?,
+            })
+        });
+        Ok(found.optional()?)
+    }
+
+    /// The messages that a request carried, the first one first. Empty when nobody recorded them.
+    pub fn sent(&self, event: i64) -> Result<Vec<Sent>> {
+        let sql = "SELECT tip FROM requests WHERE event = ?1";
+        let tip: Option<Option<i64>> = self
+            .db
+            .prepare_cached(sql)?
+            .query_row([event], |row| row.get(0))
+            .optional()?;
+        let mut read = self
+            .db
+            .prepare_cached("SELECT up, digest, message, bytes FROM links WHERE id = ?1")?;
+        let (mut sent, mut at) = (Vec::new(), tip.flatten());
+        while let Some(link) = at {
+            let (up, message) = read.query_row([link], |row| {
+                let message = Sent {
+                    link,
+                    digest: row.get(1)?,
+                    message: row.get(2)?,
+                    bytes: row.get(3)?,
+                };
+                Ok((row.get(0)?, message))
+            })?;
+            sent.push(message);
+            at = up;
+        }
+        sent.reverse();
+        Ok(sent)
+    }
+
+    /// Sums over what began from `from` on and before `until`.
+    pub fn totals(&self, from: u64, until: u64) -> Result<Totals> {
+        let part = [stored(from), stored(until)];
+        let part: [&dyn ToSql; 2] = [&part[0], &part[1]];
+        let requests = "SELECT count(*), sum(input), sum(output), sum(cache_read), sum(cache_write), sum(reasoning), \
+                          sum(cost), count(*) - count(cost) FROM requests WHERE start >= ?1 AND start < ?2";
+        let mut totals = self.db.prepare_cached(requests)?.query_row(part, |row| {
+            Ok(Totals {
+                requests: row.get(0)?,
+                input: row.get(1)?,
+                output: row.get(2)?,
+                cache_read: row.get(3)?,
+                cache_write: row.get(4)?,
+                reasoning: row.get(5)?,
+                cost: row.get(6)?,
+                without_cost: row.get(7)?,
+                cpu: None,
+                peak: None,
+            })
+        })?;
+        let commands = "SELECT sum(cpu), max(peak) FROM commands WHERE start >= ?1 AND start < ?2";
+        (totals.cpu, totals.peak) = self
+            .db
+            .prepare_cached(commands)?
+            .query_row(part, |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(totals)
+    }
+
+    /// What is in the index.
+    pub fn summary(&self) -> Result<Summary> {
+        let count = |sql: &str| self.db.query_row(sql, (), |row| row.get::<_, u64>(0));
+        let mut names = Vec::new();
+        let mut read = self.db.prepare_cached(
+            "SELECT kind, name, count, failed FROM names ORDER BY kind, count DESC",
+        )?;
+        let mut rows = read.query(())?;
+        while let Some(row) = rows.next()? {
+            names.extend(Kind::from_number(row.get(0)?).map(|kind| {
+                Ok::<_, rusqlite::Error>(Name {
+                    kind,
+                    name: row.get(1)?,
+                    count: row.get(2)?,
+                    failed: row.get(3)?,
+                })
+            }));
+        }
+        let names = names.into_iter().collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut lanes: Vec<(Lane, u32)> = Vec::new();
+        for track in self.tracks()? {
+            let row = u32::try_from(track % ROWS).unwrap_or(0) + 1;
+            match (lanes.last_mut(), Lane::from_number(track / ROWS)) {
+                (Some((last, rows)), Some(lane)) if *last == lane => *rows = row,
+                (_, Some(lane)) => lanes.push((lane, row)),
+                _ => {}
+            }
+        }
+        let progress = &self.live.progress;
+        Ok(Summary {
+            events: names.iter().map(|name| name.count).sum(),
+            failures: names.iter().map(|name| name.failed).sum(),
+            turns: count("SELECT count(*) FROM turns")?,
+            recorded: count("SELECT count(*) FROM turns WHERE is_recorded")?,
+            lanes,
+            names,
+            agents: self.agents(200)?,
+            busy: self.busy()?,
+            is_open: !self.live.open.is_empty(),
+            lost: progress.lost,
+            damaged: progress.damaged,
+            unknown: progress.unknown,
+            is_full: progress.is_full,
+        })
+    }
+
+    fn agents(&self, most: u32) -> Result<Vec<Agent>> {
+        let first = Lane::Helpers.number() * ROWS;
+        let sql = format!(
+            "SELECT {COLUMNS} WHERE e.track >= ? AND e.track < ? AND e.kind = {} ORDER BY e.id DESC LIMIT {most}",
+            Kind::Helper.number()
+        );
+        let rows = [Value::Integer(first), Value::Integer(first + ROWS)];
+        let helpers = self.events(&sql, rows)?.into_iter();
+        let agents = helpers.map(|event| Agent {
+            by: event.by,
+            event: event.id,
+            kind: event.name,
+            label: event.label,
+            state: event.state,
+        });
+        Ok(agents.collect())
+    }
+
+    /// The times at which something happened, with short pauses left out.
+    fn busy(&self) -> Result<Vec<(u64, u64)>> {
+        let mut read = self
+            .db
+            .prepare_cached("SELECT start, coalesce(until, ?1) FROM turns ORDER BY event")?;
+        let last = stored(self.live.progress.last);
+        let turns = read.query_map([last], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let turns: Vec<(u64, u64)> = turns.collect::<rusqlite::Result<_>>()?;
+        let mut pause = SHORT_PAUSE;
+        loop {
+            let mut pieces: Vec<(u64, u64)> = Vec::new();
+            for (start, until) in &turns {
+                match pieces.last_mut() {
+                    Some(piece) if start.saturating_sub(piece.1) < pause => {
+                        piece.1 = piece.1.max(*until);
+                    }
+                    _ => pieces.push((*start, (*until).max(*start))),
+                }
+            }
+            if pieces.len() <= MOST_PIECES {
+                return Ok(pieces);
+            }
+            pause *= 4;
+        }
+    }
+}

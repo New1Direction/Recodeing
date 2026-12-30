@@ -1,0 +1,291 @@
+//! What the index answers when it is asked.
+
+use super::*;
+
+/// Many short calls in one turn, some of them failed.
+pub(super) fn crowded(chat: &mut Chat, calls: usize) {
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.0, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.0, 0, reply("rn_1.1"));
+    for n in 0..calls {
+        let id = format!("rn_1/c{n}");
+        let at = 2.0 + n as f64 / 100.0;
+        let state = if n % 100 == 99 {
+            End::Failed
+        } else {
+            End::Done
+        };
+        chat.at(at, 0, tool(&id, "rn_1.1", "read_file"))
+            .at(at + 0.005, 0, ended(&id, state));
+    }
+    chat.save();
+}
+
+#[test]
+fn a_window_has_what_is_in_it_and_what_reaches_into_it() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let window = index.window(2 * S + 950_000, 3 * S + 50_000, 1000).unwrap();
+    let names: Vec<String> = window.events.iter().map(shown).collect();
+    assert_eq!(
+        names,
+        [
+            "Turn  11-51 Done",
+            "Tool execute_command 21-40 Done",
+            "Tool delegate_task 21-31 Failed",
+            "Ask  22-32 Done",
+            "Helper review 23-31 Failed",
+            "Tool read_file 29-30 Failed",
+        ]
+    );
+    assert!(window.crowds.is_empty());
+}
+
+#[test]
+fn a_crowded_window_is_summed_up_and_loses_nothing() {
+    let mut chat = chat();
+    crowded(&mut chat, 5_000);
+    let index = chat.index();
+    let window = index.window(0, 100 * S, 500).unwrap();
+    assert!(window.events.len() < 20, "{}", window.events.len());
+    assert!(window.crowds.len() <= 500, "{}", window.crowds.len());
+    let sum = |of: fn(&Crowd) -> u64| window.crowds.iter().map(of).sum::<u64>();
+    assert_eq!(sum(|crowd| crowd.count), 5_000);
+    assert_eq!(sum(|crowd| crowd.failed), 50);
+    assert_eq!(sum(|crowd| crowd.busy), 5_000 * 5_000);
+    // Closer up, each call is there by itself.
+    let close = index.window(10 * S, 11 * S, 500).unwrap();
+    assert!(close.crowds.is_empty());
+    assert!(
+        (100..110).contains(&close.events.len()),
+        "{}",
+        close.events.len()
+    );
+}
+
+#[test]
+fn failures_are_found_in_both_directions() {
+    let mut chat = chat();
+    crowded(&mut chat, 1_000);
+    let index = chat.index();
+    let of = |event: Option<Event>| event.and_then(|event| event.of);
+    let failed = Filter {
+        states: vec![State::Failed, State::Unknown],
+        ..Filter::default()
+    };
+    let first = index.next(0, &failed).unwrap().unwrap();
+    // The turn was cut off, and is a failure too.
+    assert_eq!(first.kind, Kind::Turn);
+    let second = index.next(first.id, &failed).unwrap().unwrap();
+    assert_eq!(second.of.as_deref(), Some("c99"));
+    let third = index.next(second.id, &failed).unwrap().unwrap();
+    assert_eq!(third.of.as_deref(), Some("c199"));
+    assert_eq!(
+        of(index.previous(third.id, &failed).unwrap()).as_deref(),
+        Some("c99")
+    );
+    assert_eq!(index.previous(first.id, &failed).unwrap(), None);
+    let last = index.next(second.id + 10_000, &failed).unwrap();
+    assert_eq!(last, None);
+}
+
+#[test]
+fn a_list_is_filtered_and_comes_in_pages() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let names = |filter: Filter| -> Vec<String> {
+        let list = index.list(&filter, 0, 100).unwrap();
+        assert_eq!(list.next, None);
+        list.events.iter().map(shown).collect()
+    };
+    let of_helper = Filter {
+        by: vec![9],
+        ..Filter::default()
+    };
+    assert_eq!(names(of_helper).len(), 3);
+    let failed_tools = Filter {
+        kinds: vec![Kind::Tool],
+        states: vec![State::Failed],
+        ..Filter::default()
+    };
+    assert_eq!(
+        names(failed_tools),
+        [
+            "Tool delegate_task 21-31 Failed",
+            "Tool read_file 29-30 Failed"
+        ]
+    );
+    let text = Filter {
+        text: "READ_".into(),
+        ..Filter::default()
+    };
+    assert_eq!(names(text), ["Tool read_file 29-30 Failed"]);
+    let named = Filter {
+        names: vec!["delegate_task".into()],
+        ..Filter::default()
+    };
+    assert_eq!(names(named), ["Tool delegate_task 21-31 Failed"]);
+    let first = index.list(&Filter::default(), 0, 5).unwrap();
+    assert_eq!(first.events.len(), 5);
+    let rest = index
+        .list(&Filter::default(), first.next.unwrap(), 100)
+        .unwrap();
+    assert_eq!(rest.events.len(), 7);
+    assert!(rest.events[0].id > first.events[4].id);
+}
+
+#[test]
+fn a_call_and_a_message_are_found_by_the_names_the_conversation_has_for_them() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    assert_eq!(index.find("a").unwrap().unwrap().name, "execute_command");
+    assert_eq!(index.find("ms_1").unwrap().unwrap().kind, Kind::Message);
+    assert_eq!(index.find("ms_reply").unwrap().unwrap().kind, Kind::Request);
+    assert_eq!(index.find("no such thing").unwrap(), None);
+}
+
+#[test]
+fn a_request_has_the_messages_it_was_sent_with() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    // After a cut the conversation goes on from a summary.
+    chat.at(6.0, 0, turn("rn_2"))
+        .at(
+            6.1,
+            0,
+            request("rn_2.1", "rn_2", 1, 0, &["ms_summary", "ms_results"]),
+        )
+        .at(6.2, 0, request("rn_2.2", "rn_2", 2, 2, &["ms_more"]))
+        .at(6.3, 0, request("rn_2.3", "rn_2", 3, 1, &["ms_other"]));
+    chat.save();
+    let index = chat.index();
+    let requests: Vec<i64> = all(&index)
+        .iter()
+        .filter(|event| event.kind == Kind::Request)
+        .map(|event| event.id)
+        .collect();
+    let sent = |n: usize| -> Vec<String> {
+        let sent = index.sent(requests[n]).unwrap();
+        sent.iter().map(|sent| sent.message.clone()).collect()
+    };
+    assert_eq!(sent(0), ["ms_1"]);
+    assert_eq!(sent(1), ["ms_h"], "a helper has a conversation of its own");
+    assert_eq!(sent(2), ["ms_1", "ms_reply", "ms_results"]);
+    assert_eq!(sent(3), ["ms_summary", "ms_results"]);
+    assert_eq!(sent(4), ["ms_summary", "ms_results", "ms_more"]);
+    assert_eq!(sent(5), ["ms_summary", "ms_other"]);
+    let first = &index.sent(requests[0]).unwrap()[0];
+    assert_eq!((first.digest.as_str(), first.bytes), ("digest of ms_1", 10));
+}
+
+#[test]
+fn totals_are_of_the_part_that_was_asked_for() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let whole = index.totals(0, u64::MAX).unwrap();
+    assert_eq!(whole.requests, 3);
+    assert_eq!((whole.input, whole.output), (Some(150), Some(15)));
+    assert_eq!((whole.cost, whole.without_cost), (Some(9), 0));
+    assert_eq!(whole.cache_read, None, "nobody reported it");
+    assert_eq!(whole.cpu, Some(1000));
+    assert_eq!(whole.peak, Some(4096));
+    let part = index.totals(2 * S, 3 * S).unwrap();
+    assert_eq!((part.requests, part.input), (1, Some(50)));
+    let nothing = index.totals(100 * S, 200 * S).unwrap();
+    assert_eq!(
+        (nothing.requests, nothing.input, nothing.cost),
+        (0, None, None)
+    );
+}
+
+#[test]
+fn a_request_without_a_price_makes_the_cost_a_lower_bound() {
+    let mut chat = chat();
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.1, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.2, 0, reply("rn_1.1"))
+        .at(1.3, 0, request("rn_1.2", "rn_1", 2, 1, &[]));
+    let failed = What::RequestFailed {
+        id: "rn_1.2".into(),
+        code: "server_error".into(),
+        cost: None,
+    };
+    chat.at(1.4, 0, failed);
+    chat.save();
+    let totals = chat.index().totals(0, u64::MAX).unwrap();
+    assert_eq!((totals.cost, totals.without_cost), (Some(3), 1));
+}
+
+#[test]
+fn what_could_not_be_recorded_is_said() {
+    let mut chat = chat();
+    chat.at(1.0, 0, turn("rn_1"));
+    chat.text.push_str("[2000000,0,{\"tool\":{\"id\n");
+    chat.text.push_str("[2000000,0,{\"teleported\":{}}]\n");
+    chat.at(3.0, 0, What::Lost { count: 4 })
+        .at(4.0, 0, What::Full);
+    chat.save();
+    let index = chat.index();
+    let summary = index.summary().unwrap();
+    assert_eq!((summary.lost, summary.damaged, summary.unknown), (4, 1, 1));
+    assert!(summary.is_full);
+    let events = all(&index);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == Kind::Gap)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn the_time_nothing_happened_is_known() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.at(5_000.0, 0, turn("rn_2"));
+    let end = What::TurnEnd {
+        run: "rn_2".into(),
+        state: End::Done,
+        code: None,
+    };
+    chat.at(5_003.0, 0, end);
+    chat.save();
+    let summary = chat.index().summary().unwrap();
+    assert_eq!(
+        summary.busy,
+        [(1_100_000, 5_100_000), (5_000 * S, 5_003 * S)]
+    );
+}
+
+#[test]
+fn a_line_that_is_there_twice_counts_once() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    let once = {
+        chat.save();
+        all(&chat.index())
+    };
+    let lines: Vec<String> = chat.text.lines().map(String::from).collect();
+    let (head, events) = lines.split_first().unwrap();
+    let twice: Vec<String> = events
+        .iter()
+        .flat_map(|line| [line.clone(), line.clone()])
+        .collect();
+    chat.text = format!("{head}\n{}\n", twice.join("\n"));
+    chat.save();
+    std::fs::remove_file(chat.folder.join(FILE)).unwrap();
+    let seen = all(&chat.index());
+    assert_eq!(
+        seen.iter().map(shown).collect::<Vec<_>>(),
+        once.iter().map(shown).collect::<Vec<_>>()
+    );
+}

@@ -66,6 +66,8 @@ struct Head {
     v: String,
     #[serde(default)]
     take: Option<String>,
+    #[serde(default)]
+    made: Option<u64>,
 }
 
 /// One event as it is read.
@@ -123,24 +125,21 @@ impl Trace {
             Err(TryLockError::WouldBlock) => return Err(TraceError::Busy),
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let started_us = u64::try_from(since.map_or(0, |since| since.as_micros())).unwrap_or(0);
         let written = file.metadata()?.len();
         if written == 0 {
-            let first = serde_json::json!({"v": VERSION, "take": take.as_str()});
+            let first =
+                serde_json::json!({"v": VERSION, "take": take.as_str(), "made": started_us});
             file.write_all(format!("{first}\n").as_bytes())?;
         } else {
-            let mut first = Vec::new();
-            BufReader::new(File::open(&path)?)
-                .take(LONGEST_LINE)
-                .read_until(b'\n', &mut first)?;
-            head(&first)?;
+            head(&path)?;
         }
         let mut out = Out::new(file, written);
         // What a crash cut off must not run into the next line.
         out.is_torn = written > 0 && !ends_whole(&path)?;
-        let since = SystemTime::now().duration_since(UNIX_EPOCH);
-        let since = since.map_or(0, |since| since.as_micros());
         let recording = Recording {
-            started_us: u64::try_from(since).unwrap_or(u64::MAX),
+            started_us,
             started: Instant::now(),
             // Every helper has a line of far more than one byte, so no helper of an earlier process has a number as
             // high as the length of the file.
@@ -285,6 +284,8 @@ impl<W: Write> Out<W> {
 pub struct Reading {
     /// The conversation, when the reading began at the first line.
     pub take: Option<String>,
+    /// When the file was begun, which tells it from another one of the same conversation.
+    pub made: Option<u64>,
     pub lines: Vec<Line>,
     /// Lines that a crash or a damaged disk left without a meaning.
     pub damaged: u64,
@@ -314,8 +315,9 @@ pub fn read_each(
     let mut file = BufReader::with_capacity(128 * 1024, File::open(path)?);
     file.seek(SeekFrom::Start(start))?;
     reading.end = start;
-    let mut line = Vec::new();
+    let (mut line, mut before) = (Vec::new(), Vec::new());
     loop {
+        std::mem::swap(&mut line, &mut before);
         line.clear();
         let length = (&mut file)
             .take(LONGEST_LINE)
@@ -327,7 +329,12 @@ pub fn read_each(
         let is_first = reading.end == 0;
         reading.end += length as u64;
         if is_first {
-            reading.take = head(&line)?.take;
+            let first = parsed_head(&line)?;
+            (reading.take, reading.made) = (first.take, first.made);
+            continue;
+        }
+        // Times are too fine for the same thing to happen twice at the same time.
+        if line == before {
             continue;
         }
         match serde_json::from_slice::<Line>(&line) {
@@ -342,7 +349,19 @@ pub fn read_each(
     }
 }
 
-fn head(line: &[u8]) -> Result<Head, TraceError> {
+/// When the file at `path` was begun.
+pub fn made(path: &Path) -> Result<Option<u64>, TraceError> {
+    Ok(head(path)?.made)
+}
+
+fn head(path: &Path) -> Result<Head, TraceError> {
+    let mut first = Vec::new();
+    let file = BufReader::with_capacity(256, File::open(path)?);
+    file.take(LONGEST_LINE).read_until(b'\n', &mut first)?;
+    parsed_head(&first)
+}
+
+fn parsed_head(line: &[u8]) -> Result<Head, TraceError> {
     let head: Option<Head> = serde_json::from_slice(line).ok();
     match head {
         Some(head) if head.v == VERSION => Ok(head),

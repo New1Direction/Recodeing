@@ -1,0 +1,87 @@
+//! A few words for what is too long to show whole.
+
+use serde_json::Value;
+
+/// The longest label, in characters.
+pub const MOST_CHARS: usize = 160;
+
+/// The arguments that say best what a call is about, the best first.
+const TELLING: [&str; 14] = [
+    "command",
+    "cmd",
+    "pattern",
+    "path",
+    "file_path",
+    "query",
+    "url",
+    "task",
+    "prompt",
+    "question",
+    "name",
+    "title",
+    "description",
+    "text",
+];
+
+/// The beginning of `text` in one line.
+pub fn of_text(text: &str) -> String {
+    let mut label = String::new();
+    let mut count = 0;
+    for word in text.split_whitespace() {
+        if count > 0 {
+            label.push(' ');
+            count += 1;
+        }
+        for letter in word.chars().filter(|letter| !letter.is_control()) {
+            if count == MOST_CHARS {
+                label.push('…');
+                return label;
+            }
+            label.push(letter);
+            count += 1;
+        }
+    }
+    label
+}
+
+/// What a call with this input is about.
+pub fn of_call(input: &Value) -> String {
+    let Some(input) = input.as_object() else {
+        return input.as_str().map(of_text).unwrap_or_default();
+    };
+    let told = TELLING.iter().find_map(|name| input.get(*name)?.as_str());
+    let any = || input.values().find_map(Value::as_str);
+    let label = told.or_else(any).map(of_text).unwrap_or_default();
+    match (input.get("pattern"), input.get("path")) {
+        (Some(_), Some(Value::String(path))) => of_text(&format!("{label} in {path}")),
+        _ => label,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_call_is_told_by_its_most_telling_argument() {
+        let label = |input| of_call(&input);
+        assert_eq!(
+            label(json!({"timeout": 5, "command": "npm test\nexit"})),
+            "npm test exit"
+        );
+        assert_eq!(label(json!({"path": "a.rs", "content": "x"})), "a.rs");
+        assert_eq!(label(json!({"pattern": "fn", "path": "src"})), "fn in src");
+        assert_eq!(label(json!({"odd": "thing"})), "thing");
+        assert_eq!(label(json!({"n": 1})), "");
+        assert_eq!(label(json!(null)), "");
+    }
+
+    #[test]
+    fn a_long_text_is_cut_and_says_so() {
+        let label = of_text(&"ü".repeat(500));
+        assert_eq!(label.chars().count(), MOST_CHARS + 1);
+        assert!(label.ends_with('…'));
+        assert_eq!(of_text("a \u{7}\n\t b"), "a  b");
+    }
+}

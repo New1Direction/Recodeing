@@ -121,7 +121,10 @@ fn a_line_that_is_being_written_is_read_when_it_is_whole() {
         .unwrap();
     raw.write_all(br#"[5,0,{"first_"#).unwrap();
     let half = read(&place.file(), whole.end).unwrap();
-    assert_eq!((half.lines.len(), half.damaged, half.end), (0, 0, whole.end));
+    assert_eq!(
+        (half.lines.len(), half.damaged, half.end),
+        (0, 0, whole.end)
+    );
     raw.write_all(b"token\":{\"id\":\"x\"}}]\n").unwrap();
     assert_eq!(read(&place.file(), whole.end).unwrap().lines.len(), 1);
 }

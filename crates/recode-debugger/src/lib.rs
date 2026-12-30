@@ -7,6 +7,8 @@
 //! | --- | --- |
 //! | [`trace`] | The file an agent writes while it works, one line for each event |
 //! | [`bodies`] | Texts that are saved nowhere else, each once, by its digest |
+//! | [`event`] | One event as the timeline has it |
+//! | [`index`] | All events of a conversation, from its recording and its journal, ready to be looked at |
 //!
 //! Nothing here runs a tool, sends a request or writes into a project.
 //!
@@ -16,4 +18,7 @@
 //! - What another program does inside, such as a coding agent that Recodeing starts, is one event.
 
 pub mod bodies;
+pub mod event;
+pub mod index;
+pub mod label;
 pub mod trace;
