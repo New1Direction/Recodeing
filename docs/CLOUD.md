@@ -122,8 +122,7 @@ Open **Bots → Cloud** from your phone or desktop for one unified control room:
 - **What needs me? and voice:** Says what waits for you across all bots (questions, approvals, versions that are ready to publish) and what is running: tasks, preview links, apps and build Macs. Press **Read aloud** to hear it, or the microphone on Home or in a bot's message box to speak instead of typing.
 - **Preview links + tap to comment (`/portal/{id}/`):** Expose any listening dev server port on your cloud host over authenticated Tailscale HTTPS (strictly restricted to loopback and local Docker bridge targets). Proxied HTML pages automatically include a floating **Comment** pill — tap any element on your phone to send its CSS selector, text snippet, viewport size, and comment straight back to the owning Bot.
 - **Always-on apps (`/box/{slug}/`):** Host persistent internal tools (wikis, dashboards, APIs) on your cloud server backed by `systemd --user` (`Restart=always`, `PORT` + `HOST=127.0.0.1` injected automatically). **Check it** asks the app for an answer, **Logs** shows what it wrote, and **Change by chat** sends what you want changed to the bot that looks after it.
-- **Build Macs (`orbd-runner`):** `recode cloud init-systemd` writes `orbd-runnerd.service` bound strictly to your private Tailscale IP (`:7700`). Mint a one-time enrollment token with **Cloud → Connect a Mac** (or `recode cloud satellite token --name mac-mini`)
- and run `scripts/mac-satellite.sh` on your Mac to install a persistent macOS LaunchAgent for `swift`/`xcodebuild` jobs.
+- **Build Macs (`orbd-runner`):** `recode cloud init-systemd` writes `orbd-runnerd.service` bound strictly to your private Tailscale IP (`:7700`). Mint a one-time enrollment token with **Cloud → Connect a Mac** (or `recode cloud satellite token --name mac-mini`) and run `scripts/mac-satellite.sh` on your Mac to install a persistent macOS LaunchAgent for `swift`/`xcodebuild` jobs.
 
 ## CLI Reference
 

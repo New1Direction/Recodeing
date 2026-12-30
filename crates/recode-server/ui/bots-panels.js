@@ -382,7 +382,6 @@
       looks.append(see);
     }
     if (looks.childNodes.length) parts.push(looks);
-
     const event = it.action?.event;
     if (event && it.action?.kind === "act_on_event") {
       const text = ctx.make("pre", "bots-code", truncate(event.text || JSON.stringify(event, null, 2), 4000));

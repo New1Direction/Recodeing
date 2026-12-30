@@ -356,7 +356,6 @@ test("a new bot stays the open one when an older look at the list is answered la
 
 // ---- a press does one thing, and says when it did not -----------------------------------------------------------------
 
-
 for (const [name, text, what] of [
   ["Publish", "has a new version", "/api/bots/bot_1/releases/rel_1/promote"],
   ["Stop", "Checkout", "/api/bots/bot_1/portals/por_1/stop"],
@@ -428,7 +427,6 @@ test("Answer leads to what waits, also for the bot that is open", async () => {
   assert.match(words(side(page)), /8 things need you/);
 });
 
-
 test("a file that cannot be read says so where it was asked for", async () => {
   const page = await open("inbox", { "GET /api/bots/bot_1/artifacts/art_patch": () => ({ code: 404, error: "The file is gone." }) });
   await press(page, "See the changes");
@@ -474,7 +472,6 @@ test("what is open stays open, and a question waits for its answer, while the wo
   await page.pass(4_500);
   assert.ok(button(card(page, "Put the parts together"), "Cancel task"));
 });
-
 
 test("an answer to one question leaves what was written for another", async () => {
   const left = structuredClone(INBOX);

@@ -416,7 +416,6 @@
 .bots-settings > form { gap: 0; border-top: 1px solid var(--border-soft); }
 .bots-settings > form > .sheet-wrong { margin-bottom: 10px; }
 .bots-settings > form > .sheet-actions { padding-bottom: 16px; }
-
 .bots-list-of { display: grid; gap: 8px; }
 .bots-list-of:empty { display: none; }
 
@@ -471,7 +470,6 @@
 .sheet .bots-code { max-height: 64dvh; }
 
 @keyframes bots-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-
 @keyframes bots-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 @keyframes bots-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 
@@ -512,7 +510,6 @@
 /* Cloud: what waits, preview links, apps that stay on, and Macs for builds. */
 .bots-cloud-view { display: flex; flex-direction: column; gap: 14px; }
 .bots-cloud-sec { display: flex; flex-direction: column; gap: 8px; }
-
 
 /* No project yet (the demo): Bots stays in the rail, greyed, and its view says how to start. */
 .rail-item.is-unavailable { opacity: 0.45; }

@@ -306,7 +306,6 @@ request, once with a plain worktree and once inside the sandbox jail.
 - **Publishing needs `gh` signed in** on this machine. The page only checks that `gh` is installed,
   and says *GitHub CLI is not installed* when it is not; a missing sign-in shows up as a failed
   publish with `gh`'s own message.
-
 - **The lead agent works from a summary.** Each wake gets the recent conversation, open tasks,
   pending decisions and active memory, not the full history.
 - **A task key is used once.** When the lead reuses the key of a finished task, the controller
