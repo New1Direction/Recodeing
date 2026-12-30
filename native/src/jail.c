@@ -4,7 +4,7 @@
  *   rcn_jail_wrap  turns a request into the launcher command line
  *                      self_exe __jail --mode ro|rw --net deny|loopback|allow
  *                               [--rw ROOT]... [--link DIRECTORY]... [--ro PROTECTED]...
- *                               [--hide UNREADABLE]... [--git ROOT]... -- argv...
+ *                               [--hide UNREADABLE]... [--git ROOT]... [--home HOME] [--keep IN_HOME]... -- argv...
  *   rcn_jail_main  runs in that re-executed, single-threaded process: it reads the options back,
  *                  confines itself through the per-OS back end, then execs the command.
  *
@@ -78,6 +78,8 @@ static void plan_free(rcn_jail_plan *plan) {
   rcn_strlist_free(&plan->guarded);
   rcn_strlist_free(&plan->hidden);
   rcn_strlist_free(&plan->git);
+  rcn_strlist_free(&plan->home);
+  rcn_strlist_free(&plan->kept);
 }
 
 /* ---- paths ------------------------------------------------------------------------------- */
@@ -94,6 +96,12 @@ int rcn_jail_within_any(const char *path, const rcn_strlist *dirs) {
     if (rcn_jail_path_within(path, dirs->items[i])) return 1;
   }
   return 0;
+}
+
+const char *rcn_jail_home_in_a_root(const rcn_jail_plan *plan) {
+  if (plan->mode != RCN_JAIL_WORKSPACE_WRITE || plan->home.len == 0) return NULL;
+  const char *home = plan->home.items[0];
+  return rcn_jail_within_any(home, &plan->roots) ? home : NULL;
 }
 
 const char *rcn_jail_loose_link(const rcn_strlist *links, const rcn_jail_plan *plan, const rcn_strlist *temps) {
@@ -290,6 +298,24 @@ static rcn_status plan_add(rcn_strlist *list, const char *path, int must_exist) 
   return status;
 }
 
+/* Resolve a path of the home folder that is kept, and add it to the plan, once. Its last name is not followed: when
+ * that is a link, the link is what stays. */
+static rcn_status plan_add_kept(rcn_jail_plan *plan, const char *path) {
+  size_t end = strlen(path);
+  size_t name = last_component_start(path, end);
+  const char *last = path + name;
+  if (path[0] != '/' || *last == '\0' || strcmp(last, ".") == 0 || strcmp(last, "..") == 0) return RCN_E_INVAL;
+  char *above = prefix_copy(path, name), *real = NULL, *joined = NULL;
+  if (above == NULL) return RCN_E_NOMEM;
+  rcn_status status = resolve_lenient(above, &real);
+  if (status == RCN_OK) status = append_missing_tail(real, last, &joined);
+  if (status == RCN_OK) status = list_once(&plan->kept, joined);
+  free(above);
+  free(real);
+  free(joined);
+  return status;
+}
+
 /* Add a writable root. The directories of the links that led to it are kept beside it, because
  * only the launcher knows every place where the command may write. */
 static rcn_status plan_add_root(rcn_jail_plan *plan, const char *path) {
@@ -362,6 +388,8 @@ static rcn_status encode(const char *self_exe, const rcn_jail_plan *plan, const 
   for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_pair(out, "--ro", plan->guarded.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->hidden.len; i++) bad = add_pair(out, "--hide", plan->hidden.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->git.len; i++) bad = add_pair(out, "--git", plan->git.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->home.len; i++) bad = add_pair(out, "--home", plan->home.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->kept.len; i++) bad = add_pair(out, "--keep", plan->kept.items[i]) != 0;
   bad = bad || rcn_strlist_add(out, "--") != 0;
   for (size_t i = 0; !bad && argv[i] != NULL; i++) bad = rcn_strlist_add(out, argv[i]) != 0;
   return bad ? RCN_E_NOMEM : RCN_OK;
@@ -391,6 +419,10 @@ static rcn_status plan_from_opts(const rcn_jail_opts *opts, rcn_jail_plan *plan)
     status = plan_add(&plan->hidden, *p, 0);
   }
   if (status == RCN_OK && known.git_guard_root != NULL) status = plan_add(&plan->git, known.git_guard_root, 1);
+  if (status == RCN_OK && known.home_root != NULL) status = plan_add(&plan->home, known.home_root, 1);
+  for (const char *const *p = known.home_kept; status == RCN_OK && known.home_root != NULL && p != NULL && *p != NULL; p++) {
+    status = plan_add_kept(plan, *p);
+  }
   return status;
 }
 
@@ -458,6 +490,10 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
     status = plan_add(&plan->hidden, value, 0);
   } else if (strcmp(name, "--git") == 0) {
     status = plan_add(&plan->git, value, 1);
+  } else if (strcmp(name, "--home") == 0) {
+    status = plan->home.len == 0 ? plan_add(&plan->home, value, 1) : RCN_E_INVAL;
+  } else if (strcmp(name, "--keep") == 0) {
+    status = plan_add_kept(plan, value);
   } else {
     snprintf(why, cap, "unknown option %s", name);
     return -1;

@@ -115,7 +115,11 @@ impl Inner {
         let world = &self.world;
         let exists = |path: &Path| path.symlink_metadata().is_ok();
         let resolve = |path: &Path| normalize(path, Path::new("/")).resolved;
-        let guarded = |path: &Path| self.guarded.is_guarded(path);
+        let kept = |path: &Path| {
+            let home = self.guarded.home_folder();
+            home.is_some_and(|home| home.keeps(path))
+        };
+        let guarded = |path: &Path| self.guarded.is_guarded(path) || kept(path);
         let context = CommandContext {
             cwd: input.facts.command_cwd.as_deref().or(input.cwd.as_deref()),
             home: &world.home,
@@ -139,7 +143,7 @@ impl Inner {
         const EVENT: &str = "workspace.guard";
         let outside: Vec<String> = writes
             .iter()
-            .filter(|path| !self.world.inside(path))
+            .filter(|path| !self.inside(path))
             .map(|path| path.lexical.display().to_string())
             .collect();
         if outside.is_empty() {
@@ -162,7 +166,7 @@ impl Inner {
     /// Stage 2, for what is not blocked: the project's own commands.
     fn own_command_stage(&self, tool: &str, writes: &[NormalPath], verdict: &mut Verdict) {
         const EVENT: &str = "own_command.guard";
-        let inside = writes.iter().filter(|path| self.world.inside(path));
+        let inside = writes.iter().filter(|path| self.inside(path));
         let changed: Vec<String> = inside
             .filter(|path| {
                 self.is_own_command(&path.lexical) || self.is_own_command(&path.resolved)
@@ -212,7 +216,10 @@ impl Inner {
         let by_tool = by_tool
             .iter()
             .find_map(|path| self.guarded.check_for_file_tool(path));
-        let hit = by_tool.or_else(|| writes.iter().find_map(|path| self.guarded.check(path)))?;
+        let hit = by_tool.or_else(|| {
+            let mut named = writes.iter();
+            named.find_map(|path| self.guarded.check_named_by_command(path))
+        })?;
         let (tool, path) = (&input.tool, hit.path.display().to_string());
         let lift = if hit.category == "settings" {
             format!(

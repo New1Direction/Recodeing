@@ -13,6 +13,7 @@
 //! | [`sandboxes`] | Sandbox presets: built-in, yours and the project's, with what a project may not decide held back. |
 //! | [`replace`] | Giving a place another file without losing what somebody saves meanwhile. |
 //! | [`state_file`] | Recodeing's own JSON state files: a missing one is empty, a damaged one is an error and is never written over, and changes at once are all kept. |
+//! | [`home_folder`] | Whether a project folder is the person's home folder, or holds it. |
 //! | [`toolbox`] | A project's toolbox scripts: find them and read their bytes, for a trust check before a run. |
 //!
 //! Rack tools and pedals belong to this crate too and live in their own modules.
@@ -37,6 +38,7 @@ pub mod allowed_outside;
 pub mod builtin_riffs;
 pub mod charts;
 pub mod corrections;
+pub mod home_folder;
 pub mod jsonc;
 pub mod lessons;
 pub mod mcp_catalog;

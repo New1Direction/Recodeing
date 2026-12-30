@@ -19,6 +19,16 @@
 //! | `product_settings` | The user settings file, `cloud.env` next to it, user pedals and rack tools, the data directory (secrets, tapes, the database), and `.recode/settings.json` in any project |
 //! | `shell_startup` | `~/.bashrc`, `~/.zshrc`, `~/.profile` and their relatives, fish config, `/etc/profile` and friends |
 //!
+//! A project that is the home folder, or holds it, has more: there the file tools could reach what they cannot from a
+//! project below it. These are guarded from the file tools alone; a command that names one is asked about, as it is
+//! from every project. So is a file that a link at a guarded place leads to (`~/dotfiles/zshrc` for `~/.zshrc`).
+//!
+//! | Category | What it covers |
+//! | --- | --- |
+//! | `autostart` | What the system starts by itself: `~/Library/LaunchAgents`, `~/.config/autostart`, the person's systemd units |
+//! | `browser_profiles` | The profiles of the usual browsers, with their sign-ins and saved passwords |
+//! | `password_stores` | Keychains and keyrings, and the folders of the usual password managers |
+//!
 //! Settings can add globs (`gate.guarded_files`) and take built-in ones away
 //! (`gate.unguarded_files`). An unguard entry is either a category name from the table, which
 //! switches the whole category off, or a glob, which exempts the paths it matches. Unguarding
@@ -46,6 +56,7 @@ mod git_folders;
 mod saved_keys;
 
 use crate::error::GateError;
+use crate::home_folder::{HomeFolder, IN_HOME};
 use crate::paths::NormalPath;
 use globset::{Candidate, GlobSet, GlobSetBuilder};
 use recode_core::config::GateSettings;
@@ -70,6 +81,17 @@ pub struct GuardDirs {
     pub data: Vec<PathBuf>,
 }
 
+/// Which part of the list a path is compared with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// All of it, for a file tool.
+    Everything,
+    /// All but what is guarded in the home folder alone.
+    ByCommand,
+    /// The categories that hold secrets, for reading.
+    Secrets,
+}
+
 /// Why a write was refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuardHit {
@@ -83,13 +105,13 @@ pub struct GuardHit {
     pub pattern: String,
 }
 
-struct BuiltIn {
-    id: &'static str,
-    what: &'static str,
+pub(crate) struct BuiltIn {
+    pub(crate) id: &'static str,
+    pub(crate) what: &'static str,
     /// `~` is the home directory, `{config}` and `{data}` the product's own directories.
-    patterns: &'static [&'static str],
+    pub(crate) patterns: &'static [&'static str],
     /// Names that look guarded but are not.
-    except: &'static [&'static str],
+    pub(crate) except: &'static [&'static str],
 }
 
 const BUILT_IN: &[BuiltIn] = &[
@@ -243,7 +265,8 @@ const BUILT_IN: &[BuiltIn] = &[
 
 /// The names of the built-in categories, in the order they are checked.
 pub fn category_ids() -> Vec<&'static str> {
-    BUILT_IN.iter().map(|category| category.id).collect()
+    let all = BUILT_IN.iter().chain(IN_HOME);
+    all.map(|category| category.id).collect()
 }
 
 /// The compiled list of guarded paths for one gate.
@@ -272,6 +295,8 @@ pub struct GuardedSet {
     places: Vec<PathBuf>,
     /// The home directory, as given and resolved: where a store's links may lead to be followed.
     homes: Vec<PathBuf>,
+    /// For a project that holds the home folder, with the categories that only such a project has.
+    home_folder: Option<(HomeFolder, Vec<Category>)>,
 }
 
 /// The real paths that links directly inside `store` lead to, when that is elsewhere in the home
@@ -390,9 +415,16 @@ const SECRET_READ_CATEGORIES: &[&str] = &[
     "cloud_credentials",
     "git_hosting",
     "net_credentials",
+    "browser_profiles",
+    "password_stores",
 ];
 
 impl GuardedSet {
+    /// The home folder, when the project is it or holds it.
+    pub(crate) fn home_folder(&self) -> Option<&HomeFolder> {
+        self.home_folder.as_ref().map(|(home, _)| home)
+    }
+
     /// For the gate of an agent at work in the project: a project that lives in Recodeing's
     /// settings or data folder, such as a bot's or a swarm's working copy, may change its own
     /// files. Helpers that copy or read a project for others do not call this, and keep
@@ -412,10 +444,15 @@ impl GuardedSet {
         dirs: &GuardDirs,
         case_insensitive: bool,
     ) -> Result<GuardedSet, GateError> {
-        let categories = BUILT_IN
-            .iter()
-            .map(|built_in| Category::new(built_in, dirs, case_insensitive))
-            .collect::<Result<Vec<_>, _>>()?;
+        let compiled = |list: &[BuiltIn]| {
+            list.iter()
+                .map(|built_in| Category::new(built_in, dirs, case_insensitive))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let categories = compiled(BUILT_IN)?;
+        let home_folder = HomeFolder::in_project(&dirs.home, &dirs.roots, case_insensitive)
+            .map(|home| compiled(IN_HOME).map(|categories| (home, categories)))
+            .transpose()?;
 
         let mut extra = Vec::new();
         let mut extra_builder = GlobSetBuilder::new();
@@ -437,7 +474,8 @@ impl GuardedSet {
         let mut unguarded_sources = Vec::new();
         let mut unguarded_builder = GlobSetBuilder::new();
         for source in &settings.unguarded_files {
-            if let Some(built_in) = BUILT_IN.iter().find(|b| b.id == source.trim()) {
+            let mut names = BUILT_IN.iter().chain(IN_HOME);
+            if let Some(built_in) = names.find(|b| b.id == source.trim()) {
                 disabled.push(built_in.id);
                 continue;
             }
@@ -490,6 +528,7 @@ impl GuardedSet {
             key_dirs: dirs.data.iter().chain(&dirs.config).cloned().collect(),
             places,
             homes,
+            home_folder,
         })
     }
 
@@ -527,23 +566,29 @@ impl GuardedSet {
     /// checked, and an unguard entry only excuses the form it matches: a file under an unguarded
     /// name that is really a link into `~/.ssh` stays guarded.
     pub fn check(&self, path: &NormalPath) -> Option<GuardHit> {
-        self.check_with(path, false)
+        self.check_with(path, Asked::Everything)
+    }
+
+    /// As [`GuardedSet::check`], for a path that a command line names. What is guarded in the home folder alone does not
+    /// count: the gate asks about that.
+    pub(crate) fn check_named_by_command(&self, path: &NormalPath) -> Option<GuardHit> {
+        self.check_with(path, Asked::ByCommand)
     }
 
     /// The first secret-category reason `path` may not be read when `deny_secret_reads` is set.
     /// Covers credential, key, and `.env` categories, [`SAVED_KEYS`] and user-added
     /// `gate.guarded_files`.
     pub fn check_secret_read(&self, path: &NormalPath) -> Option<GuardHit> {
-        self.check_with(path, true)
+        self.check_with(path, Asked::Secrets)
     }
 
-    fn check_with(&self, path: &NormalPath, is_secret_read: bool) -> Option<GuardHit> {
+    fn check_with(&self, path: &NormalPath, asked: Asked) -> Option<GuardHit> {
         let forms: [&Path; 2] = [&path.lexical, &path.resolved];
         for (index, form) in forms.iter().enumerate() {
             if index == 1 && path.resolved == path.lexical {
                 break;
             }
-            if let Some((category, what, pattern)) = self.check_form_with(form, is_secret_read) {
+            if let Some((category, what, pattern)) = self.check_form_with(form, asked) {
                 return Some(GuardHit {
                     path: path.lexical.clone(),
                     category,
@@ -557,7 +602,7 @@ impl GuardedSet {
 
     /// Whether a single path, taken exactly as given, is guarded. No symlinks are followed.
     pub fn is_guarded(&self, path: &Path) -> bool {
-        self.check_form_with(path, false).is_some()
+        self.check_form_with(path, Asked::Everything).is_some()
     }
 
     /// `path` as the built-in patterns are compared with it, when that is not as it is written.
@@ -565,11 +610,15 @@ impl GuardedSet {
         self.case_insensitive.then(|| fold(path))
     }
 
-    fn check_form_with(
-        &self,
-        path: &Path,
-        is_secret_read: bool,
-    ) -> Option<(String, String, String)> {
+    fn check_form_with(&self, path: &Path, asked: Asked) -> Option<(String, String, String)> {
+        self.check_name(path, asked).or_else(|| {
+            let home = self.home_folder().filter(|_| asked != Asked::ByCommand)?;
+            let names = home.other_names(path);
+            names.iter().find_map(|name| self.check_name(name, asked))
+        })
+    }
+
+    fn check_name(&self, path: &Path, asked: Asked) -> Option<(String, String, String)> {
         let as_given = Candidate::new(path);
         if self.extra_set.is_match_candidate(&as_given)
             && let Some(pattern) = self
@@ -590,10 +639,14 @@ impl GuardedSet {
         let lifted = |source: &str| in_project_copy && anchored_to_product_dir(source);
         let folded = self.folded(path);
         let candidate = folded.as_deref().map_or(as_given, Candidate::new);
+        let is_secret_read = asked == Asked::Secrets;
         let counts =
             |category: &&Category| !is_secret_read || SECRET_READ_CATEGORIES.contains(&category.id);
         let saved_keys = is_secret_read.then_some(&self.saved_keys);
-        for category in self.categories.iter().filter(counts).chain(saved_keys) {
+        let in_home = self.home_folder.iter().flat_map(|(_, list)| list);
+        let in_home = in_home.filter(|_| asked != Asked::ByCommand);
+        let all = self.categories.iter().chain(in_home);
+        for category in all.filter(counts).chain(saved_keys) {
             if self.disabled.contains(&category.id) {
                 continue;
             }
@@ -611,7 +664,8 @@ impl GuardedSet {
     /// One line per category, for the posture report.
     pub fn describe(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        for category in &self.categories {
+        let in_home = self.home_folder.iter().flat_map(|(_, list)| list);
+        for category in self.categories.iter().chain(in_home) {
             let state = if self.disabled.contains(&category.id) {
                 "off (unguarded in settings)"
             } else {
@@ -855,11 +909,60 @@ mod tests {
                 "{path}"
             );
         }
-        // Every category in the module table is exercised above.
+        // Every category in the module table is exercised above, or below.
+        let in_home = [
+            ("/home/ada/Library/LaunchAgents/me.plist", "autostart"),
+            ("/home/ada/.config/autostart/me.desktop", "autostart"),
+            ("/home/ada/.config/systemd/user/me.service", "autostart"),
+            (
+                "/home/ada/.config/google-chrome/Default/Cookies",
+                "browser_profiles",
+            ),
+            (
+                "/home/ada/Library/Application Support/Microsoft Edge/Default/Cookies",
+                "browser_profiles",
+            ),
+            ("/home/ada/Library/Safari/History.db", "browser_profiles"),
+            (
+                "/home/ada/snap/firefox/common/.mozilla/x",
+                "browser_profiles",
+            ),
+            (
+                "/home/ada/Library/Keychains/login.keychain-db",
+                "password_stores",
+            ),
+            (
+                "/home/ada/Library/Group Containers/2BUA8C4S2C.com.1password/x",
+                "password_stores",
+            ),
+            (
+                "/home/ada/.local/share/keyrings/login.keyring",
+                "password_stores",
+            ),
+        ];
         for id in category_ids() {
             assert!(
-                cases.iter().any(|(_, want)| *want == Some(id)),
+                cases.iter().any(|(_, want)| *want == Some(id))
+                    || in_home.iter().any(|(_, want)| *want == id),
                 "no case for {id}"
+            );
+        }
+        // These are for a project from which the file tools could get there.
+        for root in ["/home/ada", "/home", "/"] {
+            let around = GuardDirs {
+                roots: vec![PathBuf::from(root)],
+                ..dirs()
+            };
+            let guarded_there = GuardedSet::new(&GateSettings::default(), &around, false).unwrap();
+            for (path, want) in in_home {
+                let hit = guarded_there.check(&at(path));
+                assert_eq!(hit.map(|hit| hit.category).as_deref(), Some(want), "{path}");
+                assert!(guarded.check(&at(path)).is_none(), "{path} from {root}");
+            }
+            assert!(
+                guarded_there
+                    .check(&at("/home/ada/Documents/a.txt"))
+                    .is_none()
             );
         }
     }

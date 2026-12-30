@@ -168,6 +168,8 @@ fn jail_wrapper_hides_paths_only_where_the_host_can() {
             protected: &[],
             unreadable,
             git_guard: false,
+            home: None,
+            home_kept: &[],
             network: BoothNetwork::Deny,
         };
         wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &args)
@@ -225,6 +227,8 @@ fn a_link_that_took_the_place_of_a_folder_above_the_project_is_refused() {
         protected: &[],
         unreadable: &[],
         git_guard: false,
+        home: None,
+        home_kept: &[],
         network: BoothNetwork::Deny,
     };
     let wrapped = || wrap_jail_with_policy(Path::new("/bin/sh"), &policy, &["true".into()]);

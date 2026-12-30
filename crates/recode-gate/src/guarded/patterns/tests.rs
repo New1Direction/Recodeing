@@ -1,5 +1,5 @@
 use super::*;
-use crate::guarded::{BUILT_IN, GuardedSet, SAVED_KEYS, SECRET_READ_CATEGORIES};
+use crate::guarded::{Asked, BUILT_IN, GuardedSet, SAVED_KEYS, SECRET_READ_CATEGORIES};
 use recode_core::config::GateSettings;
 
 fn dirs() -> GuardDirs {
@@ -109,13 +109,17 @@ fn the_list_guards_the_same_paths_as_when_all_was_compiled_up_front() {
     {
         let set = GuardedSet::new(&GateSettings::default(), &dirs(), case_insensitive).unwrap();
         let before = guards_as_before(case_insensitive, is_secret_read);
+        let asked = match is_secret_read {
+            true => Asked::Secrets,
+            false => Asked::Everything,
+        };
         let (mut guarded, mut open) = (0, 0);
         for path in paths() {
             for seed in 0..4 {
                 let path = recased(&path, seed);
                 let path = Path::new(&path);
                 let now = set
-                    .check_form_with(path, is_secret_read)
+                    .check_form_with(path, asked)
                     .map(|(category, _, source)| (category, source));
                 assert_eq!(
                     now,

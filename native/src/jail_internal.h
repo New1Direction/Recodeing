@@ -31,7 +31,13 @@ typedef struct rcn_jail_plan {
   rcn_strlist guarded; /* protected paths; the tail of one may not exist yet */
   rcn_strlist hidden;  /* unreadable paths; the tail of one may not exist yet */
   rcn_strlist git;     /* not empty: nothing named `.git`, nor git's code paths, may be made or changed */
+  rcn_strlist home;    /* the person's home folder: empty, or one path */
+  rcn_strlist kept;    /* more of it that stays as it is; the tail of one may not exist yet, or be a link */
 } rcn_jail_plan;
+
+/* The home folder, when a writable root is it or holds it: then only a part of that root may be written, see home_root
+ * in recode_native.h. NULL otherwise. */
+const char *rcn_jail_home_in_a_root(const rcn_jail_plan *plan);
 
 /* 1 when `path` is `dir` itself or lies beneath it. Both are resolved absolute paths. */
 int rcn_jail_path_within(const char *path, const char *dir);

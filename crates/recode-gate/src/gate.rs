@@ -414,16 +414,6 @@ struct World {
     case_insensitive: bool,
 }
 
-impl World {
-    fn inside(&self, path: &NormalPath) -> bool {
-        let fold = self.case_insensitive;
-        self.roots_resolved
-            .iter()
-            .chain(&self.temps_resolved)
-            .any(|dir| is_within(&path.resolved, dir, fold))
-    }
-}
-
 struct Inner {
     mode: GateMode,
     deny_secret_reads: bool,
@@ -437,6 +427,19 @@ struct Inner {
     hooks: HookSet,
     runner: Arc<dyn ProgramRunner>,
     approvals: Approvals,
+}
+
+impl Inner {
+    /// Whether `path` is in the project or a temporary folder. Of the home folder a part is not, even when the project
+    /// holds it (see `home_folder`).
+    fn inside(&self, path: &NormalPath) -> bool {
+        let world = &self.world;
+        let within = |dir: &PathBuf| is_within(&path.resolved, dir, world.case_insensitive);
+        let home = self.guarded.home_folder();
+        let kept = home.filter(|home| home.keeps(&path.resolved));
+        let is_project = |root: &PathBuf| within(root) && kept.is_none_or(|home| !home.is_in(root));
+        world.roots_resolved.iter().any(is_project) || world.temps_resolved.iter().any(within)
+    }
 }
 
 /// The gate for one take. Cheap to clone; clones share everything.
@@ -915,6 +918,12 @@ impl Gate {
             .to_string(),
         );
         lines.push(format!("Project roots: {}", show(&world.roots_shown)));
+        if inner.guarded.home_folder().is_some() {
+            lines.push(
+                "The project holds your home folder. The names in it that start with a dot, Library, and the folders with your programs count as outside the project."
+                    .to_string(),
+            );
+        }
         if world.roots_shown.is_empty() {
             lines.push(
                 "With no project root, every write counts as outside the project.".to_string(),
