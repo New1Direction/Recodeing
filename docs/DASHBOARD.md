@@ -343,10 +343,10 @@ Verified with `crates/recode-server/src/changes_api/checkpoint_tests/programs.rs
 
 ### Checkpoints
 
-`/checkpoint [note]`, or **Checkpoint** in **Changes**, saves the project's files as they are, byte for
-byte: the ones Git tracks and the new ones. `/rewind` puts the files of the chosen checkpoint back, with
-the permission bits they had then: a file you made readable for everyone since is private again, and so is
-a private folder that was deleted since. Neither changes your repository: what is staged, its commits and
+`/checkpoint [note]`, or **Save a checkpoint** on the page **Checkpoints** of **Changes**, saves the project's
+files as they are, byte for byte: the ones Git tracks and the new ones. **Go back to it** at a checkpoint puts
+its files back, and `/rewind` those of the newest one, with the permission bits they had then: a file you made
+readable for everyone since is private again, and so is a private folder that was deleted since. Neither changes your repository: what is staged, its commits and
 its objects stay as they are.
 
 **A rewind can be undone.** Before it writes anything, it saves every file it is about to change, ignored
@@ -429,17 +429,20 @@ matters. A full disk, and a disk on which files cannot change places, are only i
 
 ### Take back a file, a hunk or a line
 
-**Revert**, **Revert hunk** and **Undo** at a line in **Changes** take back what they stand beside, and
-**Delete** removes a new file. **Stage hunk** puts one hunk into Git's index.
+**Revert** in **Changes** takes back what it stands beside: the whole file at its name, one group of lines (a
+hunk) at the line above it, and one line at the line you point at. **Delete** removes a new file and **Bring
+back** restores a deleted one. **Stage** puts one group of lines into Git's index.
 
 **Only what you see is changed.** Each request says which state of the file the page shows. If you, an editor
 or the agent changed the file since, or it was committed or staged, nothing is done, and the list is drawn
 again. So is one that changes at the very moment it is written: it is written with the same care as in a
 [rewind](#checkpoints). A page that was open since before an update has to be reloaded once.
 
-**It can be undone.** The file is copied first, and the message says which checkpoint has the copy: `Before
-reverting src/main.rs`. Going back to that one touches no other file. When no copy can be made, nothing is
-done. That is so for a new file over 8 MiB, and for one that cannot be read.
+**It can be undone.** The message that says it is done has an **Undo** button. The file is copied first, into a
+checkpoint named after it, `Before reverting src/main.rs`, which stays on the page **Checkpoints** and touches no
+other file when you go back to it. When no copy can be made, nothing is done. That is so for a new file over
+8 MiB, and for one that cannot be read. In a folder without a repository the revert is a turn of its own, and
+**Undo** takes back that one, whatever the agent did after it.
 
 **Lines end as they do in the file**, and its other bytes stay as they are, also when it is not UTF-8. When a
 part of the changes does not fit the file line by line, as in a file in UTF-16, it is refused and you can
@@ -456,14 +459,15 @@ Limits:
 - A new file goes together with the folders that this leaves empty. They come back with the copy.
 - When Git converts the line ends of a file and only those changed, the page does not show it, and a request
   is not refused because of it.
-- Only the first 40 changed files are listed, so only they can be reverted here.
+- Up to 500 changed files are listed, so only they can be reverted here. The list says how many more there are.
 - When the project is a folder of a larger repository, only the files in that folder are listed and can be
   reverted or staged. The panel says how many others have changed, as a commit takes them along.
-- The in-browser build keeps no copy and does not look whether the file changed. The message there says that
-  it cannot be undone.
+- The in-browser build has its copies in the page's memory, and does not look whether the file changed since the
+  page showed it.
 
 Verified with `crates/recode-server/src/changes_api/checkpoint_tests/reverts.rs`, the tests in
-`crates/recode-server/src/changes_api/part.rs`, and `crates/recode-server/tests/reverts.test.cjs`.
+`crates/recode-server/src/changes_api/part.rs`, and `reverts.test.cjs`, `changes-view.test.cjs` and
+`browser-version.test.cjs` in `crates/recode-server/tests/`.
 
 ### Keep a variant of a bake-off
 
@@ -540,18 +544,46 @@ each of them runs there.
 
 ### Review and tidy the changes
 
-**Changes** lists files in review order: code first, then tests, docs, settings and build files,
-and generated or lock files last, with headings when there is more than one kind. Within a
-group, the file with the most changed lines comes first. The view opens on the top file until
-you pick another. The team (swarm) diff uses the same order.
+**Changes** opens at the right edge of the page and has four pages.
+
+- **Files** has the list on the left and the lines of one file on the right. The files stand in review order:
+  code first, then tests, docs, settings and build files, pictures and papers, and generated or lock files last,
+  with headings when there is more than one kind. Within a group, the file with the most changed lines comes
+  first. The first one is open until you pick another, with a press or with the arrow keys. In a line that
+  changed, the words that differ are marked. A long change is drawn in parts, and one that is longer than the
+  first 1,000 lines says so and has a button for the rest.
+- **Step by step** shows the same changes one file at a time, in the order in which they build on each other, also
+  for commits that you name, such as `HEAD~3..HEAD`. **Summarize** asks your model for a few sentences about them.
+  **Open in editor** opens the file in Cursor, Zed or VS Code, at the first line that changed. Where none of them is
+  found, the file opens in **Files**.
+- **Problems** looks for known patterns in the lines that were added: a key or a password, text that is run as
+  code, what can stop the whole program, and leftovers such as `TODO`. No model is asked. A problem can be sent to
+  the agent. `/review [file]` opens this page.
+- **Checkpoints** is described [above](#checkpoints).
+
+**Comments.** A press on the number of a line opens a field for a comment. Comments stand under their lines until
+**Send to the chat** sends all of them to the agent as one message. **Quote in chat** puts one line into the
+message box instead.
+
+The Board and a shared room show changes in the same way. On the Board a comment is saved with its task. The diff of
+a team (swarm) is plain text, with the files in the same order.
 
 **Tidy into commits** asks the agent, as a normal task in the chat, to split your uncommitted
 changes into a few clean commits with clear messages. It is told not to edit files, push, or
 rewrite existing commits, and to show the new commits when done.
 
-Limits: the order is a rule of thumb from file names and sizes, not an understanding of the
-change. Tidy runs under your permission mode like any task; the instructions are a request to
-the model, not a guarantee, so check `git log` afterwards. It works on uncommitted changes only.
+Limits:
+
+- The order is a rule of thumb from file names and sizes, not an understanding of the change.
+- Changes are shown one below the other, not side by side.
+- Comments that were not sent are in the page only, and are gone when you load it again.
+- **Problems** knows a short list of patterns and stops at 24 of them. That it found none does not say that the
+  change is right.
+- Tidy runs under your permission mode like any task; the instructions are a request to the model, not a
+  guarantee, so check `git log` afterwards. It works on uncommitted changes only.
+
+Verified with `changes-view.test.cjs`, `changes-tabs.test.cjs`, `diff-view.test.cjs`, `screens.test.cjs` and
+`shared-room.test.cjs` in `crates/recode-server/tests/`.
 
 ### How a turn reads in the chat
 

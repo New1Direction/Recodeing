@@ -95,14 +95,14 @@ For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persis
 
 - **👥 Live Multiplayer Rooms (`✦ Studio` → *Live Multiplayer Room*):** Generate a capability link (`/shared/{token}`) with read-only or comment permissions. Teammates see live SSE turn progress, presence avatars, and can leave `file:line` review notes that route straight back to your session — revocable in one click.
 - **📚 External-Repo Librarian (`/librarian owner/repo question`):** Type `/librarian tokio-rs/axum how does Router::merge work?` in chat. Recodeing shallow-clones the upstream repository (`--filter=blob:none --no-checkout`) into an isolated read-only cache and answers with exact `file:line` citations.
-- **Step by step** (in the **More** menu): Instead of reading diffs alphabetically, walk through any working tree or commit range in architectural order:
-  1. *Entrypoints & Contracts*
-  2. *Core Logic*
-  3. *UI & Wiring*
-  4. *Tests & Proofs*
-  5. *Config & Build*
+- **Step by step** (a page of **Changes**, also in the **More** menu): Go through your uncommitted changes, or those of any commits, one file at a time, in the order in which they build on each other:
+  1. *Data and settings*
+  2. *The main code*
+  3. *How it is called*
+  4. *What people see*
+  5. *Tests and documents*
 
-  Clicking any `file:line` badge jumps directly to that line in Cursor, VS Code, Zed, or Xcode, while external editor saves hot-reload the live preview automatically.
+  **Open in editor** opens the file in Cursor, Zed or VS Code, at the first line that changed. When you save there, the live preview loads again by itself.
 
 ---
 
