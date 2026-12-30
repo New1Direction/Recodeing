@@ -238,7 +238,8 @@ your answer. With more than one open, the line above the message box says which 
 
 - Going to another chat stops nothing. Your text, the cursor, the words you marked and your place in the chat
   are as you left them when you come back.
-- A message is in the chat as soon as you send it. Its tag says what it waits for until the agent takes it.
+- A message is in the chat as soon as you send it. Its tag says what it waits for until the agent takes it. One
+  that a [hook](REFERENCE.md#hooks) refuses is back in the message box when the agent has nothing more to do.
 - The model, its helpers, the mode and the effort are those of the chat. A new chat begins with the ones of the
   chat it is opened from.
 - When a file is changed from another chat, this one says so and names the file.

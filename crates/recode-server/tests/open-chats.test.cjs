@@ -371,6 +371,19 @@ test("Stop says at once that the agent is stopping, and the same agent takes the
   assert.equal(page.lines.length, 1);
 });
 
+test("nothing hides that the agent is stopping before it has", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "permission", title: "Run a command?", options: ["Allow once", "Deny"], allow_other: false } }));
+  page.$("cut").click();
+  const says = () => page.$("state").textContent;
+  a.keep(dashboard("stopping"), system("ask_closed", { id: "q1" }));
+  assert.equal(says(), "Stopping", "its question is closed");
+  await say(page, "keep the old name");
+  assert.equal(says(), "Stopping", "a correction goes out");
+  a.keep(system("notice", { level: "info", text: "Model response for step 2 is arriving." }));
+  assert.equal(says(), "Stopping", "what it had asked the model comes");
+});
+
 test("the page says that the agent works once it has the correction, and not only when the model answers", async () => {
   const { page, a } = await atWork();
   page.$("cut").click();
@@ -513,6 +526,16 @@ test("a question waits in its own chat, and its answer goes to the agent that as
   a.keep(system("ask_closed", { id: "q1" }));
   assert.equal(page.$("question").hidden, true);
   assert.doesNotMatch(entryOf(page, "Fix the limiter").textContent, /answer/i);
+});
+
+test("a message does not hide that the agent waits for an answer", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("ask", { id: "q1", question: { kind: "permission", title: "Run a command?", options: ["Allow once", "Deny"], allow_other: false } }));
+  await say(page, "Use pnpm instead");
+  takes(a, { waits: true });
+  a.keep(system("pending", { count: 1 }));
+  await page.pass(50);
+  assert.deepEqual([page.$("question").hidden, page.$("state").textContent], [false, "Approval needed"]);
 });
 
 test("what was begun in one chat ends there, whichever is on the screen by then", async () => {

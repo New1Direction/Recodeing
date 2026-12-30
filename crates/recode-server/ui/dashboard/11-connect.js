@@ -185,8 +185,9 @@ function keepChats() {
     const traces = (chat === shown ? globalThis.RecodeComposerContext?.getPastedTraces() : chat.traces) ?? [];
     const pasted = traces.map(({ raw }) => `\`\`\`text\n${raw}\n\`\`\``);
     const onTheirWay = its.waiting.filter((message) => message.isMine).map(({ images, shown: _, row, ...message }) => message);
+    const typed = its.question && { id: its.question.id, other: chat === shown ? ui["other-value"].value : its.question.other };
     return {
-      chatId: its.chatId, takeId: its.takeId, lineId: its.lineId, title: its.activeThreadTitle,
+      chatId: its.chatId, takeId: its.takeId, lineId: its.lineId, title: its.activeThreadTitle, typed,
       isShown: chat === shown, wasLeft: chat.wasLeft,
       draft: [value, ...pasted].filter(Boolean).join("\n\n"), cursor: [selectionStart, selectionEnd], waiting: onTheirWay,
     };
@@ -226,7 +227,7 @@ function takeUpChats() {
   openChats = known.map(([chat]) => chat);
   if (!isNew) sessionMode = "live";
   for (const [chat, one] of known) {
-    chat.wasLeft = one.wasLeft;
+    Object.assign(chat, { wasLeft: one.wasLeft, typed: one.typed });
     inChat(chat, () => {
       ({ chatId, takeId, lineId } = one);
       activeThreadTitle = one.title;
@@ -316,7 +317,7 @@ function endOfAgent() {
 }
 
 /** The page has everything that was said until now. */
-function catchUp({ working, seen: newest }) {
+function catchUp({ working, seen: newest, taken }) {
   const isWorking = working === true;
   catchingUp = false;
   // A chat that nothing was said in has a number too.
@@ -324,13 +325,15 @@ function catchUp({ working, seen: newest }) {
   retryDelay = RETRY_FIRST_MS;
   const wasStopping = stopping;
   active = isWorking;
+  // What was said first may not be told any more.
+  if (startMissing) firstSent = true;
   if (!isWorking) {
     resetStreaming();
     finalizeActiveToolRows();
     settleActivity();
     stopping = false;
   }
-  findLost();
+  findLost(taken);
   // An agent that has nothing to do has no message either: it ended before it took them.
   if (!isWorking) giveUp((message) => message.isSent);
   if (question) setStatus(...waitingWords());

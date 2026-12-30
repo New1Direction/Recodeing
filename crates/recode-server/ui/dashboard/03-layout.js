@@ -1,7 +1,7 @@
 
 function setStatus(label, description = "One local agent session") {
-  // An agent that was told to stop goes on until it has: "Working" would not be news.
-  if (stopping && label === "Working") return;
+  // An agent that was told to stop goes on until it has, and one that asks waits for the answer: "Working" would not be news.
+  if ((stopping || question) && label === "Working") return;
   const isFinished = label === "Ready" && statusWords[0] === "Working";
   statusWords = [label, description];
   // For the scripts that wait for the end of a turn, in whichever chat.

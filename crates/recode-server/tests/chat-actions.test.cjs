@@ -199,6 +199,17 @@ test("a loop goes on in its chat", async () => {
   assert.ok(page.thread().includes("Ralph loop complete"));
 });
 
+test("a loop ends when its agent is stopped on another page", async () => {
+  const { page, a } = await atRest({});
+  await say(page, "/ralph every test passes");
+  takes(a);
+  a.keep(dashboard("stopping"), system("turn_finished", { stop_reason: "cancelled" }), system("idle"));
+  await page.pass(200);
+  assert.equal(messages(a).length, 2, "no other round begins");
+  assert.match(page.thread(), /Ralph loop stopped/);
+  assert.equal(page.$("composer-ralph-pill").hidden, true);
+});
+
 test("keep rolling is set for the chat in which it was chosen", async () => {
   const until = { command: "npm test", minutes: 30 };
   const { page } = await endsInItsChat({

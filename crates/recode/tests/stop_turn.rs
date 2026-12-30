@@ -199,6 +199,30 @@ async fn a_stop_counts_while_a_hook_looks_at_the_end_of_the_turn() {
 }
 
 /// The limit says so in `docs/DASHBOARD.md`: a cost that is not known is not zero.
+/// The page gives the words back once the agent has nothing to do any more. Only the notice says why.
+#[tokio::test]
+async fn a_correction_that_a_hook_refuses_is_not_said_to_be_taken() {
+    let command = "grep -q 'and the tests' && { echo 'not that one' >&2; exit 2; }; exit 0";
+    let hook = json!({"event": "UserPromptSubmit", "command": command});
+    let mut dash = Dashboard::with(settings(json!({"gate": {"hooks": [hook]}}))).await;
+    let chat = dash.own_chat().await;
+    let mut page = dash.page_on(&chat).await;
+    page.send(message("m1", "wait, then please read a.txt"))
+        .await;
+    page.until(|event| event["type"] == "user").await;
+    let mut correction = message("m2", "and the tests");
+    correction["delivery"] = json!("punch_in");
+    page.send(correction).await;
+    let told = page.until(|event| is(event, "idle")).await;
+    let sent = told.iter().find(|event| is(event, "sent"));
+    assert_eq!(sent.expect("sent")["id"], "m2", "{told:#?}");
+    let why = |event: &&Value| is(event, "notice") && event.to_string().contains("not that one");
+    assert_eq!(told.iter().filter(why).count(), 1, "{told:#?}");
+    let is_taken =
+        |event: &&Value| event["type"] == "user" && event.to_string().contains("and the tests");
+    assert_eq!(told.iter().find(is_taken), None);
+}
+
 #[tokio::test]
 async fn under_a_spend_ceiling_nothing_is_asked_after_a_reply_was_stopped() {
     let ceiling = json!({"limits": {"max_cost_micro_usd": 50_000_000}});

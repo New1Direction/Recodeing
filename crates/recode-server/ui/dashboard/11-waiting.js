@@ -116,10 +116,18 @@ function forgetWaiting(message) {
 /** Whether the agent, when it says `text`, took what went out as `sent`. What the files that it names say comes after it. */
 const isMadeOf = (text, sent) => text === sent || (sent !== undefined && text.startsWith(`${sent}\n\n[Inline `));
 
+/** The last line that the page has of the chat at hand. */
+function lastLine() {
+  return { chatId, seen: seen ?? -1 };
+}
+
+/** Whether what the agent says now was said before the message went out. A chat that was opened again counts anew. */
+const isOlder = ({ after }) => after?.chatId === chatId && seen <= after.seen;
+
 /** The agent took the message that says `text`. False when none like that waits: it is drawn as a new one then. */
 function takeWaiting(text, delivery) {
   // One that the server has goes before one that says the same and may never have arrived.
-  const message = waiting.find((one) => isMadeOf(text, one.sent)) ?? waiting.find((one) => isMadeOf(text, one.out));
+  const message = waiting.find((one) => isMadeOf(text, one.sent)) ?? waiting.find((one) => isMadeOf(text, one.out) && !isOlder(one));
   if (!message) return false;
   waiting = waiting.filter((other) => other !== message);
   const { row } = message;
@@ -197,11 +205,18 @@ function forgetRefused(text) {
   if (message.firstSent === false && !waiting.length) forgetTitle();
 }
 
-/** The page has all that the server knows. A message the server does not know never arrived. */
-function findLost() {
+/** The page has all that the server knows. A message the server does not know never arrived. When it does not keep all that
+    was said, it names the messages that the agent has `taken`. */
+function findLost(taken) {
+  for (const { row } of waiting.filter(({ id }) => taken?.includes(id))) {
+    if (!row?.isConnected) continue;
+    row.remove();
+    entries -= 1;
+  }
+  waiting = waiting.filter(({ id }) => !taken?.includes(id));
   const lost = waiting.filter(({ out, isSent, row }) => (out !== undefined && !isSent) || (isSent && !row));
-  const isKnown = !startMissing && !lost.some(({ wasInAnother }) => wasInAnother);
-  giveBack(lost, "Message not sent", isKnown ? "The connection dropped before it arrived. It is back in the box." : CANNOT_TELL);
+  const isKnown = ({ wasInAnother, after }) => !wasInAnother && (!startMissing || after?.chatId === chatId);
+  giveBack(lost, "Message not sent", lost.every(isKnown) ? "The connection dropped, and the agent did not get it. It is back in the box." : CANNOT_TELL);
 }
 
 /** What the page has of the conversation does not go on from here, and is drawn again. What is not out yet stays, unless
@@ -212,7 +227,7 @@ function drawAgain(isAnother) {
   if (isAnother) giveBack(waiting.filter(({ out }) => out === undefined), "Message not sent", "Another conversation is in this chat now. It is back in the box.");
   if (entries) clearTimelineEntries();
   question = answerLine = null;
-  active = false;
+  active = stopping = false;
   drawQuestion();
   const notSent = waiting.filter((message) => !message.isSent);
   for (const message of waiting) Object.assign(message, UNKNOWN, { row: null, startedTurn: false, wasInAnother: message.wasInAnother || isAnother });

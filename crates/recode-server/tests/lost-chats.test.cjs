@@ -286,3 +286,152 @@ test("the end of an agent is not missed by a page that was away", async () => {
   assert.equal(waits(page), 0);
   assert.equal(page.$("state").textContent, "Working");
 });
+
+/** The page is loaded again in the same tab. */
+async function loadAgain(page) {
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.settle();
+  return next;
+}
+
+/** The dashboard lets the page in, in a turn that goes on for so long that its beginning is not kept any more. It says
+    which messages still wait, and the names of those that the agent has taken. */
+async function openLongTurn(page, line, { waiting = [], taken = [], chat = "chat-a" } = {}) {
+  line.open({ chat, take_id: "take_a", start_missing: true });
+  line.number = 400;
+  line.keep(system("tool_started", { call_id: "c1", name: "read_file", input: { path: "a.txt" } }), reply("I read on", "msg_9"));
+  line.say(...waiting, dashboard("caught_up", { working: true, seen: 402, taken }));
+  await page.pass(50);
+}
+
+test("a long turn can be stopped after a reload, and what waits for its end still waits", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("init", { session_id: "take_a" }));
+  await say(page, "then the docs", { metaKey: true });
+  takes(a, { waits: true });
+  const { id } = a.got.at(-1);
+  const next = await loadAgain(page);
+  await openLongTurn(next, next.line(), { waiting: [dashboard("sent", { id, delivery: "line_up", text: "then the docs", input_line: 2 })] });
+  assert.deepEqual([next.$("state").textContent, waits(next), next.$("prompt").value], ["Working", 1, ""]);
+  assert.deepEqual([next.$("cut").disabled, next.$("finish").disabled], [false, false]);
+  next.$("cut").click();
+  assert.equal(next.line().got.at(-1).type, "stop_turn");
+});
+
+for (const [how, comesBack] of [["the line was down", async (page, a) => (a.drop(), [page, await nextLine(page)])], ["the page was closed", async (page) => {
+  const next = await loadAgain(page);
+  return [next, next.line()];
+}]]) {
+  test(`what the agent took while ${how} for long is not back in the box, and what it did not take is`, async () => {
+    const { page, a } = await atWork();
+    a.keep(system("init", { session_id: "take_a" }));
+    await say(page, "then the docs", { metaKey: true });
+    takes(a, { waits: true });
+    const { id } = a.got.at(-1);
+    await say(page, "and the tests", { metaKey: true });
+    const [next, line] = await comesBack(page, a);
+    await openLongTurn(next, line, { taken: [id] });
+    assert.deepEqual([next.$("prompt").value, waits(next)], ["and the tests", 0]);
+    assert.match(next.$("magic-toast-stack").textContent, /did not get it/);
+    assert.doesNotMatch(next.$("magic-toast-stack").textContent, /cannot tell/);
+  });
+}
+
+test("the page cannot tell what became of a message to a chat that was closed since, when that is long ago", async () => {
+  const saved = { "POST /api/takes/take_a/resume": () => ({ take: {}, messages: [], start_missing: true, chat: "chat-7" }) };
+  const { page, a } = await atWork(undefined, { answers: saved });
+  a.keep(system("init", { session_id: "take_a" }));
+  await say(page, "then the docs", { metaKey: true });
+  takes(a, { waits: true });
+  a.drop();
+  turnsAway(await nextLine(page), dashboard("not_open", { message: "This chat is not open in the dashboard any more." }));
+  await page.settle();
+  await openLongTurn(page, page.line(), { chat: "chat-7" });
+  assert.equal(page.$("prompt").value, "then the docs");
+  assert.match(page.$("magic-toast-stack").textContent, /cannot tell/);
+});
+
+test("a turn that ended before the page came back is not the one that is being stopped", async () => {
+  const { page, a } = await atWork();
+  a.keep(system("init", { session_id: "take_a" }), dashboard("stopping"));
+  assert.equal(page.$("cut").textContent, "Stopping…");
+  a.drop();
+  await openLongTurn(page, await nextLine(page));
+  assert.deepEqual([page.$("state").textContent, page.$("cut").textContent, page.$("cut").disabled], ["Working", "Stop", false]);
+});
+
+test("a correction that a hook refuses is back in the box when the turn is over", async () => {
+  const { page, a } = await atWork();
+  await say(page, "and the tests");
+  takes(a, { waits: true });
+  a.keep(system("pending", { count: 1 }), system("pending", { count: 0 }));
+  a.keep(system("notice", { level: "info", text: "the message was not sent: the hook `check` objects: no" }));
+  a.keep(reply("Done."), ...ended);
+  await page.pass(50);
+  assert.deepEqual([page.$("state").textContent, waits(page), page.$("prompt").value], ["Ready", 0, "and the tests"]);
+});
+
+/** A conversation that was opened from the list. Of what was said in it earlier nobody tells which page sent it. */
+async function openSaved(page, ...more) {
+  await page.settle();
+  const line = page.line().open({ chat: "chat-a", take_id: "take_a" });
+  line.keep(user("continue"), reply("And the tests."), ...more);
+  line.say(caughtUp(false));
+  await page.pass(50);
+  return line;
+}
+
+test("a lost message is not taken for an older one with the same words", async () => {
+  const page = openPage();
+  const a = await openSaved(page);
+  await say(page, "continue");
+  assert.deepEqual(messages(a), ["continue"], "it went out, and never arrived");
+  const next = await loadAgain(page);
+  await openSaved(next);
+  assert.equal(next.$("prompt").value, "continue");
+});
+
+test("a message that the agent took is known by its words when nothing else is told of it any more", async () => {
+  const page = openPage();
+  await openSaved(page);
+  await say(page, "continue");
+  const next = await loadAgain(page);
+  await openSaved(next, user("continue"), reply("And the docs.", "msg_2"));
+  assert.deepEqual([next.$("prompt").value, waits(next), next.rows(".entry.user").length], ["", 0, 2]);
+});
+
+test("a message that the agent took before its chat was closed is known by its words in the chat that is opened then", async () => {
+  const saved = { "POST /api/takes/take_a/resume": () => ({ take: {}, messages: [], start_missing: false, chat: "chat-7" }) };
+  const { page, a } = await atWork(undefined, { answers: saved });
+  a.number = 400;
+  a.keep(system("init", { session_id: "take_a" }));
+  await say(page, "then the docs", { metaKey: true });
+  a.drop();
+  turnsAway(await nextLine(page), dashboard("not_open", { message: "This chat is not open in the dashboard any more." }));
+  await page.settle();
+  const line = page.line().open({ chat: "chat-7", take_id: "take_a" });
+  line.keep(user("Fix the limiter"), reply("Done."), user("then the docs"), reply("Done, too.", "msg_2"));
+  line.say(caughtUp(false));
+  await page.pass(50);
+  assert.deepEqual([page.$("prompt").value, waits(page), page.rows(".entry.user").length], ["", 0, 2], "its lines are counted anew");
+});
+
+test("a message goes out as the box shows it, also with half an emoji", async () => {
+  const { page, a } = await atWork();
+  await say(page, "half an emoji \ud83d, and more");
+  assert.equal(messages(a).at(-1), "half an emoji \ufffd, and more", "the dashboard cannot read the half");
+});
+
+test("words typed for an answer are there after a reload, for that question", async () => {
+  const { page, a } = await atWork();
+  const asks = (id) => system("ask", { id, question: { kind: "choice", title: "Which name?", options: ["old", "new"], allow_other: true } });
+  a.keep(asks("q1"));
+  page.$("other-value").value = "the old one, and an alias";
+  for (const [id, words] of [["q1", "the old one, and an alias"], ["q2", ""]]) {
+    const next = await loadAgain(page);
+    next.line().open({ chat: "chat-a" }).keep(user("Fix the limiter"), asks(id));
+    next.line().say(caughtUp(true));
+    assert.deepEqual([next.$("question").hidden, next.$("other-value").value], [false, words]);
+  }
+});

@@ -65,7 +65,7 @@ function showQuestion(event) {
     setStatus("Needs attention");
     return;
   }
-  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other, title: q.title, detail: q.detail, other: "" };
+  question = { id: event.id, kind, options: q.options, allowOther: q.allow_other, title: q.title, detail: q.detail, other: at.typed?.id === event.id ? at.typed.other : "" };
   postNativeAttention("approval", kind === "permission" ? "Approval needed" : "Question waiting", safe(q.title));
   answerLine = null;
   drawQuestion();
@@ -332,6 +332,8 @@ function onEvent(event) {
         finalizeActiveToolRows();
         settleActivity();
         active = stopping = false;
+        // Nothing waits at the agent any more.
+        giveUp((message) => message.isSent, "The agent did not take it, and the chat says why.");
         setStatus("Ready", "Waiting for your next instruction");
         controls();
         loadAfterTurn();
@@ -392,6 +394,8 @@ function onEvent(event) {
         if (event.stop_reason === "cancelled") {
           active = false;
           giveUp((message) => message.isStopped);
+          // It was stopped on another page.
+          if (ralphState.active) stopRalphLoop("The agent was stopped.");
           entry("warning", "Turn stopped", "cancellation requested", "Earlier actions may still have had effects. Inspect the project before retrying.");
           setStatus("Stopped", "Turn cancelled");
           controls();
@@ -585,7 +589,8 @@ async function submitPromptText(text) {
   };
   const goOut = async () => {
     if (message.isBack) return false;
-    let outgoingText = cleanText.trim();
+    // The server cannot read half an emoji.
+    let outgoingText = (cleanText.toWellFormed?.() ?? cleanText).trim();
     if (snapAttachments.length > 0) {
       const uploaded = await uploadAttachments(snapAttachments);
       // Nothing is sent: the text and the images are in the composer again.
@@ -600,7 +605,7 @@ async function submitPromptText(text) {
       if (message.isBack || !send({ type: "user", id: message.id, delivery, came_back, message: { content: outgoingText } }))
         return notSent("It is back in the box.");
       if (ui["session-config"]) ui["session-config"].open = false;
-      Object.assign(message, { out: outgoingText, startedTurn: !active, firstSent });
+      Object.assign(message, { out: outgoingText, startedTurn: !active, firstSent, after: globalThis.lastLine?.() });
       globalThis.tagWaiting?.(message);
       rememberSent({ sent: outgoingText, typed: cleanText, images: snapAttachments, startedTurn: !active, firstSent });
       if (!active)
