@@ -494,6 +494,16 @@ impl FrameDecoder for GeminiDecoder {
     }
 }
 
+/// The headers of every request: the key, and the ones the person set.
+pub(crate) fn headers(spec: &ConnectionSpec) -> Result<HeaderMap, LlmError> {
+    spec.ready()?;
+    let key = spec.require_key()?;
+    let mut headers = HeaderMap::new();
+    set_header(&mut headers, "x-goog-api-key", key.expose(), true)?;
+    set_extra_headers(&mut headers, &spec.headers, &["x-goog-api-key"])?;
+    Ok(headers)
+}
+
 #[async_trait]
 impl Provider for GeminiProvider {
     fn family(&self) -> &'static str {
@@ -505,7 +515,7 @@ impl Provider for GeminiProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        self.spec.priced(caps::caps(model))
+        self.spec.completed(model, caps::caps(model))
     }
 
     async fn stream(
@@ -513,11 +523,7 @@ impl Provider for GeminiProvider {
         request: ModelRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
-        self.spec.ready()?;
-        let key = self.spec.require_key()?;
-        let mut headers = HeaderMap::new();
-        set_header(&mut headers, "x-goog-api-key", key.expose(), true)?;
-        set_extra_headers(&mut headers, &self.spec.headers, &["x-goog-api-key"])?;
+        let headers = headers(&self.spec)?;
 
         let body_bytes = serde_json::to_vec(&request_body(&request)?)
             .map_err(|_| LlmError::Routing("could not encode Gemini request".into()))?;

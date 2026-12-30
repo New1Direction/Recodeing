@@ -60,7 +60,7 @@ flowchart TD
 | `recode-core` | Types and traits. No I/O | nothing |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | core |
 | `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core, gate |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), the models each provider lists now (`live_models`), SSE framing and repair, routing, mock provider | core, gate |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `recode-redact@v1`, the look at what a push sends, commits and merges that lose no work | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core, ffi |
@@ -177,6 +177,7 @@ what it depends on, its tests and, outside the core, its limits. If it can be le
 | `recode-chatgpt-auth@v1` | `crates/recode-llm/src/chatgpt/store.rs` | The ChatGPT plan sign-in file: host id, issued client id and tokens, owner-only; plain text, no keychain, not checked with OpenAI when read |
 | `recode-claude-agent@v1` | `crates/recode-llm/src/claude_agent/mod.rs` | Non-secret Claude plan (`claude-agent`) connection state and cached model metadata; credentials stay in Claude Code |
 | `recode-gemini-agent@v1` | `crates/recode-llm/src/gemini_agent/mod.rs` | Non-secret Gemini plan (`gemini-agent`) connection state and cached model metadata; credentials stay in Gemini CLI |
+| `recode-model-lists@v1` | `crates/recode-llm/src/live_models/saved.rs` | The models each provider listed when it was last asked, with the address and the time; in the cache folder, no key in it, checked again when it is read |
 | `recode-dashboard@v2` | `crates/recode-server/src/session_socket.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
 | `recode-editor-context@v1` | `crates/recode/src/dashboard.rs` | One bounded, explicitly selected editor excerpt for review before inclusion in a task; redaction is not guaranteed to find every secret |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |

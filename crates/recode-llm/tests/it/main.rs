@@ -13,6 +13,7 @@ mod claude_agent;
 mod current_models;
 mod gemini_agent;
 mod http_retry;
+mod live_models;
 mod model_programs;
 mod net_properties;
 mod not_text;

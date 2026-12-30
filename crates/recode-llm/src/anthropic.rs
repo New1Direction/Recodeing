@@ -530,7 +530,7 @@ fn document_block(media_type: &str, data: &str, name: Option<&str>) -> Value {
 /// A connection to the Anthropic Messages API.
 #[derive(Debug)]
 pub struct AnthropicProvider {
-    spec: ConnectionSpec,
+    pub(crate) spec: ConnectionSpec,
     transport: Transport,
     options: AnthropicOptions,
 }
@@ -567,7 +567,9 @@ impl AnthropicProvider {
         }
     }
 
-    fn headers(&self, mut betas: Vec<String>) -> Result<HeaderMap, LlmError> {
+    /// The headers of every request: the key or token, the version of the API, and `betas` beside the
+    /// ones the person set.
+    pub(crate) fn headers(&self, mut betas: Vec<String>) -> Result<HeaderMap, LlmError> {
         self.spec.ready()?;
         let mut headers = HeaderMap::new();
         let version = self
@@ -660,7 +662,7 @@ impl Provider for AnthropicProvider {
 
     fn caps(&self, model: &str) -> ModelCaps {
         self.spec
-            .priced(caps::caps_for_vendor(Vendor::Anthropic, model))
+            .completed(model, caps::caps_for_vendor(Vendor::Anthropic, model))
     }
 
     /// Sends the request and returns once the API has answered with a 2xx status. Errors known

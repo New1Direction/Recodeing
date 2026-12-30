@@ -236,6 +236,18 @@ the one meant when nobody names one, and `offers::pick_first(Choice)` is what th
 when an account was just connected. A name in a menu, a default or a page that is in none of its lists
 fails `tests/it/offered_models.rs`. Limits: it is a starting point and not what an account can use.
 
+## The models of now (`live_models`)
+
+A front end asks in the background and draws its menu from what is saved, so a menu never waits.
+
+| Item | What it is |
+| --- | --- |
+| `live_models::questions(&Settings, &Lookups, &Dirs)` | Every connection that is set up, each as a `Question` or the reason it cannot be asked. `settings` are the trusted ones, as for `connect` |
+| `Question::ask_and_save().await -> Result<Refreshed, AskError>` | Asks once, for ten seconds at most, and saves the list in `Dirs::model_lists_file()` (`recode-model-lists@v1`). A plan's program is asked through `claude_agent::refresh` and `gemini_agent::refresh`, which keep their own file |
+| `Menus::read(Option<&Dirs>, &Settings)` | What is saved, for the addresses in force now |
+| `Menus::rows(Choice, chosen) -> Vec<Row>` | The menu of one connection: the rows of `offers`, then what else the provider lists, newest first, one row for a model. `chosen` are the ids in use, which keep their spelling |
+| `Menus::is_same(Choice, a, b)` | Whether two names mean one model, such as `opus` and its full name |
+
 ## Model facts (`caps.rs`)
 
 | Item | Meaning |

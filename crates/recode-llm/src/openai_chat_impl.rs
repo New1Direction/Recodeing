@@ -853,25 +853,27 @@ impl FrameDecoder for OpenAiChatDecoder {
     }
 }
 
+/// The headers of every request: the key when there is one, and the ones the person set.
+pub(crate) fn headers(spec: &ConnectionSpec) -> Result<HeaderMap, LlmError> {
+    spec.ready()?;
+    let mut headers = HeaderMap::new();
+    if spec.auth_header().is_none()
+        && let Some(key) = &spec.key
+    {
+        let value = format!("Bearer {}", key.expose());
+        set_header(&mut headers, "authorization", &value, true)?;
+    }
+    set_extra_headers(&mut headers, &spec.headers, &[])?;
+    Ok(headers)
+}
+
 pub(crate) async fn stream(
     spec: &ConnectionSpec,
     transport: &Transport,
     request: ModelRequest,
     cancel: CancellationToken,
 ) -> Result<EventStream, LlmError> {
-    spec.ready()?;
-    let mut headers = HeaderMap::new();
-    if spec.auth_header().is_none()
-        && let Some(key) = &spec.key
-    {
-        set_header(
-            &mut headers,
-            "authorization",
-            &format!("Bearer {}", key.expose()),
-            true,
-        )?;
-    }
-    set_extra_headers(&mut headers, &spec.headers, &[])?;
+    let headers = headers(spec)?;
     let openrouter_anthropic = is_openrouter_anthropic(&spec.base_url, &request.model);
     let sent_tokens = is_on_this_machine(&spec.base_url).then(|| estimate_text_tokens(&request));
     let body = serde_json::to_vec(&request_body(&request, openrouter_anthropic)?)

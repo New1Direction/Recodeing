@@ -268,6 +268,44 @@ impl Transport {
         &self.connection
     }
 
+    /// GET `url` once, and return the response when its status is 2xx. Nothing is retried: this is
+    /// for what the caller asks again later anyway.
+    pub async fn get(
+        &self,
+        url: &str,
+        headers: &HeaderMap,
+        cancel: &CancellationToken,
+    ) -> Result<ResponseBody, LlmError> {
+        let request = self.client.get(url).headers(headers.clone()).send();
+        let response = tokio::select! {
+            () = cancel.cancelled() => return Err(LlmError::Cancelled),
+            sent = tokio::time::timeout(self.idle_timeout, request) => {
+                sent.map_err(|_elapsed| self.timeout())?
+            }
+        }
+        .map_err(|error| LlmError::Network {
+            connection: self.connection.clone(),
+            message: describe(&error),
+        })?;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(ResponseBody {
+                response,
+                connection: self.connection.clone(),
+                idle_timeout: self.idle_timeout,
+            });
+        }
+        let response_headers = response.headers().clone();
+        let body = self.read_error_body(response, cancel).await?;
+        Err(classify_generic(&HttpFailure {
+            status,
+            headers: response_headers,
+            body: scrub(body, headers),
+            connection: self.connection.clone(),
+        })
+        .error)
+    }
+
     /// POST `body` (already serialized JSON) to `url` and return the response once its status is
     /// 2xx. `classify` turns any other status into an error and may veto a retry. See the module
     /// documentation for exactly what is retried.
