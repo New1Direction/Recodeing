@@ -114,7 +114,7 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
   const measured = [];
   const page = vm.createContext({
     document, Node, Element, HTMLElement: Element, HTMLSelectElement: Element, Event, CustomEvent: Event, URL, URLSearchParams, TextEncoder, TextDecoder,
-    console, structuredClone, queueMicrotask, fetch, crypto, AbortController,
+    console, structuredClone, queueMicrotask, fetch, crypto, AbortController, CSS: { escape: String },
     WebSocket: class extends Line {
       constructor(...asks) {
         super(...asks);

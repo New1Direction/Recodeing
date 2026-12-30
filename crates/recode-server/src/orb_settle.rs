@@ -79,7 +79,7 @@ async fn settle_state(state: &Shared, orb: &OrbRecord, ours: Option<&Watch>) -> 
         _ => {
             append_log(
                 &log,
-                "The dashboard closed, and the agent may go on without it. On an SSH Docker host Pull & Tour Branch fetches its work once it has ended.",
+                "The dashboard closed, and the agent may go on without it. On an SSH Docker host \"Get its work\" fetches its work once it has ended.",
             );
             set_status(state, &orb.id, UNKNOWN)
         }

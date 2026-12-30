@@ -29,6 +29,7 @@ parts![
     "01-start.js",
     "02-state.js",
     "03-layout.js",
+    "03-sheets.js",
     "04-messages.js",
     "05-conversations.js",
     "06-session.js",

@@ -101,7 +101,7 @@ async fn add_trigger(
         spend_cap_usd: cap_micro_usd as f64 / 1_000_000.0,
         webhook_token: mint_token("wh", 12),
         seen_keys: Vec::new(),
-        last_status: "Ready — spawns 1 isolated remote agent per issue/delivery".into(),
+        last_status: "It has not started an agent yet.".into(),
         created_unix: now_unix(),
     };
     let saved = change_store(&state, |store| {
@@ -229,18 +229,16 @@ struct Polled {
 
 impl Polled {
     fn said(&self) -> String {
-        let mut said = format!(
-            "Checked · spawned {} new remote agent(s)",
-            self.spawned.len()
-        );
+        let mut said = match self.spawned.len() {
+            0 => "Checked, nothing new.".to_owned(),
+            1 => "Checked, 1 agent started.".to_owned(),
+            several => format!("Checked, {several} agents started."),
+        };
         if self.waiting > 0 {
-            said.push_str(&format!(
-                " · {} more issue(s) wait for the next poll",
-                self.waiting
-            ));
+            said.push_str(&format!(" {} more wait for the next check.", self.waiting));
         }
         for failed in &self.failed {
-            said.push_str(&format!(" · {failed}"));
+            said.push_str(&format!(" {failed}"));
         }
         said
     }
@@ -272,7 +270,7 @@ async fn start_new_issues(state: &Arc<Shared>, rule: &OrbTriggerRule) -> Result<
             // The others are not kept waiting by one that cannot be started.
             Err(error) => polled
                 .failed
-                .push(format!("issue #{number} could not be started: {error}")),
+                .push(format!("Issue #{number} could not be started: {error}.")),
         }
     }
     Ok(polled)

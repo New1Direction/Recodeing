@@ -113,28 +113,20 @@
   function handleEscape(event) {
     const isVisible = (el) => Boolean(el && !el.hidden && el.offsetParent !== null);
 
-    // 1) Topmost Rebot sheet
-    const rebotSheet = document.querySelector(".rebot-sheet");
-    if (rebotSheet) {
+    // 1) A sheet
+    if (document.querySelector(".sheet")) {
       event?.preventDefault?.();
-      rebotSheet.querySelector(".rebot-sheet-head button")?.click();
+      closeSheet();
       return true;
     }
-    // 2) Bots sheet
-    const botsSheet = document.querySelector(".bots-sheet");
-    if (botsSheet) {
-      event?.preventDefault?.();
-      botsSheet.querySelector(".bots-sheet-close, button[aria-label='Close']")?.click();
-      return true;
-    }
-    // 3) ⌘K Command Palette
+    // 2) Search
     const cmdk = document.getElementById("cmdk-modal");
     if (cmdk && !cmdk.hidden) {
       event?.preventDefault?.();
       globalThis.closeCmdk?.();
       return true;
     }
-    // 4) Specific open modal/popover (close ONLY the single topmost one)
+    // 3) A panel over the page: only the one on top
     const closers = [
       ["shortcuts-modal", "shortcuts-close-btn"],
       ["models-modal", "models-close"],
@@ -154,7 +146,7 @@
         return true;
       }
     }
-    // 5) Dropdown menus / mobile drawer
+    // 4) The side bar on a phone
     const shell = document.querySelector(".app-shell");
     if (shell?.classList.contains("mobile-rail-open")) {
       event?.preventDefault?.();

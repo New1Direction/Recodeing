@@ -79,7 +79,7 @@ impl Driver {
                 "Nothing was started: the agent did not begin in its container.".into(),
             ),
             Some(UNKNOWN) => {
-                self.log(&format!("The connection ended, and the container may go on. What it changes will be in `{}` on the host: Pull & Tour Branch fetches it once it is there.", work_of(&orb.id)));
+                self.log(&format!("The connection ended, and the container may go on. What it changes will be in `{}` on the host: \"Get its work\" fetches it once it is there.", work_of(&orb.id)));
                 Ended::In(UNKNOWN)
             }
             // One that ended with an error, or that was stopped, has changed something too.

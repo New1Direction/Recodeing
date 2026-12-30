@@ -1,6 +1,6 @@
 "use strict";
-// The Remote agents modal, its topbar pill, and the per-thread GitHub/Linear/Webhook
-// trigger manager. Pure DOM construction only.
+// Remote agents: a task for an agent on a branch of its own, on another computer or in a copy on this one, and what
+// starts one by itself: a GitHub issue, a Linear ticket or a call from another program.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -22,7 +22,7 @@
     return data;
   }
 
-  const capText = (usd) => {
+  const money = (usd) => {
     const { text, micro } = globalThis.RecodeDollars;
     return text(micro(usd), "exact");
   };
@@ -35,41 +35,32 @@
   }
 
   function btn(label, cls, onClick, title) {
-    const b = make("button", cls || "button quiet btn-xs", label);
+    const b = make("button", cls, label);
     b.type = "button";
     if (title) b.title = title;
     if (onClick) b.addEventListener("click", () => onClick(b));
     return b;
   }
 
-  function field(placeholder, opts = {}) {
-    const el = make(opts.textarea ? "textarea" : "input", "rebot-input");
-    if (!opts.textarea) el.type = opts.type || "text";
-    if (opts.rows) el.rows = opts.rows;
-    if (opts.value) el.value = opts.value;
-    if (opts.required) el.required = true;
-    el.placeholder = placeholder;
-    el.setAttribute("aria-label", opts.label || placeholder);
-    return el;
-  }
+  /** Where an agent can run: the word in a list of choices, and in a sentence. */
+  const PLACES = {
+    fly: ["Fly.io", "Fly.io"],
+    ssh_docker: ["Another computer, in Docker", "another computer"],
+    hosted_fleet: ["An agent service", "an agent service"],
+    local_orb: ["This computer, in a copy", "this computer"],
+  };
+  const STARTS = {
+    github_issues: ["A new GitHub issue", "GitHub issues"],
+    linear_issues: ["A new Linear ticket", "Linear tickets"],
+    webhook: ["A call to its address", "Calls to its address"],
+  };
+  const PAGES = [["orbs", "Agents"], ["triggers", "Triggers"], ["connect", "Where they run"]];
+  let openPage = "orbs";
 
-  function selectEl(options, val, label) {
-    const s = make("select", "rebot-input");
-    s.setAttribute("aria-label", label);
-    for (const [v, text] of options) {
-      const o = make("option", null, text);
-      o.value = v;
-      if (v === val) o.selected = true;
-      s.append(o);
-    }
-    return s;
-  }
-
-  let modalEl = null;
-  let activeTab = "orbs"; // "orbs" | "triggers" | "connect"
-
-  function closeModal() {
-    if (modalEl) { modalEl.remove(); modalEl = null; }
+  /** The choices of places. `drivers` says which are set up; without it none is marked. */
+  function placeChoices(first, drivers = null) {
+    const isMissing = (id) => drivers && !drivers[id]?.ready;
+    return [["auto", first], ...Object.entries(PLACES).map(([id, [name]]) => [id, isMissing(id) ? `${name}, not set up` : name])];
   }
 
   async function refreshTopbarBadge() {
@@ -83,301 +74,166 @@
     } catch {}
   }
 
-  async function openFleetModal(prefillPrompt = "", tab = "orbs") {
-    activeTab = tab;
-    closeModal();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card orb-modal-card");
-    const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null, "Remote agents & triggers");
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(hTitle, "cloud", "Remote agents & triggers", 16);
+  async function open(task = "", page = "orbs") {
+    openPage = page;
+    const pages = make("div", "rebot-mode-seg sheet-pages");
+    const body = make("div", "sheet-form");
+    for (const [id, name] of PAGES) {
+      const choice = btn(name, `rebot-mode-opt${id === openPage ? " is-active" : ""}`, () => {
+        openPage = id;
+        for (const one of pages.children) one.classList.toggle("is-active", one === choice);
+        void draw(body, task);
+      });
+      pages.append(choice);
     }
-    head.append(
-      hTitle,
-      btn("Close", "button quiet btn-xs", closeModal, "Close"),
-    );
-
-    const tabs = make("div", "rebot-mode-seg orb-tabs");
-    const body = make("div", "orb-modal-body");
-
-    const drawTabs = () => {
-      tabs.replaceChildren();
-      for (const [id, label] of [
-        ["orbs", "Agents"],
-        ["triggers", "GitHub / Linear / Webhooks"],
-        ["connect", "Zero-Setup Cloud Connect"],
-      ]) {
-        tabs.append(btn(label, `rebot-mode-opt${activeTab === id ? " is-active" : ""}`, () => {
-          activeTab = id;
-          drawTabs();
-          void renderTab(body, prefillPrompt);
-        }));
-      }
-    };
-
-    drawTabs();
-    card.append(head, tabs, body);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
-    document.body.append(wrap);
-    modalEl = wrap;
-    await renderTab(body, prefillPrompt);
+    openSheet("Remote agents", partOf("div", "sheet-form", pages, body));
+    await draw(body, task);
   }
 
-  async function renderTab(body, prefillPrompt) {
-    body.replaceChildren(make("div", "rebot-empty", "Loading remote agents…"));
+  async function draw(body, task = "") {
+    if (body.children.length === 0) body.replaceChildren(make("p", null, "Loading…"));
     try {
-      const [statusRes, listRes] = await Promise.all([
-        api("GET", "/api/orbs/status"),
-        api("GET", "/api/orbs"),
-      ]);
+      const [status, list] = await Promise.all([api("GET", "/api/orbs/status"), api("GET", "/api/orbs")]);
       body.replaceChildren();
-      if (activeTab === "orbs") renderOrbsTab(body, statusRes, listRes, prefillPrompt);
-      else if (activeTab === "triggers") renderTriggersTab(body, listRes);
-      else renderConnectTab(body, statusRes);
-    } catch (e) {
-      body.replaceChildren(make("div", "rebot-empty", e.message));
+      ({ orbs: drawAgents, triggers: drawTriggers, connect: drawPlaces })[openPage](body, status, list, task);
+      startInSheet();
+    } catch (error) {
+      body.replaceChildren(make("p", "sheet-wrong", error.message));
     }
   }
 
-  function renderOrbsTab(body, statusRes, listRes, prefillPrompt) {
-    const drivers = statusRes.drivers || {};
-    const pills = make("div", "orb-driver-strip");
-    for (const [label, ok] of [
-      ["Fly.io Ephemeral VM", drivers.fly?.ready],
-      ["SSH Docker Host", drivers.ssh_docker?.ready],
-      ["Hosted Fleet API", drivers.hosted_fleet?.ready],
-      ["Local Worktree", true],
-    ]) {
-      pills.append(make("span", `orb-driver-pill${ok ? " is-ready" : ""}`, `${ok ? "●" : "○"} ${label}`));
-    }
-    body.append(pills);
-
-    const form = make("form", "rebot-form orb-launch-form");
-    const promptIn = field("Describe a self-contained task for a remote agent to run on its own isolated branch…", {
-      textarea: true, rows: 3, required: true, value: prefillPrompt,
-    });
-    const row = make("div", "orb-form-row");
-    const driverSel = selectEl([
-      ["auto", "Auto-pick best cloud or local driver"],
-      ["fly", "Fly.io Ephemeral Debian VM (close laptop)"],
-      ["ssh_docker", "Remote SSH Docker Host (close laptop)"],
-      ["hosted_fleet", "Hosted Fleet Endpoint (close laptop)"],
-      ["local_orb", "Local Detached Worktree ($0 local)"],
-    ], statusRes.config?.default_driver || "auto", "Remote agent execution driver");
-
-    const capSel = selectEl([
-      ["2", "$2.00 Spend Fuse"],
-      ["5", "$5.00 Spend Fuse (Recommended)"],
-      ["15", "$15.00 Spend Fuse"],
-      ["50", "$50.00 Spend Fuse"],
-    ], "5", "Hard Spend Fuse");
-
-    const launchBtn = btn("Launch remote agent →", "button primary", null);
-    launchBtn.type = "submit";
-    row.append(driverSel, capSel, launchBtn);
-    const err = make("div", "rebot-card-meta");
-    err.style.color = "var(--coral)";
-    err.hidden = true;
-    form.append(promptIn, row, err);
-
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      err.hidden = true;
-      launchBtn.disabled = true;
-      try {
-        await api("POST", "/api/orbs/launch", {
-          prompt: promptIn.value.trim(),
-          driver: driverSel.value,
-          spend_cap_usd: Number(capSel.value),
-        });
-        promptIn.value = "";
-        await refreshTopbarBadge();
-        await renderTab(body, "");
-      } catch (e) {
-        err.textContent = e.message;
-        err.hidden = false;
-      } finally {
-        launchBtn.disabled = false;
-      }
-    });
-    body.append(form);
-
-    const orbs = Array.isArray(listRes.orbs) ? listRes.orbs : [];
-    if (orbs.length === 0) {
-      body.append(make("div", "rebot-empty", "No remote agents launched yet. Launch one above or attach a GitHub/Linear trigger."));
-      return;
-    }
-
-    const list = make("div", "rebot-list");
+  function drawAgents(body, status, list, task) {
+    const what = textField({ rows: 3, required: true, value: task, placeholder: "Say what should be done. It works alone, so name all that it needs." });
+    const where = choiceField(placeChoices("Wherever is ready", status.drivers || {}), status.config?.default_driver || "auto");
+    const most = choiceField([2, 5, 15, 50].map((usd) => [String(usd), money(usd)]), "5");
+    body.append(sheetForm([
+      sheetField("Task", what),
+      partOf("div", "orch-field-pair", sheetField("Runs on", where), sheetField("Spends at most", most)),
+      make("p", null, "It works on a branch of its own. On another computer it goes on when this one sleeps."),
+    ], "Start agent", async () => {
+      await api("POST", "/api/orbs/launch", { prompt: what.value.trim(), driver: where.value, spend_cap_usd: Number(most.value) });
+      await refreshTopbarBadge();
+      await draw(body);
+    }));
     // One that may still spend is always here, however old it is: this is where it can be stopped.
-    const mayRun = (o) => ["RUNNING", "PROVISIONING", "UNKNOWN"].includes(o.status);
-    for (const o of orbs.filter((one, i) => i < 12 || mayRun(one))) {
-      const card = make("article", "rebot-card");
-      const top = make("div", "rebot-card-top");
-      top.append(
-        make("div", "rebot-card-title", o.title || o.id),
-        make("span", "ft-chapter-pill", `${o.driver} · ${o.status}`),
-      );
-      const meta = make(
-        "div",
-        "rebot-card-meta",
-        `Branch ${o.branch} · Cap ${capText(o.spend_cap_usd)} · ${o.close_laptop_safe ? "Safe to close laptop" : "Local worktree"}`,
-      );
-      const logBox = make("pre", "ft-lib-snippet");
-      logBox.hidden = true;
-      const acts = make("div", "rebot-card-actions");
-      acts.append(
-        btn("Logs", "button quiet btn-xs", async () => {
-          if (!logBox.hidden) { logBox.hidden = true; return; }
-          const res = await api("GET", `/api/orbs/${encodeURIComponent(o.id)}/logs`).catch((e) => ({ logs: e.message }));
-          logBox.textContent = res.logs || "No output.";
-          logBox.hidden = false;
-        }),
-        btn("Pull & Tour Branch", "button secondary btn-xs", async (b) => {
-          b.disabled = true;
-          try {
-            const res = await api("POST", `/api/orbs/${encodeURIComponent(o.id)}/sync`, {});
-            const tour = () => {
-              closeModal();
-              globalThis.RecodeFileTour?.open?.(res.tour_range || `HEAD..${o.branch}`);
-            };
-            if ((res.branch || o.branch) === o.branch && !res.other_branches?.length) { tour(); return; }
-            // The work is not, or not only, on the branch this card names: the person has to read where.
-            logBox.textContent = res.message;
-            logBox.hidden = false;
-            b.replaceWith(btn("Tour Branch", "button secondary btn-xs", tour));
-          } catch (e) {
-            logBox.textContent = e.message;
-            logBox.hidden = false;
-          } finally { b.disabled = false; }
-        }, "Import the agent's commits into your local repo and open the 5-chapter File Tour"),
-      );
-      if (mayRun(o)) {
-        acts.append(btn("Stop", "button secondary btn-xs", async () => {
-          const res = await api("POST", `/api/orbs/${encodeURIComponent(o.id)}/stop`, {}).catch((e) => ({ message: e.message }));
-          await refreshTopbarBadge();
-          if (!res.message) { await renderTab(body, ""); return; }
-          // It may still run, and spend: the person has to read this.
-          logBox.textContent = res.message;
-          logBox.hidden = false;
-        }));
-      }
-      card.append(top, meta, acts, logBox);
-      list.append(card);
-    }
-    body.append(list);
+    const agents = Array.isArray(list.orbs) ? list.orbs : [];
+    const shown = agents.filter((one, i) => i < 12 || mayRun(one));
+    if (shown.length > 0) body.append(partOf("div", "rebot-list", ...shown.map((one) => agentCard(one, body))));
   }
 
-  function renderTriggersTab(body, listRes) {
-    body.append(make(
-      "p",
-      "rebot-card-meta",
-      "Each matching GitHub issue, Linear ticket, or incoming webhook delivery starts its own remote agent on an isolated branch with a dedicated Spend Fuse.",
-    ));
-    const form = make("form", "rebot-form");
-    const kindSel = selectEl([
-      ["github_issues", "GitHub Issues (polls via `gh` CLI by label)"],
-      ["linear_issues", "Linear Issues (by label or assignee)"],
-      ["webhook", "Incoming Webhook URL (GitHub / Linear / CI)"],
-    ], "github_issues", "Trigger source");
-    const filterIn = field("Label or filter (e.g. recode or bug)", { value: "recode" });
-    const addB = btn("+ Create remote agent trigger", "button primary", null);
-    addB.type = "submit";
-    form.append(kindSel, filterIn, addB);
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      addB.disabled = true;
-      try {
-        await api("POST", "/api/orbs/triggers", {
-          kind: kindSel.value,
-          label_or_filter: filterIn.value.trim(),
-        });
-        await renderTab(body, "");
-      } finally { addB.disabled = false; }
-    });
-    body.append(form);
+  const mayRun = (agent) => ["RUNNING", "PROVISIONING", "UNKNOWN"].includes(agent.status);
 
-    const triggers = Array.isArray(listRes.triggers) ? listRes.triggers : [];
-    const list = make("div", "rebot-list");
-    for (const t of triggers) {
-      const card = make("article", "rebot-card");
-      const top = make("div", "rebot-card-top");
-      top.append(
-        make("div", "rebot-card-title", `${t.kind} · ${t.label_or_filter || "any"}`),
-        make("span", "ft-chapter-pill", `${capText(t.spend_cap_usd)}/agent`),
-      );
-      const whUrl = `${location.origin}/api/orbs/webhook/${t.webhook_token}`;
-      const acts = make("div", "rebot-card-actions");
-      if (t.kind !== "webhook") {
-        acts.append(btn("Poll Now", "button secondary btn-xs", async (b) => {
-          b.disabled = true;
-          try {
-            await api("POST", `/api/orbs/triggers/${encodeURIComponent(t.id)}/poll`, {});
-            await renderTab(body, "");
-          } finally { b.disabled = false; }
-        }));
-      }
-      acts.append(
-        btn("Copy Webhook URL", "button quiet btn-xs", async (b) => {
-          try {
-            await navigator.clipboard.writeText(whUrl);
-            b.textContent = "Copied!";
-            setTimeout(() => { b.textContent = "Copy Webhook URL"; }, 1400);
-          } catch {}
-        }),
-        btn("Remove", "button quiet btn-xs", async () => {
-          await api("DELETE", `/api/orbs/triggers/${encodeURIComponent(t.id)}`);
-          await renderTab(body, "");
-        }),
-      );
-      card.append(top, make("div", "rebot-card-meta", t.last_status || ""), acts);
-      list.append(card);
+  function agentCard(agent, body) {
+    const at = `/api/orbs/${encodeURIComponent(agent.id)}`;
+    const says = make("pre", "ft-lib-snippet");
+    says.hidden = true;
+    const say = (text) => { says.textContent = text; says.hidden = false; };
+    const acts = make("div", "rebot-card-actions");
+    acts.append(
+      btn("Output", "button btn-xs", async () => {
+        if (!says.hidden) { says.hidden = true; return; }
+        const said = await api("GET", `${at}/logs`).catch((error) => ({ logs: error.message }));
+        say(said.logs || "It has said nothing yet.");
+      }),
+      btn("Get its work", "button btn-xs", async (b) => {
+        b.disabled = true;
+        try {
+          const got = await api("POST", `${at}/sync`, {});
+          const review = () => {
+            closeSheet();
+            globalThis.RecodeFileTour?.open?.(got.tour_range || `HEAD..${agent.branch}`);
+          };
+          if ((got.branch || agent.branch) === agent.branch && !got.other_branches?.length) { review(); return; }
+          // The work is not, or not only, on the branch this card names: the person has to read where.
+          say(got.message);
+          b.replaceWith(btn("See the changes", "button btn-xs", review));
+        } catch (error) {
+          say(error.message);
+        } finally { b.disabled = false; }
+      }, "Bring its commits into this project and look at what changed"),
+    );
+    if (mayRun(agent)) {
+      acts.append(btn("Stop", "button btn-xs", async () => {
+        const said = await api("POST", `${at}/stop`, {}).catch((error) => ({ message: error.message }));
+        await refreshTopbarBadge();
+        // It may still run, and spend: the person has to read this.
+        if (said.message) say(said.message); else await draw(body);
+      }));
     }
-    body.append(list);
+    const state = globalThis.RecodeHomeRuns?.standing(agent.status) ?? agent.status;
+    const place = PLACES[agent.driver]?.[1] ?? agent.driver;
+    return partOf("article", "rebot-card",
+      partOf("div", "rebot-card-top", make("div", "rebot-card-title", agent.title || agent.id), make("span", `bots-pill${mayRun(agent) ? " tone-run" : ""}`, state)),
+      make("div", "rebot-card-meta", `Branch ${agent.branch}, on ${place}, at most ${money(agent.spend_cap_usd)}`),
+      acts, says);
   }
 
-  function renderConnectTab(body, statusRes) {
-    const cfg = statusRes.config || {};
-    const form = make("form", "rebot-form");
-    const defSel = selectEl([
-      ["auto", "Default driver: Auto-detect Cloud -> Local"],
-      ["fly", "Default driver: Fly.io Ephemeral Cloud VMs"],
-      ["ssh_docker", "Default driver: Remote SSH Docker Host"],
-      ["hosted_fleet", "Default driver: Hosted Fleet Endpoint"],
-      ["local_orb", "Default driver: Local Detached Worktree"],
-    ], cfg.default_driver || "auto", "Default driver");
-    const flyApp = field("Fly.io App Name for remote agents (e.g. my-recode-agents)", { value: cfg.fly_app || "" });
-    const flyReg = field("Fly.io Region (e.g. iad, ord, lax, fra)", { value: cfg.fly_region || "iad" });
-    const flyTok = field("Fly.io API Token (stored in 0600 lockbox, optional if `fly auth` signed in)", { type: "password" });
-    const sshHost = field("Remote SSH Docker Host (e.g. ubuntu@box.tail.ts.net)", { value: cfg.ssh_host || "" });
-    const image = field("Container image that has recode (see packaging/orb/Dockerfile)", { value: cfg.orb_image || "" });
-    const fleetUrl = field("Hosted Fleet API URL (e.g. https://fleet.example.com)", { value: cfg.hosted_endpoint || "" });
-    const fleetTok = field("Hosted Fleet Bearer Token (0600 lockbox)", { type: "password" });
-    const saveB = btn("Save Zero-Setup Fleet Config", "button primary", null);
-    saveB.type = "submit";
+  function drawTriggers(body, _status, list) {
+    const starts = choiceField(Object.entries(STARTS).map(([id, [name]]) => [id, name]));
+    const label = textField({ value: "recode" });
+    body.append(sheetForm([
+      make("p", null, "A trigger starts an agent for each new issue, ticket or call. GitHub issues are looked at when you press Check now. Everything else reaches the trigger at its address."),
+      partOf("div", "orch-field-pair", sheetField("Starts on", starts), sheetField("With the label", label)),
+    ], "Add trigger", async () => {
+      await api("POST", "/api/orbs/triggers", { kind: starts.value, label_or_filter: label.value.trim() });
+      await draw(body);
+    }));
+    const triggers = Array.isArray(list.triggers) ? list.triggers : [];
+    if (triggers.length > 0) body.append(partOf("div", "rebot-list", ...triggers.map((one) => triggerCard(one, body))));
+  }
 
-    form.append(defSel, flyApp, flyReg, flyTok, sshHost, image, fleetUrl, fleetTok, saveB);
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      saveB.disabled = true;
-      try {
-        await api("POST", "/api/orbs/config", {
-          default_driver: defSel.value,
-          fly_app: flyApp.value,
-          fly_region: flyReg.value,
-          fly_api_token: flyTok.value || undefined,
-          ssh_host: sshHost.value,
-          orb_image: image.value,
-          hosted_endpoint: fleetUrl.value,
-          hosted_api_token: fleetTok.value || undefined,
-        });
-        activeTab = "orbs";
-        await renderTab(body, "");
-      } finally { saveB.disabled = false; }
-    });
-    body.append(form);
+  function triggerCard(trigger, body) {
+    const at = `/api/orbs/triggers/${encodeURIComponent(trigger.id)}`;
+    const said = make("div", "rebot-card-meta", `At most ${money(trigger.spend_cap_usd)} for each. ${trigger.last_status || ""}`);
+    const act = (work) => async (b) => {
+      b.disabled = true;
+      try { await work(); await draw(body); } catch (error) { said.textContent = error.message; } finally { b.disabled = false; }
+    };
+    const acts = make("div", "rebot-card-actions");
+    if (trigger.kind === "github_issues") acts.append(btn("Check now", "button btn-xs", act(() => api("POST", `${at}/poll`, {}))));
+    acts.append(copyButton("Copy its address", `${location.origin}/api/orbs/webhook/${trigger.webhook_token}`), btn("Remove", "button btn-xs", act(() => api("DELETE", at))));
+    const kind = STARTS[trigger.kind]?.[1] ?? trigger.kind;
+    return partOf("article", "rebot-card",
+      make("div", "rebot-card-title", trigger.label_or_filter ? `${kind} with the label ${trigger.label_or_filter}` : kind),
+      said, acts);
+  }
+
+  function drawPlaces(body, status) {
+    const now = status.config || {};
+    const secret = (kept) => textField({ type: "password", autocomplete: "off", placeholder: kept ? "Saved. Write a new one to replace it" : "" });
+    const first = choiceField(placeChoices("Wherever is ready"), now.default_driver || "auto");
+    const flyApp = textField({ value: now.fly_app || "", placeholder: "my-agents" });
+    const flyRegion = textField({ value: now.fly_region || "iad" });
+    const flyToken = secret(status.drivers?.fly?.token_configured);
+    const host = textField({ value: now.ssh_host || "", placeholder: "you@box.example.net" });
+    const image = textField({ value: now.orb_image || "" });
+    const service = textField({ value: now.hosted_endpoint || "", placeholder: "https://agents.example.com" });
+    const serviceToken = secret(status.drivers?.hosted_fleet?.token_configured);
+    body.append(sheetForm([
+      sheetField("Agents run on", first),
+      make("h3", null, "Fly.io"),
+      partOf("div", "orch-field-pair", sheetField("App", flyApp), sheetField("Region", flyRegion)),
+      sheetField("Token", flyToken, "Not needed when the fly program is signed in on this computer. Only you can read the file that keeps it."),
+      make("h3", null, "Another computer, in Docker"),
+      sheetField("Its address", host, "Recodeing signs in with SSH, as you do in a terminal."),
+      sheetField("Image", image, "An image with recode in it. packaging/orb/Dockerfile builds one."),
+      make("h3", null, "An agent service"),
+      partOf("div", "orch-field-pair", sheetField("Address", service), sheetField("Token", serviceToken)),
+    ], "Save", async () => {
+      await api("POST", "/api/orbs/config", {
+        default_driver: first.value,
+        fly_app: flyApp.value,
+        fly_region: flyRegion.value,
+        fly_api_token: flyToken.value || undefined,
+        ssh_host: host.value,
+        orb_image: image.value,
+        hosted_endpoint: service.value,
+        hosted_api_token: serviceToken.value || undefined,
+      });
+      flyToken.value = "";
+      serviceToken.value = "";
+      showMagicToast("Saved", "New agents run there.", "ok");
+    }));
   }
 
   function mountTopbarButton() {
@@ -386,17 +242,14 @@
     const b = make("button", "button quiet theme-trigger");
     b.type = "button";
     b.id = "orb-fleet-trigger";
-    b.title = "Launch remote agents or set up GitHub/Linear per-thread triggers";
-    const badge = make("span", "changes-badge");
+    b.title = "Give a task to an agent on another computer";
+    const badge = make("span", "changes-badge", "0");
     badge.id = "orb-fleet-badge";
     badge.hidden = true;
-    badge.textContent = "0";
     const labelSpan = make("span", null, "Remote agents");
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(labelSpan, "cloud", "Remote agents", 13);
-    }
+    globalThis.rcSetIconText?.(labelSpan, "cloud", "Remote agents", 13);
     b.append(labelSpan, badge);
-    b.addEventListener("click", () => void openFleetModal("", "orbs"));
+    b.addEventListener("click", () => void open());
     actions.insertBefore(b, actions.firstChild);
     void refreshTopbarBadge();
   }
@@ -404,7 +257,7 @@
   function boot() {
     mountTopbarButton();
     globalThis.RecodeOrbFleet = {
-      open: (promptText, tab) => openFleetModal(promptText || "", tab || "orbs"),
+      open: (task, page) => open(task || "", page || "orbs"),
       refreshBadge: refreshTopbarBadge,
     };
   }
