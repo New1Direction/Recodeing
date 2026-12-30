@@ -43,6 +43,11 @@
   margin: 10px 18px 0;
 }
 
+/* Undo stands apart from the sentence before it. */
+#changes-feedback > button {
+  margin-left: 10px;
+}
+
 /* ---- its pages ---- */
 
 :is(.changes-page, .changes-columns) {
