@@ -1,452 +1,267 @@
-// Interactive machines: Kani spend leash, parallel /swarm + undo/redo, raw JSON receipt, HUD.
-(function (win) {
-  var doc = win.document;
-  if (!doc) return;
+/* The spend ceiling, the workers and the towers. Each one works out what happened and writes it on the
+   page; the booth in the background, when there is one, acts it out. */
+(function () {
+  "use strict";
 
-  function sfx(kind) {
-    if (win.__recodeSfx && typeof win.__recodeSfx.play === "function") {
-      win.__recodeSfx.play(kind);
+  const win = window;
+  const doc = win.document;
+  const byId = (id) => doc.getElementById(id);
+  const all = (selector, root = doc) => [...root.querySelectorAll(selector)];
+  const scene = win.boothWalk;
+  const tell = (what, ...details) => {
+    if (win.boothWalk) win.boothWalk[what](...details);
+  };
+  const dollars = (amount) => `$${amount.toFixed(2)}`;
+
+  function element(tag, text) {
+    const el = doc.createElement(tag);
+    el.textContent = text;
+    return el;
+  }
+
+  // ---- The spend ceiling ----
+
+  const WORST = 280000; // micro-dollars: 48 KB of input and 16,000 tokens of output at list price
+  const REAL = [230000, 190000, 260000, 210000, 240000, 170000, 250000, 220000, 200000, 240000];
+  const MILLION = 1000000;
+  const TEN_CENTS = 100000;
+
+  /* Runs one budget to its end. `admits` decides from what is spent and what is in flight. */
+  function spend(admits, atOnce) {
+    const costs = [];
+    let spent = 0,
+      sent = 0,
+      flying = [];
+    for (;;) {
+      while (flying.length < atOnce && admits(spent, flying.length)) {
+        flying = [...flying, REAL[sent % REAL.length]];
+        sent++;
+      }
+      if (!flying.length) return { costs, spent, sent };
+      costs.push(flying[0]);
+      spent += flying[0];
+      flying = flying.slice(1);
     }
   }
 
-  // Unit 01: The Spend Leash (Kani-checked pre-flight admission vs naive post-hoc check).
-  function bindSpendLeash() {
-    var capInput = doc.getElementById("leash-cap");
-    var capVal = doc.getElementById("leash-cap-val");
-    var runBtn = doc.getElementById("leash-run");
-    var stepBtn = doc.getElementById("leash-step");
-    var resetBtn = doc.getElementById("leash-reset");
-    var recLane = doc.getElementById("lane-recode");
-    var recBadge = doc.getElementById("rec-badge");
-    var recSpentEl = doc.getElementById("rec-spent");
-    var recBar = doc.getElementById("rec-bar");
-    var recHold = doc.getElementById("rec-hold");
-    var recCapLine = doc.getElementById("rec-cap-line");
-    var recInv = doc.getElementById("rec-inv");
-    var naiveLane = doc.getElementById("lane-naive");
-    var naiveBadge = doc.getElementById("naive-badge");
-    var naiveSpentEl = doc.getElementById("naive-spent");
-    var naiveBar = doc.getElementById("naive-bar");
-    var naiveOver = doc.getElementById("naive-over");
-    var naiveCapLine = doc.getElementById("naive-cap-line");
-    var naiveInv = doc.getElementById("naive-inv");
-    if (!capInput || !recLane || !naiveLane) return;
-
-    var WORST_CASE = 0.35;
-    var ACTUAL_TURN = 0.28;
-    var cap = parseFloat(capInput.value) || 1.0;
-    var recSpent = 0;
-    var recReqs = 0;
-    var recHeld = false;
-    var naiveSpent = 0;
-    var naiveReqs = 0;
-    var naiveOverDone = false;
-    var loopId = null;
-
-    function fmt(n) {
-      return "$" + n.toFixed(2);
-    }
-
-    function stopLoop() {
-      if (loopId !== null) {
-        win.clearInterval(loopId);
-        loopId = null;
-      }
-      if (runBtn) runBtn.textContent = "SIMULATE RUNAWAY LOOP";
-    }
-
-    function render() {
-      var scale = Math.max(cap * 1.45, naiveSpent + 0.15, recSpent + WORST_CASE + 0.15, 0.8);
-      var capPct = Math.min(98, (cap / scale) * 100);
-      if (capVal) capVal.textContent = fmt(cap);
-      recCapLine.style.left = capPct.toFixed(1) + "%";
-      naiveCapLine.style.left = capPct.toFixed(1) + "%";
-
-      // Recodeing lane
-      var recSpentPct = (recSpent / scale) * 100;
-      recBar.style.width = recSpentPct.toFixed(1) + "%";
-      recHold.style.width = recHeld
-        ? Math.min(100 - recSpentPct, (WORST_CASE / scale) * 100).toFixed(1) + "%"
-        : "0%";
-      recSpentEl.textContent = fmt(recSpent) + " / " + fmt(cap);
-
-      if (recHeld) {
-        recLane.setAttribute("data-state", "held");
-        recBadge.textContent = "HELD BEFORE DISPATCH · " + recReqs + " REQ" + (recReqs === 1 ? "" : "S");
-        recInv.textContent =
-          recSpent.toFixed(2) + " + " + WORST_CASE.toFixed(2) + " > " + cap.toFixed(2) +
-          " -> REFUSED (0 overspent)";
-      } else if (recReqs > 0) {
-        recLane.setAttribute("data-state", "ok");
-        recBadge.textContent = "ADMITTED · " + recReqs + " REQ" + (recReqs === 1 ? "" : "S");
-        recInv.textContent =
-          recSpent.toFixed(2) + " + " + WORST_CASE.toFixed(2) + " <= " + cap.toFixed(2) +
-          " -> fits under ceiling";
-      } else {
-        recLane.setAttribute("data-state", "armed");
-        recBadge.textContent = "ARMED · 0 REQUESTS";
-        var okStart = WORST_CASE <= cap + 1e-9;
-        recInv.textContent = okStart
-          ? "0.00 + " + WORST_CASE.toFixed(2) + " <= " + cap.toFixed(2) + " -> ready"
-          : "0.00 + " + WORST_CASE.toFixed(2) + " > " + cap.toFixed(2) + " -> will halt at 0 requests";
-      }
-
-      // Naive post-hoc lane
-      var naiveBase = Math.min(naiveSpent, cap);
-      var naiveExcess = Math.max(0, naiveSpent - cap);
-      naiveBar.style.width = ((naiveBase / scale) * 100).toFixed(1) + "%";
-      naiveOver.style.width = ((naiveExcess / scale) * 100).toFixed(1) + "%";
-      naiveSpentEl.textContent = fmt(naiveSpent) + " / " + fmt(cap);
-
-      if (naiveOverDone) {
-        naiveLane.setAttribute("data-state", "over");
-        naiveBadge.textContent = "OVERSPENT +" + fmt(naiveExcess) + " · " + naiveReqs + " REQS";
-        naiveInv.textContent =
-          "dispatched while spent < " + fmt(cap) + "; settled at " + fmt(naiveSpent) + " (too late)";
-      } else if (naiveReqs > 0) {
-        naiveLane.setAttribute("data-state", "ok");
-        naiveBadge.textContent = "DISPATCHED · " + naiveReqs + " REQ" + (naiveReqs === 1 ? "" : "S");
-        naiveInv.textContent =
-          "checked " + naiveSpent.toFixed(2) + " < " + cap.toFixed(2) + " after reply settled";
-      } else {
-        naiveLane.setAttribute("data-state", "armed");
-        naiveBadge.textContent = "IDLE · CHECKS AFTER BILLING";
-        naiveInv.textContent = "checks spent < ceiling only after reply settles";
-      }
-    }
-
-    function stepOnce() {
-      var changed = false;
-      if (!recHeld) {
-        changed = true;
-        if (recSpent + WORST_CASE <= cap + 1e-9) {
-          recSpent = +(recSpent + ACTUAL_TURN).toFixed(2);
-          recReqs += 1;
-          sfx("click");
-        } else {
-          recHeld = true;
-          sfx("warn");
-        }
-      }
-      if (!naiveOverDone) {
-        changed = true;
-        if (naiveSpent < cap - 1e-9) {
-          naiveSpent = +(naiveSpent + ACTUAL_TURN).toFixed(2);
-          naiveReqs += 1;
-          if (naiveSpent > cap + 1e-9) {
-            naiveOverDone = true;
-            sfx("deny");
-          }
-        } else {
-          naiveOverDone = true;
-        }
-      }
-      render();
-      if (recHeld && naiveOverDone) {
-        stopLoop();
-      }
-      return changed;
-    }
-
-    function resetState() {
-      stopLoop();
-      recSpent = 0;
-      recReqs = 0;
-      recHeld = false;
-      naiveSpent = 0;
-      naiveReqs = 0;
-      naiveOverDone = false;
-      render();
-    }
-
-    capInput.addEventListener("input", function () {
-      cap = parseFloat(capInput.value) || 1.0;
-      resetState();
-    });
-
-    doc.querySelectorAll("[data-cap-preset]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        cap = parseFloat(btn.getAttribute("data-cap-preset")) || 1.0;
-        capInput.value = cap.toFixed(2);
-        sfx("click");
-        resetState();
-      });
-    });
-
-    if (stepBtn) {
-      stepBtn.addEventListener("click", function () {
-        stopLoop();
-        stepOnce();
-      });
-    }
-
-    if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
-        sfx("click");
-        resetState();
-      });
-    }
-
-    if (runBtn) {
-      runBtn.addEventListener("click", function () {
-        if (loopId !== null) {
-          stopLoop();
-          return;
-        }
-        if (recHeld && naiveOverDone) resetState();
-        runBtn.textContent = "RUNNING LOOP…";
-        stepOnce();
-        if (!(recHeld && naiveOverDone)) {
-          loopId = win.setInterval(stepOnce, 420);
-        }
-      });
-    }
-
-    render();
+  function writeTotal(line, run, limit, checksFirst) {
+    const over = run.spent - limit,
+      requests = `${run.sent} request${run.sent === 1 ? "" : "s"}`,
+      stops = ` spent${run.sent ? ` on ${requests}` : ""}. The next could cost ${dollars(WORST / MILLION)}, so it isn’t sent.`,
+      stopsLate =
+        over > 0
+          ? ` spent, ${dollars(over / MILLION)} past the ceiling.`
+          : " spent. By luck, that’s exactly the ceiling.";
+    line.replaceChildren(element("strong", dollars(run.spent / MILLION)), checksFirst ? stops : stopsLate);
+    line.classList.toggle("is-over", over > 0);
   }
 
-  // Unit 02: Parallel /swarm worktree runner + atomic recode undo / redo scrubber.
-  function bindSwarmAndUndo() {
-    var runBtn = doc.getElementById("swarm-run");
-    var resetBtn = doc.getElementById("swarm-reset");
-    var gateBtn = doc.getElementById("swarm-gate-btn");
-    var statusEl = doc.getElementById("swarm-status");
-    var nodeAuth = doc.getElementById("node-auth");
-    var nodeParser = doc.getElementById("node-parser");
-    var nodeTests = doc.getElementById("node-tests");
-    var nodeGate = doc.getElementById("node-gate");
-    var stAuth = doc.getElementById("st-auth");
-    var stParser = doc.getElementById("st-parser");
-    var stTests = doc.getElementById("st-tests");
-    var stGate = doc.getElementById("st-gate");
-    var stGate2 = doc.getElementById("st-gate2");
-    var edgeAuth = doc.getElementById("edge-auth");
-    var edgeParser = doc.getElementById("edge-parser");
-    var edgeTests = doc.getElementById("edge-tests");
-    var mergeAuth = doc.getElementById("merge-auth");
-    var mergeTests = doc.getElementById("merge-tests");
-    var edgeQuar = doc.getElementById("edge-quarantine");
-    var edgeMainOut = doc.getElementById("edge-main-out");
+  function writeSum(line, checked, limit) {
+    const terms = [
+      [checked.spent, "spent", ""],
+      [0, "in flight", "+ "],
+      [WORST, "worst case", "+ "],
+      [limit, "", "<= "],
+    ];
+    line.replaceChildren(
+      ...terms.flatMap(([amount, name, sign]) => {
+        const span = doc.createElement("span");
+        span.append(sign, element("b", amount.toLocaleString("en-US")), name ? ` ${name}` : "?");
+        return [span, " "];
+      }),
+      element("strong", checked.sent ? `No, so it stops after ${checked.sent}.` : "No, so it isn’t sent."),
+    );
+  }
 
-    var timers = [];
+  function startMeter() {
+    const slider = byId("ceiling"),
+      value = byId("ceiling-value"),
+      sum = byId("sum");
+    const totals = ["checked", "counted"].map((name) => byId(`total-${name}`));
+    if (!slider || !value || !sum || totals.includes(null)) return;
+    const presets = all("#ceiling-presets button"),
+      flights = all('input[name="flight"]');
 
-    function clearTimers() {
-      timers.forEach(function (id) { win.clearTimeout(id); });
-      timers = [];
-    }
-
-    function setEdge(el, cls) {
-      if (!el) return;
-      el.classList.remove("ok", "fail");
-      if (cls) el.classList.add(cls);
-    }
-
-    function resetSwarm() {
-      clearTimers();
-      [nodeAuth, nodeParser, nodeTests, nodeGate].forEach(function (n) {
-        if (n) n.setAttribute("data-st", "idle");
-      });
-      [edgeAuth, edgeParser, edgeTests, mergeAuth, mergeTests, edgeQuar, edgeMainOut].forEach(
-        function (e) { setEdge(e, ""); }
+    const draw = () => {
+      const limit = Math.round(Number(slider.value) * MILLION);
+      const atOnce = Number((flights.find((radio) => radio.checked) || { value: 1 }).value);
+      const checked = spend((spent, flying) => spent + flying * WORST + WORST <= limit, atOnce);
+      const counted = spend((spent) => spent < limit, atOnce);
+      value.textContent = Number(slider.value).toFixed(2);
+      [checked, counted].forEach((run, i) => writeTotal(totals[i], run, limit, run === checked));
+      writeSum(sum, checked, limit);
+      presets.forEach((button) =>
+        button.setAttribute("aria-pressed", String(Number(button.dataset.value) === Number(slider.value))),
       );
-      if (stAuth) stAuth.textContent = "standby · isolated worktree";
-      if (stParser) stParser.textContent = "standby · isolated worktree";
-      if (stTests) stTests.textContent = "standby · isolated worktree";
-      if (stGate) stGate.textContent = "git push blocked";
-      if (stGate2) stGate2.textContent = "awaiting /swarm";
-      if (statusEl) statusEl.textContent = "IDLE · MAIN CLEAN";
-      if (gateBtn) {
-        gateBtn.disabled = true;
-        gateBtn.textContent = "APPROVE LOCAL MERGE";
-      }
-    }
+      tell(
+        "fill",
+        [checked, counted].map((run) => run.spent / limit),
+        {
+          ...Object.fromEntries(
+            Object.entries({ limit, next: WORST, spent: checked.spent, other: counted.spent }).map(([name, cost]) => [
+              name,
+              (cost / MILLION).toFixed(2),
+            ]),
+          ),
+          worst: WORST / limit,
+          step: TEN_CENTS / limit,
+        },
+      );
+    };
 
-    if (runBtn && nodeAuth && nodeParser && nodeTests && nodeGate) {
-      runBtn.addEventListener("click", function () {
-        resetSwarm();
-        sfx("click");
-        if (statusEl) statusEl.textContent = "SPAWNING 3 ISOLATED WORKTREES…";
-
-        timers.push(win.setTimeout(function () {
-          nodeAuth.setAttribute("data-st", "run");
-          nodeParser.setAttribute("data-st", "run");
-          nodeTests.setAttribute("data-st", "run");
-          stAuth.textContent = "sandboxed · net off · running tests";
-          stParser.textContent = "sandboxed · net off · running tests";
-          stTests.textContent = "sandboxed · net off · running tests";
-          setEdge(edgeAuth, "ok");
-          setEdge(edgeParser, "ok");
-          setEdge(edgeTests, "ok");
-        }, 120));
-
-        timers.push(win.setTimeout(function () {
-          nodeAuth.setAttribute("data-st", "pass");
-          stAuth.textContent = "PASS · 14/14 tests · diff clean";
-          setEdge(mergeAuth, "ok");
-          sfx("pass");
-        }, 560));
-
-        timers.push(win.setTimeout(function () {
-          nodeParser.setAttribute("data-st", "fail");
-          stParser.textContent = "FAIL · 2 tests red · QUARANTINED";
-          setEdge(edgeParser, "fail");
-          setEdge(edgeQuar, "fail");
-          sfx("deny");
-        }, 900));
-
-        timers.push(win.setTimeout(function () {
-          nodeTests.setAttribute("data-st", "pass");
-          stTests.textContent = "PASS · 9/9 tests · diff clean";
-          setEdge(mergeTests, "ok");
-          nodeGate.setAttribute("data-st", "ready");
-          stGate.textContent = "2 ready · 1 quarantined";
-          stGate2.textContent = "git push still blocked";
-          if (statusEl) statusEl.textContent = "AWAITING HUMAN REVIEW · 1 QUARANTINED";
-          if (gateBtn) gateBtn.disabled = false;
-          sfx("pass");
-        }, 1240));
-      });
-    }
-
-    if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
-        sfx("click");
-        resetSwarm();
-      });
-    }
-
-    if (gateBtn && nodeGate) {
-      gateBtn.addEventListener("click", function () {
-        nodeGate.setAttribute("data-st", "merged");
-        stGate.textContent = "LOCAL MERGE APPLIED";
-        stGate2.textContent = "not pushed · parser dropped";
-        setEdge(edgeMainOut, "ok");
-        if (statusEl) statusEl.textContent = "MERGED LOCALLY · ZERO REMOTE PUSH";
-        gateBtn.disabled = true;
-        gateBtn.textContent = "MERGED LOCALLY";
-        sfx("pass");
-      });
-    }
-
-    // Atomic recode undo / redo scrubber
-    var undoBtn = doc.getElementById("btn-undo");
-    var redoBtn = doc.getElementById("btn-redo");
-    var diffBox = doc.getElementById("undo-diff");
-    var testBadge = doc.getElementById("undo-test-badge");
-    var codeEl = doc.getElementById("undo-code");
-
-    function renderDiff(rev) {
-      if (!diffBox || !codeEl || !testBadge) return;
-      diffBox.setAttribute("data-rev", rev);
-      codeEl.textContent = "";
-      if (rev === "patched") {
-        testBadge.textContent = "3/3 TESTS PASS";
-        var del = doc.createElement("span");
-        del.className = "d-del";
-        del.textContent = "- const list = (this.hits.get(key) ?? []).filter((ts) => ts >= cutoff);\n";
-        var add = doc.createElement("span");
-        add.className = "d-add";
-        add.textContent = "+ const list = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);";
-        codeEl.appendChild(del);
-        codeEl.appendChild(add);
-        if (undoBtn) undoBtn.disabled = false;
-        if (redoBtn) redoBtn.disabled = true;
-      } else {
-        testBadge.textContent = "1/3 PASS · 2 FAIL (REVERTED)";
-        var orig = doc.createElement("span");
-        orig.textContent = "  const list = (this.hits.get(key) ?? []).filter((ts) => ts >= cutoff); // restored baseline";
-        codeEl.appendChild(orig);
-        if (undoBtn) undoBtn.disabled = true;
-        if (redoBtn) redoBtn.disabled = false;
-      }
-    }
-
-    if (undoBtn) {
-      undoBtn.addEventListener("click", function () {
-        sfx("warn");
-        renderDiff("undone");
-      });
-    }
-    if (redoBtn) {
-      redoBtn.addEventListener("click", function () {
-        sfx("pass");
-        renderDiff("patched");
-      });
-    }
+    slider.addEventListener("input", draw);
+    flights.forEach((radio) => radio.addEventListener("change", draw));
+    presets.forEach((button) =>
+      button.addEventListener("click", () => {
+        slider.value = button.dataset.value;
+        draw();
+      }),
+    );
+    draw();
   }
 
-  function bindReceiptAndHud() {
-    var rawBtn = doc.getElementById("toggle-raw-receipt");
-    var rawPre = doc.getElementById("raw-receipt-json");
-    if (rawBtn && rawPre) {
-      rawBtn.addEventListener("click", function () {
-        var open = rawPre.classList.contains("hidden");
-        rawPre.classList.toggle("hidden", !open);
-        rawBtn.setAttribute("aria-expanded", open ? "true" : "false");
-        rawBtn.textContent = open ? "[COLLAPSE RAW JSON RECEIPT]" : "[EXPAND RAW JSON RECEIPT]";
-        sfx("click");
-      });
-    }
+  // ---- The workers ----
 
-    var hud = doc.getElementById("shortcut-hud");
-    var openHelp = doc.getElementById("toggle-help");
-    var closeHelp = doc.getElementById("close-help");
+  const WORK = {
+    working: "working in its own worktree",
+    failed: "tests fail, stays in its worktree",
+    waiting: "tests pass, waiting for you",
+    merging: "merging",
+    merged: "merged",
+  };
+  const SHIFT = [
+    [1300, 1, "failed"],
+    [2200, 0, "waiting"],
+    [3100, 2, "waiting"],
+  ]; // after how long, who, and how it went
+  const MERGE_MS = 900;
 
-    function setHud(show) {
-      if (!hud) return;
-      hud.classList.toggle("hidden", !show);
-      if (openHelp) openHelp.setAttribute("aria-expanded", show ? "true" : "false");
-    }
-
-    if (openHelp) {
-      openHelp.addEventListener("click", function () {
-        sfx("click");
-        setHud(hud && hud.classList.contains("hidden"));
+  function startWorkers() {
+    const lines = all("#workers li"),
+      gate = byId("swarm-merge"),
+      note = byId("swarm-note");
+    if (!lines.length || !gate || !note) return;
+    let states = ["waiting", "failed", "waiting"],
+      timers = [];
+    const isAt = (state) => states.filter((s) => s === state).length;
+    const isReady = () => isAt("waiting") === 2 || isAt("merged") === 2;
+    const show = (next) => {
+      states = next;
+      lines.forEach((line, i) => {
+        line.dataset.state = states[i];
+        line.querySelector("span").textContent = WORK[states[i]];
       });
-    }
-    if (closeHelp) {
-      closeHelp.addEventListener("click", function () {
-        sfx("click");
-        setHud(false);
-      });
-    }
-    if (hud) {
-      hud.addEventListener("click", function (ev) {
-        if (ev.target === hud) setHud(false);
-      });
-    }
-
-    doc.addEventListener("keydown", function (ev) {
-      var tag = ev.target && ev.target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      if (ev.key === "Escape") {
-        setHud(false);
-      } else if (ev.key === "?") {
-        ev.preventDefault();
-        setHud(hud && hud.classList.contains("hidden"));
-      } else if (ev.key >= "1" && ev.key <= "6") {
-        if (win.__recodeRig) win.__recodeRig.fireIndex(parseInt(ev.key, 10) - 1);
-      } else if (ev.key === "o" || ev.key === "O") {
-        if (win.__recodeRig) win.__recodeRig.toggleOs();
-      } else if (ev.key === "c" || ev.key === "C") {
-        var crt = doc.getElementById("toggle-crt");
-        if (crt) crt.click();
-      } else if (ev.key === "m" || ev.key === "M") {
-        var sfxBtn = doc.getElementById("toggle-sfx");
-        if (sfxBtn) sfxBtn.click();
-      }
+      gate.setAttribute("aria-disabled", String(!isReady())); // `disabled` would drop the keyboard's focus
+      tell("workers", states);
+    };
+    const put = (who, state) => show(states.map((s, i) => (i === who ? state : s)));
+    const send = () => {
+      timers.forEach(win.clearTimeout);
+      gate.textContent = "Review and merge";
+      note.textContent = "It unlocks when there’s something to review.";
+      show(["working", "working", "working"]);
+      timers = SHIFT.map(([after, who, state], i) =>
+        win.setTimeout(() => {
+          put(who, state);
+          if (i === SHIFT.length - 1) note.textContent = "Nothing merges until you press it.";
+        }, after),
+      );
+    };
+    const merge = () => {
+      show(states.map((state) => (state === "waiting" ? "merging" : state)));
+      win.setTimeout(() => {
+        show(states.map((state) => (state === "merging" ? "merged" : state)));
+        gate.textContent = "Send them again";
+        note.textContent =
+          "Two merged on your machine. Nothing was pushed, and the second worker’s copy is still there.";
+      }, MERGE_MS);
+    };
+    gate.addEventListener("click", () => {
+      if (!isReady()) return;
+      if (isAt("merged") === 2) send();
+      else merge();
     });
+    show(states);
+
+    // With a scene to watch, they set off when the visitor gets here.
+    if (!scene || scene.isStill) return;
+    const watch = new win.IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        watch.disconnect();
+        send();
+      },
+      { threshold: 0.35 },
+    );
+    watch.observe(byId("workers"));
   }
 
-  function init() {
-    bindSpendLeash();
-    bindSwarmAndUndo();
-    bindReceiptAndHud();
+  // ---- The towers. Every window is one run from RESULTS_2026-12-20.md ----
+
+  /* How each of the 32 tasks went: Recodeing's two runs and then Claude Code's. 17 tasks passed all four, 5 failed
+     all four, and these are the other ten. */
+  const MIXED = ["PF PP", "FF FP", "FP PF", "FP FP", "PP FP", "FP PF", "PF PP", "PP FP", "FP PP", "PF PP"];
+  const TASKS = [...Array(17).fill("PP PP"), ...Array(5).fill("FF FF"), ...MIXED];
+  const STEP = 13; // spreads the tasks over the tower
+  /* The pairs that were compared: the same run of the same task, by each tool. */
+  const PAIRS = TASKS.map((_, i) => TASKS[(i * STEP) % TASKS.length]).flatMap((task) =>
+    [0, 1].map((run) => [task[run] === "P", task[run + 3] === "P"]),
+  );
+  const TOOLS = [0, 1];
+  const count = (pairs, tool) => pairs.filter((pair) => pair[tool]).length;
+  const draw = () => PAIRS.map(() => PAIRS[Math.floor(Math.random() * PAIRS.length)]);
+
+  /* Where there is no scene, the page draws the windows itself. */
+  function showWindows(towers, pairs) {
+    if (win.boothWalk) return;
+    towers.forEach((tower, tool) =>
+      tower.replaceChildren(
+        ...pairs.map((pair) => {
+          const pane = doc.createElement("i");
+          pane.className = pair[tool] ? "is-lit" : "";
+          return pane;
+        }),
+      ),
+    );
   }
 
-  if (doc.readyState === "loading") {
-    doc.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  function startTowers() {
+    const towers = all("[data-tower]"),
+      totals = all("[data-total]"),
+      marks = all("[data-draw]"),
+      again = byId("bench-draw"),
+      back = byId("bench-back"),
+      note = byId("bench-note");
+    if (towers.length !== TOOLS.length || totals.length !== TOOLS.length || !again || !back || !note) return;
+    const opening = note.textContent;
+    let shown = PAIRS;
+    const show = (pairs, isFirst = false) => {
+      shown = pairs;
+      const isReal = pairs === PAIRS;
+      const [ours, theirs] = TOOLS.map((tool) => count(pairs, tool));
+      [ours, theirs].forEach((passed, tool) => {
+        totals[tool].textContent = `${passed} of ${PAIRS.length}`;
+      });
+      back.hidden = isReal;
+      marks.forEach((mark) => {
+        mark.hidden = isReal;
+      });
+      if (!isFirst)
+        note.textContent = isReal
+          ? opening
+          : `This draw: Recodeing ${ours}, Claude Code ${theirs}. The real count is 45 and 48.`;
+      showWindows(towers, pairs);
+      const runs = TOOLS.map((tool) => pairs.map((pair) => pair[tool]));
+      tell("light", runs, isFirst);
+    };
+    again.addEventListener("click", () => show(draw()));
+    back.addEventListener("click", () => {
+      show(PAIRS);
+      again.focus({ preventScroll: true });
+    });
+    win.addEventListener("boothgone", () => showWindows(towers, shown), { once: true });
+    show(PAIRS, true);
   }
-})(window);
+
+  [startMeter, startWorkers, startTowers].forEach((part) => part());
+})();

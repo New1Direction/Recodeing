@@ -1,0 +1,565 @@
+/* The later parts of the page: the towers, the directory, the limits, the end and the footer. */
+
+/* ---- The towers ---- */
+
+.bench {
+  min-height: 210vh;
+}
+
+.bench-stage {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+  gap: clamp(2rem, 6vw, 7rem);
+  align-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 6rem var(--side) 3rem;
+}
+
+.bench .copy-block {
+  max-width: 34rem;
+}
+
+.bench h2 {
+  font-size: clamp(2.2rem, 1.1rem + 3.2vw, 4.3rem);
+}
+
+.towers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 14rem));
+  gap: clamp(1rem, 3vw, 3.5rem);
+  align-items: end;
+  justify-content: center;
+}
+
+.towers figure {
+  margin: 0;
+}
+
+.tower {
+  height: min(48vh, 27rem);
+}
+
+.towers figcaption {
+  padding-bottom: 1rem;
+  color: #cfd8d4;
+  transition: opacity 0.45s;
+}
+
+.scene-on .towers:not(.is-placed) figcaption {
+  opacity: 0;
+}
+
+.towers strong {
+  display: block;
+  color: var(--text);
+  font: 400 clamp(1.45rem, 0.75rem + 1.9vw, 2.9rem) / 1.05 var(--display);
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.draw {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.draw-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.draw-keys [hidden] {
+  display: none;
+}
+
+.draw .quiet {
+  min-height: 4.5em;
+}
+
+/* Where the scene can't draw the towers, they are drawn here. */
+.no-scene .tower {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 0.35rem 0.4rem;
+  padding: 0.7rem;
+  background: #0b0f0f;
+}
+
+.no-scene .tower i {
+  background: #161c1c;
+}
+
+.no-scene .tower i.is-lit {
+  background: #d5e6de;
+}
+
+.no-scene figure:first-child .tower i.is-lit {
+  background: var(--mint);
+}
+
+.no-scene .bench {
+  min-height: 0;
+}
+
+.no-scene .bench-stage {
+  position: static;
+}
+
+/* ---- The directory ---- */
+
+.book {
+  padding: 22vh var(--side) 14vh;
+}
+
+.book h2 {
+  max-width: 14em;
+}
+
+.book-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 25rem));
+  gap: 3rem clamp(2.5rem, 7vw, 7rem);
+  margin-top: 3.2rem;
+}
+
+.book h3 {
+  font-size: 1.7rem;
+}
+
+.directory {
+  margin: 1rem 0 1.4rem;
+}
+
+.directory div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.34rem 0;
+}
+
+.directory dt {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.directory dt::after {
+  content: "";
+  flex: 1;
+  border-bottom: 2px dotted #4b5654;
+}
+
+.directory dd {
+  margin: 0;
+  color: #cfd8d4;
+}
+
+/* The long lists are wider than the dark side of the page, so they bring their own. */
+.book,
+.limits {
+  position: relative;
+}
+
+.book::before,
+.limits::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(3 5 5 / 0.8), rgb(3 5 5 / 0.74) 46%, rgb(3 5 5 / 0) 74%);
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+}
+
+.no-scene .book,
+.no-scene .limits {
+  background: rgb(5 7 7 / 0.84);
+}
+
+/* From here on the booth stands beside them, and they end where it starts. */
+@media (min-width: 1401px) {
+  .book-pages {
+    grid-template-columns: repeat(2, minmax(0, min(22vw, 25rem)));
+    gap: 3vw;
+  }
+}
+
+/* ---- Limits ---- */
+
+.limits {
+  display: grid;
+  gap: 2.6rem;
+  padding: 16vh var(--side);
+}
+
+.limits ul {
+  display: grid;
+  max-width: 62rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.limits li {
+  display: grid;
+  grid-template-columns: minmax(0, 21rem) minmax(0, 1fr);
+  gap: 0.6rem 3rem;
+  align-items: baseline;
+  padding: 1.35rem 0;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
+}
+
+.limits h3 {
+  font-size: clamp(1.4rem, 1.2rem + 0.7vw, 1.8rem);
+}
+
+.limits p {
+  max-width: 35rem;
+  color: #cfd8d4;
+}
+
+@media (min-width: 1401px) {
+  .limits ul {
+    max-width: min(56rem, 62vw);
+  }
+}
+
+/* ---- The end ---- */
+
+.end {
+  display: grid;
+  align-content: center;
+  min-height: 150vh;
+  padding: 18vh var(--side);
+}
+
+.end .copy-block {
+  max-width: 41rem;
+}
+
+@media (min-width: 861px) {
+  .end .copy-block {
+    max-width: min(41rem, 55vw);
+  }
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.9rem;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  padding-left: 3rem;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: -0.1rem;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--mint);
+  border-radius: 50%;
+  color: var(--mint-top);
+  font-size: 0.95rem;
+}
+
+.steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 2.2rem;
+  bottom: -1.7rem;
+  left: 0.9rem;
+  width: 1px;
+  background: var(--edge);
+}
+
+/* There is room for the whole command here, so it wraps instead of scrolling. */
+.steps .command code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.repo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0.4rem 0.4rem 0.4rem 1.05rem;
+  border: 1px solid var(--edge);
+  border-radius: 1rem;
+  background: rgb(9 13 13 / 0.95);
+}
+
+.repo-host {
+  color: var(--soft);
+  font: 1rem/1.4 var(--code);
+}
+
+/* Recodeing-chan looks over the edge of the field, and climbs up when somebody comes near it. */
+.peek {
+  position: absolute;
+  right: 11.8rem;
+  bottom: 100%;
+  width: 4.4rem;
+  height: 4.3rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.peek::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("booth-chan-peek.webp") 50% 100% / contain no-repeat;
+  filter: brightness(0.88);
+  transform: translateY(19%);
+  transition: transform 0.55s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+.repo:hover .peek::before,
+.repo:focus-within .peek::before {
+  transform: none;
+}
+
+/* ---- Footer ---- */
+
+.foot {
+  display: grid;
+  gap: 2rem;
+  padding: 3.5rem var(--side) 4rem;
+  border-top: 1px solid var(--line);
+  background: var(--night);
+  color: var(--soft);
+  font-size: 0.98rem;
+}
+
+.foot nav {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.7rem 2rem;
+}
+
+.foot nav a {
+  padding: 0.2rem 0;
+  color: var(--soft);
+  text-decoration: none;
+}
+
+.foot nav a:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--mint);
+}
+
+/* ---- Smaller screens ---- */
+
+@media (max-width: 1200px) {
+  .towers figcaption span:not([hidden]) {
+    display: block;
+  }
+}
+
+@media (max-width: 860px) {
+  /* There isn't room for the towers and the words, so the towers stay and the words come up over them. */
+  .bench {
+    min-height: 0;
+  }
+
+  .bench-stage {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    align-items: stretch;
+    min-height: 0;
+    padding: 0 var(--side) 14vh;
+  }
+
+  .towers {
+    position: sticky;
+    top: 5.2rem;
+    order: -1;
+    grid-template-columns: repeat(2, minmax(0, 9rem));
+  }
+
+  .tower {
+    height: 26vh;
+  }
+
+  .bench .copy-block {
+    z-index: 1;
+    max-width: none;
+  }
+
+  .bench .words,
+  .bench .tools {
+    gap: 0.8rem;
+  }
+
+  .no-scene .bench .copy-block {
+    margin-top: 2rem;
+  }
+
+  .book {
+    padding-top: 14vh;
+  }
+
+  .book-pages {
+    margin-top: 2rem;
+  }
+
+  .limits li {
+    grid-template-columns: 1fr;
+  }
+
+  .end {
+    align-content: end;
+    padding: 30vh var(--side) 14vh;
+  }
+
+  .steps .command .copy {
+    min-width: 4.8rem;
+    padding-inline: 0.7rem;
+  }
+}
+
+/* The smallest phones, upright and sideways: the longest piece of the command doesn't fit beside the button, so the
+   button goes below. */
+@media (max-width: 355px), (min-width: 560px) and (max-width: 620px) and (min-aspect-ratio: 7/5) {
+  .steps .command {
+    flex-wrap: wrap;
+    padding-right: 0.85rem;
+    padding-bottom: 0.7rem;
+  }
+
+  .steps .command code,
+  .steps .command .copy {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .foot nav {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .steps {
+    gap: 1.6rem;
+    margin-top: 0;
+  }
+
+  .steps li {
+    grid-template-columns: 1.9rem minmax(0, 1fr);
+    column-gap: 0.75rem;
+    align-items: center;
+    padding-left: 0;
+  }
+
+  .steps li::before {
+    position: static;
+  }
+
+  .steps li > * {
+    grid-column: 1 / -1;
+  }
+
+  .steps li > :first-child {
+    grid-column: 2;
+  }
+
+  .steps .command {
+    align-items: end;
+  }
+
+  .steps .command code {
+    font-size: 0.72rem;
+    line-height: 1.6;
+  }
+
+  .steps li:not(:last-child)::after {
+    display: none;
+  }
+
+  .repo {
+    flex-wrap: wrap;
+    row-gap: 0.3rem;
+  }
+
+  .repo .button {
+    width: 100%;
+    margin-right: 0.45rem;
+  }
+
+  .peek {
+    right: 1.2rem;
+  }
+}
+
+@media (max-width: 350px) {
+  .repo-host,
+  .repo input::placeholder {
+    font-size: 0.85rem;
+  }
+
+  .peek {
+    right: 0.3rem;
+    width: 3.3rem;
+    height: 3.23rem;
+  }
+}
+
+/* ---- Without scripts nothing moves, so there is no need to leave room for it ---- */
+
+@media (scripting: none) {
+  .scene,
+  .proof,
+  .book,
+  .limits,
+  .end {
+    min-height: 0;
+    padding-block: clamp(3.5rem, 8vw, 7rem);
+  }
+
+  .proof-copy {
+    margin-bottom: 0;
+    padding-bottom: 3rem;
+  }
+
+  .book,
+  .limits {
+    background: rgb(5 7 7 / 0.84);
+  }
+
+  .bench,
+  .bench-stage {
+    position: static;
+    min-height: 0;
+  }
+
+  .bench .copy-block {
+    margin-top: 2rem;
+  }
+
+  .tower {
+    display: none;
+  }
+}

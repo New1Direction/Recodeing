@@ -1,0 +1,161 @@
+/* A phone held sideways, or any window that is small and much wider than tall. The words keep to the left and the
+   booth stands beside them, as on a large screen. When this applies is written in index.html, on the link to this
+   file; booth-shots.js reads it there too. */
+
+:root {
+  --column: 54vw;
+}
+
+body::before {
+  background: linear-gradient(90deg, rgb(3 5 5 / 0.84), rgb(3 5 5 / 0.7) 40%, rgb(3 5 5 / 0) 72%);
+}
+
+body::after {
+  --at: 81vw;
+  --eye: 0.44;
+  --tall: clamp(0.6988 * var(--screen), 44.92vw, 0.9434 * var(--screen));
+}
+
+/* ---- The words ---- */
+
+h1 {
+  font-size: clamp(2.1rem, 5.4vw, 2.9rem);
+}
+
+.hero {
+  align-content: center;
+  padding-block: 5.2rem 2rem;
+}
+
+.hero-copy,
+.copy-block,
+.copy-block.wide,
+.kernel .copy-block,
+.bench .copy-block,
+.proof-copy {
+  max-width: var(--column);
+}
+
+.hero-copy::before {
+  content: none;
+}
+
+.copy-block > .stay {
+  display: contents;
+}
+
+.copy-block.parted,
+.proof-copy .words {
+  display: grid;
+  gap: 1.2rem;
+}
+
+.stay::before {
+  content: none;
+}
+
+.stay > * {
+  position: static;
+}
+
+.scene:not(.receipt),
+.end {
+  display: grid;
+  align-content: center;
+  min-height: 130vh;
+  padding-block: 5.2rem 3rem;
+}
+
+.scene:not(.receipt) .copy-block,
+.bench .copy-block,
+.end .copy-block,
+.proof-copy,
+.words,
+.tools,
+.copy-block.parted > .quiet {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.proof {
+  padding-top: 26vh;
+}
+
+.proof-copy {
+  margin-bottom: 46vh;
+}
+
+/* The recording and its controls fill the height that is left under the header. */
+.player {
+  width: min(100%, 118vh);
+}
+
+/* Without the scene there is nothing beside them to wait for. */
+.no-scene .scene:not(.receipt),
+.no-scene .end {
+  min-height: 0;
+  padding-block: 3.5rem;
+}
+
+.no-scene .proof {
+  padding-top: 3.5rem;
+}
+
+.no-scene .proof-copy {
+  margin-bottom: 0;
+}
+
+/* ---- The towers stay on the right while the words pass on the left ---- */
+
+.bench-stage {
+  display: grid;
+  grid-template-columns: var(--column) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+  padding-block: 40vh 14vh;
+}
+
+.towers {
+  top: 5.4rem;
+  gap: 1rem;
+  order: 0;
+  grid-template-columns: repeat(2, minmax(0, 7rem));
+  justify-content: end;
+}
+
+.tower {
+  height: 46vh;
+}
+
+.towers figcaption {
+  font-size: 0.8rem;
+}
+
+/* ---- The last steps ---- */
+
+.steps .command code {
+  font-size: 0.72rem;
+}
+
+/* On the smallest phones the example still fits on one line. */
+@media (max-width: 640px) {
+  .repo-host,
+  .repo input::placeholder {
+    font-size: 0.7rem;
+  }
+}
+
+.repo {
+  flex-wrap: wrap;
+  row-gap: 0.3rem;
+}
+
+.repo .button {
+  width: 100%;
+  margin-right: 0.45rem;
+}
+
+.peek {
+  right: 1.2rem;
+}
