@@ -316,7 +316,7 @@ test("the steps of a plan go to the agent of their own chat, however soon the re
   a.keep(reply("# Plan\n\n1. Change the limiter\n2. Run the tests\n3. Look at the diff"), ...ended);
   await page.pass(500);
   show(page, "Plan it");
-  buttons(page, "Approve & Build Checked Steps")[0].click();
+  buttons(page, "Build these steps")[0].click();
   show(page, "New chat");
   await page.pass(500);
   assert.deepEqual(messages(b), [], "the other agent got nothing");
@@ -374,7 +374,7 @@ test("the output of a running command stands above the box of its own chat", asy
   };
   await look();
   assert.equal(dock().hidden, false);
-  assert.match(dock().textContent, /npm test · 0\.9s.*npm test says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm test.*npm test says/);
 
   const b = await openAnother(page);
   await say(page, "How do I run it?");
@@ -385,12 +385,12 @@ test("the output of a running command stands above the box of its own chat", asy
   assert.equal(dock().hidden, true, "the agent on the screen runs nothing");
   runs["chat-1"] = run("npm start", 1);
   await look();
-  assert.match(dock().textContent, /npm start · 0\.9s.*npm start says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm start.*npm start says/);
   assert.ok(!dock().textContent.includes("npm test"));
 
   show(page, "Test it");
   await look();
-  assert.match(dock().textContent, /npm test · 0\.9s.*npm test says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm test.*npm test says/);
   assert.ok(!dock().textContent.includes("npm start"));
 });
 

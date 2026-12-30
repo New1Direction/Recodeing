@@ -579,7 +579,7 @@ body.rc-mode-builder .app-live-name {
   opacity: 0.78;
 }
 
-/* Live Command Output Strip (shown only during active foreground shell commands) */
+/* The command that runs now, over the message box (live-steer.js) */
 .rc-live-steer-dock {
   margin: 0 0 6px;
   padding: 6px 10px;
@@ -624,15 +624,6 @@ body.rc-mode-builder .app-live-name {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--text);
-}
-.rc-mini-btn {
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: var(--r-2);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
 }
 .rc-live-term-body {
   max-height: 150px;
