@@ -9,9 +9,9 @@ use std::time::Duration;
 
 /// Writes down how it was started and what it is handed, and says what the agent says. It never ends the turn of a
 /// message that has the word `work` in it, unless it is told to stop. It is busy for a while after `slowly`, has another
-/// message to go on with after `another`, ends with `last`, breaks off with `broken`, and has no room for `full`. After
-/// `hold` it ends its turn when there is a file `.end`, and reads on when there is a file `.read`. After `deaf` it reads
-/// nothing more once there is a file `.deaf`.
+/// message to go on with after `another`, ends with `last`, breaks off with `broken`, has no room for `full`, and never
+/// comes to `later`. After `hold` it ends its turn when there is a file `.end`, and reads on when there is a file `.read`.
+/// After `deaf` it reads nothing more once there is a file `.deaf`.
 const AGENT: &str = r#"#!/bin/sh
 take="new-$$"
 for arg in "$@"; do
@@ -30,10 +30,18 @@ while read -r line; do
   at=$((at + 1))
   case $line in
     *full*) tell input_error ",\"line\":$at"; continue ;;
-    *'"user"'*) tell pending ',"count":1'; tell pending ',"count":0'; say user ;;
+    *later*) waits=1; tell pending ',"count":1'; continue ;;
+    *'"user"'*)
+      text=${line#*'"content":"'}
+      tell pending ',"count":1'
+      tell pending ',"count":0'
+      say user ",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"${text%%'"'*}\"}]}" ;;
   esac
   case $line in
-    *stop_turn*) tell turn_finished; tell idle ;;
+    *stop_turn*)
+      [ "$waits" ] && waits= && tell pending ',"count":0'
+      tell turn_finished ',"stop_reason":"cancelled"'
+      tell idle ;;
     *work*) ;;
     *deaf*) file deaf; exec 0<&-; tell notice; exec sleep 5 ;;
     *hold*) file end; tell turn_finished; tell idle; tell notice; file read ;;
@@ -426,6 +434,80 @@ async fn an_agent_is_at_work_until_it_has_read_every_message() {
     dash.stop(&chat).await;
     until("it waits for the person", async || !is_at_work(&chat).await).await;
     assert_eq!(times_said(&chat, "stopping").await, 2);
+}
+
+/// So much is said in `chat` that nothing from before is kept any more.
+async fn goes_on_for_long(chat: &Chat) {
+    for at in 0..1000 {
+        let line = json!({"type": "system", "subtype": "tool_started", "call_id": at});
+        chat.inner.lock().await.record(line.to_string()).await;
+    }
+}
+
+/// The messages that a page is told of after everything else, the newest first, and those that it is told were taken. It
+/// has the lines up to `seen`.
+async fn told(dash: &Dashboard, chat: &Arc<Chat>, seen: Option<u64>) -> (Vec<Value>, Value) {
+    let wanted = json!({"chat": chat.id, "seen": seen});
+    let wanted = serde_json::from_value(wanted).unwrap();
+    let joined = chat.join(&dash.state, ShareRole::Owner, &wanted).await;
+    let first = joined.unwrap_or_else(|refused| panic!("{refused:?}")).first;
+    let last = first.iter().rev();
+    let last = last.map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let mut last = last.take_while(|line| line["type"] == "dashboard");
+    let caught_up = last.next().unwrap();
+    let sent = last.filter(|line| line["subtype"] == "sent");
+    let names = sent.map(|line| line["id"].clone()).collect();
+    (names, caught_up["taken"].clone())
+}
+
+/// Only the newest thousand lines are kept, and what was said of a message that waits may not be among them any more. The
+/// page would take it for lost.
+#[tokio::test]
+async fn a_page_that_opens_in_a_long_turn_is_told_what_waits_for_its_end() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    dash.say(&chat, "hold").await;
+    until("it has read it", async || said(&chat, "user").await).await;
+    dash.say(&chat, "then the docs").await;
+    let docs = vec![json!("then the docs")];
+    let all_lines = told(&dash, &chat, None).await;
+    assert_eq!(all_lines, (docs.clone(), Value::Null), "once");
+
+    goes_on_for_long(&chat).await;
+    assert_eq!(told(&dash, &chat, None).await, (docs, json!(["hold"])));
+    // A page that was away for a moment has seen that it waits. What it sent since then, and is not named, never arrived.
+    let last = chat.inner.lock().await.history.last();
+    let nothing_new = told(&dash, &chat, Some(last)).await;
+    assert_eq!(nothing_new, (vec![], json!(["hold"])));
+
+    dash.go_on("end");
+    dash.go_on("read");
+    until("it is done", async || !is_at_work(&chat).await).await;
+    let both = json!(["hold", "then the docs"]);
+    assert_eq!(told(&dash, &chat, None).await, (vec![], both));
+}
+
+#[tokio::test]
+async fn what_an_agent_will_not_take_is_not_said_to_wait_for_it() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    dash.say(&chat, "hold").await;
+    until("it has read it", async || said(&chat, "user").await).await;
+    dash.say(&chat, "later").await;
+    dash.stop(&chat).await;
+    dash.say(&chat, "work").await;
+    goes_on_for_long(&chat).await;
+    dash.go_on("end");
+    dash.go_on("read");
+    until("it has read all", async || said(&chat, "user").await).await;
+    let stopped = told(&dash, &chat, None).await;
+    assert_eq!(stopped, (vec![], json!(["hold", "work"])));
+
+    dash.say(&chat, "later, too").await;
+    dash.say(&chat, "broken").await;
+    until("it has ended", async || has_ended(&chat).await).await;
+    let ended = told(&dash, &chat, None).await;
+    assert_eq!(ended, (vec![], json!(["hold", "work", "broken"])));
 }
 
 #[tokio::test]

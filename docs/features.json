@@ -8531,6 +8531,7 @@
         "crates/recode-server/src/session/attach.rs",
         "crates/recode-server/src/session/changed.rs",
         "crates/recode-server/src/session/chats.rs",
+        "crates/recode-server/src/session/handed.rs",
         "crates/recode-server/src/session_args.rs"
       ],
       "tests": [

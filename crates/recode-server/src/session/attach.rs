@@ -14,6 +14,7 @@
 //! - A line that is only shown while it is written, such as a tool's progress, is not repeated.
 //! - A client that does not say `rejoins` keeps its connection when another project is opened. What it sent in that
 //!   moment may reach the agent there.
+//! - What another page sends while a chat is being copied goes to the copy, or its turn is cut off.
 
 use super::{Chat, bus, event};
 use crate::{SOCKET_TIMEOUT, Shared, display_field, notice, ready_now};
@@ -148,7 +149,13 @@ impl Chat {
             let idle = json!({"type": "system", "subtype": "idle", "parent_tool_use_id": null, "session_id": take_id});
             first.push(idle.to_string());
         }
-        let caught_up = json!({"working": guard.active_turn, "seen": guard.history.last()});
+        let mut caught_up = json!({"working": guard.active_turn, "seen": guard.history.last()});
+        if guard.history.start_missing() {
+            if !resumed {
+                first.extend(guard.handed.told());
+            }
+            caught_up["taken"] = guard.handed.taken();
+        }
         first.push(event("caught_up", caught_up));
         Ok(Joined { sub_id, rx, first })
     }

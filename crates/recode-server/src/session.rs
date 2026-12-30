@@ -25,6 +25,7 @@ pub(crate) mod bus;
 pub(crate) mod changed;
 pub(crate) mod chats;
 pub(crate) mod choices;
+mod handed;
 pub(crate) mod history;
 
 use bus::StreamCheck;
@@ -96,6 +97,8 @@ struct LiveChildState {
     waits: Option<u64>,
     /// The messages that its agent was handed and has not read yet, by their line in its input.
     unread: VecDeque<u64>,
+    /// What became of the messages that its agent was handed.
+    handed: handed::Handed,
     /// Its agent was told to stop the turn, and has not ended it yet.
     is_stopping: bool,
     /// The question that waits for the person.
@@ -138,6 +141,7 @@ impl LiveChildState {
         self.is_stopping = false;
         self.waits = self.waits.map(|_| 0);
         self.unread.clear();
+        self.handed.drop_waiting();
         self.asked = None;
     }
 
@@ -576,11 +580,13 @@ impl Chat {
                 let input_line = guard.sent_lines;
                 guard.unread.push_back(input_line);
                 if let Some(sent) = attach::sent_event(line, input_line) {
+                    guard.handed.add(&sent);
                     guard.record(sent).await;
                 }
             } else if is_stop && guard.active_turn {
                 // Its place among the messages says which of them came before it: those that wait are not run.
                 guard.is_stopping = true;
+                guard.handed.stop();
                 guard.record(event("stopping", json!({}))).await;
             }
         }
@@ -713,6 +719,7 @@ impl LiveChildState {
             }
             return self.tell_pages(&line).await;
         }
+        self.handed.hear(parsed);
         match (kind, subtype) {
             ("assistant", _) => {
                 self.stream_thinking.clear();
