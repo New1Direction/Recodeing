@@ -89,6 +89,9 @@ impl Agent {
         if let Some(program) = &resolution.remembered_outside_sandbox {
             self.outside_sandbox.remember(&self.root, program);
         }
+        if resolution.network_in_folder {
+            self.folder_network.allow(&self.root, call);
+        }
         resolution.decision
     }
 }

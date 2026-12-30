@@ -275,8 +275,11 @@ impl Agent {
         }
         let command = &config.command;
         let check = if config.sandboxed {
-            let options = &self.execution;
-            check_run::in_sandbox(&self.root, command, timeout, options, Some(cancel)).await?
+            let options = recode_tools::ExecutionOptions {
+                network: self.command_network(),
+                ..self.execution.clone()
+            };
+            check_run::in_sandbox(&self.root, command, timeout, &options, Some(cancel)).await?
         } else {
             let allowed = &self.execution.env_allow;
             check_run::as_the_person(&self.root, command, timeout, allowed, Some(cancel)).await?

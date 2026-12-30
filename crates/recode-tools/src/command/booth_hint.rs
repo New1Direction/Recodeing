@@ -286,6 +286,21 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
     (!hint.is_empty()).then(|| format!("\n--- booth ---\n{hint}"))
 }
 
+/// For a command that asked to leave the booth and stayed in it with the network on, because the person allowed
+/// that instead. One that failed learns how to ask again.
+pub(super) fn kept_in_note(has_hint: bool, failed: bool) -> String {
+    let header = if has_hint { "" } else { "\n--- booth ---\n" };
+    let again = match failed {
+        true => {
+            " If it needs something else outside the sandbox, such as a file outside the folder, send it again as it was: then the person is asked."
+        }
+        false => "",
+    };
+    format!(
+        "{header}This command ran in the sandbox, with the network on: the person allowed the network in this folder.{again}\n"
+    )
+}
+
 /// The folders the booth lets a command write.
 fn booth_write_note(root: &Path, writable: &[PathBuf], protected: &[PathBuf]) -> String {
     // The booth allows the temp folder this names: TMPDIR, else the system's per-user one.

@@ -10,7 +10,7 @@ mod snapshot;
 mod tool_cache;
 
 use crate::live_stream::run_with_live_stream;
-use booth_hint::{Refused, booth_hint};
+use booth_hint::{Refused, booth_hint, kept_in_note};
 pub use env_allow::{EnvAllow, EnvSecrets};
 pub use environment::command_environment;
 use environment::{command_environment_with, stop_retries};
@@ -259,6 +259,9 @@ pub(crate) fn run_command(
     {
         text.push_str(&hint);
         hinted = true;
+    }
+    if options.kept_in_sandbox && confinement == "requested" {
+        text.push_str(&kept_in_note(hinted, result.exit_code != Some(0)));
     }
     let (shell_writes_detected, changed_files_json) = match &change_report {
         Some(report) => {

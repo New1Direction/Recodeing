@@ -68,11 +68,17 @@ impl Coded for FolderNetworkError {
     }
 }
 
+/// The folder as the file names it: its real path, so that a link to it is the same folder.
+fn key(folder: &Path) -> String {
+    let real = folder.canonicalize();
+    real.as_deref().unwrap_or(folder).display().to_string()
+}
+
 /// Whether the person lets the commands of `folder` use the network. A missing file says no.
 pub fn is_allowed(file: &Path, folder: &Path) -> Result<bool, FolderNetworkError> {
     let saved: Saved = StateFile::private(file).read()?;
     saved.check(file)?;
-    let answer = saved.projects.get(&folder.display().to_string());
+    let answer = saved.projects.get(&key(folder));
     Ok(answer.and_then(Value::as_str) == Some(ALLOW))
 }
 
@@ -83,7 +89,7 @@ pub fn set(file: &Path, folder: &Path, allowed: bool) -> Result<(), FolderNetwor
     }
     StateFile::private(file).update(|saved: &mut Saved| {
         saved.check(file)?;
-        let folder = folder.display().to_string();
+        let folder = key(folder);
         match allowed {
             true => saved.projects.insert(folder, ALLOW.into()),
             false => saved.projects.remove(&folder),
@@ -161,6 +167,35 @@ impl NetworkRule {
             Some(_) => rule(without, from, false),
             None if allowed_here => rule(BoothNetwork::Allow, NetworkFrom::Folder, true),
             None => rule(without, from, true),
+        }
+    }
+
+    /// The rule for a run in `folder`, with the person's answer read from `file`; without one there is none. The
+    /// text says that the file could not be read, and then it allows nothing.
+    pub fn in_folder(
+        (file, folder): (Option<&Path>, &Path),
+        flag: Option<BoothNetwork>,
+        loaded: Option<&LoadedSettings>,
+        applied: &Settings,
+    ) -> (Self, Option<String>) {
+        let answer = file.map_or(Ok(false), |file| is_allowed(file, folder));
+        let (allowed_here, problem) = match answer {
+            Ok(allowed) => (allowed, None),
+            Err(error) => (false, Some(unreadable(&error))),
+        };
+        (Self::new(flag, allowed_here, loaded, applied), problem)
+    }
+
+    /// The rule where the sandbox may not be able to limit commands to this machine. A project that asks for that
+    /// limit gets the stricter one there; what the person chose themselves is refused at the start of a run.
+    pub fn where_loopback(self, can_be_limited: bool) -> Self {
+        let limited_by_project = self.from == NetworkFrom::Project && !self.folder_counts;
+        match self.commands == BoothNetwork::Loopback && limited_by_project && !can_be_limited {
+            true => Self {
+                commands: BoothNetwork::Deny,
+                ..self
+            },
+            false => self,
         }
     }
 
@@ -362,6 +397,48 @@ mod tests {
             assert_eq!((rule.commands, rule.from), (commands, from), "{what}");
             assert_eq!(rule.can_be_allowed(), offered, "{what}");
         }
+    }
+
+    #[test]
+    fn a_link_to_a_folder_is_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sandbox-network.json");
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(not(unix))]
+        let link = real.join(".");
+        set(&file, &link, true).unwrap();
+        assert!(is_allowed(&file, &real).unwrap() && is_allowed(&file, &link).unwrap());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_leaves_the_rule_as_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sandbox-network.json");
+        let settings = Settings::default();
+        let read = |file| NetworkRule::in_folder((file, dir.path()), None, None, &settings);
+        assert_eq!(
+            read(None),
+            (NetworkRule::new(None, false, None, &settings), None)
+        );
+        set(&file, dir.path(), true).unwrap();
+        assert_eq!(read(Some(&file)).0.from, Folder);
+        std::fs::write(&file, "{").unwrap();
+        let (rule, problem) = read(Some(&file));
+        assert_eq!((rule.commands, rule.from), (Deny, Nobody));
+        assert!(problem.unwrap().contains("sandbox-network.json"));
+    }
+
+    #[test]
+    fn a_limit_the_sandbox_cannot_keep_becomes_the_stricter_one() {
+        let not = ProjectSettingsTrust::NotTrusted;
+        let project = rule(None, true, (None, Some("loopback")), not.clone());
+        assert_eq!(project.where_loopback(true).commands, Loopback);
+        assert_eq!(project.where_loopback(false).commands, Deny);
+        let mine = rule(None, false, (Some("loopback"), None), not);
+        assert_eq!(mine.where_loopback(false).commands, Loopback);
     }
 
     #[test]
