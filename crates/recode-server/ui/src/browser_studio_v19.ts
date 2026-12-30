@@ -305,7 +305,7 @@ const NEEDS_A_COMPUTER: ReadonlyArray<readonly [string, string]> = [
   ["/api/phone-pair", "A phone connects to Recodeing on your computer. The browser version has nothing to connect to."],
   ["/api/multiplayer/rooms", "This page runs only in your browser, so others cannot open it. Share from Recodeing on your computer."],
   ["/api/bakeoff", "Two versions side by side need Recodeing on your computer. The browser version makes one at a time."],
-  ["/api/ship", "An app can be published from the Recodeing app, or from the page that recode dashboard opens."],
+  ["/api/ship/", "An app can be published from the Recodeing app, or from the page that recode dashboard opens."],
 ];
 
 /** What there is of these things here: nothing. */
@@ -322,7 +322,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
   const { mod, pathname, method, body } = ctx;
 
   if (method === "GET" && NOTHING[pathname]) return json({ ok: true, ...NOTHING[pathname] });
-  const why = NEEDS_A_COMPUTER.find(([route]) => pathname === route || pathname.startsWith(`${route}/`))?.[1];
+  const why = NEEDS_A_COMPUTER.find(([route]) => pathname === route || pathname.startsWith(route.endsWith("/") ? route : `${route}/`))?.[1];
   if (why) return json({ ok: false, error: "needs_a_computer", message: why }, 400);
 
   if (pathname === "/api/apps/create" && method === "POST") {
