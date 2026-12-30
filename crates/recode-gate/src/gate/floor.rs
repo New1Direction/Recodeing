@@ -8,14 +8,14 @@ use crate::command::{
     is_safe_dev_command, report_contains_git_push,
 };
 use crate::error::BlockCode;
-use crate::paths::{NormalPath, normalize};
+use crate::paths::{NormalPath, is_within, normalize};
 use crate::question::list;
 use crate::record::{GateRecord, RecordOutcome};
 use recode_core::Effect;
 use recode_core::config::GateMode;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a project keeps its own commands (skills). `recode_ext::riffs` looks in the same places.
 const COMMAND_FOLDERS: [[&str; 2]; 4] = [
@@ -26,6 +26,19 @@ const COMMAND_FOLDERS: [[&str; 2]; 4] = [
 ];
 /// How many paths a question names.
 const PATHS_SHOWN: usize = 4;
+
+impl Inner {
+    /// Whether `path` is in the project or a temporary folder. Of the home folder a part is not, even when the project
+    /// holds it (see `home_folder`).
+    pub(super) fn inside(&self, path: &NormalPath) -> bool {
+        let world = &self.world;
+        let within = |dir: &PathBuf| is_within(&path.resolved, dir, world.case_insensitive);
+        let home = self.guarded.home_folder();
+        let kept = home.filter(|home| home.keeps(&path.resolved));
+        let is_project = |root: &PathBuf| within(root) && kept.is_none_or(|home| !home.is_in(root));
+        world.roots_resolved.iter().any(is_project) || world.temps_resolved.iter().any(within)
+    }
+}
 
 /// Why a stage refuses a call.
 struct Block {

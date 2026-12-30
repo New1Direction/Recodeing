@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use recode_server::EditorSelection;
-use recode_tape::checkout::command_with_git;
+use recode_tape::checkout::{command_with_git, is_git_there};
 use serde::Deserialize;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -44,6 +44,10 @@ pub fn seed_demo_project(project: &Path) -> Result<()> {
     )
     .context("cannot seed demo tests/test_cache.py")?;
 
+    if !is_git_there() {
+        // The demo is a folder like any other then.
+        return Ok(());
+    }
     // Not `checkout::git`: what Git says of the demo goes to the terminal as it is, and stops nothing.
     let git = if Path::new("/usr/bin/git").exists() {
         "/usr/bin/git"

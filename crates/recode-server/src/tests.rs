@@ -100,6 +100,7 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
         uphill_runs: uphill_run::UphillRuns::default(),
         dirs_override: None,
+        home_override: None,
         chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),

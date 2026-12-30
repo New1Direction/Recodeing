@@ -48,6 +48,7 @@ async function runWorkspaceSearch() {
     meta.textContent = data.truncated
       ? `${matches.length}+ matches (showing first ${matches.length})`
       : `${matches.length} ${matches.length === 1 ? "match" : "matches"}`;
+    if (data.note) meta.textContent += `. ${safe(data.note)}`;
     resultsBox.replaceChildren();
     if (matches.length === 0) {
       const li = document.createElement("li");
@@ -190,6 +191,7 @@ async function loadFilesList() {
     if (!res.ok) return;
     const data = await res.json();
     workspaceFilesList = Array.isArray(data.files) ? data.files : [];
+    workspaceFilesNote = safe(data.note || "");
     if (ui["files-root-label"] && data.project_name) {
       ui["files-root-label"].textContent = `${safe(data.project_name)} — Files & Editor`;
     }

@@ -164,7 +164,11 @@ impl SessionSettings {
             .map_err(|error| failed(error.code(), error))?;
         let applied = recode_mcp::trust::applied_settings(dirs, root, &loaded)
             .map_err(|error| failed(error.code(), error))?;
-        for notice in crate::settings_notices::lines(&applied, &loaded) {
+        let folder = crate::run_settings::folder_notices(root);
+        for notice in crate::settings_notices::lines(&applied, &loaded)
+            .into_iter()
+            .chain(folder)
+        {
             eprintln!("[acp: {}]", crate::terminal_safe(&notice));
         }
         Ok(Self {

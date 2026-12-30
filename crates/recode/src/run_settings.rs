@@ -53,13 +53,14 @@ impl RunSettings {
             }
             None => None,
         };
-        let (trusted_settings, notices) = match (&applied_settings, &loaded_settings) {
+        let (trusted_settings, mut notices) = match (&applied_settings, &loaded_settings) {
             (Some(applied), Some(loaded)) => (
                 applied.settings.clone(),
                 settings_notices::lines(applied, loaded),
             ),
             _ => (Settings::default(), Vec::new()),
         };
+        notices.extend(folder_notices(cwd));
         Ok(Self {
             settings: spend.limited(under_ceiling(trusted_settings)?),
             loaded: loaded_settings,
@@ -67,6 +68,13 @@ impl RunSettings {
             notices,
         })
     }
+}
+
+/// What a person should know of the folder that Recodeing was started in, in words.
+pub(crate) fn folder_notices(folder: &Path) -> impl Iterator<Item = String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let told = recode_ext::home_folder::told(folder, home.as_deref());
+    told.into_iter().map(str::to_owned)
 }
 
 /// The settings a run acts on: the person's trust in the project's settings file is checked

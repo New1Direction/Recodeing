@@ -1,6 +1,8 @@
 
 // ---------- Workspace File Explorer, Code Editor & Project Importers ----------
 let workspaceFilesList = [];
+// What the server said when these are not all, or "".
+let workspaceFilesNote = "";
 const openEditorTabs = new Map(); // path -> { saved: string, draft: string }
 let currentEditorPath = null;
 let currentEditorSavedContent = "";
@@ -356,18 +358,24 @@ function renderFilesTree() {
   if (ui["files-changed-only-btn"]) {
     ui["files-changed-only-btn"].classList.toggle("active", filesChangedOnly);
     const chCount = changedMap.size;
-    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Git ${chCount}` : "Git";
+    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Changed ${chCount}` : "Changed";
   }
 
   list.replaceChildren();
+  if (workspaceFilesNote) {
+    const note = document.createElement("li");
+    note.className = "saved-takes-empty";
+    note.textContent = workspaceFilesNote;
+    list.append(note);
+  }
   if (filtered.length === 0) {
     const li = document.createElement("li");
     li.className = "saved-takes-empty";
     li.textContent =
       workspaceFilesList.length === 0
-        ? "No files in workspace."
+        ? "No files here."
         : filesChangedOnly
-          ? "No modified Git files match filter."
+          ? "No changed files match the filter."
           : "No matching files.";
     list.append(li);
     return;

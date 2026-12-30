@@ -124,10 +124,21 @@ pub(super) fn apply_web_teleport(state: &mut AppState, teleporter: &WebTeleportH
     }
 }
 
-pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> Vec<String> {
+/// How many folders are looked into for files to offer. A folder can hold very many without a file.
+const MOST_FOLDERS: usize = 2_000;
+
+/// Up to `limit` files to offer by name. Of a folder that takes in all that the person has (`is_wide`) only those
+/// directly in it, because looking through it takes long, and macOS would ask for access to the photos and the desktop.
+pub(super) fn collect_workspace_files(
+    root: &std::path::Path,
+    limit: usize,
+    is_wide: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut folders = 0;
+    while let Some(dir) = stack.pop().filter(|_| folders < MOST_FOLDERS) {
+        folders += 1;
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -143,6 +154,10 @@ pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> V
                 continue;
             }
             let path = entry.path();
+            // Asked of the entry first: a look at `Desktop` itself can be a question to the person.
+            if is_wide && !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if path.is_file()
@@ -326,3 +341,23 @@ pub(super) fn handle_bridge_envelope(
 #[cfg(all(test, unix))]
 #[path = "helpers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod tests {
+    use super::collect_workspace_files;
+
+    #[test]
+    fn of_a_home_folder_only_the_files_directly_in_it_are_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Desktop/work")).unwrap();
+        for file in ["notes.md", "Desktop/list.txt", "Desktop/work/plan.md"] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        let all = collect_workspace_files(dir.path(), 200, false);
+        assert_eq!(
+            all,
+            ["Desktop/list.txt", "Desktop/work/plan.md", "notes.md"]
+        );
+        assert_eq!(collect_workspace_files(dir.path(), 200, true), ["notes.md"]);
+    }
+}

@@ -1,5 +1,6 @@
 //! Authenticated workspace file explorer and inline editor endpoints (`GET /api/files`, `POST /api/files/read|write|delete`).
 
+use crate::home_reach::{Act, HomeReach};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
     body::Bytes,
@@ -7,6 +8,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
 };
+use recode_core::home_folder::Wide;
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
@@ -95,6 +97,46 @@ fn bad_request(state: &Shared, error: &str, message: &str) -> Response {
     )
 }
 
+/// The refusal of a file that the page may not `act` on, when the project is the person's home folder.
+fn out_of_reach(state: &Shared, file: &Path, act: Act) -> Option<Response> {
+    match HomeReach::of(state) {
+        Ok(reach) => {
+            let refusal = reach?.refusal(file, act)?;
+            Some(bad_request(state, "guarded_file", refusal))
+        }
+        Err(error) => Some(bad_request(state, "guarded_file", &error.to_string())),
+    }
+}
+
+/// The files of a project that a list or a search is about, in order.
+struct Listed {
+    files: Vec<(String, u64)>,
+    /// What the person should know when these are not all.
+    note: Option<String>,
+}
+
+/// `wide`: the project is the person's home folder or holds it, so only the files directly in it are listed.
+fn listed(project: &Path, wide: Option<Wide>) -> Listed {
+    let mut files = Vec::new();
+    let from = if wide.is_some() { MAX_WALK_DEPTH } else { 0 };
+    collect_files_recursive(project, project, from, &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let first = (files.len() >= MAX_LIST_FILES)
+        .then(|| format!("Only the first {MAX_LIST_FILES} files are looked at here."));
+    let note = match wide {
+        Some(Wide::Home) => Some(
+            "Only the files directly in your home folder are looked at here. Open a folder in it to see more."
+                .to_owned(),
+        ),
+        Some(Wide::HoldsHome) => Some(
+            "Only the files directly in this folder are looked at here: your home folder is in it. Open a folder in it to see more."
+                .to_owned(),
+        ),
+        None => first,
+    };
+    Listed { files, note }
+}
+
 fn collect_files_recursive(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, u64)>) {
     if depth > MAX_WALK_DEPTH || out.len() >= MAX_LIST_FILES {
         return;
@@ -142,16 +184,18 @@ pub(crate) async fn list_files(State(state): State<Arc<Shared>>, headers: Header
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "workspace".to_string());
 
-    let walked = tokio::task::spawn_blocking(move || {
-        let mut files = Vec::new();
-        collect_files_recursive(&project, &project, 0, &mut files);
-        files.sort_by(|a, b| a.0.cmp(&b.0));
-        files
-    })
-    .await
-    .unwrap_or_default();
+    let wide = state.wide();
+    let Ok(Listed { files, note }) =
+        tokio::task::spawn_blocking(move || listed(&project, wide)).await
+    else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "list_failed", "message": "The files could not be listed." }),
+        );
+    };
 
-    let payload_files: Vec<serde_json::Value> = walked
+    let payload_files: Vec<serde_json::Value> = files
         .into_iter()
         .map(|(path, size)| json!({ "path": path, "size": size }))
         .collect();
@@ -163,6 +207,7 @@ pub(crate) async fn list_files(State(state): State<Arc<Shared>>, headers: Header
             "root": state.current_project().to_string_lossy(),
             "project_name": project_name,
             "files": payload_files,
+            "note": note,
         }),
     )
 }
@@ -190,6 +235,10 @@ pub(crate) async fn read_file(
     let Some(rel_path) = safe_rel_path(&req.path) else {
         return bad_request(&state, "bad_request", "Unsafe or invalid relative path.");
     };
+
+    if let Some(refused) = out_of_reach(&state, &rel_path, Act::Read) {
+        return refused;
+    }
 
     let project = state.current_project();
     let abs = project.join(&rel_path);
@@ -282,6 +331,10 @@ pub(crate) async fn write_file(
     let Some(rel_path) = safe_rel_path(&req.path) else {
         return bad_request(&state, "bad_request", "Unsafe or invalid relative path.");
     };
+
+    if let Some(refused) = out_of_reach(&state, &rel_path, Act::Change) {
+        return refused;
+    }
 
     let project = state.current_project();
     let Ok(canon_root) = std::fs::canonicalize(&project) else {
@@ -378,6 +431,10 @@ pub(crate) async fn delete_file(
         return bad_request(&state, "bad_request", "Unsafe or invalid relative path.");
     };
 
+    if let Some(refused) = out_of_reach(&state, &rel_path, Act::Change) {
+        return refused;
+    }
+
     let project = state.current_project();
     let abs = project.join(&rel_path);
     let Ok(canon_root) = std::fs::canonicalize(&project) else {
@@ -452,6 +509,12 @@ pub(crate) async fn rename_file(
             StatusCode::OK,
             json!({ "ok": true, "from": from_norm, "to": to_norm }),
         );
+    }
+
+    for file in [&from_rel, &to_rel] {
+        if let Some(refused) = out_of_reach(&state, file, Act::Change) {
+            return refused;
+        }
     }
 
     let project = state.current_project();
@@ -555,10 +618,16 @@ pub(crate) async fn search_files(
     let project = state.current_project();
     let case_sensitive = req.case_sensitive;
     let query_clone = query.clone();
-    let (matches, truncated) = tokio::task::spawn_blocking(move || {
-        let mut files = Vec::new();
-        collect_files_recursive(&project, &project, 0, &mut files);
-        files.sort_by(|a, b| a.0.cmp(&b.0));
+    let wide = state.wide();
+    let reach = match HomeReach::of(&state) {
+        Ok(reach) => reach,
+        Err(error) => return bad_request(&state, "guarded_file", &error.to_string()),
+    };
+    let searched = tokio::task::spawn_blocking(move || {
+        let Listed { mut files, note } = listed(&project, wide);
+        if let Some(reach) = &reach {
+            files.retain(|(file, _)| reach.refusal(Path::new(file), Act::Read).is_none());
+        }
 
         let needle = if case_sensitive {
             query_clone.clone()
@@ -607,10 +676,16 @@ pub(crate) async fn search_files(
                 break;
             }
         }
-        (hits, cut_off)
+        (hits, cut_off, note)
     })
-    .await
-    .unwrap_or_else(|_| (Vec::new(), false));
+    .await;
+    let Ok((matches, truncated, note)) = searched else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "search_failed", "message": "The files could not be searched." }),
+        );
+    };
 
     json_response(
         &state,
@@ -619,6 +694,7 @@ pub(crate) async fn search_files(
             "query": query,
             "matches": matches,
             "truncated": truncated,
+            "note": note,
         }),
     )
 }
@@ -628,6 +704,13 @@ pub(crate) async fn get_graph(State(state): State<Arc<Shared>>, headers: HeaderM
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
+    if state.wide().is_some() {
+        return bad_request(
+            &state,
+            "home_folder",
+            "This map is made from one project. Your home folder holds too much for it: open a folder in it.",
+        );
+    }
     let result = tokio::task::spawn_blocking(move || {
         recode_tools::build_code_graph(
             &project,

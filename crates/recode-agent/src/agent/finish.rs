@@ -203,13 +203,20 @@ impl Agent {
         }
         let config = self.keep_rolling.clone();
         let want_lock = self.lock_tests || config.as_ref().is_some_and(|c| c.lock_tests);
+        // Nothing looks through all that the person has.
+        let is_wide = recode_ext::home_folder::wide(&self.root, Some(&self.home)).is_some();
         let undo_guard = if self.session.is_some() {
             let mut written = self.messages.iter().rev();
             let begins = written
                 .find(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person());
             let label = begins.map(Message::text).unwrap_or_default();
             self.undo_folder().ok().map(|folder| {
-                let guard = crate::turn_undo::TurnUndoGuard::capture(&self.root, &folder, &label);
+                let look = match is_wide {
+                    true => crate::turn_undo::Look::NamedFiles,
+                    false => crate::turn_undo::Look::Project,
+                };
+                let guard =
+                    crate::turn_undo::TurnUndoGuard::capture_by(&self.root, &folder, &label, look);
                 match begins {
                     Some(message) => guard.for_message(message.id.as_str()),
                     None => guard,
@@ -222,9 +229,15 @@ impl Agent {
             return Ok(None);
         }
         let test_lock = if want_lock {
-            let snap = crate::test_lock::TestLockSnapshot::capture(&self.root);
+            let snap = crate::test_lock::TestLockSnapshot::capture(&self.root, is_wide);
+            let only_here = match is_wide {
+                true => {
+                    " Your home folder is not looked through: files in the folders of it are not guarded."
+                }
+                false => "",
+            };
             on_update(Update::Notice(&format!(
-                "Test lock active: guarding {} existing test/verifier file(s) with SHA-256 integrity snapshots.",
+                "Test lock active: guarding {} existing test/verifier file(s) with SHA-256 integrity snapshots.{only_here}",
                 snap.locked_count()
             )));
             Some(snap)

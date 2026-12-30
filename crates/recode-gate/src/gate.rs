@@ -429,19 +429,6 @@ struct Inner {
     approvals: Approvals,
 }
 
-impl Inner {
-    /// Whether `path` is in the project or a temporary folder. Of the home folder a part is not, even when the project
-    /// holds it (see `home_folder`).
-    fn inside(&self, path: &NormalPath) -> bool {
-        let world = &self.world;
-        let within = |dir: &PathBuf| is_within(&path.resolved, dir, world.case_insensitive);
-        let home = self.guarded.home_folder();
-        let kept = home.filter(|home| home.keeps(&path.resolved));
-        let is_project = |root: &PathBuf| within(root) && kept.is_none_or(|home| !home.is_in(root));
-        world.roots_resolved.iter().any(is_project) || world.temps_resolved.iter().any(within)
-    }
-}
-
 /// The gate for one take. Cheap to clone; clones share everything.
 ///
 /// A gate is fixed once built. To change the mode or the rules in the middle of a take, build a
