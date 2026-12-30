@@ -8,15 +8,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// A folder `notes` without a repository, with `list.txt` of forty lines, `old.txt`, and what a program made.
-async fn notes() -> (Place, PathBuf) {
+pub async fn notes() -> (Place, PathBuf) {
     let place = Place::open("notes").await;
     let folder = place.home.join("notes");
+    fill(&folder);
+    (place, folder)
+}
+
+pub fn fill(folder: &Path) {
     let lines: Vec<String> = (1..=40).map(|line| format!("line {line}\n")).collect();
     fs::write(folder.join("list.txt"), lines.concat()).unwrap();
     fs::write(folder.join("old.txt"), "old\n").unwrap();
     fs::create_dir_all(folder.join("node_modules/x")).unwrap();
     fs::write(folder.join("node_modules/x/index.js"), "made\n").unwrap();
-    (place, folder)
 }
 
 /// A turn of an agent in `folder` that does `work`.
@@ -26,7 +30,7 @@ fn turn(place: &Place, folder: &Path, work: impl FnOnce()) {
     drop(guard);
 }
 
-fn swap(file: &Path, old: &str, new: &str) {
+pub fn swap(file: &Path, old: &str, new: &str) {
     let text = fs::read_to_string(file).unwrap();
     assert!(text.contains(old), "{old:?} is in {text:?}");
     fs::write(file, text.replacen(old, new, 1)).unwrap();
@@ -42,13 +46,13 @@ fn an_agent_changed_three_files(place: &Place, folder: &Path) {
 }
 
 /// The file `name` as the page shows it.
-fn file<'a>(changes: &'a Value, name: &str) -> &'a Value {
+pub fn file<'a>(changes: &'a Value, name: &str) -> &'a Value {
     let files = changes["files"].as_array().unwrap();
     let found = files.iter().find(|file| file["path"] == name);
     found.unwrap_or_else(|| panic!("{name} is not in {files:?}"))
 }
 
-fn names(changes: &Value) -> Vec<&str> {
+pub fn names(changes: &Value) -> Vec<&str> {
     let files = changes["files"].as_array().unwrap().iter();
     let mut names: Vec<&str> = files.filter_map(|file| file["path"].as_str()).collect();
     names.sort_unstable();
@@ -56,7 +60,7 @@ fn names(changes: &Value) -> Vec<&str> {
 }
 
 /// Everything in `folder`, without what is in its folders.
-fn in_folder(folder: &Path) -> Vec<String> {
+pub fn in_folder(folder: &Path) -> Vec<String> {
     let entries = fs::read_dir(folder).unwrap().flatten();
     let mut names: Vec<String> = entries
         .map(|entry| entry.file_name().to_string_lossy().into_owned())

@@ -196,6 +196,14 @@
           })
           .join("")
       : `<div class="wa-muted">No diff excerpt recorded.</div>`;
+    // A folder without a repository has nowhere to push to.
+    const [finishHtml, whereHtml] = run.in_folder
+      ? [`<button type="button" class="wa-btn primary" data-finish="local">Bring the changes into the folder</button>`, "Made in a copy of its own"]
+      : [
+          `<button type="button" class="wa-btn primary" data-finish="pr">Commit → Push → Open PR</button>
+            <button type="button" class="wa-btn" data-finish="local">Commit Locally</button>`,
+          `Isolated branch <span class="wa-mono">${esc(card.branch)}</span>`,
+        ];
 
     container.innerHTML = `
       <div class="wa-proof-surface">
@@ -229,11 +237,10 @@
 
         <div class="wa-finish-bar">
           <div class="wa-row">
-            <button type="button" class="wa-btn primary" data-finish="pr">Commit → Push → Open PR</button>
-            <button type="button" class="wa-btn" data-finish="local">Commit Locally</button>
+            ${finishHtml}
             <button type="button" class="wa-btn ghost" data-finish="dry">Preview Receipt</button>
           </div>
-          <span class="wa-muted">Isolated branch <span class="wa-mono">${esc(card.branch)}</span></span>
+          <span class="wa-muted">${whereHtml}</span>
         </div>
         <pre class="wa-finish-log" data-role="finish-status"></pre>
       </div>

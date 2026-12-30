@@ -207,7 +207,8 @@ function renderThreadsUi(threads) {
             setBanner(ui["thread-feedback"], "Network error opening PR.", "error");
           }
         });
-        btns.append(prBtn);
+        // A folder without a repository has nothing to open one from.
+        if (!t.in_folder) btns.append(prBtn);
       }
 
       if (t.status === "running") {
@@ -231,7 +232,8 @@ function renderThreadsUi(threads) {
       const out = document.createElement("pre");
       out.className = "thread-output";
       const verifyExcerpt = t.verify_output ? `\n\n[Verify: ${safe(t.verify_status)}]\n${safe(t.verify_output)}` : "";
-      out.textContent = `${t.access_note ? `${safe(t.access_note)}\n\n` : ""}${safe(t.output_tail || t.error || "Working…")}${verifyExcerpt}`;
+      const notes = [t.copy_note, t.access_note].filter(Boolean).map((note) => `${safe(note)}\n\n`);
+      out.textContent = `${notes.join("")}${safe(t.output_tail || t.error || "Working…")}${verifyExcerpt}`;
       card.append(head, out, diffPre);
 
       const attempts = Array.isArray(t.attempts) ? t.attempts : [];

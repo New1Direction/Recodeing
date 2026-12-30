@@ -13,7 +13,7 @@
 
 use super::SnapshotError;
 use crate::project_git::{look, os_str};
-use recode_tape::checkout::{Checkout, git_command};
+use recode_tape::checkout::{Checkout, git_command, private};
 use recode_tools::check_in_place;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -76,7 +76,7 @@ pub(in crate::changes_api) struct Store {
     project: PathBuf,
     dir: PathBuf,
     belonging: Belonging,
-    /// The project's objects, as Git takes them in its environment.
+    /// The project's objects, as Git takes them in its environment. Empty when it has none.
     borrowed: OsString,
     index: &'static str,
     /// Held for as long as this value or one made from it lives. `None` when it is only read.
@@ -115,7 +115,9 @@ impl Store {
         let store = Self {
             borrowed: match belonging {
                 Belonging::Git => quoted(&git_path(&project, "objects").await?),
-                Belonging::Names { .. } => OsString::new(),
+                // What an agent did in a copy of the folder is in the repository of the copies.
+                Belonging::Names { .. } => private::objects(&project)
+                    .map_or_else(OsString::new, |objects| quoted(&objects)),
             },
             project,
             dir,
@@ -266,16 +268,21 @@ impl Store {
     /// Copy what `tree` borrows from the project into this repository, unless the project's last commit
     /// has it: Git deletes what was only staged or stashed there sooner or later.
     pub async fn keep(&self, tree: &str) -> Result<(), SnapshotError> {
-        if matches!(self.belonging, Belonging::Names { .. }) {
-            // Nothing is borrowed.
+        if self.borrowed.is_empty() {
             return Ok(());
         }
-        let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
-        let last = in_project(&self.project, &last).await;
+        let last = match self.belonging {
+            Belonging::Git => {
+                let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
+                in_project(&self.project, &last).await.ok()
+            }
+            // Its last commit is of Recodeing, and replaced by the next one.
+            Belonging::Names { .. } => None,
+        };
         let not_last = last.map(|out| format!("^{}", first_line(&out.stdout)));
         let mut newer = vec!["rev-list", "--objects", tree];
         // A project without a commit has nothing that lasts.
-        newer.extend(not_last.as_deref().ok());
+        newer.extend(not_last.as_deref());
         let newer = ids(&self.git(&newer).await?, |_| true);
         let own = self.command(&["cat-file", "--batch-check"], Objects::Own);
         let found = run(own, newer).await?.stdout;

@@ -15,6 +15,7 @@ use axum::response::Response;
 use axum::routing::{delete, get, post};
 use recode_tape::preference::{CandidateTrace, ReviewFinding, resolve_preferences_dir};
 use recode_tape::redact::redact_string;
+use recode_tools::folder_copies::is_kept;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -36,6 +37,8 @@ mod worker;
 
 pub(crate) use git::read_worktree_diff_detail;
 use git::{is_git_repo, read_diff_shortstat, text_of_changes};
+#[cfg(feature = "labs")]
+pub(crate) use review::take_over;
 pub(crate) use start::{spawn_followup_thread, spawn_plugin_thread};
 pub(crate) use worker::thread_permission_args;
 
@@ -103,6 +106,28 @@ pub(crate) struct WorktreeThread {
     /// Said when the workers may do less than the level allowed when the thread was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) access_note: Option<String>,
+    /// What is not in its copy of the project, or that it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) copy_note: Option<String>,
+}
+
+impl WorktreeThread {
+    /// The project it is of. One from before that was kept is of `open`, the project that is open.
+    fn owner<'a>(&'a self, open: &'a Path) -> &'a Path {
+        match self.project_root.as_os_str().is_empty() {
+            true => open,
+            false => &self.project_root,
+        }
+    }
+}
+
+/// A thread as the page gets it.
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    thread: WorktreeThread,
+    /// Its changes come into the folder itself: that has no repository to open a pull request from.
+    in_folder: bool,
 }
 
 #[derive(Default)]
@@ -187,8 +212,22 @@ impl WorktreeManager {
 
     /// Puts `thread` first on the list. The oldest threads that have ended make room for it, never one that still
     /// runs or waits: only from the list can it be stopped.
+    ///
+    /// Refuses a second thread in a folder itself that has no repository: nothing would tell what the one changed from what
+    /// the other did, and neither could be taken back alone.
     fn list(&self, thread: WorktreeThread, stop: Arc<StopSignal>) -> Result<(), String> {
+        // Asked before the list is held: a disk can be slow.
+        let must_be_alone = !thread.isolated_worktree
+            && !recode_tape::checkout::is_in_repository(&thread.project_root);
         let mut threads = self.threads.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_there = |other: &WorktreeThread| {
+            other.status == "running"
+                && !other.isolated_worktree
+                && other.project_root == thread.project_root
+        };
+        if must_be_alone && threads.iter().any(is_there) {
+            return Err("Not started: Another agent is at work in this folder itself. Wait until it has ended, or switch Own copy on for this one.".to_owned());
+        }
         while threads.len() >= MAX_THREADS {
             let oldest = threads
                 .iter()
@@ -374,11 +413,8 @@ pub(crate) async fn list_threads(State(state): State<Arc<Shared>>, headers: Head
     let mut threads = state.worktree_manager.snapshot();
     for t in &mut threads {
         let dir = PathBuf::from(&t.worktree_path);
-        let owner = if t.project_root.as_os_str().is_empty() {
-            project.as_path()
-        } else {
-            t.project_root.as_path()
-        };
+        let owner = t.owner(&project).to_path_buf();
+        let owner = owner.as_path();
         if dir.is_dir() && is_git_repo(owner, &dir).await {
             // Where Git cannot tell, what was seen last stays.
             if let Ok((files, added, removed)) =
@@ -391,13 +427,17 @@ pub(crate) async fn list_threads(State(state): State<Arc<Shared>>, headers: Head
             }
         }
     }
+    let listed = threads.into_iter().map(|thread| Listed {
+        in_folder: is_kept(thread.owner(&project)),
+        thread,
+    });
     json_response(
         &state,
         StatusCode::OK,
         json!({
             "ok": true,
             "git_available": git_available,
-            "threads": threads,
+            "threads": listed.collect::<Vec<_>>(),
         }),
     )
 }
@@ -471,7 +511,7 @@ pub(crate) async fn get_thread_diff(
                 "files_changed": 0,
                 "added": 0,
                 "removed": 0,
-                "diff": "No Git repository diff in this workspace.",
+                "diff": "This thread works in the folder itself, so what it changed is in the list of changes.",
             }),
         );
     }

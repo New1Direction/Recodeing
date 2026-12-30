@@ -86,6 +86,23 @@ test("a merge names the branch that it went to", async () => {
   assert.doesNotMatch(page.banners.join("\n"), /main/i);
 });
 
+test("a thread in a folder without a repository offers no pull request", () => {
+  const { cardOf } = openPage();
+  const thread = { branch: "recode/a", isolated_worktree: true };
+  assert.match(cardOf(thread), /^Open PR$/m);
+
+  const card = cardOf({ ...thread, in_folder: true });
+  assert.match(card, /^Merge$/m);
+  assert.doesNotMatch(card, /Open PR/);
+});
+
+test("a thread says what is not in its copy, beside what its workers may do", () => {
+  const { cardOf } = openPage();
+  const card = cardOf({ copy_note: "Not in the copy: 1 file over 8 MB.", access_note: "It runs Guarded now." });
+  assert.match(card, /Not in the copy: 1 file over 8 MB\./);
+  assert.match(card, /It runs Guarded now\./);
+});
+
 test("a merge that was refused says why", async () => {
   const { page } = openPage({ error: "Nothing was merged: your project is on no branch." });
   await page.mergeWorktreeThread("thr-1", "recode/a");

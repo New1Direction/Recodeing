@@ -58,6 +58,9 @@ impl Dashboard {
             Some(dirs) => Some(dirs.data.clone()),
             None => recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
         };
+        if let Some(data) = &data_dir {
+            crate::folder_copies::begin(data);
+        }
         let live_manager = (config.intro.mode == "live").then(|| {
             Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),

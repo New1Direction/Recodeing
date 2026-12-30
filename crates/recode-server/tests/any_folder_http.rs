@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "any_folder/changes.rs"]
 mod changes;
+#[path = "any_folder/copies.rs"]
+mod copies;
 #[path = "any_folder/home.rs"]
 mod home;
 
@@ -30,6 +32,10 @@ pub struct Place {
 impl Place {
     /// With `folder` of the home folder open. It is made when it is not there.
     pub async fn open(folder: &str) -> Self {
+        Self::open_with(folder, false).await
+    }
+
+    pub async fn open_with(folder: &str, labs: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let top = fs::canonicalize(dir.path()).unwrap();
         let (home, own) = (top.join("home/ada"), top.join("recode-home"));
@@ -60,6 +66,7 @@ impl Place {
         let cloud = CloudBindOptions {
             recode_home: Some(own.clone()),
             home: Some(home.clone()),
+            labs: Some(labs),
             ..CloudBindOptions::default()
         };
         let dashboard = Dashboard::bind_with_cloud(config, cloud).await.unwrap();
@@ -91,6 +98,9 @@ impl Place {
             "requires a git",
             "needs a git",
             "no git repo",
+            "git commit yet",
+            // The commits of the repository that Recodeing keeps are not the person's.
+            "the folder as it was",
         ] {
             assert!(!low.contains(advice), "{text}");
         }
@@ -98,6 +108,12 @@ impl Place {
             status,
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+
+    /// The answer, whatever its status is.
+    pub async fn ask(&self, path: &str) -> Value {
+        let request = self.client.get(format!("{}{path}", self.origin));
+        self.answer(request).await.1
     }
 
     pub async fn get(&self, path: &str) -> Value {

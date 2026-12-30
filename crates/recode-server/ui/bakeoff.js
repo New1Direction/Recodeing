@@ -112,6 +112,7 @@
         }`,
       ),
     );
+    if (bake.note) titleBox.append(make("div", "rebot-card-meta", bake.note));
 
     const statusBadge = make(
       "span",

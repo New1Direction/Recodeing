@@ -150,6 +150,12 @@ test("other refusals offer no such button, and files that came are said to be th
   assert.match(written.banner(), /^Kept Variant A: 1 file written\..*rewind to: cp-1-9.*could not be noted.*It is being changed\./);
 });
 
+test("a bake-off says what is not in the copies", async () => {
+  const note = "Not in the copy: 1 file over 8 MB.";
+  const { all } = await dialog([bakeOff("bake_1", { note })]);
+  assert.ok(all().some((node) => node.textContent === note));
+});
+
 test("a variant whose changes Git cannot tell says so", async () => {
   const bake = bakeOff("bake_1");
   Object.assign(bake.variant_a, { files_changed: [], changes_unknown: "index file corrupt" });

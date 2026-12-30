@@ -503,7 +503,7 @@
       for (const r of res.runs) state.runs.set(r.id, r);
       updateGlobalBadges();
       renderCommandBarState();
-      showToast(`Launched ${res.runs.length} bounded worktree run${res.runs.length > 1 ? "s" : ""}`);
+      showToast(`Launched ${res.runs.length} bounded worktree run${res.runs.length > 1 ? "s" : ""}${res.note ? `. ${res.note}` : ""}`);
       if (res.runs.length === 1) await selectRun(res.runs[0].id, true);
       else renderFleetGrid();
     }
