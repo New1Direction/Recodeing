@@ -38,7 +38,9 @@ const ERROR_NAMES: [&str; 3] = ["eperm: ", "eacces: ", "erofs: "];
 
 /// What stands beside a refusal, lower case, when a socket was refused and not a file: a server that may
 /// not start, or a connection.
-const SOCKET_CALLS: [&str; 22] = [
+const SOCKET_CALLS: [&str; 23] = [
+    // Python, which names no address.
+    "urlopen error",
     // Node.
     "listen eperm",
     "listen eacces",
@@ -236,7 +238,9 @@ pub(super) fn booth_hint(seen: &Refused<'_>) -> Option<String> {
             || refused && refused_a_socket(line, above)
         {
             network_refused |= network_off;
-            own_server_refused |= own_ports.iter().any(|port| names_port(line, *port));
+            // Python names no address. With the network on, no other server is refused.
+            let unnamed = !network_off && !own_ports.is_empty() && line.contains("urlopen error");
+            own_server_refused |= unnamed || own_ports.iter().any(|port| names_port(line, *port));
             continue;
         }
         if !refused && !line.contains(HIDDEN_READ) {
@@ -450,12 +454,25 @@ mod tests {
         };
         let listen = "Error: listen EPERM: operation not permitted 127.0.0.1\n";
         let said = hint(&[], BoothNetwork::Loopback, listen);
+        assert!(said.contains("servers on this machine"), "{said}");
+        assert!(said.contains("cannot start a server"), "{said}");
+
         // curl does not say why it could not connect.
         let curl = "curl: (7) Failed to connect to 127.0.0.1 port 61243 after 0 ms: Couldn't connect to server";
         assert!(hint(&[61243], BoothNetwork::Allow, curl).contains("own servers"));
         assert_eq!(hint(&[61244], BoothNetwork::Allow, curl), "");
-        assert!(said.contains("servers on this machine"), "{said}");
-        assert!(said.contains("cannot start a server"), "{said}");
+        // Nor does Python name the port. With the network on, only one of these servers is refused.
+        let python = "urllib.error.URLError: <urlopen error [Errno 1] Operation not permitted>\n";
+        let said = hint(&[61243], BoothNetwork::Allow, python);
+        assert!(
+            said.contains("own servers") && !said.contains("write only"),
+            "{said}"
+        );
+        let said = hint(&[], BoothNetwork::Deny, python);
+        assert!(
+            said.contains("off the network") && !said.contains("write only"),
+            "{said}"
+        );
 
         // Recodeing's own page is refused although the network is on, and that is not to be got round.
         let page = "Error: connect EPERM 127.0.0.1:52341 - Local (0.0.0.0:0)\n";
