@@ -30,9 +30,10 @@ function joinsAgain() {
 /** Connects the chat at hand. A page that knows its name joins that chat, else the one the server has open. It ends when
     all that was said is there, or the line is closed. */
 function connectSocket(protocols) {
-  const has = { ...(seen !== null && { seen }), ...(lineId && { line: lineId }) };
-  const asks = chatId ? `?${new URLSearchParams({ chat: chatId, ...has })}` : "";
-  const line = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session${asks}`, protocols);
+  const has = chatId ? { chat: chatId, ...(seen !== null && { seen }), ...(lineId && { line: lineId }) } : {};
+  // It connects anew when another project is opened. What it sends before that was written for the one before.
+  const asks = new URLSearchParams({ ...has, rejoins: true });
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/session?${asks}`, protocols);
   socket = line;
   let settle;
   const settled = new Promise((done) => { settle = done; });

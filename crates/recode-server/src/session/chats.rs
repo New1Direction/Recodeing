@@ -101,7 +101,7 @@ impl Chat {
     /// before it knows, was not written for the agent there.
     async fn begin_again(self: &Arc<Self>, shared: &Arc<Shared>) -> Result<(), &'static str> {
         let _io = self.input_lock.lock().await;
-        self.inner.lock().await.bus.refuse_all();
+        self.inner.lock().await.bus.refuse_until_anew();
         self.open_locked(shared, None, History::default()).await
     }
 

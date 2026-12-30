@@ -12,6 +12,8 @@
 //! - After a restart of the dashboard no chat of the earlier one is open. The page is told `not_open`, and opens the
 //!   saved conversation instead.
 //! - A line that is only shown while it is written, such as a tool's progress, is not repeated.
+//! - A client that does not say `rejoins` keeps its connection when another project is opened. What it sent in that
+//!   moment may reach the agent there.
 
 use super::{Chat, bus, event};
 use crate::{SOCKET_TIMEOUT, Shared, display_field, notice, ready_now};
@@ -31,6 +33,9 @@ pub(crate) struct Wanted {
     seen: Option<u64>,
     /// The connection that this one takes the place of, by the name that `ready` gave it.
     line: Option<String>,
+    /// The page connects anew when it is told that another conversation is in its chat.
+    #[serde(default)]
+    rejoins: bool,
 }
 
 /// A page's place on a chat's bus, and what it is sent first.
@@ -99,6 +104,9 @@ impl Chat {
             let message = "Too many concurrent subscribers attached to this session.";
             return Err(("error", message));
         };
+        if wanted.rejoins {
+            guard.bus.expect_anew(sub_id);
+        }
         let (lines, resumed) = guard.history.for_page(wanted.seen);
         let mut ready = ready_now(
             shared,

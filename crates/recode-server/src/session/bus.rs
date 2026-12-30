@@ -90,6 +90,8 @@ struct Subscriber {
     name: String,
     /// `None` when the page did not keep up, or has another line now.
     to_page: Option<mpsc::Sender<String>>,
+    /// The page connects anew when it is told that another conversation is in its chat.
+    rejoins: bool,
     /// Nothing that the page sends on it reaches the agent any more.
     is_refused: bool,
 }
@@ -111,6 +113,7 @@ impl SessionBus {
         let line = Subscriber {
             name: recode_core::RunId::new().to_string(),
             to_page: Some(tx),
+            rejoins: false,
             is_refused: false,
         };
         self.subscribers.insert(id, line);
@@ -128,9 +131,15 @@ impl SessionBus {
         }
     }
 
-    /// Every page has to connect anew before it can send something.
-    pub(super) fn refuse_all(&mut self) {
-        for one in self.subscribers.values_mut() {
+    pub(super) fn expect_anew(&mut self, id: u64) {
+        if let Some(one) = self.subscribers.get_mut(&id) {
+            one.rejoins = true;
+        }
+    }
+
+    /// The pages that connect anew have to do so before they can send something.
+    pub(super) fn refuse_until_anew(&mut self) {
+        for one in self.subscribers.values_mut().filter(|one| one.rejoins) {
             one.is_refused = true;
         }
     }

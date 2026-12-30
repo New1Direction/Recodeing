@@ -196,6 +196,20 @@ test("a draft that was typed before the chat had a name is there after a reload"
   assert.equal(next.line().got.at(-1).message.content, "Fix the limiter");
 });
 
+test("every line says that the page connects anew when another project is opened", async () => {
+  const { page, a } = await withSecond();
+  a.drop();
+  (await nextLine(page)).open({ chat: "chat-a", resumed: true }, caughtUp(false));
+  page.page.recodeForgetOtherChats();
+  await page.settle();
+  page.window("pagehide");
+  const next = openPage({ kept: page.kept });
+  await next.settle();
+  const lines = [...page.lines, ...next.lines];
+  assert.ok(lines.length >= 5, `${lines.length} lines`);
+  assert.deepEqual([...new Set(lines.map((line) => line.rejoins))], ["true"]);
+});
+
 test("a line that drops before the chat is there does not leave the page preparing for ever", async () => {
   const { page } = await atWork();
   page.page.recodeForgetOtherChats();

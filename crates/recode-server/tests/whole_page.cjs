@@ -41,8 +41,8 @@ class Line {
   static CLOSED = 3;
   constructor(url, protocols) {
     const { pathname, searchParams } = new URL(url);
-    Object.assign(this, { pathname, protocols, readyState: 0, got: [], listeners: {}, number: 0 });
-    this.asks = Object.fromEntries(searchParams);
+    const { rejoins, ...asks } = Object.fromEntries(searchParams);
+    Object.assign(this, { pathname, protocols, asks, rejoins, readyState: 0, got: [], listeners: {}, number: 0 });
   }
   addEventListener(name, run) {
     (this.listeners[name] ??= []).push(run);

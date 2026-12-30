@@ -88,7 +88,7 @@ impl Dashboard {
 
     /// A page on `chat`, and what it is told first. It had the connection `before`.
     async fn join(&self, chat: &Arc<Chat>, before: Option<&str>) -> (Joined, Value) {
-        let wanted = json!({"chat": chat.id, "line": before});
+        let wanted = json!({"chat": chat.id, "line": before, "rejoins": true});
         let wanted = serde_json::from_value(wanted).unwrap();
         let joined = chat.join(&self.state, ShareRole::Owner, &wanted).await;
         let joined = joined.unwrap_or_else(|refused| panic!("{refused:?}"));
@@ -643,6 +643,19 @@ async fn a_message_does_not_reach_the_agent_of_another_project() {
     while !before.rx.recv().await.unwrap().contains("\"replaced\"") {}
     let (after, _) = dash.join(&chat, None).await;
     let sent = dash.hand(&chat, Some(after.sub_id), &message("work")).await;
+    assert_eq!(sent, Ok(()));
+}
+
+/// Not every program that speaks with the dashboard knows that a page does.
+#[tokio::test]
+async fn a_client_that_does_not_connect_anew_goes_on_in_another_project() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    let wanted = serde_json::from_value(json!({"chat": chat.id})).unwrap();
+    let joined = chat.join(&dash.state, ShareRole::Owner, &wanted).await;
+    let line = joined.map(|joined| joined.sub_id).unwrap();
+    dash.chats.start_fresh_take(&dash.state).await;
+    let sent = dash.hand(&chat, Some(line), &message("work")).await;
     assert_eq!(sent, Ok(()));
 }
 
