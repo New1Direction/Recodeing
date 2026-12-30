@@ -30,7 +30,7 @@ node bench/two-chats/requests.mjs --before /path/to/old/recode --after /path/to/
 node bench/two-chats/film.mjs --recode /path/to/recode --to story.mp4
 ```
 
-`run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
+`--plain-folder` plays all of it in a folder without a Git repository. `run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
 `result.json`.
 
 ## How the times are taken

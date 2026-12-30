@@ -46,6 +46,9 @@ export const isAlive = (pid) => {
   }
 };
 
+/** What the next project is. A person can work in any folder, so it does not need a repository. */
+export const kind = { hasRepository: true };
+
 export async function startDashboard({ recode, folder, model, flags = [] }) {
   const project = path.join(folder, 'project');
   const inside = (name) => path.join(folder, name);
@@ -62,9 +65,11 @@ export async function startDashboard({ recode, folder, model, flags = [] }) {
   if (!fs.existsSync(path.join(project, 'package.json'))) {
     writeProject(project);
     const git = (...args) => execFileSync('git', args, { cwd: project, env, stdio: 'ignore' });
-    git('init', '-q');
-    git('add', '-A');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'Start');
+    if (kind.hasRepository) {
+      git('init', '-q');
+      git('add', '-A');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'Start');
+    }
   }
   const started = performance.now();
   const child = spawn(recode, [
