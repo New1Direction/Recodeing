@@ -111,6 +111,10 @@ name = "helper_model"
 required-features = ["dashboard"]
 
 [[test]]
+name = "model_lists_cli"
+required-features = ["dashboard"]
+
+[[test]]
 name = "push_scan"
 required-features = ["dashboard"]
 

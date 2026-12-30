@@ -45,6 +45,8 @@ async fn a_worker_started_by_the_dashboard_draws_on_the_canvas_and_sees_it() {
         .env("HOME", home.path())
         .env("RECODE_HOME", home.path().join("state"))
         .env("RECODE_PRESS_AUTOSTART", "0")
+        // The model server gives its answers in order, to whoever asks. Only the worker is to ask.
+        .env("RECODE_NO_MODEL_CHECK", "1")
         .env("RECODE_LOCAL_CHAT_URL", format!("{}/v1", model.url()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
