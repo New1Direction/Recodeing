@@ -1,15 +1,14 @@
 "use strict";
-// Climb: the open project's Uphill scores (github.com/wevm/uphill), from its last report
-// (.uphill/report.json). Each metric shows its value against the target you set; you type a new
-// target exactly and Save writes it to uphill.baseline.yaml (POST /api/uphill/target). Run starts
-// `uphill`, or one category, and shows its output as it goes (POST /api/uphill/run). "Climb this"
-// puts one opportunity, with its numbers and rule, in the message box for you to send.
+// Project scores: what Uphill (github.com/wevm/uphill) measured in the open project, from its last report
+// (.uphill/report.json). Each value stands against the target that the person set; a new one is typed exactly and goes
+// into uphill.baseline.yaml (POST /api/uphill/target). A run is `uphill`, or one category of it, and shows its output as it
+// goes (POST /api/uphill/run). "Improve this" puts one opportunity, with its numbers and rule, into the message box.
 //
 // Loaded on first open, not with the page (dashboard.js openClimb).
 //
-// Limits: only sizes, times and counts have targets to type; checks pass or fail. The page shows
-// where a value sits against a typed target, not the score it would get: Uphill scores it on the
-// next run. Targets are saved only to a YAML baseline file in the shapes Uphill writes.
+// Limits: only sizes, times and counts have targets to type; checks pass or fail. The page shows where a value sits against
+// a typed target, not the score it would get: Uphill scores it on the next run. Targets are saved only to a YAML baseline
+// file in the shapes Uphill writes.
 
 (function (root, factory) {
   const api = factory();
@@ -101,12 +100,12 @@
     return formatValue(value, kind);
   }
 
-  /** Uphill's bands, each with a shape so it reads without colour. */
+  /** Uphill's bands: the color of a score, and in words what it covers. */
   function band(score) {
-    if (typeof score !== "number") return { name: "none", shape: "–" };
-    if (score >= 90) return { name: "good", shape: "●" };
-    if (score >= 50) return { name: "work", shape: "■" };
-    return { name: "poor", shape: "▲" };
+    if (typeof score !== "number") return { tone: "", title: "No score" };
+    if (score >= 90) return { tone: "tone-ok", title: "90 to 100: good" };
+    if (score >= 50) return { tone: "tone-wait", title: "50 to 89: needs work" };
+    return { tone: "tone-bad", title: "0 to 49: poor" };
   }
 
   function checkCounts(metric) {
@@ -198,9 +197,10 @@
   const pure = { formatValue, show, clean, targetText, parseTyped, standing, band, valueText, climbPrompt, SETUP_PROMPT };
   if (typeof document === "undefined") return pure;
 
-  // ---- the panel ----------------------------------------------------------------------------
+  // ---- the sheet ----------------------------------------------------------------------------
 
-  let panel = null;
+  /** What the open sheet consists of: where it says what went wrong, how it goes, and what was measured. */
+  let sheet = null;
   let pollTimer = 0;
   let lastRunId = null;
   let data = null;
@@ -217,10 +217,13 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const button = (label, onClick, className = "button quiet btn-xs") => {
+  const button = (label, onClick, className = "button btn-xs") => {
     const node = make("button", className, label);
     node.type = "button";
-    node.addEventListener("click", onClick);
+    node.addEventListener("click", async (event) => {
+      node.disabled = true;
+      try { await onClick(event); } finally { node.disabled = false; }
+    });
     return node;
   };
   const headers = (json) => (globalThis.apiHeaders ? globalThis.apiHeaders(json) : json ? { "Content-Type": "application/json" } : {});
@@ -233,47 +236,30 @@
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`${json.message || `HTTP ${response.status}`}${json.error ? ` (${json.error})` : ""}`);
+    if (!response.ok) throw new Error(json.message || json.error || `HTTP ${response.status}`);
     return json;
   }
 
+  /** Says how it goes, or what went wrong. */
   function say(text, tone = "") {
-    const status = panel?.querySelector(".climb-status");
-    if (!status) return;
-    status.textContent = text;
-    status.dataset.tone = tone;
+    if (!sheet) return;
+    const isWrong = tone === "error";
+    sheet.wrong.textContent = isWrong ? text : "";
+    sheet.wrong.hidden = !isWrong;
+    sheet.said.textContent = isWrong ? "" : text;
+    sheet.said.hidden = isWrong || !text;
   }
 
   function fillPrompt(text) {
     const prompt = document.getElementById("prompt");
     if (!prompt) return;
+    close();
     globalThis.switchView?.("session");
     prompt.value = prompt.value.trim() ? `${text}\n\n${prompt.value}` : text;
     prompt.dispatchEvent(new Event("input", { bubbles: true }));
     prompt.focus();
     prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-    say("It is in the message box. Change anything you want, then send.");
-  }
-
-  function build() {
-    panel = make("aside", "models-modal climb-panel");
-    panel.id = "climb-panel";
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Climb: Uphill scores for this project");
-    const head = make("div", "theme-pop-head");
-    const titles = make("div");
-    titles.append(make("strong", "", "Climb"), make("small", "", "Uphill scores for this project, against the targets you set."));
-    const close = button("✕", () => closePanel());
-    close.setAttribute("aria-label", "Close Climb");
-    head.append(titles, close);
-    panel.append(head, make("div", "climb-body"), make("p", "climb-status"));
-    panel.setAttribute("aria-live", "polite");
-    panel.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closePanel();
-    });
-    document.body.append(panel);
+    showMagicToast("In the message box", "Change anything you want, then send it.", "ok");
   }
 
   /** The run's state and output. Polling replaces only this, so a target being typed stays. */
@@ -284,21 +270,21 @@
     const row = make("div", "climb-row");
     const running = run.phase === "running";
     const started = run.started_ms ? Math.round((Date.now() - run.started_ms) / 1000) : 0;
-    const what = run.category ? `uphill ${run.category}` : "uphill";
+    const what = run.category ? `The run of ${run.category}` : "The run";
     const words = {
-      idle: "Not run from here yet.",
-      running: `Running ${what} · ${Math.floor(started / 60)}m ${started % 60}s`,
-      finished: `${what} finished.`,
-      failed: `${what} failed${run.exit_code === null ? "" : ` (exit ${run.exit_code})`}: see its output.`,
+      idle: "It has not run from here yet.",
+      running: `${what} goes on for ${Math.floor(started / 60)} min ${started % 60} s now.`,
+      finished: `${what} is done.`,
+      failed: `${what} failed${run.exit_code == null ? "" : ` (exit ${run.exit_code})`}. Its output says why.`,
       stopped: `${what} was stopped.`,
-      timed_out: `${what} ran for an hour and was stopped.`,
+      timed_out: `${what} took an hour and was stopped.`,
     };
     row.append(make("span", "climb-run-state", words[run.phase] || run.phase));
     if (running) row.append(button("Stop", () => stopRun()));
-    else if (data?.installed && data?.setup) row.append(button("Run all", () => startRun(null), "button btn-xs"));
+    else if (data?.installed && data?.setup) row.append(button("Run all", () => startRun(null), "button primary btn-xs"));
     box.append(row);
     if (!running && data?.installed && data?.setup) {
-      box.append(make("p", "climb-run-note", `Runs the scripts in ${data.setup.config} as you, outside the agent's sandbox and permission mode.`));
+      box.append(make("p", "climb-run-note", `It runs the scripts that ${data.setup.config} names, as you: outside the sandbox, and without asking again.`));
     }
     if (run.tail) {
       const details = make("details", "climb-output");
@@ -314,30 +300,26 @@
   }
 
   function renderNotice(body) {
+    const note = (...content) => body.append(partOf("section", "climb-notice", ...content));
     if (!data.installed) {
-      const note = make("section", "climb-notice");
-      note.append(
-        make("p", "", "Uphill is not installed, so nothing can run from here. Install it in a terminal, then reopen Climb:"),
-        make("code", "", "curl -fsSL https://raw.githubusercontent.com/wevm/uphill/main/install.sh | sh"),
-      );
-      body.append(note);
+      const command = "curl -fsSL https://raw.githubusercontent.com/wevm/uphill/main/install.sh | sh";
+      note(make("p", "", "Uphill measures the project, and is not installed. Run this in a terminal, then open the scores again."),
+        partOf("div", "field-with-button", make("code", "sheet-address", command), copyButton("Copy command", command)));
     }
     if (!data.setup) {
-      const note = make("section", "climb-notice");
-      note.append(
-        make("p", "", "This project has no Uphill setup yet (.agents/uphill/uphill.yaml). The agent can propose metrics and targets for you to approve."),
-        button("Ask the agent to set it up", () => fillPrompt(SETUP_PROMPT), "button btn-xs"),
-      );
-      body.append(note);
+      note(make("p", "", "Nothing is measured in this project yet (.agents/uphill/uphill.yaml). The agent can propose what to measure and the targets, and you decide."),
+        partOf("div", "sheet-actions", button("Ask the agent to set it up", () => fillPrompt(SETUP_PROMPT))));
+    } else if (!data.setup.editable) {
+      note(make("p", "", `Targets can be saved from here only in a YAML file. Change ${data.setup.baseline || "the file with the targets"} by hand.`));
     }
-    if (data.report_error) body.append(make("p", "climb-notice is-warning", data.report_error));
-    if (data.stale) body.append(make("p", "climb-notice is-warning", "Targets or metrics changed since this report. Run Uphill to score them."));
+    if (data.report_error) body.append(make("p", "sheet-wrong", data.report_error));
+    if (data.stale) note(make("p", "", "The targets, or what is measured, changed since the last run. Run it again to score them."));
   }
 
   function scoreChip(score) {
-    const { name, shape } = band(score);
-    const chip = make("span", `climb-score is-${name}`, `${shape} ${typeof score === "number" ? score : "–"}`);
-    chip.title = { good: "90 to 100", work: "50 to 89", poor: "0 to 49", none: "No score" }[name];
+    const { tone, title } = band(score);
+    const chip = make("span", `bots-pill climb-score ${tone}`.trim(), typeof score === "number" ? String(score) : "No score");
+    chip.title = title;
     return chip;
   }
 
@@ -348,19 +330,15 @@
     const key = `${category.name}\u0000${metric.name}`;
     const saved = savedTargets.get(key);
     const current = saved ? saved.text : targetText(metric.default, metric.kind);
-    const input = make("input", "climb-target-input");
-    input.value = current;
     const example = metric.kind === "size" ? "150kB" : metric.kind === "time" ? "1.5ms" : "40";
-    input.placeholder = "no target";
-    input.disabled = !editable;
-    if (!editable) input.title = `Edit ${data.setup?.baseline || "the baseline file"} by hand: Climb saves targets only to YAML.`;
-    input.setAttribute("aria-label", `Target for ${metric.title}`);
+    const input = textField({ value: current, placeholder: example, disabled: !editable });
+    const field = partOf("label", "climb-label", make("span", "", "Target"), input);
     const expected = saved ? saved.base : typeof metric.default === "number" ? metric.default : null;
     const save = button("Save", () => saveTarget(category, metric, input, expected), "button btn-xs");
     save.hidden = true;
     const where = standing(metric.value, saved ? saved.base : metric.default, metric.kind, metric.better);
     const unset = `No target, so no score. Type one, such as ${example}.`;
-    const note = make("span", "climb-target-note", saved ? `Saved ${saved.text}, not scored yet · ${where}` : where || unset);
+    const note = make("span", "climb-target-note", saved ? `Saved ${saved.text}, not scored yet. ${where}` : where || unset);
     input.addEventListener("input", () => {
       const typed = parseTyped(input.value, metric.kind);
       const changed = input.value.replace(/ /g, "") !== current;
@@ -371,7 +349,7 @@
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !save.hidden) save.click();
     });
-    wrap.append(make("span", "climb-label", "target"), input, save, note);
+    wrap.append(field, save, note);
     return wrap;
   }
 
@@ -387,8 +365,8 @@
       const list = make("ul", "climb-items");
       for (const item of worst) {
         const value = metric.kind === "check" ? "fail" : formatValue(item.value, metric.kind);
-        const own = typeof item.target === "number" ? ` · target ${formatValue(item.target, metric.kind)}` : "";
-        const entry = make("li", "", `${item.name}  ${value}${own}`);
+        const own = typeof item.target === "number" ? `, target ${formatValue(item.target, metric.kind)}` : "";
+        const entry = make("li", "", `${item.name}: ${value}${own}`);
         if (item.note) entry.append(make("span", "climb-item-note", item.note));
         list.append(entry);
       }
@@ -401,19 +379,19 @@
     const section = make("details", "climb-category");
     section.open = typeof category.score !== "number" || category.score < 90;
     const summary = make("summary", "climb-row");
-    const name = category.subject ? `${category.title} · ${category.subject}` : category.title;
+    const name = category.subject ? `${category.title}, ${category.subject}` : category.title;
     summary.append(scoreChip(category.score), make("strong", "", name));
     if (earlierAt) {
       const from = make("small", "climb-earlier", `from ${new Date(earlierAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
-      from.title = "Scored by an earlier run; the latest run did not score this category.";
+      from.title = "The last run did not score it: this is from the one before";
       summary.append(from);
     }
     if (data.installed && data.run?.phase !== "running") {
       const run = button("Run", (event) => {
         event.preventDefault();
-        startRun(category.name);
+        return startRun(category.name);
       });
-      run.setAttribute("aria-label", `Run uphill ${category.name}`);
+      run.setAttribute("aria-label", `Run ${category.name}`);
       summary.append(run);
     }
     section.append(summary);
@@ -428,7 +406,7 @@
     const opportunities = (report.opportunities || []).slice(0, OPPORTUNITIES);
     if (!opportunities.length) return;
     const section = make("section", "climb-section");
-    section.append(make("h3", "climb-heading", "Worth the most points"));
+    section.append(make("h3", "", "Worth the most points"));
     const list = make("ol", "climb-opportunities");
     for (const opportunity of opportunities) {
       const { metric } = findMetric(report, opportunity);
@@ -436,10 +414,10 @@
       const what = [opportunity.metric, opportunity.item].filter(Boolean).join(" ");
       const entry = make("li", "climb-row");
       entry.append(
-        make("span", "climb-gain", `+${opportunity.gain}`),
-        make("span", "climb-what", `${opportunity.category} · ${what}`),
-        make("span", "climb-value", `${show(opportunity.value, kind)} → ${show(opportunity.target, kind)}`),
-        button("Climb this", () => fillPrompt(climbPrompt(report, opportunity))),
+        make("span", "climb-gain", `${opportunity.gain} points`),
+        make("span", "climb-what", `${opportunity.category}, ${what}`),
+        make("span", "climb-value", `${show(opportunity.value, kind)}, target ${show(opportunity.target, kind)}`),
+        button("Improve this", () => fillPrompt(climbPrompt(report, opportunity))),
       );
       list.append(entry);
     }
@@ -451,14 +429,14 @@
     const changes = (report.changes || []).slice(0, CHANGES);
     if (!changes.length) return;
     const section = make("section", "climb-section");
-    section.append(make("h3", "climb-heading", "Since the baseline"));
+    section.append(make("h3", "", "Changes since the baseline"));
     const list = make("ul", "climb-changes");
     for (const change of changes) {
       const { metric } = findMetric(report, change);
       const kind = metric?.kind || "count";
       const fmt = (value) => (typeof value === "boolean" ? (value ? "pass" : "fail") : formatValue(value, kind));
-      const values = change.before === null || change.after === null ? "" : `  ${fmt(change.before)} → ${fmt(change.after)}`;
-      const entry = make("li", `is-${change.change}`, `${change.change}  ${change.category} · ${[change.metric, change.item].filter(Boolean).join(" ")}${values}`);
+      const values = change.before === null || change.after === null ? "" : `, from ${fmt(change.before)} to ${fmt(change.after)}`;
+      const entry = make("li", `is-${change.change}`, `${change.change === "worse" ? "Worse" : change.change === "better" ? "Better" : change.change}: ${change.category}, ${[change.metric, change.item].filter(Boolean).join(" ")}${values}`);
       list.append(entry);
     }
     section.append(list);
@@ -466,8 +444,8 @@
   }
 
   function render() {
-    if (!panel || !data) return;
-    const body = panel.querySelector(".climb-body");
+    if (!sheet || !data) return;
+    const { body } = sheet;
     body.replaceChildren();
     renderNotice(body);
     const slot = make("div", "climb-run-slot");
@@ -475,7 +453,7 @@
     renderRun(slot, data.run || { phase: "idle" });
     const report = data.report;
     if (!report) {
-      if (data.setup) body.append(make("p", "climb-notice", "No report yet. Run Uphill to score this project."));
+      if (data.setup) body.append(make("p", "climb-notice", "There are no scores yet. They come with the first run."));
       return;
     }
     const scored = report.categories || [];
@@ -487,7 +465,7 @@
     const partial = older.length > 0 || (data.setup?.categories || []).some((name) => !names.has(name));
     const total = make("div", "climb-total climb-row");
     const when = data.report_ms ? new Date(data.report_ms).toLocaleString() : "";
-    const label = partial ? `Scored ${[...names].join(", ")} only` : "Project score";
+    const label = partial ? `Only ${[...names].join(", ")}` : "The project";
     total.append(scoreChip(report.score), make("strong", "", label), make("small", "", when ? `scored ${when}` : ""));
     body.append(total);
     if (missing.length) body.append(make("p", "climb-notice", `Not scored yet: ${missing.join(", ")}. Run all to score every category.`));
@@ -526,7 +504,8 @@
       render();
       if (data.run?.phase === "running") schedulePoll();
     } catch (error) {
-      say(`Climb could not read this project's scores: ${error.message}`, "error");
+      if (!data) sheet?.body.replaceChildren();
+      say(`The scores could not be read. ${error.message}`, "error");
     }
   }
 
@@ -536,20 +515,21 @@
   }
 
   async function poll() {
-    if (!panel || panel.hidden) return;
+    if (!sheet) return;
     try {
       const run = await request("/api/uphill/run");
       if (run.phase === "running") {
         data = { ...data, run };
-        const slot = panel.querySelector(".climb-run-slot");
+        const slot = sheet.body.querySelector(".climb-run-slot");
         if (slot) renderRun(slot, run);
         schedulePoll();
         return;
       }
       await refresh();
-      if (run.id === lastRunId) say(run.phase === "finished" ? "Scored. The report above is the new run." : "");
+      if (run.id === lastRunId) say(run.phase === "finished" ? "Done. These are the new scores." : "");
     } catch (error) {
-      say(`Could not follow the run: ${error.message}`, "error");
+      say(`How the run goes could not be read. ${error.message}`, "error");
+      schedulePoll();
     }
   }
 
@@ -569,7 +549,7 @@
   async function stopRun() {
     try {
       await request("/api/uphill/stop", {});
-      say("Stopping the run and the scripts it started…");
+      say("Stopping the run and what it started…");
       schedulePoll();
     } catch (error) {
       say(error.message, "error");
@@ -589,25 +569,32 @@
       });
       savedTargets.set(`${category.name}\u0000${metric.name}`, { text: saved.target, base: typed.base });
       await refresh();
-      say(`Saved ${metric.title || metric.name} target ${saved.target} to ${data.setup?.baseline || "the baseline file"}. Run ${category.name} to score it.`);
+      say(`The target ${saved.target} for ${metric.title || metric.name} is saved. Run ${category.name} to score it.`);
     } catch (error) {
       say(error.message, "error");
     }
   }
 
   function open() {
-    if (!panel) build();
-    panel.hidden = false;
+    const [wrong, said, body] = [make("p", "sheet-wrong"), make("p", ""), partOf("div", "sheet-form", make("p", "", "Loading…"))];
+    wrong.setAttribute("role", "alert");
+    said.setAttribute("role", "status");
+    const about = make("p", "", "What Uphill measured in this project, against the targets that you set.");
+    openSheet("Project scores", partOf("div", "sheet-form", about, wrong, said, body), {
+      wide: true,
+      onClose: () => {
+        sheet = null;
+        clearTimeout(pollTimer);
+      },
+    });
+    sheet = { wrong, said, body };
     say("");
     void refresh();
-    panel.querySelector("button")?.focus();
   }
 
-  function closePanel() {
-    if (!panel) return;
-    panel.hidden = true;
-    clearTimeout(pollTimer);
+  function close() {
+    if (sheet) closeSheet();
   }
 
-  return { ...pure, open, close: closePanel };
+  return { ...pure, open, close };
 });
