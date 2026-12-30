@@ -172,9 +172,9 @@ rejoins the running chat. Open the same checkout as the project and the agent ca
 page you are using, and you see each change on ⌘R. A **Live UI** pill in the top bar says the
 mode is on, and the terminal or the app's log names the folder.
 
-To change a value yourself, ⌥-click the part of the page: **Pick and Set** lists the rules that
+To change a value yourself, ⌥-click the part of the page: **Restyle one part of the page** lists the rules that
 style it with file and line, and **Save** writes your values into that rule in the folder's
-file. See [Pick and Set](MATERIALS.md#pick-and-set).
+file. See [Restyle one part of the page](MATERIALS.md#restyle-one-part-of-the-page).
 
 The page's main script is written in parts, the files in the `dashboard` folder there. The page gets them as one
 `/dashboard.js`, joined in the order of their names, so an error in the browser counts its lines over all of them.
@@ -740,12 +740,12 @@ Limits:
   fork. A fork does not give the money back.
 - The demo saves nothing, so there a fork starts from an excerpt of the page's text.
 
-## Climb: the project's scores
+## Project scores
 
-**Climb: Project Scores** in the command palette shows the open project's
+**Project scores** in the command palette shows the open project's
 [Uphill](https://github.com/wevm/uphill) scores: each metric's value against the target you set.
-You type exact targets, run Uphill or one category, and **Climb this** puts one opportunity, with
-its numbers and rule, in the message box for you to send. See [Uphill and Climb](UPHILL.md), which
+You type exact targets, run Uphill or one category, and **Improve this** puts one opportunity, with
+its numbers and rule, in the message box for you to send. See [Uphill](UPHILL.md), which
 also lists its limits.
 
 ## Pressings: pages agents publish
@@ -872,16 +872,16 @@ during live sessions only.
 
 ### Studio Hub, remote agents, Multiplayer Rooms, and App Builder
 
-The top bar groups advanced creation, review, cloud, and shipping tools under the **✦ Studio**
-popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **⚡ Bake-Off**,
-**☁️ Remote agents**, **👥 Share**) visible whenever a feature is active:
+The top bar groups advanced creation, review, cloud, and shipping tools under **More**
+(and **`⌘K`**) while keeping active status badges (standing checks, bake-offs, remote agents and
+shared rooms) visible whenever a feature is active:
 
-- **✨ New App & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
+- **New app & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
   runnable application in `~/RecodeingApps/<slug>` without requiring an existing Git repository,
-  opens a live split preview with **🎯 Tap to Edit** and closed-loop runtime error capture
+  opens a live split preview with **Change a part** and closed-loop runtime error capture
   (`/api/telemetry/runtime`), and provides zero-setup per-app JSON collections, key-value state and
   live Server-Sent Events sync, stored in Recodeing's data folder (`app-dbs/<name>.json`, `0600`).
-- **📸 Screen Snap & 🌐 URL Blueprint Cloner (`/api/intake/*`):** Captures an interactive macOS
+- **Draw on a screenshot & Take the look of a page (`/api/intake/*`):** Captures an interactive macOS
   screen region (`screencapture -i`) or fetches a public `http`/`https` page's structural design
   tokens (colors, fonts, headings, landmarks) into an HTML5 annotation canvas before attaching the
   annotated image and brief to the composer.
@@ -899,19 +899,19 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
   or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
   1-click handoff or revocation.
-- **📱 QR Phone Pairing (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
+- **Connect a phone (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
   for a single-use 5-minute pairing ticket over Tailscale MagicDNS or the same Wi-Fi LAN without
   exposing the dashboard's loopback bearer token. Scanning opens **Pocket Remote** (`/mobile`) with
   an `HttpOnly` device session cookie (`recode_phone_session`) for live workspace status, physical
-  phone `/app-preview/` testing, 1-tap Behavioral Pins checks, and prompt dispatch to Mac Chat or
+  phone `/app-preview/` testing, the standing checks, and tasks for the chat on the computer or
   background remote agents, with 1-click per-device revocation or full bridge shutdown.
-- **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
+- **📚 External-Repo Librarian (`/api/librarian/*`) & Step by step (`/api/tour`):**
   Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
   for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
   reading tour with editor deep links (`/api/workspace/open`, `/api/workspace/events`).
-- **🧾 Proof-Carrying Work Receipts, 📌 Behavioral Pins, 🧠 Verified Lessons, and 🚀 1-Click Ship:**
-  Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with 1-click behavioral
-  regression pins (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)
+- **🧾 Proof-Carrying Work Receipts, Standing checks, 🧠 Verified Lessons, and Publish:**
+  Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with standing
+  checks (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)
   across context auto-compaction, streams redacted live command output (`/api/tools/live`), and runs
   secret/verification preflight checks before publishing a static bundle or opening a pull request.
 
@@ -919,17 +919,17 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 collections and 200 keys, and keeps each app's data in one JSON file on local disk, not a multi-node
 SQL cluster. The file is outside the project, so Git, `/undo` and `/rewind` do not touch it. Its name is
 the project folder's; a second project with the same folder name gets a file and a published address of
-its own. URL Blueprint cloning blocks
+its own. Taking the look of a page blocks
 loopback, link-local, RFC1918 private, and `.local`/`.internal` hosts (SSRF guard) and extracts CSS
 and HTML tokens rather than executing third-party JavaScript. Interactive screen capture requires
 macOS Screen Recording permission. The SSH and Fly.io remote agent drivers and GitHub PR creation
-require the corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Behavioral
-pins run inside the workspace with a 30-second timeout per pin and run as your local user.
+require the corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Standing
+checks run inside the workspace with a 30-second timeout each and run as your local user.
 
 Field keeps a project's notes (`memory.md`), saved routines (`routines.json`) and, with **Keep
 session** on, its Chrome profile in `.recode/field/`. Field used to be called Aside and kept them
 in `.recode/aside/`; the first time Field opens that folder after the rename, it moves
-`.recode/aside/` to `.recode/field/`. A split layout and Pick and Set styles saved under the old
+`.recode/aside/` to `.recode/field/`. A split layout and styles of your own saved under the old
 name are read under the new one. The tools the page offers WebMCP agents are now
 `recode.field_navigate`, `recode.field_action` and `recode.field_extract`; `/browser` and
 `/field` open Field, and `/split field` puts it beside the chat.
