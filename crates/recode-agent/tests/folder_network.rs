@@ -275,8 +275,17 @@ async fn where_the_answer_would_not_count_it_is_not_offered() {
     let mut agent = world.agent_without("app", &commands);
     let limited = stands_above(BoothNetwork::Loopback, NetworkFrom::Project);
     agent.set_folder_network(limited, Some(world.file()), None);
-    turn(&mut agent, &["Deny"]).await;
-    assert_eq!(world.confined().last().unwrap(), "loopback touch two.txt");
+    let before = world.confined().len();
+    let seen = turn(&mut agent, &["Deny"]).await;
+    let ran = world.confined().split_off(before);
+    if recode_ffi::probe_jail().unwrap().net_loopback {
+        assert_eq!(ran, ["loopback touch two.txt"]);
+    } else {
+        // Linux cannot limit a command to this machine. It is refused, and does not run with more than that.
+        assert!(ran.is_empty(), "{ran:?}");
+        let refused = seen.results.last().unwrap();
+        assert!(refused.contains("command did not run"), "{refused}");
+    }
 }
 
 #[tokio::test]
