@@ -1,0 +1,184 @@
+/* The header: the name, the links, the sound and the way to the install command. */
+
+.skip {
+  position: fixed;
+  z-index: 30;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-radius: 0.6rem;
+  background: var(--text);
+  color: var(--night);
+  transform: translateY(-200%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+.top {
+  position: fixed;
+  z-index: 20;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0.9rem var(--side);
+}
+
+/* What scrolls under the header blurs away before it gets there. Where a browser doesn't blur, the dark is enough. */
+.top::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -1.4rem;
+  background: linear-gradient(rgb(5 7 7 / 0.95), rgb(5 7 7 / 0.84) 58%, rgb(5 7 7 / 0));
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(#000 62%, transparent);
+  mask-image: linear-gradient(#000 62%, transparent);
+  pointer-events: none;
+}
+
+.brand {
+  margin-right: auto;
+  font: 400 1.65rem/1 var(--display);
+  letter-spacing: -0.03em;
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+.brand span {
+  color: var(--mint);
+}
+
+.top nav {
+  display: flex;
+  gap: 1.75rem;
+}
+
+.top nav a {
+  padding: 0.5rem 0;
+  color: #c9d3cf;
+  font-size: 0.98rem;
+  text-decoration: none;
+}
+
+.top nav a:hover {
+  color: var(--text);
+}
+
+.sound {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-inline: -0.35rem;
+  padding: 0 0.35rem;
+  border: 0;
+  background: none;
+  color: #c9d3cf;
+  font: inherit;
+  font-size: 0.98rem;
+  cursor: pointer;
+}
+
+.sound[hidden] {
+  display: none;
+}
+
+/* While the scene loads it keeps its place, so that the links don't jump when it appears. */
+.js:not(.no-scene) .sound[hidden] {
+  display: flex;
+  visibility: hidden;
+}
+
+.sound:hover,
+.sound[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.sound svg {
+  width: 1.45rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound .sound-horn {
+  fill: currentColor;
+}
+
+.sound-wave,
+.sound[aria-pressed="true"] .sound-off {
+  opacity: 0;
+}
+
+.sound[aria-pressed="true"] svg {
+  color: var(--mint);
+}
+
+.sound[aria-pressed="true"] .sound-wave {
+  opacity: 1;
+  animation: sound 0.7s ease-in-out infinite alternate;
+}
+
+.sound[aria-pressed="true"] .sound-wave + .sound-wave {
+  animation-delay: -0.35s;
+}
+
+@keyframes sound {
+  from {
+    opacity: 0.3;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.top-install {
+  min-height: 2.45rem;
+  padding: 0 1rem;
+  font-size: 0.98rem;
+}
+
+/* ---- Smaller screens ---- */
+
+@media (max-width: 860px) {
+  .top {
+    gap: 1rem;
+  }
+
+  .top nav a:not(:last-child) {
+    display: none;
+  }
+}
+
+/* Only the sign is left, and it is still easy to hit. */
+@media (max-width: 520px) {
+  .sound {
+    justify-content: center;
+    min-width: 2.75rem;
+  }
+
+  .sound-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 350px) {
+  .top nav {
+    display: none;
+  }
+}

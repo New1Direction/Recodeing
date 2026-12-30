@@ -1,0 +1,256 @@
+/* The recording, on the phone's own screen: the video, its controls and the list of its parts. */
+
+.proof {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: 30vh var(--side) 14vh;
+}
+
+.proof-copy .words {
+  gap: 1.35rem;
+}
+
+.proof-copy {
+  justify-self: start;
+  max-width: min(31rem, 38vw);
+  padding-bottom: 46vh;
+}
+
+.proof-copy p {
+  color: #cfd8d4;
+}
+
+.player {
+  container-type: inline-size;
+  width: min(100%, 60rem, 94vh);
+  padding-top: var(--head);
+}
+
+.player video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1280 / 760;
+  object-fit: cover;
+  object-position: 0 0; /* where less of it fits, that is the start of each line */
+  border-radius: 0.3rem;
+  background: #070b0a;
+  cursor: pointer;
+}
+
+/* While the booth is there, booth-walk.js decides when the video shows. The whole screen always shows it. */
+.player video:fullscreen {
+  border-radius: 0;
+  object-fit: contain;
+  opacity: 1 !important;
+}
+
+.player video:-webkit-full-screen {
+  border-radius: 0;
+  object-fit: contain;
+  opacity: 1 !important;
+}
+
+/* The controls lie on the black edge of the phone's screen, which is as high as this. */
+.film-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  height: 2.75rem;
+  height: max(2.75rem, 7.25cqi);
+}
+
+.film-bar button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.7rem;
+  background: none;
+  color: #cfd8d4;
+}
+
+.film-bar button[hidden] {
+  display: none;
+}
+
+.film-bar button:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.film-bar svg {
+  width: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.film-bar .film-go,
+.film-bar .film-wait {
+  fill: currentColor;
+  stroke: none;
+}
+
+.film-bar:not(.is-on) .film-wait,
+.film-bar.is-on .film-go {
+  display: none;
+}
+
+.film-time {
+  flex: none;
+  color: var(--soft);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.film-time b {
+  color: var(--text);
+  font-weight: inherit;
+}
+
+.film-line {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.film-line i {
+  position: absolute;
+  top: calc(50% - 0.3rem);
+  width: 2px;
+  height: 0.6rem;
+  background: var(--soft);
+  opacity: 0.75;
+}
+
+.film-line input {
+  --at: 0%;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.film-line input::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, var(--mint) var(--at), rgb(255 255 255 / 0.16) var(--at));
+}
+
+.film-line input::-moz-range-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, var(--mint) var(--at), rgb(255 255 255 / 0.16) var(--at));
+}
+
+.film-line input::-webkit-slider-thumb {
+  width: 1rem;
+  height: 1rem;
+  margin-top: -0.375rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mint-top);
+  -webkit-appearance: none;
+}
+
+.film-line input::-moz-range-thumb {
+  width: 1rem;
+  height: 1rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mint-top);
+}
+
+.chapters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.15rem 1rem;
+  margin: 1rem 0 0;
+  padding: 0.7rem;
+  border-radius: 1rem;
+  background: rgb(6 9 9 / 0.97);
+  list-style: none;
+}
+
+.chapters button {
+  display: flex;
+  gap: 0.8rem;
+  align-items: baseline;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.7rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: none;
+  color: #cfd8d4;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.chapters b {
+  color: var(--soft);
+  font: 0.87rem/1 var(--code);
+}
+
+.chapters button:hover {
+  background: var(--raised);
+}
+
+.chapters button[aria-current="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.chapters button[aria-current="true"] b {
+  color: var(--mint);
+}
+
+.no-scene .proof {
+  padding-block: 7rem;
+}
+
+.no-scene .proof-copy {
+  padding-bottom: 3rem;
+}
+
+/* ---- Smaller screens ---- */
+
+@media (max-width: 860px) {
+  .proof {
+    padding: 40vh var(--side) 10vh;
+  }
+
+  .proof-copy {
+    display: block;
+    max-width: 34rem;
+    margin-inline: calc(var(--side) * -0.4);
+    margin-bottom: 40vh;
+    padding: 0;
+  }
+
+  .chapters {
+    grid-template-columns: 1fr;
+    margin-top: 0.6rem;
+  }
+}
+
+/* On a phone a whole terminal is too small to read. Every line begins on the left, so that part of it is shown, almost
+   twice as large. The whole of it is one tap away, on the whole screen. */
+@media (max-width: 520px) {
+  .player video {
+    aspect-ratio: 742 / 760;
+  }
+}

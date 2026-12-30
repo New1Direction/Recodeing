@@ -1,0 +1,88 @@
+/* On a narrow screen the booth stands above and the words are below it, each on a card of its own. A card rests at the
+   bottom of the screen for a while, so that what it says and what the booth does can be seen together. Then it moves
+   on, and booth-cards.js lets it fade, so that it doesn't cover what comes next. */
+
+.scene {
+  display: block;
+  min-height: 0;
+  padding: 40vh var(--side) 0;
+}
+
+.copy-block {
+  max-width: 34rem;
+  margin-inline: calc(var(--side) * -0.4);
+}
+
+.copy-block.wide {
+  max-width: none;
+}
+
+.copy-block.parted,
+.copy-block > .stay {
+  display: block;
+}
+
+.copy-block:not(.parted),
+.copy-block.parted > .quiet,
+.words,
+.tools {
+  gap: 1.2rem;
+  padding: 1.5rem calc(var(--side) * 0.4 + 0.75rem);
+  border-radius: 1.4rem;
+  background: rgb(6 9 9 / 0.86);
+}
+
+.copy-block.parted > .quiet {
+  margin-top: 1rem;
+}
+
+/* The console has a frame of its own. */
+.probe .tools {
+  gap: 0.8rem;
+  padding: 0;
+  background: none;
+}
+
+/* ---- How a card rests: this is how far it stays behind ---- */
+
+.stay::before {
+  content: "";
+  display: block;
+  height: 45vh;
+}
+
+.stay > * {
+  position: sticky;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.copy-block > .stay + .stay {
+  margin-top: 14vh;
+}
+
+/* booth-cards.js sets how much of it is still there. Whoever gets to it with the keyboard sees all of it. */
+.stay > .is-past {
+  pointer-events: none;
+}
+
+.stay > :has(:focus-visible) {
+  opacity: 1 !important;
+}
+
+/* ---- Without the scene, or without scripts, nothing stands above the words ---- */
+
+:root:is(.no-scene, :not(.js)) .scene {
+  padding-block: 3.5rem;
+}
+
+:root:is(.no-scene, :not(.js)) .stay::before {
+  content: none;
+}
+
+:root:is(.no-scene, :not(.js)) .stay > * {
+  position: static;
+}
+
+:root:is(.no-scene, :not(.js)) .stay + .stay {
+  margin-top: 1rem;
+}
