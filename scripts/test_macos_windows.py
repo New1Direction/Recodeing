@@ -31,11 +31,13 @@ def _file_fingerprint(path: Path) -> tuple[bool, int | None, str | None]:
 
 class MacWindowsTest(unittest.TestCase):
     def test_local_launch_and_project_changes_ignore_the_cloud_bookmark(self) -> None:
-        app = (MAC / "RecodeingApp.swift").read_text(encoding="utf-8")
-        for name in ("applicationDidFinishLaunching", "startServer", "switchProject"):
-            with self.subTest(name=name):
-                body = app.split(f"func {name}(", 1)[1].split("\n    }", 1)[0]
-                self.assertNotRegex(body, r"(?i)cloud|bookmark|loadURL|clearURL")
+        app = "".join((MAC / name).read_text(encoding="utf-8") for name in ("RecodeingApp.swift", "RecodeingFolders.swift"))
+        for name, times in (("applicationDidFinishLaunching", 1), ("startServer", 2), ("switchProject", 1)):
+            bodies = [part.split("\n    }", 1)[0] for part in app.split(f"func {name}(")[1:]]
+            self.assertEqual(len(bodies), times, name)
+            for body in bodies:
+                with self.subTest(name=name):
+                    self.assertNotRegex(body, r"(?i)cloud|bookmark|loadURL|clearURL")
 
     def test_opening_cloud_does_not_replace_the_local_session(self) -> None:
         for filename in ("RecodeingCloud.swift", "RecodeingCloudWindow.swift"):
