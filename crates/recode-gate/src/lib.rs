@@ -84,7 +84,9 @@ pub use gate::{
 };
 pub use guarded::{GuardDirs, GuardHit, GuardedSet};
 pub use hooks::{HookBlock, HookEvent, HookOutcome, HookReply, HookRun, HookScene, HookSet};
-pub use outside_sandbox::{option_allow_outside_sandbox, outside_sandbox_option_program};
+pub use outside_sandbox::{
+    OPTION_ALLOW_NETWORK, option_allow_outside_sandbox, outside_sandbox_option_program,
+};
 pub use paths::NormalPath;
 pub use question::AskKind;
 pub use record::{GateRecord, RecordOutcome};

@@ -15,7 +15,7 @@
 1156 crates/recode-ext/tests/charts.rs
 883 crates/recode-ext/tests/riffs.rs
 1339 crates/recode-ext/tests/settings.rs
-1621 crates/recode-gate/src/gate.rs
+1522 crates/recode-gate/src/gate.rs
 1219 crates/recode-gate/src/guarded.rs
 1836 crates/recode-gate/src/shell.rs
 1979 crates/recode-gate/tests/pipeline.rs

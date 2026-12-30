@@ -8,7 +8,8 @@ use recode_core::config::GateSettings;
 use recode_core::{Answer, CallFacts, Effect, ToolCall, ToolSpec};
 use recode_gate::{
     AskKind, BlockCode, Decision, Gate, GateEnv, GateOutcome, GateRequest, OPTION_ALLOW_COMMAND,
-    OPTION_ALLOW_ONCE, OPTION_DENY, option_allow_outside_sandbox, outside_sandbox_option_program,
+    OPTION_ALLOW_NETWORK, OPTION_ALLOW_ONCE, OPTION_DENY, option_allow_outside_sandbox,
+    outside_sandbox_option_program,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -537,4 +538,155 @@ fn the_always_option_names_only_a_plain_program() {
     ] {
         assert_eq!(outside_sandbox_option_program(text), None, "{text}");
     }
+}
+
+/// The command, asking to leave the sandbox or not, where the caller says that allowing the network in the folder
+/// would count.
+async fn with_network_offered(
+    gate: &Gate,
+    world: &World,
+    command: &str,
+    run: (bool, bool),
+) -> GateOutcome {
+    let (outside, can_ask) = run;
+    let call = ToolCall {
+        id: "call_1".to_string(),
+        name: "execute_command".to_string(),
+        input: json!({"command": command, "outside_sandbox": outside}),
+    };
+    let effect = Effect::NonIdempotentEffect;
+    let schema = json!({"type": "object"});
+    let spec = ToolSpec::builtin("execute_command", "test tool", schema, effect);
+    let facts = CallFacts {
+        command: Some(command.to_string()),
+        command_cwd: Some(world.root.clone()),
+        outside_sandbox: outside,
+        ..CallFacts::default()
+    };
+    let request = GateRequest::new(&call, &spec, &facts)
+        .cwd(&world.root)
+        .can_ask(can_ask)
+        .offers_network(true);
+    gate.check(request).await
+}
+
+#[tokio::test]
+async fn the_network_is_offered_for_the_folder_right_after_allow_once() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    assert_eq!(OPTION_ALLOW_NETWORK, "Allow the network in this folder");
+
+    let offered = with_network_offered(&gate, &world, "npm ci", (true, true)).await;
+    assert_eq!(
+        options(&offered),
+        [
+            OPTION_ALLOW_ONCE,
+            OPTION_ALLOW_NETWORK,
+            OPTION_ALLOW_COMMAND,
+            &option_allow_outside_sandbox("npm"),
+            OPTION_DENY
+        ]
+    );
+    let detail = ticket(&offered).question.detail.clone().unwrap();
+    assert!(
+        detail.contains("in the sandbox instead, with the network on"),
+        "{detail}"
+    );
+    assert!(detail.contains("recode access network off"), "{detail}");
+
+    // The caller did not say so, or the command does not ask to leave.
+    let not = outside(&gate, &world, "npm ci").await;
+    assert!(!options(&not).contains(&OPTION_ALLOW_NETWORK));
+    assert!(
+        !ticket(&not)
+            .question
+            .detail
+            .clone()
+            .unwrap()
+            .contains(OPTION_ALLOW_NETWORK)
+    );
+    let asks = world.mode("ask");
+    let stays = with_network_offered(&asks, &world, "npm ci", (false, true)).await;
+    assert!(!options(&stays).contains(&OPTION_ALLOW_NETWORK));
+}
+
+#[tokio::test]
+async fn allowing_the_network_lets_nothing_out_of_the_sandbox() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    let asked = with_network_offered(&gate, &world, "npm ci", (true, true)).await;
+
+    let resolution = gate.resolve(ticket(&asked), &chose(OPTION_ALLOW_NETWORK));
+
+    assert!(matches!(resolution.decision, Decision::Allow));
+    assert!(resolution.network_in_folder);
+    assert_eq!(resolution.remembered_outside_sandbox, None);
+    let again = outside(&gate, &world, "npm ci").await;
+    assert!(
+        matches!(again.decision, Decision::Ask { .. }),
+        "it may not leave"
+    );
+    // Every other answer leaves the network as it is.
+    for value in [OPTION_ALLOW_ONCE, OPTION_ALLOW_COMMAND, OPTION_DENY, "yes"] {
+        assert!(
+            !gate
+                .resolve(ticket(&asked), &chose(value))
+                .network_in_folder,
+            "{value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_about_the_network_that_was_not_offered_is_no_yes() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    let asked = outside(&gate, &world, "npm ci").await;
+
+    let resolution = gate.resolve(ticket(&asked), &chose(OPTION_ALLOW_NETWORK));
+
+    assert!(matches!(resolution.decision, Decision::Block { .. }));
+    assert!(!resolution.network_in_folder);
+}
+
+#[tokio::test]
+async fn a_run_that_cannot_ask_says_how_the_person_can_allow_the_network() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    let message = |outcome: GateOutcome| match outcome.decision {
+        Decision::Block { message, .. } => message,
+        other => panic!("not refused: {other:?}"),
+    };
+    let could = with_network_offered(&gate, &world, "npm ci", (true, false)).await;
+    assert!(message(could).contains("`recode access network on`"));
+    let run = Run {
+        command: "npm ci",
+        outside: true,
+        can_ask: false,
+    };
+    assert!(!message(check(&gate, &world, run).await).contains("access network"));
+}
+
+#[test]
+fn what_was_allowed_outside_before_may_still_leave() {
+    let world = World::new();
+    let gate = world.mode("workspace");
+    let may = |command: &str| {
+        let facts = CallFacts {
+            command: Some(command.to_string()),
+            ..CallFacts::default()
+        };
+        gate.may_leave_sandbox("execute_command", &facts, &world.root)
+    };
+    assert!(!may("gh pr list"));
+    gate.approvals().allow_outside_sandbox_program("gh");
+    assert!(may("gh pr list") && may("cd web && gh pr list | head -3"));
+    assert!(!may("gh pr list && npm ci") && !may("npm ci"));
+    gate.approvals()
+        .allow_outside_sandbox_command(recode_gate::CommandKey {
+            tool: "execute_command".into(),
+            command: "npm ci".into(),
+            cwd: Some(world.root.clone()),
+        });
+    assert!(may("npm ci") && !may("npm ci --force"));
 }

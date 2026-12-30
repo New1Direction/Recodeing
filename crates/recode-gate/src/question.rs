@@ -8,7 +8,7 @@ use crate::approvals::CommandKey;
 use crate::gate::{
     AskReason, OPTION_ALLOW_COMMAND, OPTION_ALLOW_ONCE, OPTION_DENY, option_allow_tool,
 };
-use crate::outside_sandbox::option_allow_outside_sandbox;
+use crate::outside_sandbox::{OPTION_ALLOW_NETWORK, option_allow_outside_sandbox};
 use recode_core::{CallFacts, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,6 +47,8 @@ pub(crate) struct QuestionParts<'a> {
     pub reasons: &'a [AskReason],
     /// Offer "allow this tool for the rest of the take".
     pub offers_tool: bool,
+    /// Offer "allow the network in this folder".
+    pub offers_network: bool,
     /// Offer "always allow this program outside the sandbox".
     pub outside_sandbox_program: Option<&'a str>,
     /// The hook that changed the input.
@@ -61,6 +63,7 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
         key,
         reasons,
         offers_tool,
+        offers_network,
         outside_sandbox_program,
         modified_by,
     } = *parts;
@@ -117,6 +120,11 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
             code_span(by)
         ));
     }
+    if offers_network {
+        detail.push_str(&format!(
+            "\n\"{OPTION_ALLOW_NETWORK}\" runs this command in the sandbox instead, with the network on, and later commands here too, without asking. They still write only in this folder. `recode access network off` takes it back.\n"
+        ));
+    }
     if let Some(program) = outside_sandbox_program {
         detail.push_str(&format!(
             "\n\"Always allow\" covers every later {program} command with any arguments, and whatever {program} runs itself, not only this one.\n",
@@ -125,6 +133,9 @@ pub(crate) fn build_question(parts: &QuestionParts<'_>) -> Question {
     }
 
     let mut options = vec![OPTION_ALLOW_ONCE.to_string()];
+    if offers_network {
+        options.push(OPTION_ALLOW_NETWORK.to_string());
+    }
     if key.is_some() {
         options.push(OPTION_ALLOW_COMMAND.to_string());
     }
@@ -235,6 +246,7 @@ mod tests {
             facts: &CallFacts::default(),
             key: Some(&key),
             reasons: &[],
+            offers_network: false,
             offers_tool: false,
             outside_sandbox_program: None,
             modified_by: None,
