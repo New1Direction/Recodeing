@@ -209,7 +209,7 @@
               aria-selected="false"
               aria-controls="walkaway-view"
               aria-label="Background Runs"
-              title="Background Runs: parallel isolated git worktrees with hard spend caps &amp; Proof Cards"
+              title="Background Runs: agents side by side, each in its own copy, with hard spend caps &amp; Proof Cards"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
               <span>Background Runs</span>
@@ -447,7 +447,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state is-idle" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open background runs">Background Runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -1404,7 +1404,7 @@
                   <div>
                     <h3>Verified PR Inbox</h3>
                     <p class="threads-section-sub">
-                      Speculative Cascade &amp; Best-of-N threads in isolated Git worktrees with deterministic test + diff hygiene gates.
+                      Speculative Cascade &amp; Best-of-N threads, each in its own copy of the project, with deterministic test + diff hygiene gates.
                     </p>
                   </div>
                   <span class="threads-count-pill" id="threads-count-badge">0 running · 0 total</span>
@@ -1423,7 +1423,7 @@
                     class="threads-batch-input"
                     rows="4"
                     maxlength="8000"
-                    placeholder="Batch Queue: paste one task spec per line (up to 8 parallel isolated worktrees)…"
+                    placeholder="Batch Queue: paste one task spec per line (up to 8, each in its own copy)…"
                     aria-label="Batch task queue"
                     hidden
                   ></textarea>
@@ -1465,7 +1465,7 @@
                       <label class="threads-wt-pill">
                         <input type="checkbox" id="thread-worktree-toggle" class="threads-wt-input" checked />
                         <span class="threads-wt-dot" aria-hidden="true"></span>
-                        <span>Worktree</span>
+                        <span>Own copy</span>
                       </label>
                       <label class="threads-wt-pill">
                         <input type="checkbox" id="thread-batch-toggle" class="threads-wt-input" />

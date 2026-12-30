@@ -147,7 +147,7 @@
           } finally {
             b.disabled = false;
           }
-        }, "1-Click restore all files and App DB rows modified in this turn (works even without Git)"),
+        }, "1-Click restore all files and App DB rows modified in this turn"),
         icoBtn("bookmark", "Save Checkpoint", "button quiet btn-xs", async (b) => {
           b.disabled = true;
           try {

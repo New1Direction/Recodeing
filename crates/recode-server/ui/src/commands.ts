@@ -158,7 +158,7 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     name: "checkpoint",
     aliases: [],
     usage: "/checkpoint [note]",
-    description: "Save a Git checkpoint snapshot before risky edits",
+    description: "Save the files as they are now before risky edits",
     category: "workspace",
     argHint: "[note]",
   },
