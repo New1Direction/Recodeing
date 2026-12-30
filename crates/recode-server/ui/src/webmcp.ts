@@ -87,12 +87,12 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     {
       meta: {
         name: "recode.send_task",
-        description: "Submit a coding prompt to the active Recodeing thread.",
+        description: "Send a task to the chat that is open in Recodeing.",
         source: "dashboard",
         readOnlyHint: false,
         inputSchema: {
           type: "object",
-          properties: { prompt: { type: "string", description: "Task prompt" } },
+          properties: { prompt: { type: "string", description: "The task" } },
           required: ["prompt"],
         },
       },
@@ -106,7 +106,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     {
       meta: {
         name: "recode.set_permission_mode",
-        description: "Switch execution permission tier (`ask`, `workspace`, or `free`).",
+        description: "Set what the agent may do without asking (`ask`, `workspace` or `free`).",
         source: "dashboard",
         readOnlyHint: false,
         inputSchema: {
@@ -127,7 +127,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     {
       meta: {
         name: "recode.open_cli",
-        description: "Open the embedded Claude Code or Codex CLI workspace.",
+        description: "Open Claude Code or Codex in the page, with a first prompt if one is given.",
         source: "dashboard",
         readOnlyHint: false,
         inputSchema: {
@@ -173,7 +173,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     {
       meta: {
         name: "recode.switch_theme",
-        description: "Apply a built-in, BackdropKit animated scene, or Claude Code theme.",
+        description: "Change the look of the page to a theme: one that comes with it, a moving background, or a Claude Code theme.",
         source: "dashboard",
         readOnlyHint: true,
         inputSchema: {
@@ -192,7 +192,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     {
       meta: {
         name: "recode.review_changes",
-        description: "Open the Review Changes modal to inspect diffs and checkpoints.",
+        description: "Open Changes, which shows what is different and the checkpoints.",
         source: "dashboard",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
@@ -238,7 +238,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     defs.push({
       meta: {
         name: "recode.field_extract",
-        description: "Extract structured headings, links, tables, forms, and text from the page open in Field.",
+        description: "Read the page that is open in Field: its headings, links, tables, forms and text.",
         source: "dashboard",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },

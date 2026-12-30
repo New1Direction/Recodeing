@@ -263,3 +263,32 @@ test("a folder that is not chosen after all is no error", async (t) => {
   assert.equal(wrong(), "");
   assert.doesNotMatch(words(sheet()), /aborted/);
 });
+
+// ---- the chat, and a model that runs in the page -----------------------------------------------------
+
+test("without a model the chat says so, and changes no file but those of the sample", async (t) => {
+  const { page } = await openWith(["webgpu.js"]);
+  const call = await browserBuild(t, page);
+  const mod = await page.RecodeBrowserOS.ensureWasm();
+  const ask = async (text) => (await page.RecodeWebGPU.runBrowserPrompt(text, mod, null, null)).text;
+  const read = async (name) => (await call("/api/files/read", { path: name })).content;
+  assert.match(await ask("What is this?"), /^No model is connected/);
+  assert.match(await ask("Fix the parser"), /^No model is connected, so this is only an example of a change/);
+  assert.match(await read("main.py"), /def format_title/);
+  // The files of a person's own project often have these names too.
+  await call("/api/files/write", { path: "main.py", content: "print('mine')\n" });
+  await call("/api/files/write", { path: "test_main.py", content: "# mine\n" });
+  assert.match(await ask("Fix the parser"), /^No model is connected, so nothing was changed/);
+  assert.deepEqual([await read("main.py"), await read("test_main.py")], ["print('mine')\n", "# mine\n"]);
+});
+
+test("a model that could not be loaded is not said to be ready", async () => {
+  const { RecodeWebGPU } = (await openWith(["webgpu.js"])).page;
+  const said = [];
+  const result = await RecodeWebGPU.loadModel(RecodeWebGPU.models[0].id, (text) => said.push(text), (_done, text) => said.push(text));
+  assert.equal(result.ok, false);
+  assert.equal(RecodeWebGPU.activeModelId, null);
+  said.push(result.message, (await RecodeWebGPU.probeWebGpu()).reason, (await RecodeWebGPU.runComputeBenchmark()).message);
+  for (const one of RecodeWebGPU.models) said.push(one.label, one.note);
+  for (const text of said) assert.doesNotMatch(text, /[·—~]|Armed|harness|Wasm|WebGPU|VRAM|adapter/);
+});
