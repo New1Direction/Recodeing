@@ -3,7 +3,7 @@ mod detail;
 
 use super::*;
 use crate::event::{Crowd, Event, Kind, Lane, State};
-use crate::trace::{Added, Cause, Change, End, Rest, VERSION, What};
+use crate::trace::{Added, Cause, Change, End, Held, Rest, VERSION, What};
 use recode_core::{Block, Channel, Effect, Message, ModelRef, RunId, StopReason, Usage};
 use recode_store::{
     ModelCallDone, ModelCallStart, NewTake, RunOutcome, Store, ToolIntent, ToolResult,
@@ -253,8 +253,15 @@ fn a_turn(chat: &mut Chat) {
     let files = What::Files {
         run: "rn_1".into(),
         after: Some("rn_1/a".into()),
-        changed: vec![Change("a.txt".into(), None, Some("d1".into()), Some(0o644))],
-        without: Vec::new(),
+        commit: None,
+        changed: vec![Change(
+            "a.txt".into(),
+            Held::Gone,
+            Held::Git("d1".into()),
+            None,
+            Some(0o644),
+        )],
+        doubt: Vec::new(),
     };
     let more = request("rn_1.2", "rn_1", 2, 1, &["ms_reply", "ms_results"]);
     chat.at(4.1, 0, files)

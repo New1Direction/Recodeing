@@ -15,12 +15,14 @@
 //! - One [`Index`] is for one thread at a time. Two processes can keep the same index up to date.
 
 mod detail;
+mod files;
 mod journal;
 mod lines;
 mod view;
 mod write;
 
 pub use detail::{Body, Call, Command, RestOf};
+pub use files::{Gap, Later, Moment, Part};
 pub use view::{Agent, Filter, List, Name, Numbers, Sent, Summary, Totals, Window};
 
 use crate::trace::{self, Reading, TraceError};

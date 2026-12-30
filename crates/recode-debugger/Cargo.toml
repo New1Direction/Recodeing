@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 recode-core.workspace = true
+recode-ext.workspace = true
 recode-ffi.workspace = true
 recode-store.workspace = true
 recode-tape.workspace = true
@@ -20,6 +21,7 @@ rusqlite = { workspace = true, features = ["fallible_uint"] }
 serde.workspace = true
 # float_roundtrip: a request put together again must have the bytes, and so the hash, of the one that was sent.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha1.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

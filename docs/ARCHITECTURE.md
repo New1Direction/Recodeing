@@ -67,7 +67,7 @@ flowchart TD
 | `recode-ext` | Settings files, charts, riffs (on disk and built in, with matching and composition), presets, pedals | core |
 | `recode-studio` | The engines behind the built-in riffs: charts, diagrams, scroll scenes, page measurements, evidence checks, experiments, image providers, web reading. Decides no permission | core |
 | `recode-mcp` | MCP client behind one small trait | core, ext, ffi, tape |
-| `recode-debugger` | The Thread Debugger's data: the recording an agent writes while it works (`recode-trace@v1`), and the index that is made from it and from the journal | core, ffi, store, tape |
+| `recode-debugger` | The Thread Debugger's data: the recording an agent writes while it works (`recode-trace@v1`), and the index that is made from it and from the journal | core, ext, ffi, store, tape |
 | `recode-decider` | Adapter and offline evaluator for a local closed-choice server. The dashboard's `Auto` mode asks it which way to route a prompt; the agent does not use it. See its README for limits | core |
 | `recode-tools` | The built-in tools (`docs/TOOLS.md`), and the browser that opens a project's pages | core, ext, ffi, gate, tape |
 | `recode-press` | Pressings: pages agents publish, kept with every version and served sandboxed | core, tape |

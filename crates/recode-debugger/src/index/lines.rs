@@ -1,9 +1,9 @@
 //! From the lines of a recording to events.
 
 use super::write::{Actor, New, Writer, mark};
-use super::{Changed, IndexError, LINES_AT_ONCE, Reading, Result};
+use super::{Changed, LINES_AT_ONCE, Reading, Result};
 use crate::event::{Kind, Lane, State};
-use crate::trace::{self, Added, Cause, Change, End, Line, Rest, TraceError, What};
+use crate::trace::{self, Added, Cause, End, Line, Rest, TraceError, What};
 use recode_core::Usage;
 use rusqlite::{OptionalExtension as _, params};
 use std::path::Path;
@@ -22,7 +22,7 @@ fn state_of(end: End) -> State {
 }
 
 /// The run and the call in `<run>/<call>`, or in `<run>/<call>@<helper>`.
-fn call_in(id: &str, by: u32) -> (&str, &str) {
+pub(super) fn call_in(id: &str, by: u32) -> (&str, &str) {
     let (run, call) = id.split_once('/').unwrap_or(("", id));
     let of_helper = (by != 0).then(|| format!("@{by}"));
     let call = of_helper
@@ -287,10 +287,14 @@ impl Writer<'_> {
             What::Start { .. } => self.project_began(at, &what)?,
             What::Files {
                 after,
+                commit,
                 changed,
-                without,
+                doubt,
                 ..
-            } => self.files_changed(at, by, after.as_deref(), &changed, &without)?,
+            } => {
+                let (after, commit) = (after.as_deref(), commit.as_deref());
+                self.looked((at, by), after, commit, &changed, &doubt)?;
+            }
             What::Cut { how, before, after } => {
                 let label = match (before, after) {
                     (Some(before), Some(after)) => format!("{before} to {after} tokens"),
@@ -430,12 +434,12 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn turn(&self) -> Option<i64> {
+    pub(super) fn turn(&self) -> Option<i64> {
         self.live.progress.turn.as_ref().map(|(turn, _)| *turn)
     }
 
     /// The turn of `run`, which begins now when its own line is missing.
-    fn turn_of(&mut self, run: &str, at: u64) -> Result<i64> {
+    pub(super) fn turn_of(&mut self, run: &str, at: u64) -> Result<i64> {
         if let Some((turn, known)) = &self.live.progress.turn
             && known == run
         {
@@ -622,67 +626,13 @@ impl Writer<'_> {
         Ok(links)
     }
 
-    fn project_began(&mut self, at: u64, what: &What<'_>) -> Result<()> {
-        let What::Start { run, .. } = what else {
-            return Ok(());
-        };
-        let turn = self.turn_of(run, at)?;
-        let said = serde_json::to_string(what).map_err(|error| IndexError::Files(error.into()))?;
-        self.db
-            .prepare_cached(
-                "INSERT OR IGNORE INTO beginnings (turn, event, said) VALUES (?1, ?2, ?3)",
-            )?
-            .execute(params![turn, self.next_id() - 1, said])?;
-        Ok(())
-    }
-
-    fn files_changed(
-        &mut self,
-        at: u64,
-        by: u32,
-        after: Option<&str>,
-        changed: &[Change<'_>],
-        without: &[trace::Text<'_>],
-    ) -> Result<()> {
-        if changed.is_empty() && without.is_empty() {
-            return Ok(());
-        }
-        let turn = self.turn();
-        let parent = match after {
-            None => turn,
-            Some(id) => self.call_of_turn(turn, by, call_in(id, by).1)?.or(turn),
-        };
-        let mut names = changed.iter().map(|change| &change.0).chain(without);
-        let first = names.next().map(|name| name.to_string());
-        let label = match (first, names.count()) {
-            (Some(first), 0) => first,
-            (Some(first), more) => format!("{first} and {more} more"),
-            (None, _) => String::new(),
-        };
-        let new = New {
-            by,
-            turn,
-            parent,
-            label: &label,
-            ..New::at(Kind::Files, at)
-        };
-        let event = self.add(new, Some(at), State::Done)?;
-        let mut put = self.db.prepare_cached(
-            "INSERT OR IGNORE INTO changes (event, path, before, after, mode, kept) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?;
-        for Change(path, before, now, mode) in changed {
-            put.execute(params![event, path, before, now, mode, true])?;
-        }
-        for path in without {
-            let nothing = None::<String>;
-            put.execute(params![event, path, nothing, nothing, None::<u32>, false])?;
-        }
-        Ok(())
-    }
-
     /// The call of a turn by its id, also when it has ended.
-    fn call_of_turn(&self, turn: Option<i64>, by: u32, call: &str) -> Result<Option<i64>> {
+    pub(super) fn call_of_turn(
+        &self,
+        turn: Option<i64>,
+        by: u32,
+        call: &str,
+    ) -> Result<Option<i64>> {
         let mut read = self.db.prepare_cached(
             "SELECT id FROM events WHERE mark = ?1 AND of = ?2 AND turn IS ?3 AND by = ?4 AND kind = 3 \
              ORDER BY id DESC LIMIT 1",

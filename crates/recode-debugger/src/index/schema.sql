@@ -154,21 +154,36 @@ CREATE TABLE commands (
     peak  INTEGER
 ) STRICT;
 
--- How the project was before a turn's first call that may change files, as JSON.
+-- How the project was as a turn began, as the JSON of the line.
 CREATE TABLE beginnings (
-    turn  INTEGER PRIMARY KEY,
-    event INTEGER NOT NULL,
-    said  TEXT NOT NULL
+    turn INTEGER PRIMARY KEY,
+    said TEXT NOT NULL
 ) STRICT;
 
+-- The looks at the project during a turn.
+CREATE TABLE looks (
+    id    INTEGER PRIMARY KEY,
+    turn  INTEGER,
+    -- The call it was taken after, or else the event that had come last.
+    after INTEGER NOT NULL,
+    -- Its own event. NULL when nothing had changed.
+    event INTEGER,
+    -- The commit that is checked out, when that is another one.
+    head  TEXT,
+    -- Folders of which nobody knows what is in them, as JSON.
+    doubt TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX looks_by_turn ON looks (turn);
+
+-- What was in a file before and is in it now, as JSON.
 CREATE TABLE changes (
-    event  INTEGER NOT NULL,
-    path   TEXT NOT NULL,
-    before TEXT,
-    after  TEXT,
-    mode   INTEGER,
-    -- 0 when there is no copy of what is in it now.
-    kept   INTEGER NOT NULL,
+    event       INTEGER NOT NULL,
+    path        TEXT NOT NULL,
+    before      TEXT NOT NULL,
+    now         TEXT NOT NULL,
+    mode_before INTEGER,
+    mode        INTEGER,
     PRIMARY KEY (event, path)
 ) STRICT, WITHOUT ROWID;
 

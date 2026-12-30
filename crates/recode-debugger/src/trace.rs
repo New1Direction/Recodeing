@@ -22,7 +22,7 @@
 
 mod what;
 
-pub use what::{Added, Cause, Change, End, Kept, Rest, Text, What};
+pub use what::{Added, At, Cause, Change, End, Held, Kept, Rest, Text, What, Why};
 
 use crate::bodies::Bodies;
 use recode_core::{Coded, TakeId};

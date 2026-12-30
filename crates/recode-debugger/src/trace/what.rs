@@ -64,13 +64,52 @@ pub struct Rest<'a> {
     pub settings: Option<Value>,
 }
 
-/// One file that differs: its name in the project, the digests of what was in it before and is in it now, and its
-/// permissions. No digest means that the file was not there.
+/// What was in a file at one moment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Held<'a> {
+    /// There is a copy among the [`crate::contents`].
+    Copy(Kept<'a>),
+    /// Git has it, under this id.
+    Git(Text<'a>),
+    /// Nobody has it. How long the file was and when it was written, in nanoseconds since the Unix epoch, tell whether
+    /// one that is there is still the same.
+    Without {
+        why: Why,
+        bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time: Option<i64>,
+    },
+    /// There was no such file.
+    Gone,
+}
+
+/// Why there is no copy of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// By its name it can hold credentials.
+    Private,
+    Large,
+    /// There was no room left for one.
+    Many,
+    /// It could not be read, or somebody wrote to it at that moment.
+    Unread,
+}
+
+/// A file: its name in the project, what was in it, and its permission bits. A link has the bits `0o120000` as well, and
+/// where it leads is what is in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct At<'a>(pub Text<'a>, pub Held<'a>, pub Option<u32>);
+
+/// A file that changed: its name in the project, what was in it before and what is in it now, and its permission bits
+/// before and now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change<'a>(
     pub Text<'a>,
-    pub Option<Text<'a>>,
-    pub Option<Text<'a>>,
+    pub Held<'a>,
+    pub Held<'a>,
+    pub Option<u32>,
     pub Option<u32>,
 );
 
@@ -213,33 +252,39 @@ pub enum What<'a> {
         code: Option<Text<'a>>,
     },
 
-    /// How the project was before the first call of a turn that may change files.
+    /// How the project was before a turn changed anything.
     Start {
         run: Text<'a>,
-        /// The commit it is at. `None` without a repository.
+        /// The commit that is checked out. `None` without a repository.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commit: Option<Text<'a>>,
-        /// The name of the copy of Git's list of files beside this one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        index: Option<Text<'a>>,
-        /// Files that differ from that list: what is in them now, or that they are gone.
-        own: Vec<Change<'a>>,
-        /// Files of which there is no copy, and why there cannot be one.
-        without: Vec<Text<'a>>,
-        /// How many more there are.
+        /// Folders of the project with a `/` at the end, or nothing for all of it, each with what Git calls the tree
+        /// whose files are there. `files` comes before them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trees: Vec<(Text<'a>, Text<'a>)>,
+        /// Lists of files ([`At`]) as JSON, among the [`crate::contents`]. Files that Git ignores are not in them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Kept<'a>>,
+        /// Folders with a `/` at the end of which nobody knows what is in them. `./` is the project.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        doubt: Vec<Text<'a>>,
+        /// How many files there are that are not told.
         #[serde(default, skip_serializing_if = "is_zero")]
         more: u64,
     },
-    /// Which files differ from the start of the turn after a call.
+    /// A look at the project after a call. What differs from the look before, or from the start.
     Files {
         run: Text<'a>,
-        /// The call, or `None` at the end of the turn.
+        /// The call. `None` at the end of the turn, and after a check that Recodeing ran by itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<Text<'a>>,
-        changed: Vec<Change<'a>>,
-        /// Files that changed and of which there is no copy.
+        /// The commit that is checked out, when it is another one now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<Text<'a>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        without: Vec<Text<'a>>,
+        changed: Vec<Change<'a>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        doubt: Vec<Text<'a>>,
     },
 
     /// Older parts of the conversation were left out or made shorter.
