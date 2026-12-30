@@ -1,7 +1,9 @@
 
 let atSuggestions = [];
 let atActiveIndex = 0;
-let atFilesLoaded = false;
+let atQuery = "";
+/** How old the list of files may be, in ms, before an @ asks for it again. */
+const FILES_FRESH_MS = 5_000;
 
 function hideAtPalette() {
   const pal = ui["at-palette"];
@@ -17,7 +19,7 @@ function activeAtToken() {
   if (!ta) return null;
   const cursor = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
   const before = ta.value.slice(0, cursor);
-  const m = /(?:^|\s)@([A-Za-z0-9_./-]*)$/.exec(before);
+  const m = /(?:^|\s)@(\S*)$/.exec(before);
   if (!m) return null;
   const start = cursor - m[1].length - 1;
   return { start, end: cursor, query: m[1].toLowerCase() };
@@ -27,8 +29,9 @@ function applyAtSelection(path) {
   const ta = ui.prompt;
   const tok = activeAtToken();
   if (!ta || !tok || !path) return;
-  ta.value = `${ta.value.slice(0, tok.start)}@${path} ${ta.value.slice(tok.end)}`;
-  const nextPos = tok.start + path.length + 2;
+  const name = /\s/.test(path) ? `"${path}"` : path;
+  ta.value = `${ta.value.slice(0, tok.start)}@${name} ${ta.value.slice(tok.end)}`;
+  const nextPos = tok.start + name.length + 2;
   ta.selectionStart = ta.selectionEnd = nextPos;
   hideAtPalette();
   syncPromptRows();
@@ -72,16 +75,12 @@ function updateAtPalette() {
     hideAtPalette();
     return;
   }
-  if (!atFilesLoaded && (!workspaceFilesList || workspaceFilesList.length === 0)) {
-    atFilesLoaded = true;
-    void loadFilesList().then(() => updateAtPalette());
-    return;
-  }
-  const q = tok.query;
-  atSuggestions = (workspaceFilesList || [])
-    .filter((f) => !q || String(f.path || "").toLowerCase().includes(q))
-    .slice(0, 8);
-  atActiveIndex = 0;
+  // What is known stands there at once. A file that was made since comes with the next answer.
+  if (performance.now() - filesReadAt > FILES_FRESH_MS) void readFilesList().then((came) => came && updateAtPalette());
+  const chosen = atSuggestions[atActiveIndex]?.path;
+  atSuggestions = filesLike(tok.query, 8).map(({ file }) => file);
+  atActiveIndex = Math.max(0, tok.query === atQuery ? atSuggestions.findIndex((file) => file.path === chosen) : 0);
+  atQuery = tok.query;
   renderAtPalette();
 }
 

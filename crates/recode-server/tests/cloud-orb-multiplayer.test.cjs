@@ -84,10 +84,10 @@ test("file-tour.js routes external owner/repo /librarian queries while preservin
   assert.equal(parse("/librarian parse_line_local_symbol"), null);
 });
 
-test("rebot-home.js exposes Remote agent mode alongside Chat, Walk Away, and Swarm", () => {
+test("a task from Home runs in a chat, in the background, as a swarm or on another computer", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
-  assert.match(src, /label:\s*"Remote agent"/);
-  assert.match(src, /\["swarm",\s*"chat",\s*"walkaway",\s*"orb"\]/);
+  const ways = [...src.matchAll(/^    (\w+): \{ label: "([^"]+)", starts: /gm)].map(([, way, label]) => [way, label]);
+  assert.deepEqual(ways, [["chat", "Chat"], ["walkaway", "Background"], ["swarm", "Swarm"], ["orb", "Remote agent"]]);
 });
 
 test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", () => {
@@ -134,8 +134,8 @@ test("Studio UI uses custom monochrome SVG icons (rc-icons.js) with zero color e
   }
   const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
   const toolsBlock = html.slice(html.indexOf('id="rail-tools-list"'));
-  assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background Runs must live inside collapsed Tools");
-  assert.ok(toolsBlock.includes("Background Runs"), "Walk Away renamed to Background Runs");
+  assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background runs must live inside collapsed Tools");
+  assert.ok(toolsBlock.includes("<span>Background runs</span>"), "Walk Away is called Background runs");
 });
 
 test("composer-context.js detects multi-line stack traces while ignoring normal prose pastes", () => {
@@ -296,7 +296,7 @@ test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & th
 
   assert.equal(homeQs.includes("rc-home-quick-connect"), false, "Home must not inject multi-row quick-connect card");
   assert.equal(expMode.includes("rc-builder-top-actions"), false, "Topbar must not add duplicate Preview/QR/Publish buttons");
-  assert.equal(expMode.includes("rc-biz-templates"), false, "Builder templates swap .rebot-starters in-place");
+  assert.equal(expMode.includes("rc-biz-templates"), false, "The simple view changes the first steps on Home and adds nothing");
 
   assert.match(dashCss, /data-wp-blurred="true"/);
   assert.match(dashCss, /data-theme-switching="true"/);

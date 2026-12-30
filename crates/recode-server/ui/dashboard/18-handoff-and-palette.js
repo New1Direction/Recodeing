@@ -196,306 +196,237 @@ function attachSplitter({ el, onDrag, onReset, onNudge }) {
   });
 }
 
-function buildCmdkCatalog() {
-  const items = [
-    ...(globalThis.RecodeAgentReady?.extraCmdkItems?.() || []),
-    {
-      title: layoutState.railCollapsed ? "Show Navigation Sidebar" : "Hide Navigation Sidebar",
-      desc: "Toggle left navigation rail (⌘B)",
-      cat: "Layout",
-      keywords: "sidebar left rail collapse toggle",
-      run: () => toggleRail(),
-    },
-    {
-      title: appShell?.classList.contains("inspector-collapsed")
-        ? "Show Details Inspector"
-        : "Hide Details Inspector",
-      desc: "Toggle right session details drawer (⌘I)",
-      cat: "Layout",
-      keywords: "inspector right details drawer toggle",
-      run: () => toggleInspector(),
-    },
-    {
-      title: "Toggle Focus Mode (Hide Both Sidebars)",
-      desc: "Collapse or restore both left rail and right inspector",
-      cat: "Layout",
-      keywords: "focus zen fullscreen collapse sidebars",
-      run: () => toggleFocusMode(),
-    },
-    {
-      title: "Reset All Pane Sizes",
-      desc: "Restore default sidebar widths and split ratios",
-      cat: "Layout",
-      keywords: "reset width resize splitter default",
-      run: () => resetLayoutSizes(),
-    },
-    {
-      title: "Split Right: Browser (Field)",
-      desc: "Pin Field and its WebMCP tools side by side (⌘\\)",
-      cat: "Split",
-      keywords: "split field browser webmcp tab side",
-      run: () => setSplitView("field"),
-    },
-    {
-      title: "Split Right: Claude & Codex CLI",
-      desc: "Run embedded CLI side-by-side with your thread",
-      cat: "Split",
-      keywords: "split claude codex cli terminal side",
-      run: () => setSplitView("cli"),
-    },
-    {
-      title: "Split Right: Instant Sandbox",
-      desc: "View Linux VM sandbox side-by-side with your thread",
-      cat: "Split",
-      keywords: "split sandbox vm side",
-      run: () => setSplitView("sandbox"),
-    },
-    {
-      title: "Run WebGPU WGSL Compute Benchmark",
-      desc: "Dispatch real tiled matrix multiply compute shader on local GPU (/webgpu bench)",
-      cat: "WebGPU",
-      keywords: "webgpu gpu wgsl shader compute benchmark",
-      run: () => {
-        openModelsModal();
-        void runWebGpuBenchUi();
-      },
-    },
-    {
-      title: "Verify recode-wasm Browser Harness",
-      desc: "Load the WebAssembly virtual workspace (/wasm)",
-      cat: "Wasm",
-      keywords: "wasm recode-wasm browser os opfs",
-      run: () => {
-        openModelsModal();
-        void verifyWasmUi();
-      },
-    },
-    {
-      title: "Open Files & Editor",
-      desc: "Browse workspace files, edit code, or import GitHub repos & folders (/files)",
-      cat: "Files",
-      keywords: "files editor tree code import github zip",
-      run: () => switchView("files"),
-    },
-    {
-      title: "Split with Files & Editor",
-      desc: "Inspect & edit code files side-by-side with your thread (/split files)",
-      cat: "Split",
-      keywords: "split files editor side by side",
-      run: () => setSplitView("files"),
-    },
-    {
-      title: "Import Project into Browser OS",
-      desc: "Open local folder, public GitHub repo, or .zip archive (/import)",
-      cat: "Files",
-      keywords: "import github repo folder zip clone",
-      run: () => {
-        switchView("files");
-        if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
-        ui["import-gh-input"]?.focus();
-      },
-    },
-    {
-      title: "Export Browser Workspace (.zip)",
-      desc: "Download all OPFS / recode-wasm workspace files locally (/export)",
-      cat: "Workspace",
-      keywords: "export zip download workspace opfs",
-      run: () => void exportBrowserZipUi(),
-    },
-    {
-      title: "Keyboard Shortcuts & Quick Guide",
-      desc: "View keyboard shortcuts, slash commands, and quick tips (?)",
-      cat: "Help",
-      keywords: "shortcuts help keys guide quickstart",
-      run: () => openShortcutsModal(),
-    },
-    {
-      title: "Pressings: Published Pages",
-      desc: "Pages agents publish for you, with every version, kept on this Mac",
-      cat: "Project",
-      keywords: "pressings pages artifacts publish gallery versions",
-      run: () => switchView("pressings"),
-    },
-    {
-      title: "Plugins: Capability-Gated Apps",
-      desc: "Install and manage SHA-256 hash-bound full-stack plugins with SQLite & SSE",
-      cat: "Project",
-      keywords: "plugins apps extensions grants capabilities sqlite pressings",
-      run: () => void window.RecodePlugins?.open(),
-    },
-    {
-      title: "Co-op Browser: Live Stream & Click-to-Annotate",
-      desc: "Open live browser split pane and toggle DOM Click-to-Annotate pins",
-      cat: "Browser",
-      keywords: "coop browser live stream annotate pin dom screenshot",
-      run: () => {
-        setSplitView("field");
-        window.RecodeCoopBrowser?.toggleAnnotate();
-      },
-    },
-    {
-      title: "Pause / Resume Active Agent Turn",
-      desc: "Suspend or resume the running agent mid-turn without losing context",
-      cat: "Agent",
-      keywords: "pause resume suspend takeover mid-turn",
-      run: () => window.RecodeCoopBrowser?.toggleAgentPause(),
-    },
-    {
-      title: "Coordinator Board: Unified Worktree Kanban & Inbox",
-      desc: "Inspect all worktrees, swarms, walk away runs, plugin grants & inline diff reviews",
-      cat: "Workspace",
-      keywords: "coordinator kanban board inbox worktree review comments",
-      run: () => void window.RecodeCoordinator?.open(),
-    },
-    {
-      title: "Voice Orb & Roam Controls (RBAC Shares, Push, Background CU)",
-      desc: "Open local CPU Voice Orb, mint scoped RBAC share links, configure PWA Push & Computer Use",
-      cat: "Workspace",
-      keywords: "voice orb roam share rbac multiplayer push pwa computer use",
-      run: () => void window.RecodeRoamVoice?.open(),
-    },
-    {
-      title: "Climb: Project Scores",
-      desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
-      cat: "Project",
-      keywords: "uphill climb score metrics targets benchmark size speed tests opportunities",
-      run: () => openClimb(),
-    },
-    {
-      title: "Pick an Element to Style",
-      desc: "Click any part of the page to see its rules and set exact values (or ⌥-click it)",
-      cat: "Appearance",
-      keywords: "pick inspect style css element colour color padding size set",
-      run: () => globalThis.RecodePick?.start(),
-    },
-    {
-      title: "Handoff Current Thread to Fresh Thread",
-      desc: "Distill context & recent files into a new clean thread (/handoff)",
-      cat: "Rebot",
-      keywords: "handoff new thread compact carry branch",
-      run: () => void performThreadHandoff(""),
-    },
-    {
-      title: "Ask Oracle (Deep Reasoning)",
-      desc: "Seed /oracle consultation prompt in composer (/oracle)",
-      cat: "Rebot",
-      keywords: "oracle deep reason architecture debug",
-      run: () => void runOracleConsultation(""),
-    },
-  ];
+// Search (⌘K): the chats, the files, the screens and what can be done here, in one list.
+
+/** What the screens are for, in the order of the side bar, with the key and other words for them. */
+const SCREENS = [
+  ["session", "The chat you have open", "⌘1", "conversation thread message"],
+  ["files", "Look at and change the files of this folder", "⌘7", "editor code tree explorer"],
+  ["swarms", "Several agents on one task", "", "team parallel agents"],
+  ["pressings", "Pages that agents published for you", "", "artifacts published versions gallery"],
+  ["bots", "Agents that keep working on a project", "", "schedule slack always assistant"],
+  ["swarm", "AGENTS.md, skills, tools and which model does what", "⌘3", "toolbox hooks routing orchestration"],
+  ["sandbox", "Try commands in a separate copy of your project", "⌘4", "linux vm machine"],
+  ["field", "The browser that agents use", "⌘6", "web page webmcp field"],
+  ["cli", "Claude Code, Codex or Pi in a terminal", "⌘5", "command line shell"],
+  ["labs", "Compare models, and jobs on a schedule", "", "arena automations cron"],
+  ["sessions", "Every chat of this folder", "⌘2", "saved sessions past conversations"],
+];
+
+/** All that Search offers except the files, of which there may be thousands. The order is the one of the empty search. */
+function searchEntries() {
+  const all = [];
+  const of = (kind) => (title, detail, words, run, keys = "") => all.push({ kind, title, detail, words, run, keys });
+  const [chat, screen, action, command, theme] = ["Chat", "Screen", "Action", "Command", "Theme"].map(of);
+  const press = (id) => () => document.getElementById(id)?.click();
+  const parts = globalThis;
+
+  for (const { key, title, does, about } of allChats()) {
+    if (key !== shown) chat(title, does, about, () => goToChat(key));
+  }
+
+  const views = getViewMap();
+  screen("Home", "What needs you, what is running and your last chats", "start overview dashboard", () => parts.RecodeRebotHome?.open());
+  screen("Board", "Swarms, background runs and reviews in one place", "kanban coordinator inbox", () => parts.RecodeCoordinator?.open());
+  screen("Changes", "What is different in your files", "diff git review undo", () => openChangesModal());
+  screen("Background runs", "Work that goes on while you do something else", "walk away parallel worktree spend", press("nav-walkaway"));
+  for (const [view, detail, keys, words] of SCREENS) screen(views[view].label, detail, words, () => switchView(view), keys);
+  screen("Plugins", "Small apps, each with only the rights you give it", "extensions apps", () => parts.RecodePlugins?.open());
+
+  action("New chat", "The others go on", "conversation fresh thread", press("rail-new-chat-btn"));
+  action("Open a folder", "Any folder on this computer", "project workspace directory switch", () => parts.RecodeRebotHome?.openFolder());
+  action("Clone a project from GitHub", "Give its owner and name, and work on it here", "add project repo repository", () => parts.RecodeCloudOnboard?.openAddProject());
+  action("Choose a model", "Your plans, your keys and the models on this computer", "connect chatgpt claude deepseek openai gemini api key provider switch", () => openModelsModal());
+  action("What the agent may do", "Ask first, this project or full access", "permissions safety allow auto approve sandbox network internet", press("perm-trigger"));
+  action("What needs me?", "A short answer about what waits for you", "status briefing summary voice", () => void askWhatNeedsMe());
+  action("Continue in a new chat", "Takes a short summary of this one along", "handoff compact carry branch", () => void performThreadHandoff(""));
+  action("Get a second opinion", "A careful answer that changes nothing", "oracle deep reason architecture debug", () => void runOracleConsultation(""));
+  action("Pause or resume the agent", "Nothing is lost in between", "suspend takeover", () => parts.RecodeCoopBrowser?.toggleAgentPause());
+  action("Appearance", "Colors, text and pictures behind the page", "theme style font dark light", () => openThemePopover());
+  action("Restyle one part of the page", "Pick it, or hold ⌥ and click it", "inspect css element color padding size", () => parts.RecodePick?.start());
+  action(`${layoutState.railCollapsed ? "Show" : "Hide"} the side bar`, "", "sidebar left rail collapse toggle", () => toggleRail(), "⌘B");
+  action(`${appShell?.classList.contains("inspector-collapsed") ? "Show" : "Hide"} the session details`, "", "inspector right drawer toggle", () => toggleInspector(), "⌘I");
+  action("Focus on the chat", "Hides both side panels, or brings them back", "zen fullscreen sidebars", () => toggleFocusMode());
+  action("Reset the panel sizes", "", "width resize splitter default", () => resetLayoutSizes());
+  const beside = [["field", "Browser", "⌘\\"], ["files", "Files"], ["cli", "CLI"], ["sandbox", "Sandbox"]];
+  for (const [view, name, keys] of beside) action(`${name} beside the chat`, "", "split side by side pane", () => setSplitView(view), keys);
   if (layoutState.splitView) {
-    items.unshift(
-      {
-        title: "Close Split Pane",
-        desc: "Return to single full-width view",
-        cat: "Split",
-        keywords: "close off single unsplit",
-        run: () => setSplitView("off"),
-      },
-      {
-        title: "Swap Split Panes Left / Right",
-        desc: "Swap active primary and secondary split tabs",
-        cat: "Split",
-        keywords: "swap flip panes",
-        run: () => swapSplitPanes(),
-      },
-    );
+    action("Close the second pane", "", "split off single", () => setSplitView("off"));
+    action("Swap the two panes", "", "split flip left right", () => swapSplitPanes());
   }
-  const viewEntries = [
-    ["session", "Current thread", "⌘1"],
-    ["sessions", "Saved sessions", "⌘2"],
-    ["swarm", "Orchestration", "⌘3"],
-    ["sandbox", "Instant Sandbox", "⌘4"],
-    ["cli", "Claude & Codex CLI", "⌘5"],
-    ["field", "Browser (Field)", "⌘6"],
-    ["files", "Files & Editor", "⌘7"],
-  ];
-  for (const [id, label, keyHint] of viewEntries) {
-    items.push({
-      title: `Switch to ${label}`,
-      desc: `Open ${label} workspace (${keyHint})`,
-      cat: "View",
-      keywords: `view tab switch ${id} ${label}`,
-      run: () => switchView(id),
-    });
+  action("Comment on a page in the browser", "Click any part of it to leave a note", "coop annotate pin screenshot", () => {
+    setSplitView("field");
+    parts.RecodeCoopBrowser?.toggleAnnotate();
+  });
+  action("Voice, sharing and notifications", "Talk to it, share this session, get told when it is done", "voice orb roam share push multiplayer", () => void parts.RecodeRoamVoice?.open());
+  action("Alerts on your phone", "Through ntfy, Discord or Slack", "push notifications ping iphone android", () => {
+    parts.RecodeRebotHome?.open();
+    void parts.RecodeCloudOnboard?.openPhoneAlerts();
+  });
+  action("Send a test alert", "To see that they reach you", "ping push notification phone verify", () => void sendTestAlert());
+  action("Create a preview link", "Share what you are building and collect comments on it", "portal live url dev port tap", () => parts.RecodeRebotHome?.openNewPortal());
+  action("Create an always-on app", "A small web app that keeps running on your server", "new box host service dashboard wiki", () => parts.RecodeRebotHome?.openNewBox());
+  action("Connect a Mac for builds", "For apps that only a Mac can build", "mini satellite enroll ios xcode runner tailscale", () => parts.RecodeRebotHome?.openEnrollMac());
+  action("Import files", "From a folder, a public GitHub project or a .zip", "clone upload", () => {
+    switchView("files");
+    if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
+    ui["import-gh-input"]?.focus();
+  });
+  action("Download the files as a .zip", "Of the version that runs in the browser alone", "export workspace", () => void exportBrowserZipUi());
+  action("Project scores", "Exact targets for speed, size and tests", "uphill climb metrics benchmark opportunities", () => openClimb());
+  action("Test the graphics chip", "A short measurement, for models that run in the browser", "webgpu gpu shader compute benchmark", () => {
+    openModelsModal();
+    void runWebGpuBenchUi();
+  });
+  action("Check the version without a server", "Whether Recodeing can run in this browser alone", "wasm browser os", () => {
+    openModelsModal();
+    void verifyWasmUi();
+  });
+  const labels = parts.RecodeAgentReady?.isClearLabelsOn?.();
+  action(labels ? "Hide the extra button labels" : "Show a label on every button", "", "clear labels accessibility vision readable text hover", () => parts.RecodeAgentReady?.setClearLabels(!labels, true));
+  const tools = document.getElementById("rail-tools-toggle")?.getAttribute("aria-expanded") === "true";
+  action(`${tools ? "Hide" : "Show"} the tools in the side bar`, "", "expand collapse folder", press("rail-tools-toggle"));
+  action("Keyboard shortcuts", "", "help keys guide quickstart", () => openShortcutsModal(), "?");
+  if (globalThis.location?.protocol === "https:") {
+    action("Copy the private link to this page", "To open it on a phone or another computer", "cloud token iphone qr tailscale url", () => void copyPrivateLink());
   }
+
   for (const cmd of window.RecodeCommands?.commands || []) {
-    items.push({
-      title: cmd.usage,
-      desc: cmd.description,
-      cat: `/${cmd.name}`,
-      keywords: `${cmd.name} ${cmd.aliases.join(" ")} ${cmd.category}`,
-      run: () => {
-        if (cmd.argHint) {
-          switchView("session");
-          if (ui.prompt) {
-            ui.prompt.value = `/${cmd.name} `;
-            updateSlashPalette();
-            ui.prompt.focus();
-          }
-        } else {
-          void executeSlashCommand({ kind: "command", name: cmd.name, args: "", raw: `/${cmd.name}` });
-        }
-      },
+    command(cmd.usage, cmd.description, `${cmd.name} ${cmd.aliases.join(" ")}`, () => {
+      if (!cmd.argHint) {
+        void executeSlashCommand({ kind: "command", name: cmd.name, args: "", raw: `/${cmd.name}` });
+        return;
+      }
+      switchView("session");
+      if (!ui.prompt) return;
+      ui.prompt.value = `/${cmd.name} `;
+      updateSlashPalette();
+      ui.prompt.focus();
     });
   }
-  for (const t of loadedThemes.slice(0, 14)) {
-    items.push({
-      title: `Theme: ${t.name}`,
-      desc: t.tagline || t.category || "Apply theme & backdrop",
-      cat: "Theme",
-      keywords: `theme style ${t.id} ${t.name}`,
-      run: () => {
-        activeThemeId = t.id;
-        activeFontOverride = null;
-        applyTheme(t, null);
-        void persistThemeSelection(t.id, null);
-      },
+  for (const one of loadedThemes) {
+    theme(one.name, one.tagline || one.category || "", `theme style ${one.id}`, () => {
+      activeThemeId = one.id;
+      activeFontOverride = null;
+      applyTheme(one, null);
+      void persistThemeSelection(one.id, null);
     });
   }
-  return items;
+  return all;
 }
 
-function renderCmdkList() {
+async function askWhatNeedsMe() {
+  globalThis.RecodeRebotHome?.open();
+  const asks = { method: "POST", credentials: "same-origin", headers: apiHeaders(true), body: JSON.stringify({ text: "What needs me?" }) };
+  const res = await fetch("/api/bots/cloud/rebot", asks).catch(() => null);
+  const data = res?.ok ? await res.json().catch(() => ({})) : {};
+  if (data.reply) showMagicToast("What needs you", safe(data.reply), "ok");
+}
+
+async function sendTestAlert() {
+  try {
+    await globalThis.RecodeCloudOnboard?.sendTestPing?.();
+  } catch (error) {
+    showMagicToast("No alerts yet", safe(error?.message || "Set them up first."), "");
+    void globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
+  }
+}
+
+async function copyPrivateLink() {
+  const token = window.sessionStorage?.getItem("recode-session-token");
+  if (!token) return showMagicToast("Nothing to copy", "Open this page with its private link first.", "error");
+  const copied = await navigator.clipboard.writeText(`${window.location.origin}/#${token}`).then(() => true, () => false);
+  showMagicToast(copied ? "Link copied" : "Not copied", copied ? "Whoever has it can use this page." : "The browser did not allow it.", copied ? "ok" : "error");
+}
+
+/** How well an entry fits what was typed: 0 when a word of that is nowhere in it. */
+function searchFit({ title, detail, kind, words }, typed) {
+  const [name, others] = [title.toLowerCase(), words.toLowerCase()];
+  const said = typed.split(/\s+/);
+  const everything = `${name} ${detail.toLowerCase()} ${kind.toLowerCase()} ${others}`;
+  if (!said.every((word) => everything.includes(word))) return 0;
+  const at = name.indexOf(typed);
+  const whole = name === typed ? 100 : at === 0 ? 60 : at < 0 ? 0 : /[a-z0-9]/.test(name[at - 1]) ? 30 : 45;
+  const fit = said.reduce((sum, word) => sum + (name.includes(word) ? 15 : 0) + (others.includes(word) ? 5 : 0), 1 + whole);
+  // Somebody who wants a command types it with its slash, in the message box.
+  return kind === "Command" && !typed.startsWith("/") ? Math.max(1, fit - 25) : fit;
+}
+
+/** What a file is worth beside the rest, by how well its path fits (see fileRank). */
+const FILE_WORTH = [75, 72, 58, 40, 20];
+
+/** What Search shows for `typed`, the likeliest first. */
+function searchFor(typed) {
+  const entries = searchEntries();
+  const want = typed.trim().toLowerCase();
+  if (!want) {
+    const most = { Chat: 5, Screen: Infinity, Action: Infinity };
+    return entries.filter(({ kind }) => (most[kind] ?? 0) > 0 && (most[kind] -= 1) >= 0);
+  }
+  const files = filesLike(want, 8, false).map(({ file: { path }, rank }) => {
+    const at = path.lastIndexOf("/") + 1;
+    const open = async () => {
+      switchView("files");
+      await openEditorFile(path);
+    };
+    return { kind: "File", title: path.slice(at), detail: path.slice(0, Math.max(0, at - 1)), run: () => void open(), keys: "", fit: FILE_WORTH[rank[0]] };
+  });
+  return [...entries.map((one) => ({ ...one, fit: searchFit(one, want) })), ...files]
+    .filter(({ fit }) => fit > 0)
+    .sort((a, b) => b.fit - a.fit)
+    .slice(0, 40);
+}
+
+const SEARCH_GROUPS = { Chat: "Recent chats", Screen: "Go to", Action: "Actions" };
+
+function drawSearch() {
   const list = ui["cmdk-list"];
   if (!list) return;
-  const q = safe(ui["cmdk-input"]?.value || "").trim().toLowerCase();
-  const catalog = buildCmdkCatalog();
-  cmdkItems = globalThis.RecodeAgentReady?.filterCmdk
-    ? globalThis.RecodeAgentReady.filterCmdk(catalog, q)
-    : q ? catalog.filter((i) => `${i.title} ${i.desc} ${i.cat} ${i.keywords}`.toLowerCase().includes(q)) : catalog;
-  if (cmdkActiveIndex >= cmdkItems.length) cmdkActiveIndex = 0;
+  const typed = safe(ui["cmdk-input"]?.value || "").trim();
+  cmdkItems = searchFor(typed);
   list.replaceChildren();
-  if (cmdkItems.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "cmdk-empty";
-    empty.textContent = "No matching commands, panes, or themes.";
-    list.append(empty);
-    return;
-  }
-  cmdkItems.slice(0, 24).forEach((item, idx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = `cmdk-opt-${idx}`;
-    btn.className = `cmdk-item${idx === cmdkActiveIndex ? " active" : ""}`;
-    btn.setAttribute("role", "option");
-    btn.setAttribute("aria-selected", idx === cmdkActiveIndex ? "true" : "false");
-    const main = document.createElement("div");
-    main.className = "cmdk-item-main";
-    const strong = document.createElement("strong");
-    strong.textContent = safe(item.title);
-    const sub = document.createElement("span");
-    sub.textContent = safe(item.desc);
-    main.append(strong, sub);
-    const cat = document.createElement("span");
-    cat.className = "cmdk-cat";
-    cat.textContent = safe(item.cat);
-    btn.append(main, cat);
-    btn.addEventListener("click", () => { closeCmdk(); item.run(); });
-    list.append(btn);
-    if (idx === cmdkActiveIndex) btn.scrollIntoView?.({ block: "nearest" });
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = safe(text);
+    return node;
+  };
+  if (cmdkItems.length === 0) list.append(make("p", "cmdk-empty", `Nothing found for “${typed}”`));
+  cmdkItems.forEach((one, at) => {
+    // Without words the list is in groups. With them the likeliest is first, whatever it is.
+    if (!typed && one.kind !== cmdkItems[at - 1]?.kind) list.append(make("p", "cmdk-group", SEARCH_GROUPS[one.kind]));
+    const row = make("button", "cmdk-item", "");
+    row.type = "button";
+    row.id = `cmdk-opt-${at}`;
+    row.setAttribute("role", "option");
+    row.append(make("strong", "", one.title), make("span", "cmdk-detail", one.detail));
+    if (one.keys) row.append(make("kbd", "", one.keys));
+    else if (typed) row.append(make("span", "cmdk-cat", one.kind));
+    row.addEventListener("click", () => chooseFound(one));
+    row.addEventListener("pointermove", () => at !== cmdkActiveIndex && markFound(at, false));
+    list.append(row);
   });
-  ui["cmdk-input"]?.setAttribute("aria-activedescendant", `cmdk-opt-${cmdkActiveIndex}`);
+  markFound(0);
+}
+
+/** Row `at` is the one that Enter opens. */
+function markFound(at, intoView = true) {
+  cmdkActiveIndex = at;
+  const input = ui["cmdk-input"];
+  input?.removeAttribute("aria-activedescendant");
+  for (const row of ui["cmdk-list"].querySelectorAll(".cmdk-item")) {
+    const is = row.id === `cmdk-opt-${at}`;
+    row.classList.toggle("active", is);
+    row.setAttribute("aria-selected", is ? "true" : "false");
+    if (!is) continue;
+    input?.setAttribute("aria-activedescendant", row.id);
+    if (intoView) row.scrollIntoView?.({ block: "nearest" });
+  }
+}
+
+function chooseFound(one) {
+  closeCmdk();
+  one?.run();
 }
 
 function openShortcutsModal() {
@@ -523,20 +454,30 @@ ui["shortcuts-modal"]?.addEventListener("click", (event) => {
   if (event.target === ui["shortcuts-modal"]) closeShortcutsModal();
 });
 
+/** What had the focus before Search was opened. It gets it back, with the cursor where it was. */
+let beforeSearch = null;
+
 function openCmdk() {
   const modal = ui["cmdk-modal"];
   if (!modal) return;
   closeTransientPopovers("cmdk-modal");
-  cmdkActiveIndex = 0;
+  beforeSearch = document.activeElement;
   if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
-  renderCmdkList();
   modal.hidden = false;
+  drawSearch();
   ui["cmdk-input"]?.focus();
+  if (performance.now() - filesReadAt < FILES_FRESH_MS) return;
+  void readFilesList().then((came) => {
+    // Somebody who moves through the rows is not disturbed.
+    if (came && !modal.hidden && ui["cmdk-input"]?.value && cmdkActiveIndex === 0) drawSearch();
+  });
 }
 
 function closeCmdk() {
-  if (!ui["cmdk-modal"]) return;
+  if (!ui["cmdk-modal"] || ui["cmdk-modal"].hidden) return;
   ui["cmdk-modal"].hidden = true;
+  beforeSearch?.focus?.();
+  beforeSearch = null;
 }
 
 function initLayoutInteractions() {
@@ -619,27 +560,15 @@ function initLayoutInteractions() {
   ui["cmdk-modal"]?.addEventListener("click", (event) => {
     if (event.target === ui["cmdk-modal"]) closeCmdk();
   });
-  ui["cmdk-input"]?.addEventListener("input", () => {
-    cmdkActiveIndex = 0;
-    renderCmdkList();
-  });
+  ui["cmdk-input"]?.addEventListener("input", drawSearch);
   ui["cmdk-input"]?.addEventListener("keydown", (event) => {
-    const shownCount = Math.min(cmdkItems.length, 24);
-    if (event.key === "ArrowDown" && shownCount > 0) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step && cmdkItems.length > 0) {
       event.preventDefault();
-      cmdkActiveIndex = (cmdkActiveIndex + 1) % shownCount;
-      renderCmdkList();
-    } else if (event.key === "ArrowUp" && shownCount > 0) {
+      markFound((cmdkActiveIndex + step + cmdkItems.length) % cmdkItems.length);
+    } else if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
-      cmdkActiveIndex = (cmdkActiveIndex - 1 + shownCount) % shownCount;
-      renderCmdkList();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      const chosen = cmdkItems[cmdkActiveIndex] || cmdkItems[0];
-      if (chosen) {
-        closeCmdk();
-        chosen.run();
-      }
+      if (cmdkItems[cmdkActiveIndex]) chooseFound(cmdkItems[cmdkActiveIndex]);
     }
   });
   window.addEventListener("resize", () => syncSplitLayout());

@@ -184,10 +184,10 @@ test("rebot-home hides cloud-server cards and zero-stat walls on local loopback"
   }
 
   const localText = await runHome("http:", "127.0.0.1");
-  assert.match(localText, /What should we build\?/);
-  assert.match(localText, /Background branch/);
-  assert.match(localText, /Projects/);
-  assert.match(localText, /Recent sessions/);
+  assert.match(localText, /What are we building\?/);
+  assert.match(localText, /Background/);
+  assert.match(localText, /Folders/);
+  assert.match(localText, /Recent chats/);
   assert.match(localText, /Fix media player/);
   assert.doesNotMatch(localText, /Preview links/);
   assert.doesNotMatch(localText, /Always-on apps/);

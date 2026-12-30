@@ -252,8 +252,8 @@ pre,
 
    Corners follow the theme's own radius: --r-1 inside a part, --r-2 on a part, --r-3 on what holds parts, and --r-4 on the
    message box and what covers the page. */
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .threads-spawn-btn, .threads-filter-btn,
-  .rebot-send-btn, .rebot-icon-btn, .rebot-flat-action, .rebot-proj-chip, .rebot-project-pill, .sandbox-quick-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+  .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill) {
   --b-fill: var(--fill);
   --b-on: var(--fill-on);
@@ -286,8 +286,7 @@ pre,
     filter 0.14s ease;
 }
 
-:is(.btn-xs, .button.btn-xs, .wa-btn.sm, .pill-btn, .threads-filter-btn, .rebot-icon-btn, .rebot-flat-action, .rebot-proj-chip,
-  .rebot-project-pill, .sandbox-quick-btn, .editor-ghost-btn, .files-chip-btn, .wa-toggle-pill, .button.icon-btn,
+:is(.btn-xs, .button.btn-xs, .wa-btn.sm, .pill-btn, .threads-filter-btn, .sandbox-quick-btn, .editor-ghost-btn, .files-chip-btn, .wa-toggle-pill, .button.icon-btn,
   .button.crumb-project-btn) {
   height: 28px;
   min-height: 28px;
@@ -302,7 +301,7 @@ pre,
   font-size: 11.5px;
 }
 
-:is(.button.icon-btn, .rebot-icon-btn) {
+:is(.button.icon-btn) {
   width: 28px;
   min-width: 28px;
   padding: 0;
@@ -314,14 +313,14 @@ pre,
   padding: 0;
 }
 
-:is(.pill-btn, .rebot-icon-btn, .rebot-flat-action, .files-icon-btn, .entry-action-btn, .editor-ghost-btn,
+:is(.pill-btn, .files-icon-btn, .entry-action-btn, .editor-ghost-btn,
   .wa-btn.ghost, .wa-btn.danger-ghost, .button.icon-btn, .button.crumb-project-btn) {
   --b-fill: transparent;
   --b-edge: transparent;
   --b-ink: var(--muted);
 }
 
-:is(.button.primary, .wa-btn.primary, .mp-btn.is-primary, .threads-spawn-btn, .rebot-send-btn) {
+:is(.button.primary, .wa-btn.primary, .mp-btn.is-primary, .threads-spawn-btn) {
   --b-fill: var(--mint);
   --b-on: var(--mint);
   --b-edge: transparent;
@@ -334,13 +333,13 @@ pre,
   --b-ink: var(--coral);
 }
 
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .threads-spawn-btn, .threads-filter-btn,
-  .rebot-send-btn, .rebot-icon-btn, .rebot-flat-action, .rebot-proj-chip, .rebot-project-pill, .sandbox-quick-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+  .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill):hover:not(:disabled) {
   background: var(--b-on);
 }
 
-:is(.pill-btn, .rebot-icon-btn, .rebot-flat-action, .files-icon-btn, .entry-action-btn, .editor-ghost-btn,
+:is(.pill-btn, .files-icon-btn, .entry-action-btn, .editor-ghost-btn,
   .wa-btn.ghost, .button.icon-btn, .button.crumb-project-btn):is(:hover:not(:disabled), [aria-expanded="true"]) {
   --b-ink: var(--text);
 }
@@ -350,18 +349,18 @@ pre,
   --b-ink: var(--coral);
 }
 
-:is(.button.primary, .wa-btn.primary, .mp-btn.is-primary, .threads-spawn-btn, .rebot-send-btn):hover:not(:disabled) {
+:is(.button.primary, .wa-btn.primary, .mp-btn.is-primary, .threads-spawn-btn):hover:not(:disabled) {
   filter: brightness(1.08);
 }
 
-:is(.mic-pill.is-recording, .rebot-icon-btn.is-listening) {
+:is(.mic-pill.is-recording, ) {
   --b-fill: var(--coral-soft);
   --b-ink: var(--coral);
 }
 
 /* What is switched on, or open. */
 :is(.button:not(.primary), .wa-btn:not(.primary), .threads-filter-btn, .editor-ghost-btn, .files-icon-btn, .files-chip-btn,
-  .wa-toggle-pill, .rebot-proj-chip):is(.active, .is-active, .is-current, [aria-pressed="true"]) {
+  .wa-toggle-pill):is(.active, .is-active, .is-current, [aria-pressed="true"]) {
   --b-fill: var(--mint-soft);
   --b-on: var(--mint-soft);
   --b-edge: var(--mint-border);
@@ -387,8 +386,8 @@ pre,
   --b-ink: var(--text);
 }
 
-:is(.button, .wa-btn, .mp-btn, .pill-btn, .threads-spawn-btn, .threads-filter-btn,
-  .rebot-send-btn, .rebot-icon-btn, .rebot-flat-action, .rebot-proj-chip, .rebot-project-pill, .sandbox-quick-btn,
+:is(.button, .wa-btn, .mp-btn, .pill-btn, .suggestion, .threads-spawn-btn, .threads-filter-btn,
+  .sandbox-quick-btn,
   .editor-ghost-btn, .files-chip-btn, .files-icon-btn, .entry-action-btn, .wa-toggle-pill):disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -1772,33 +1771,14 @@ input[type="checkbox"]:disabled {
   margin-top: 14px;
 }
 
+/* A first step fills the message box, so it is quieter than a button that does something at once. */
 .suggestion {
-  min-height: 34px;
-  padding: 0 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.14s ease;
+  --b-fill: transparent;
+  --b-ink: var(--muted);
 }
 
 .suggestion:hover {
-  border-color: var(--mint-border);
-  background: var(--card);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+  --b-ink: var(--text);
 }
 
 /* Timeline Entries */
@@ -5374,15 +5354,13 @@ body.is-resizing * {
   justify-content: center;
 }
 
-.cmdk-head kbd,
+.cmdk-item kbd,
 .cmdk-foot kbd {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 2px 6px;
+  font: inherit;
+  font-size: 11.5px;
+  padding: 1px 5px;
   border-radius: var(--r-1);
-  border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--fill);
   color: var(--muted);
 }
 
@@ -5452,7 +5430,7 @@ body.is-resizing * {
 }
 
 .cmdk-dialog {
-  width: min(620px, 100%);
+  width: min(640px, 100%);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--r-4);
@@ -5463,107 +5441,106 @@ body.is-resizing * {
 }
 
 .cmdk-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border-soft);
 }
 
 .cmdk-head input {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   background: transparent;
   border: 0;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 15px;
   outline: none;
 }
 
 .cmdk-list {
-  max-height: min(52vh, 380px);
+  max-height: min(60vh, 460px);
   overflow-y: auto;
-  padding: 6px;
-  display: grid;
-  gap: 3px;
+  padding: 6px 8px 8px;
+}
+
+.cmdk-group {
+  margin: 0;
+  padding: 12px 10px 5px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.cmdk-group:first-child {
+  padding-top: 5px;
 }
 
 .cmdk-item {
   width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  display: flex;
+  align-items: baseline;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 7px 10px;
+  border: 0;
   border-radius: var(--r-2);
-  border: 1px solid transparent;
   background: transparent;
   color: var(--text);
   text-align: left;
 }
 
-.cmdk-item:hover,
 .cmdk-item.active {
-  background: var(--mint-soft);
-  border-color: var(--mint-border);
+  background: var(--fill-on);
 }
 
-.cmdk-item-main {
-  display: grid;
-  gap: 2px;
+.cmdk-item strong,
+.cmdk-detail {
   min-width: 0;
-}
-
-.cmdk-item-main strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.cmdk-item-main span {
-  font-size: 11.5px;
-  color: var(--muted);
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-item strong {
+  max-width: 72%;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cmdk-detail {
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .cmdk-cat {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: var(--r-1);
-  border: 1px solid var(--border-soft);
-  background: var(--bg);
+  font-size: 11.5px;
   color: var(--dim);
-  white-space: nowrap;
 }
 
 .cmdk-empty {
-  padding: 18px 12px;
+  margin: 0;
+  padding: 22px 12px;
   text-align: center;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .cmdk-foot {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 14px;
+  gap: 16px;
+  padding: 9px 18px;
   border-top: 1px solid var(--border-soft);
-  background: var(--card);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--dim);
 }
 
 .cmdk-foot span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+}
+
+/* A phone has neither the keys nor the room. */
+@media (pointer: coarse) {
+  .cmdk-foot {
+    display: none;
+  }
 }
 
 .webgpu-meta-row {

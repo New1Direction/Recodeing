@@ -1,13 +1,19 @@
 
 // ---------- Workspace File Explorer, Code Editor & Project Importers ----------
 let workspaceFilesList = [];
+/** The folder that the list, the tabs and what is typed in them are of. Null until the server has named it. */
+let filesFolder = null;
 const openEditorTabs = new Map(); // path -> { saved: string, draft: string }
+/** What was open in other folders, for the way back. */
+const leftInFolder = new Map();
 let currentEditorPath = null;
 let currentEditorSavedContent = "";
 let editorDirty = false;
 let lastEditorLineCount = 0;
 let editorHighlightRaf = 0;
-const collapsedFolders = new Set();
+/** The folders of the tree that are open, and how many lines of it are drawn at most. */
+const openFolders = new Set();
+const MOST_TREE_LINES = 1000;
 let filesChangedOnly = false;
 let filesExplorerMode = "tree";
 let filesTreeHidden = false;
@@ -240,6 +246,7 @@ function activateEditorTab(path) {
   currentEditorPath = path;
   currentEditorSavedContent = info.saved;
   const parts = path.split("/");
+  parts.slice(0, -1).forEach((_, at) => openFolders.add(parts.slice(0, at + 1).join("/")));
   lastClickedFolderPrefix = parts.length > 1 ? `${parts.slice(0, -1).join("/")}/` : "";
   hideInlineEditorBars();
   if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(path);
@@ -266,6 +273,12 @@ function closeEditorTab(path) {
     activateEditorTab(next);
     return;
   }
+  emptyEditor();
+}
+
+/** No file is open in the editor. */
+function emptyEditor() {
+  openEditorTabs.clear();
   currentEditorPath = null;
   currentEditorSavedContent = "";
   editorPreviewOpen = false;
@@ -356,7 +369,7 @@ function renderFilesTree() {
   if (ui["files-changed-only-btn"]) {
     ui["files-changed-only-btn"].classList.toggle("active", filesChangedOnly);
     const chCount = changedMap.size;
-    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Git ${chCount}` : "Git";
+    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Changed ${chCount}` : "Changed";
   }
 
   list.replaceChildren();
@@ -365,10 +378,10 @@ function renderFilesTree() {
     li.className = "saved-takes-empty";
     li.textContent =
       workspaceFilesList.length === 0
-        ? "No files in workspace."
+        ? "No files here yet."
         : filesChangedOnly
-          ? "No modified Git files match filter."
-          : "No matching files.";
+          ? "No changed files."
+          : "No file with this name.";
     list.append(li);
     return;
   }
@@ -404,8 +417,9 @@ function renderFilesTree() {
   const renderDir = (dirNode, depth) => {
     const dirNames = Array.from(dirNode.dirs.keys()).sort((a, b) => a.localeCompare(b));
     for (const name of dirNames) {
+      if (list.children.length >= MOST_TREE_LINES) return;
       const sub = dirNode.dirs.get(name);
-      const isCollapsed = !expandAll && collapsedFolders.has(sub.fullPath);
+      const isCollapsed = !expandAll && !openFolders.has(sub.fullPath);
       const depthClass = `files-depth-${Math.min(depth, 5)}`;
       const li = document.createElement("li");
       li.className = "files-dir-li";
@@ -424,8 +438,7 @@ function renderFilesTree() {
       fname.textContent = safe(sub.name);
       toggleBtn.append(chev, fname);
       toggleBtn.addEventListener("click", () => {
-        if (collapsedFolders.has(sub.fullPath)) collapsedFolders.delete(sub.fullPath);
-        else collapsedFolders.add(sub.fullPath);
+        if (!openFolders.delete(sub.fullPath)) openFolders.add(sub.fullPath);
         lastClickedFolderPrefix = `${sub.fullPath}/`;
         renderFilesTree();
       });
@@ -447,6 +460,7 @@ function renderFilesTree() {
 
     const sortedFiles = dirNode.files.slice().sort((a, b) => String(a.path || "").localeCompare(String(b.path || "")));
     for (const f of sortedFiles) {
+      if (list.children.length >= MOST_TREE_LINES) return;
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
@@ -479,6 +493,11 @@ function renderFilesTree() {
   };
 
   renderDir(root, 0);
+  if (list.children.length < MOST_TREE_LINES) return;
+  const more = document.createElement("li");
+  more.className = "saved-takes-empty";
+  more.textContent = "There is more. Type a part of the name above to find it.";
+  list.append(more);
 }
 
 function openInlineCreateFile(prefix = lastClickedFolderPrefix) {

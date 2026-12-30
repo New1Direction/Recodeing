@@ -103,7 +103,7 @@
     }
 
     const crumb = document.getElementById("breadcrumb-view");
-    if (crumb) crumb.textContent = "Background Runs";
+    if (crumb) crumb.textContent = "Background runs";
 
     ensureLoaded().then(() => {
       if (window.RecodeWalkAwayApp) window.RecodeWalkAwayApp.onShow();

@@ -42,15 +42,15 @@ async function main() {
       return data ? route.fulfill({json:data}) : route.continue();
     });
     await page.goto(url);
-    await page.locator("#project-board").waitFor();
     const home = page.locator("#home-view");
-    assert.equal(await home.locator(".rebot-mode-opt.is-active").innerText(),"Coordinator");
-    for (const label of ["Plan release","Remote build","Paused run","Choose a patch","Inspect & Bump Cap"])
+    await home.getByText("In progress",{exact:true}).waitFor();
+    assert.equal(await home.locator(".rebot-mode-opt.is-active").innerText(),"Chat");
+    for (const label of ["Plan release","Remote build","Paused run","Choose a patch","At its spending limit"])
       assert.ok((await home.innerText()).includes(label),label);
-    await home.getByText("Watch branch",{exact:true}).click();
+    await home.getByText("Watch this branch's pull request",{exact:true}).click();
     await home.getByText("1 failed",{exact:true}).waitFor();
     const picker = page.waitForEvent("filechooser");
-    await home.getByText("Import command").click();
+    await home.getByText("Import a command…",{exact:true}).click();
     await (await picker).setFiles({name:"command.json",mimeType:"application/json",
       buffer:Buffer.from(JSON.stringify({version:1,id:"audit",label:"Run review",prompt:"Review changes"}))});
     await home.getByText("Run review").click();
@@ -59,7 +59,8 @@ async function main() {
     await page.route("**/api/swarms", route => route.request().method() === "POST"
       ? route.fulfill({status:403,json:{error:"fixture stopped launch"}}) : route.fallback());
     const launch = page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname === "/api/swarms");
-    await home.locator(".rebot-send-btn").click();
+    await home.getByText("Swarm",{exact:true}).first().click();
+    await home.locator(".composer-send-btn").click();
     assert.equal((await launch).postDataJSON().goal, "Review changes");
     await page.locator("#nav-session").click();
     await page.waitForFunction(() => document.querySelector("#prompt").value === "/swarm Review changes");

@@ -22,7 +22,7 @@ function switchPage(answer) {
   const seen = { loads: [], menu: null, cleared: 0 };
   const known = [{ provider: "anthropic", model: "the-first-projects" }];
   const own = [{ provider: "anthropic", model: "the-second-projects" }];
-  const loads = ["loadChanges", "loadSavedTakes", "loadLearnSuggestions", "loadSandboxStatus", "loadThemes", "loadOrchestratorConfig"];
+  const loads = ["loadChanges", "loadSavedTakes", "loadLearnSuggestions", "loadSandboxStatus", "loadThemes", "loadOrchestratorConfig", "loadFilesList"];
   const page = new Function(
     "seen", "fetch", "availableModels",
     `const globalThis = {}, ui = {}, safe = String, apiHeaders = () => ({});
@@ -31,6 +31,7 @@ function switchPage(answer) {
      const sandboxRunning = true, appendSandboxOutput = (text) => { seen.output = text; };
      const setSandboxBanner = (text) => { seen.banner = text; };
      const clearTimelineEntries = () => { seen.cleared += 1; };
+     const leaveFolder = () => { seen.left = seen.loads.length; };
      const renderProvidersModal = () => {};
      const syncModelSwitcher = (provider, model, options) => { seen.menu = options; };
      ${loads.map((name) => `const ${name} = async (...given) => { seen.loads.push(["${name}", given]); };`).join("\n")}
@@ -59,6 +60,7 @@ test("a switch loads every page of the new project, and its models in place of t
   assert.equal(seen.banner, "", "what was said about the other project's sandbox is gone");
   assert.match(seen.output, /stays with the other project/);
   assert.equal(seen.cleared, 1);
+  assert.equal(seen.left, 0, "the files of the other project are gone before the new ones are asked for");
 });
 
 test("a switch that was refused leaves the page alone", async () => {

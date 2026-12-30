@@ -495,6 +495,8 @@ function showReady(event) {
       sugButtons[1].dataset.prompt = "Inspect the files in this workspace and explain the caching design.";
       sugButtons[1].textContent = "Inspect workspace files";
     }
+    // The demo's script has no answer to the others.
+    for (const other of Array.from(sugButtons).slice(2)) other.remove();
   }
   if (ui["orchestrator-wrap"]) {
     ui["orchestrator-wrap"].hidden = false;

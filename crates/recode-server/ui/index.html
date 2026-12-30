@@ -115,7 +115,7 @@
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
             <span>New chat</span>
           </button>
-          <button type="button" class="rail-item" id="rail-cmdk-btn" title="Search chats, screens and commands (⌘K)">
+          <button type="button" class="rail-item" id="rail-cmdk-btn" title="Search chats, files and actions (⌘K)">
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
             <span>Search</span>
             <kbd>⌘K</kbd>
@@ -131,7 +131,7 @@
             aria-selected="false"
             aria-controls="home-view"
             aria-label="Home"
-            title="Home: what needs you, running work, preview links and always-on apps"
+            title="What needs you, what is running and your last chats"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5L12 4.5l7.5 6v8a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.5 20v-6h5v6"/></svg>
             <span>Home</span>
@@ -160,7 +160,7 @@
             aria-selected="false"
             aria-controls="bots-view"
             aria-label="Bots"
-            title="Projects and settings"
+            title="Agents that keep working on a project"
             hidden
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
@@ -202,11 +202,11 @@
               role="tab"
               aria-selected="false"
               aria-controls="walkaway-view"
-              aria-label="Background Runs"
-              title="Background Runs: parallel isolated git worktrees with hard spend caps &amp; Proof Cards"
+              aria-label="Background runs"
+              title="Work that goes on while you do something else"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
-              <span>Background Runs</span>
+              <span>Background runs</span>
               <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
             </button>
             <button
@@ -217,7 +217,7 @@
               aria-selected="false"
               aria-controls="swarms-view"
               aria-label="Swarms"
-              title="Swarms: multi-agent board, roster &amp; live graph"
+              title="Several agents on one task"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12,4.4 15.6,6.5 15.6,10.7 12,12.8 8.4,10.7 8.4,6.5" fill="currentColor" fill-opacity="0.18"/><polygon points="8.4,10.7 12,12.8 12,17 8.4,19.1 4.8,17 4.8,12.8"/><polygon points="15.6,10.7 19.2,12.8 19.2,17 15.6,19.1 12,17 12,12.8"/><circle cx="12" cy="12.8" r="1.4" fill="currentColor" stroke="none"/></svg>
               <span>Swarms</span>
@@ -232,7 +232,7 @@
               aria-selected="false"
               aria-controls="pressings-view"
               aria-label="Pressings"
-              title="Pressings: pages agents publish"
+              title="Pages that agents published for you"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="15" rx="2"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>
               <span>Pressings</span>
@@ -245,11 +245,11 @@
               role="tab"
               aria-selected="false"
               aria-controls="swarm-view"
-              aria-label="Rules &amp; Tools (Swarm)"
-              title="Rules &amp; Tools"
+              aria-label="Rules and tools"
+              title="AGENTS.md, skills, tools and which model does what"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h9.5M18.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="16" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/></svg>
-              <span>Rules &amp; Tools</span>
+              <span>Rules and tools</span>
             </button>
 
             <button
@@ -273,7 +273,7 @@
               role="tab"
               aria-selected="false"
               aria-controls="field-view"
-              aria-label="Browser (Field)"
+              aria-label="Browser"
               title="Browser"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.800 2.600 2.800 14.400 0 17M12 3.5c-2.800 2.600-2.800 14.400 0 17"/></svg>
@@ -287,7 +287,7 @@
               role="tab"
               aria-selected="false"
               aria-controls="cli-view"
-              aria-label="Claude &amp; Codex CLI"
+              aria-label="CLI"
               title="CLI"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9.5l3 2.5-3 2.5M13 14.5h3.5"/></svg>
@@ -315,11 +315,11 @@
                 role="tab"
                 aria-selected="false"
                 aria-controls="labs-view"
-                aria-label="Arena &amp; Automations"
-                title="Arena &amp; Automations"
+                aria-label="Arena and automations"
+                title="Compare models, and jobs on a schedule"
               >
                 <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
-                <span>Arena &amp; Automations</span>
+                <span>Arena and automations</span>
               </button>
 
             </div>
@@ -332,7 +332,7 @@
             role="tab"
             aria-selected="false"
             aria-controls="saved-sessions-view"
-            aria-label="Saved sessions"
+            aria-label="History"
             title="History"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
@@ -459,7 +459,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state is-idle" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open the background runs">Background runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -793,14 +793,21 @@
                         class="suggestion"
                         data-prompt="Explain the structure of this project."
                       >
-                        Explore codebase
+                        Explain this project
+                      </button>
+                      <button
+                        type="button"
+                        class="suggestion"
+                        data-prompt="Run the tests of this project, find out why any of them fail, and fix that."
+                      >
+                        Run the tests and fix what fails
                       </button>
                       <button
                         type="button"
                         class="suggestion"
                         data-prompt="Review this project and suggest the most valuable next improvement."
                       >
-                        Suggest next step
+                        Suggest what to do next
                       </button>
                     </div>
                     <div class="onboarding-card" id="onboarding-card" hidden>
@@ -1502,7 +1509,7 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="swarm-title">Rules &amp; Tools</h1>
+                  <h1 id="swarm-title">Rules and tools</h1>
                   <p>
                     Manage AGENTS.md, scoped rules, skills, toolbox scripts, and agent routing.
                   </p>
@@ -1925,7 +1932,7 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="labs-title">Arena &amp; Automations</h1>
+                  <h1 id="labs-title">Arena and automations</h1>
                   <p>
                     Compare models side-by-side and run scheduled background jobs.
                   </p>
@@ -2775,9 +2782,9 @@
                           type="button"
                           class="files-chip-btn"
                           id="files-changed-only-btn"
-                          title="Show only modified or untracked Git files"
+                          title="Show only the files that changed"
                         >
-                          Git
+                          Changed
                         </button>
                         <button
                           type="button"
@@ -4032,7 +4039,7 @@
       id="cmdk-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Command palette"
+      aria-label="Search"
       hidden
     >
       <div class="cmdk-dialog">
@@ -4046,18 +4053,15 @@
             aria-autocomplete="list"
             autocomplete="off"
             spellcheck="false"
-            placeholder="Search actions in plain English (e.g. new preview link, background task, models)…"
-            aria-label="Search commands"
+            placeholder="Search chats, files and actions"
+            aria-label="Search chats, files and actions"
           />
-          <kbd>ESC</kbd>
         </div>
-        <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Command results"></div>
+        <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="What was found"></div>
         <div class="cmdk-foot">
-          <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-          <span><kbd>↵</kbd> Run</span>
-          <span><kbd>⌘B</kbd> Sidebar</span>
-          <span><kbd>⌘I</kbd> Details</span>
-          <span><kbd>⌘\</kbd> Split</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> to choose</span>
+          <span><kbd>↵</kbd> to open</span>
+          <span><kbd>esc</kbd> to go back</span>
         </div>
       </div>
     </div>

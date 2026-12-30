@@ -45,29 +45,38 @@
     file.click();
   }
 
-  function mount(host, area) {
-    const row = document.createElement("div");
-    row.className = "rebot-card-actions";
-    host.append(row);
+  /** The person's own commands, after the first steps that everybody gets. `foot` has the button that adds one. */
+  function mount(steps, foot, area) {
+    const own = document.createElement("span");
+    own.className = "home-own-steps";
+    steps.append(own);
     function save() {
       render();
       try { sessionStorage.setItem(key, JSON.stringify(list())); }
       catch { window.alert("Commands will be lost on reload."); }
     }
     function render() {
-      row.replaceChildren(button("Import command", () => pick(".json", async file => {
-        if (file.size > 32768 || commands.size >= 24) throw new Error("Limit of 24 commands, 32 KB each.");
-        register(JSON.parse(await file.text()));
-        save();
-      })));
-      for (const item of list()) {
-        row.append(button(item.label, () => {
+      own.replaceChildren(...list().flatMap((item) => {
+        const use = button(item.label, () => {
           area.value = [area.value, item.prompt].filter(Boolean).join("\n");
           area.dispatchEvent(new Event("input", { bubbles: true }));
           area.focus();
-        }), button("Remove " + item.id, () => { commands.delete(item.id); save(); }));
-      }
+        });
+        use.className = "suggestion";
+        const drop = button("Remove", () => { commands.delete(item.id); save(); });
+        drop.className = "pill-btn";
+        drop.setAttribute?.("aria-label", `Remove ${item.label}`);
+        return [use, drop];
+      }));
     }
+    const add = button("Import a command…", () => pick(".json", async (file) => {
+      if (file.size > 32768 || commands.size >= 24) throw new Error("Limit of 24 commands, 32 KB each.");
+      register(JSON.parse(await file.text()));
+      save();
+    }));
+    add.className = "pill-btn";
+    add.title = "A prompt of your own as a button here, from a .json file";
+    foot.append(add);
     render();
   }
   let panels = null;
@@ -81,10 +90,10 @@
   }
 
   // Draws Home anew around the panels, which stay where they are: a frame that is moved starts again.
-  // They come after what needs the person, and before the shortcuts and lists.
+  // They come after what needs the person and what is in progress, and before the lists.
   function placeHome(view, shell, deps) {
     const parts = Array.from(shell.children);
-    const at = parts.findIndex(node => node.classList.contains("rebot-starters"));
+    const at = parts.findIndex(node => node.classList.contains("home-rest"));
     const rest = document.createElement("div");
     rest.className = "rebot-shell is-rest";
     rest.append(...(at < 0 ? [] : parts.slice(at)));
@@ -123,7 +132,7 @@
     }
   }
 
-  function createBoard({api, refreshHome, isHomeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink}) {
+  function createBoard({api, refreshHome, isHomeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink, row, section, standing}) {
     let watching = false, prStatus = null, nextCheck = 0, watchId = 0;
     async function checkBranch() {
       if (!watching || Date.now() < nextCheck) return;
@@ -133,7 +142,7 @@
       if (id !== watchId) return;
       const failures = failedChecks(result?.pr);
       if (failures.length && JSON.stringify(failures) !== JSON.stringify(failedChecks(prStatus?.pr))) {
-        if (typeof showMagicToast === "function") showMagicToast("CI failed", failures.map(c => c.name).join(", "), "error");
+        if (typeof showMagicToast === "function") showMagicToast("A check failed", failures.map(c => c.name).join(", "), "error");
       }
       prStatus = result || { error: true };
       if (isHomeOpen() && !document.activeElement?.classList?.contains("rebot-prompt-area")) void refreshHome();
@@ -153,106 +162,109 @@
       void globalThis.RecodeWalkAway?.ensureLoaded().then(() => globalThis.RecodeWalkAwayApp?.selectRun(item.id, true));
     }
 
-    function projectBoard(shell, data) {
-      const { sec, list } = makePanel("project-board", "Project board",
-        btn("Schedules", "button quiet btn-xs", () => showBotTab("settings")), true);
-      const rows = [];
-      for (const [label, items, open] of [
-        ["Swarm", data.teams, (item) => {
+    /** The runs, swarms and remote agents of this project, and what could not be read. */
+    function workOf(data) {
+      const work = [], unread = [];
+      for (const [label, many, items, open] of [
+        ["Swarm", "the swarms", data.teams, (item) => {
           jumpTo("nav-swarms");
           void ensureSwarmsLoaded().then(api => api.selectSwarm(item.id));
         }],
-        ["Remote", data.remote, () => globalThis.RecodeOrbFleet?.open?.("", "orbs")],
-        ["Walk Away", data.runs, openRun],
+        ["Remote agent", "the remote agents", data.remote, () => globalThis.RecodeOrbFleet?.open?.("", "orbs")],
+        ["Background run", "the background runs", data.runs, openRun],
       ]) {
-        if (!Array.isArray(items)) {
-          list.append(make("div", "rebot-card-meta", label + " status unavailable"));
-          continue;
-        }
+        if (!Array.isArray(items)) { unread.push(many); continue; }
         for (const item of items) {
           const status = String(item.state || item.status || "unknown").toLowerCase();
-          const active = ["running","provisioning","resumed","queued","fuse_blown","waiting"].includes(status) || item.working_count > 0;
-          rows.push({ active, card: makeCard(item.title || item.prompt || item.id, status,
-            active ? "run" : "", label + (item.branch ? " · " + item.branch : ""),
-            [btn("Open " + label, "button quiet btn-xs", () => open(item))]) });
+          const active = ["running", "provisioning", "resumed", "queued", "waiting"].includes(status) || item.working_count > 0;
+          // One that stopped at its limit is among what needs the person.
+          if (status === "fuse_blown") continue;
+          work.push({ active, line: row({
+            title: item.title || item.prompt || item.id, meta: [label, item.branch].filter(Boolean).join(", "),
+            side: active && !["queued", "waiting", "provisioning"].includes(status) ? "Working" : standing(status), tone: active ? "run" : "",
+          }, () => open(item)) });
         }
       }
-      rows.sort((a,b) => Number(b.active) - Number(a.active));
-      const more = make("details");
-      for (const [i,row] of rows.entries()) {
-        if (i < 5 || row.active) list.append(row.card);
-        else more.append(row.card);
-      }
-      if (more.childElementCount) {
-        more.prepend(make("summary", null, "Earlier work"));
-        list.append(more);
-      }
-      if (!rows.length) list.append(make("div","rebot-card-meta","Give the coordinator a goal to start a team."));
+      return { work, unread };
+    }
+
+    function watchBranch() {
+      watching = !watching;
+      watchId++;
+      prStatus = null;
+      nextCheck = 0;
+      void checkBranch();
+      void refreshHome();
+    }
+
+    /** The pull request of this branch, while it is watched. */
+    function branchLine() {
       const pr = prStatus?.pr;
-      const checks = pr?.checks || [];
-      const failed = failedChecks(pr);
-      const summary = pr ? [pr.state, pr.review, ...checks.map(c => c.name + " · " + (c.conclusion || c.state || "unknown"))].filter(Boolean).join(" / ")
-        : !watching ? "Poll this branch through GitHub CLI every minute while this tab is open."
-        : !prStatus ? "Checking…" : !prStatus.gh_available ? "Check GitHub CLI and repository access." : "No pull request found or lookup failed.";
-      list.append(makeCard(pr ? "#" + pr.number + " " + pr.title : "Pull requests & CI",
-        failed.length ? failed.length + " failed" : watching ? "Watching" : "Off", failed.length ? "wait" : "", summary,
-        [btn(watching ? "Stop watching" : "Watch branch", "button quiet btn-xs", () => {
-          watching = !watching;
-          watchId++;
-          prStatus = null;
-          nextCheck = 0;
-          void checkBranch();
-          void refreshHome();
-        })]));
-      shell.append(sec);
+      const failed = failedChecks(pr).length;
+      const line = make("div", "home-row is-still");
+      const known = pr ? [pr.state, pr.review, ...(pr.checks || []).map(c => `${c.name}: ${c.conclusion || c.state || "unknown"}`)].filter(Boolean).join(", ")
+        : !prStatus ? "Asking GitHub…" : !prStatus.gh_available ? "GitHub's program gh is not here or not signed in." : "No pull request was found.";
+      const end = make("span", "home-row-side", failed ? `${failed} failed` : "Watching");
+      if (failed) end.dataset.tone = "bad";
+      line.append(make("span", "home-row-title", pr ? `#${pr.number} ${pr.title}` : "Pull request of this branch"),
+        make("span", "home-row-meta", known), end, btn("Stop watching", "pill-btn", watchBranch));
+      return line;
+    }
+
+    /** What is over, below the lists, and at the foot what can be switched on. */
+    function renderRest(shell, foot, data) {
+      const past = workOf(data).work.filter(({ active }) => !active);
+      if (past.length) {
+        const more = make("details", "home-past");
+        const list = make("div", "home-rows");
+        list.append(...past.slice(0, 20).map(({ line }) => line));
+        more.append(make("summary", null, `Earlier runs and swarms (${past.length})`), list);
+        shell.append(more);
+      }
+      if (watching) return;
+      const watch = btn("Watch this branch's pull request", "pill-btn", watchBranch);
+      watch.title = "Asks GitHub every minute, while this page is open, and says when a check fails";
+      foot.append(watch);
     }
 
     setInterval(checkBranch, 10000);
-    function render(shell, data, { cloudMode, home, needsCount, fieldPending, reviews, pending, inbox, trippedRuns }) {
-      if (!cloudMode && !data.inbox) shell.append(make("div", "rebot-card-meta", "Bot inbox unavailable"));
+    function render(shell, data, { home, needsCount, fieldPending, reviews, pending, inbox, trippedRuns }) {
+      const { work, unread } = workOf(data);
+      if (!data.inbox) unread.push("the inbox");
+      if (unread.length) {
+        const all = unread.length > 1 ? `${unread.slice(0, -1).join(", ")} and ${unread.at(-1)}` : unread[0];
+        shell.append(make("p", "home-unread", `Could not read ${all}. This page asks again in a few seconds.`));
+      }
       if (needsCount > 0) {
-        const { sec, list } = makePanel("rebot-sec-needs", "Needs your decision", pill(`${needsCount} waiting`, "wait"), true);
-        if (fieldPending) list.append(makeCard("Browser tool approval", "Field", "wait", null,
-          [btn("Review tool", "button primary btn-xs", () => jumpTo("nav-field"))]));
-        for (const thread of reviews) list.append(makeCard(thread.title || thread.id, "Worktree", "wait",
-          thread.status === "verified_ready" ? "Ready to merge" : "Review findings",
-          [btn("Review thread", "button primary btn-xs", () => jumpTo("nav-sessions"))]));
-        if (pending) list.append(makeCard(document.getElementById("question-title")?.textContent || "Agent question",
-          "Chat", "wait", null, [btn("Review", "button primary btn-xs", () => jumpTo("nav-session"))]));
-        for (const entry of inbox) list.append(makeCard(entry.item.title, entry.bot_name, "wait", entry.item.kind,
-          [btn("Review & Answer", "button primary btn-xs", () => showBotTab("inbox"))]));
-        for (const r of trippedRuns) {
-          list.append(makeCard(
-            r.title || r.prompt || r.id, "Spend fuse tripped", "wait",
-            "Walk Away paused cleanly at your hard spend cap.",
-            [btn("Inspect & Bump Cap", "button primary btn-xs", () => openRun(r))],
-          ));
+        const lines = [];
+        const needs = (title, meta, side, open) => lines.push(row({ title, meta, side, tone: "wait" }, open));
+        if (fieldPending) needs("A tool of the browser wants to run", "Browser", "Review", () => jumpTo("nav-field"));
+        for (const thread of reviews) {
+          needs(thread.title || thread.id, "In a copy of the project", thread.status === "verified_ready" ? "Ready to merge" : "Has findings", () => jumpTo("nav-sessions"));
         }
-        for (const rel of (home.releases || []).filter((r) => r.state === "awaiting_promote")) {
+        if (pending) needs(document.getElementById("question-title")?.textContent || "The agent asks something", "Chat", "Answer", () => jumpTo("nav-session"));
+        for (const entry of inbox) needs(entry.item.title, entry.bot_name, "Answer", () => showBotTab("inbox"));
+        for (const r of trippedRuns) needs(r.title || r.prompt || r.id, "Background run", standing("fuse_blown"), () => openRun(r));
+        for (const item of home.needs_you || []) needs(item.title, item.bot_name, "Answer", () => showBotTab("inbox"));
+        const releases = (home.releases || []).filter((r) => r.state === "awaiting_promote").map((rel) => {
           const acts = [];
-          if (rel.staged_url) acts.push(extLink("Open Preview", rel.staged_url, "button quiet btn-xs"));
-          acts.push(btn("Promote to Prod", "button primary btn-xs", async (b) => {
+          if (rel.staged_url) acts.push(extLink("Open preview", rel.staged_url, "button quiet btn-xs"));
+          acts.push(btn("Publish", "button primary btn-xs", async (b) => {
             b.disabled = true;
             try {
               await api("POST", `/api/bots/${encodeURIComponent(rel.bot_id)}/releases/${encodeURIComponent(rel.id)}/promote`, {});
               await refreshHome();
             } finally { b.disabled = false; }
           }));
-          list.append(makeCard(`${rel.bot_name} · Staged Preview`, "Ready to ship", "wait", null, acts));
-        }
-        for (const item of home.needs_you || []) {
-          list.append(makeCard(
-            `${item.bot_name} · ${item.title}`, item.kind || "question", "wait",
-            item.body ? String(item.body).slice(0, 220) : null,
-            [btn("Review & Answer", "button primary btn-xs", () => showBotTab("inbox"))],
-          ));
-        }
-        shell.append(sec);
+          return makeCard(`${rel.bot_name} has a new version`, "Ready to publish", "wait", null, acts);
+        });
+        shell.append(section("Needs you", lines), ...releases);
       }
-
-      projectBoard(shell, data);
+      const now = work.filter(({ active }) => active).map(({ line }) => line);
+      if (watching) now.push(branchLine());
+      if (now.length) shell.append(section("In progress", now));
     }
-    return { render };
+    return { render, renderRest };
   }
 
   globalThis.RecodeProjectTools = { mount, createBoard, launchTeam, placeHome };

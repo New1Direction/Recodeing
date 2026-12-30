@@ -1,7 +1,6 @@
 "use strict";
 // Curated starter blueprints catalog (`RecodeHomeQuickstart`).
-// Home keeps a single calm 3-tile `.rebot-starters` grid and a single-line connect banner from
-// `rebot-home.js` without injecting extra grids or stacked quick-connect forms. Pure DOM APIs only.
+// Home draws its own first steps (`rebot-home.js`) and does not show these.
 (() => {
   const BLUEPRINTS = [
     {

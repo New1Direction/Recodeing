@@ -37,14 +37,10 @@ ui["files-collapse-all-btn"]?.addEventListener("click", () => {
       dirs.add(parts.slice(0, i + 1).join("/"));
     }
   }
-  const anyExpanded = Array.from(dirs).some((d) => !collapsedFolders.has(d));
-  collapsedFolders.clear();
-  if (anyExpanded) {
-    for (const d of dirs) collapsedFolders.add(d);
-  }
-  if (ui["files-collapse-all-btn"]) {
-    ui["files-collapse-all-btn"].title = anyExpanded ? "Expand all folders" : "Collapse all folders";
-  }
+  const close = openFolders.size > 0;
+  openFolders.clear();
+  if (!close) for (const d of dirs) openFolders.add(d);
+  if (ui["files-collapse-all-btn"]) ui["files-collapse-all-btn"].title = close ? "Open all folders" : "Close all folders";
   renderFilesTree();
 });
 ui["files-search-input"]?.addEventListener("input", () => {
@@ -307,15 +303,9 @@ ui["files-view"]?.addEventListener("drop", async (ev) => {
   try {
     const content = await file.text();
     const targetPath = `${lastClickedFolderPrefix || ""}${file.name}`;
-    const res = await fetch("/api/files/write", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ path: targetPath, content }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      showMagicToast("Drop failed", safe(data.message || "Could not import file."), "error");
+    const { ok, data } = await askFiles("write", { path: targetPath, content, create: true });
+    if (!ok) {
+      showMagicToast("Not added", safe(data.message || "Could not import file."), "error");
       return;
     }
     await loadFilesList();

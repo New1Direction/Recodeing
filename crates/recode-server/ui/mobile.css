@@ -684,13 +684,7 @@
   }
 
   .suggestion {
-    min-height: 40px;
-    padding: 9px 16px;
-    border-radius: 999px;
-    font-size: 13.5px;
-    font-weight: 500;
-    background: color-mix(in srgb, var(--panel) 88%, transparent);
-    border: 1px solid var(--border);
+    height: 38px;
   }
 
   /* Floating iOS glass composer */

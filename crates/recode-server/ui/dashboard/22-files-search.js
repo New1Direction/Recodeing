@@ -33,14 +33,8 @@ async function runWorkspaceSearch() {
   }
   meta.textContent = "Searching…";
   try {
-    const res = await fetch("/api/files/search", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ query, case_sensitive: workspaceSearchCaseSensitive }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
+    const { ok, data } = await askFiles("search", { query, case_sensitive: workspaceSearchCaseSensitive });
+    if (!ok) {
       meta.textContent = safe(data.message || "Search failed.");
       return;
     }
@@ -181,31 +175,108 @@ function replaceCurrentFindMatch(replaceAll = false) {
   if (findMatches.length > 0) selectFindMatch(nextIdx);
 }
 
-async function loadFilesList() {
-  try {
-    const res = await fetch("/api/files", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
+/** Asks the server to do something with files of the folder that this page shows. It refuses when another one is open. */
+async function askFiles(what, body) {
+  const res = await fetch(`/api/files/${what}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({ ...body, root: filesFolder ?? undefined }),
+  });
+  return { ok: res.ok, data: await res.json().catch(() => ({})) };
+}
+
+/** Another folder is opened. What was open in this one waits for the way back, with what was typed there. */
+function leaveFolder() {
+  if (filesFolder !== null) {
+    leftInFolder.set(filesFolder, { tabs: [...openEditorTabs], at: currentEditorPath, folders: [...openFolders] });
+  }
+  filesFolder = null;
+  filesAsked = null;
+  filesReadAt = -Infinity;
+  workspaceFilesList = [];
+  openFolders.clear();
+  emptyEditor();
+}
+
+/** The folder that is open now is `folder`. */
+function enterFolder(folder) {
+  if (filesFolder === folder) return;
+  if (filesFolder !== null) leaveFolder();
+  filesFolder = folder;
+  const { tabs = [], at, folders = [] } = leftInFolder.get(folder) ?? {};
+  leftInFolder.delete(folder);
+  for (const [path, tab] of tabs) openEditorTabs.set(path, tab);
+  for (const one of folders) openFolders.add(one);
+  if (at) activateEditorTab(at);
+}
+
+/** The question for the list that is under way, and when the last answer came. */
+let filesAsked = null;
+let filesReadAt = -Infinity;
+
+/** Asks for the files of the folder that is open. What is known stays until the answer is here. */
+function readFilesList() {
+  const asked = (filesAsked ??= (async () => {
+    const res = await fetch("/api/files", { credentials: "same-origin", headers: apiHeaders(false) }).catch(() => null);
+    const data = res?.ok ? await res.json().catch(() => null) : null;
+    // Another folder was opened meanwhile: this is the old one's list.
+    if (filesAsked !== asked) return false;
+    filesAsked = null;
+    if (!data) return false;
+    enterFolder(String(data.root ?? ""));
+    filesReadAt = performance.now();
     workspaceFilesList = Array.isArray(data.files) ? data.files : [];
-    if (ui["files-root-label"] && data.project_name) {
-      ui["files-root-label"].textContent = `${safe(data.project_name)} — Files & Editor`;
-    }
+    const count = workspaceFilesList.length;
+    if (ui["files-root-label"] && data.project_name) ui["files-root-label"].textContent = safe(data.project_name);
     if (ui["files-count-pill"]) {
-      ui["files-count-pill"].textContent = `${workspaceFilesList.length} files`;
+      ui["files-count-pill"].textContent = `${data.cut ? "First " : ""}${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
     }
     renderFilesTree();
-    if (!currentEditorPath && workspaceFilesList.length > 0) {
-      const preferred =
-        workspaceFilesList.find((f) => f.path === "main.py" || f.path === "README.md") ||
-        workspaceFilesList[0];
-      if (preferred) void openEditorFile(preferred.path);
+    return true;
+  })());
+  return asked;
+}
+
+async function loadFilesList() {
+  const came = await readFilesList();
+  const seen = currentView === "files" || layoutState.splitView === "files";
+  if (!came || currentEditorPath || !seen) return;
+  const first = workspaceFilesList.find((f) => f.path === "main.py" || f.path === "README.md") ?? workspaceFilesList[0];
+  if (first) void openEditorFile(first.path);
+}
+
+/** How well `path` fits what was typed, as the terminal ranks it: less is better, and null does not fit. */
+function fileRank(path, typed) {
+  const whole = path.toLowerCase();
+  const name = whole.slice(whole.lastIndexOf("/") + 1);
+  const inOrder = (text) => {
+    let at = 0;
+    for (const letter of typed) {
+      at = text.indexOf(letter, at) + 1;
+      if (at === 0) return false;
     }
-  } catch {
-    // Non-fatal in disconnected views.
+    return true;
+  };
+  if (whole.startsWith(typed)) return [0, path.length];
+  const at = name.indexOf(typed);
+  if (at === 0) return [1, name.length];
+  if (at > 0) return [/[a-z0-9]/.test(name[at - 1]) ? 3 : 2, name.length];
+  if (whole.includes(typed)) return [4, path.length];
+  if (inOrder(name)) return [5, name.length];
+  return inOrder(whole) ? [6, path.length] : null;
+}
+
+/** The files that `typed` may mean, the likeliest first. `loosely` also takes its letters in this order. */
+function filesLike(typed, most, loosely = true) {
+  const want = typed.toLowerCase();
+  const found = [];
+  for (const file of workspaceFilesList) {
+    const rank = fileRank(String(file.path || ""), want);
+    if (rank && (loosely || rank[0] < 5)) found.push({ file, rank });
   }
+  found.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || (a.file.path < b.file.path ? -1 : 1));
+  return found.slice(0, most);
 }
 
 function scrollEditorToLine(targetLine) {
@@ -231,16 +302,12 @@ async function openEditorFile(path, force = false, line = 0) {
     if (line > 0) scrollEditorToLine(line);
     return;
   }
+  const folder = filesFolder;
   try {
-    const res = await fetch("/api/files/read", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ path }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (ui["files-import-status"]) ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
+    const { ok, data } = await askFiles("read", { path });
+    if (folder !== filesFolder) return;
+    if (!ok) {
+      showMagicToast("Not opened", safe(data.message || "This file could not be read."), "error");
       return;
     }
     const canonicalPath = String(data.path || path);
@@ -255,33 +322,25 @@ async function openEditorFile(path, force = false, line = 0) {
 
 async function saveEditorFile() {
   if (!currentEditorPath || !ui["editor-textarea"]) return;
+  const path = currentEditorPath;
+  const tab = openEditorTabs.get(path);
   const content = ui["editor-textarea"].value;
   if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = true;
   try {
-    const res = await fetch("/api/files/write", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ path: currentEditorPath, content }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      window.alert(safe(data.message || "Could not save file."));
+    const { ok, data } = await askFiles("write", { path, content });
+    if (!ok) {
+      showMagicToast("Not saved", safe(data.message || `${path} could not be written.`), "error");
       return;
     }
-    currentEditorSavedContent = content;
-    if (openEditorTabs.has(currentEditorPath)) {
-      const tab = openEditorTabs.get(currentEditorPath);
-      tab.saved = content;
-      tab.draft = content;
-    }
+    // Another file may be in the editor by now: only the one that was saved is saved.
+    if (tab) tab.saved = content;
     updateEditorDirtyState();
     await loadFilesList();
     void loadChanges(false);
     if (ui["files-import-status"]) {
-      ui["files-import-status"].textContent = `Saved ${safe(currentEditorPath)} (${formatBytes(content.length)}).`;
+      ui["files-import-status"].textContent = `Saved ${safe(path)} (${formatBytes(content.length)}).`;
     }
-    showMagicToast("File saved", safe(currentEditorPath), "ok");
+    showMagicToast("Saved", safe(path), "ok");
   } finally {
     updateEditorDirtyState();
   }
@@ -290,16 +349,10 @@ async function saveEditorFile() {
 async function submitCreateNewEditorFile(rawPath) {
   const clean = safe(rawPath || "").trim();
   if (!clean) return;
-  const res = await fetch("/api/files/write", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ path: clean, content: "" }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const { ok, data } = await askFiles("write", { path: clean, content: "", create: true });
+  if (!ok) {
     setBanner(ui["files-import-status"], safe(data.message || "Could not create file."), "error");
-    showMagicToast("Create failed", safe(data.message || "Invalid path"), "error");
+    showMagicToast("Not created", safe(data.message || "This name cannot be used."), "error");
     return;
   }
   if (ui["files-inline-create"]) ui["files-inline-create"].hidden = true;
@@ -319,15 +372,9 @@ async function renameCurrentEditorFile(rawDest) {
     return;
   }
   const fromPath = currentEditorPath;
-  const res = await fetch("/api/files/rename", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ from: fromPath, to: dest }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showMagicToast("Rename failed", safe(data.message || "Could not rename file."), "error");
+  const { ok, data } = await askFiles("rename", { from: fromPath, to: dest });
+  if (!ok) {
+    showMagicToast("Not renamed", safe(data.message || "Could not rename file."), "error");
     return;
   }
   const toPath = String(data.to || dest);
@@ -350,15 +397,9 @@ async function duplicateCurrentEditorFile() {
     parts.length > 1
       ? `${parts.slice(0, -1).join(".")}.copy.${parts[parts.length - 1]}`
       : `${currentEditorPath}.copy`;
-  const res = await fetch("/api/files/write", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ path: candidate, content: ui["editor-textarea"].value }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showMagicToast("Duplicate failed", safe(data.message || "Could not duplicate file."), "error");
+  const { ok, data } = await askFiles("write", { path: candidate, content: ui["editor-textarea"].value, create: true });
+  if (!ok) {
+    showMagicToast("Not copied", safe(data.message || "Could not duplicate file."), "error");
     return;
   }
   await loadFilesList();
@@ -381,32 +422,16 @@ function requestDeleteCurrentEditorFile() {
 async function confirmDeleteCurrentEditorFile() {
   if (!currentEditorPath) return;
   const target = currentEditorPath;
-  const res = await fetch("/api/files/delete", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ path: target }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showMagicToast("Delete failed", safe(data.message || "Could not delete file."), "error");
+  const { ok, data } = await askFiles("delete", { path: target });
+  if (!ok) {
+    showMagicToast("Not deleted", safe(data.message || "Could not delete file."), "error");
     return;
   }
   if (ui["editor-delete-confirm"]) ui["editor-delete-confirm"].hidden = true;
   openEditorTabs.delete(target);
   const nextTab = Array.from(openEditorTabs.keys()).pop() || null;
-  if (nextTab) {
-    activateEditorTab(nextTab);
-  } else {
-    currentEditorPath = null;
-    currentEditorSavedContent = "";
-    editorPreviewOpen = false;
-    if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
-    if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
-    updateEditorDirtyState();
-    syncMarkdownPreview();
-    updateEditorCursorStatus();
-  }
+  if (nextTab) activateEditorTab(nextTab);
+  else emptyEditor();
   await loadFilesList();
   void loadChanges(false);
   showMagicToast("Deleted file", safe(target), "ok");
@@ -431,13 +456,7 @@ function runCurrentFileInSandbox() {
 }
 
 async function finishWorkspaceImportUi(res) {
-  openEditorTabs.clear();
-  currentEditorPath = null;
-  currentEditorSavedContent = "";
-  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
-  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
-  renderEditorTabs();
-  renderSyntaxHighlight("", "");
+  emptyEditor();
   if (ui["files-import-status"]) {
     ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS + /work.`;
   }

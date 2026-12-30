@@ -87,17 +87,17 @@
     modalEl.className = 'rc-coord-backdrop';
     modalEl.hidden = true;
     modalEl.innerHTML = `
-      <div class="rc-coord-dialog" role="dialog" aria-label="Coordinator Kanban Board and Human Inbox">
+      <div class="rc-coord-dialog" role="dialog" aria-label="Board">
         <div class="rc-coord-head">
           <div>
-            <strong>Coordinator Board &amp; Review Inbox</strong>
-            <span class="rc-coord-sub">Unified Worktrees · Swarms · Walk Away · Plugins · Browser</span>
+            <strong>Board</strong>
+            <span class="rc-coord-sub">Swarms, background runs and what waits for your review</span>
           </div>
           <div class="rc-coord-filters" id="rc-coord-filters">
             <button type="button" class="is-active" data-filter="all">All</button>
             <button type="button" data-filter="worktree">Worktrees</button>
             <button type="button" data-filter="swarm">Swarms</button>
-            <button type="button" data-filter="walkaway">Walk Away</button>
+            <button type="button" data-filter="walkaway">Background</button>
             <button type="button" data-filter="plugin">Plugins</button>
             <button type="button" data-filter="browser">Browser</button>
           </div>
@@ -394,8 +394,8 @@
     btn.type = 'button';
     btn.className = 'rail-item';
     btn.id = 'nav-board';
-    btn.setAttribute('aria-label', 'Coordinator Board');
-    btn.title = 'Coordinator Board: unified worktree Kanban, swarms, walk away & review inbox';
+    btn.setAttribute('aria-label', 'Board');
+    btn.title = 'Swarms, background runs and reviews in one place';
     btn.innerHTML =
       '<svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1"/><rect x="9.5" y="4.5" width="5" height="11" rx="1"/><rect x="15.5" y="4.5" width="5" height="13" rx="1"/></svg><span>Board</span><span class="rail-count-badge" id="rail-board-badge" hidden>0</span>';
     btn.addEventListener('click', () => void window.RecodeCoordinator.open());

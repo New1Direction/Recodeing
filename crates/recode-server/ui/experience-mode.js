@@ -1,33 +1,26 @@
 "use strict";
 // Everyday Consumer / Business "Builder" Mode vs Pro "Dev" Mode Switcher + 3 Vertical Business
 // App Starters (`?mode=builder&template=quotes|inventory|booking`).
-// Keeps the topbar and Home completely uncluttered: in Builder mode, updates the existing 3-tile
-// `.rebot-starters` row in-place rather than stacking duplicate grids or topbar buttons.
+// In the simple view the first steps on Home are three apps to start from. Nothing is added to the page for them.
 (() => {
   const MODE_KEY = "recode.experience_mode";
 
   const BUSINESS_TEMPLATES = {
     quotes: {
       id: "quotes",
-      icon: "list",
       name: "Client Quotes & Invoices",
-      shortSub: "Itemized quotes, status pills & print PDFs",
       summary: "Create itemized quotes, track Paid/Pending status, and print clean client PDFs.",
       idea: "Build a polished Client Quote & Invoice Manager for a small business: add client name/email, itemized line items (qty, rate, tax %), status pills (Draft, Sent, Paid), revenue summary cards, search/filter, and a clean Print Invoice view, persisted with RecodeDB.",
     },
     inventory: {
       id: "inventory",
-      icon: "layers",
       name: "Inventory & Order Tracker",
-      shortSub: "SKUs, +/- stock counts, low-stock alerts & CSV",
       summary: "Track SKUs, stock counts, low-stock alerts, and quick restock orders.",
       idea: "Build a modern Inventory & Stock Order Tracker for a business: SKU table with category tags, instant +1/-1 stock buttons, automatic Low-Stock alert banner when quantity drops below reorder threshold, and CSV export, persisted with RecodeDB.",
     },
     booking: {
       id: "booking",
-      icon: "phone",
       name: "Booking & Lead Portal",
-      shortSub: "Service picker, client slots & owner schedule",
       summary: "Accept client appointments, service requests, and manage your daily schedule.",
       idea: "Build a mobile-friendly Client Booking & Lead Capture App: service & duration picker, date/time slot selector, customer contact form, and an Owner Schedule dashboard tab to confirm or complete bookings, persisted with RecodeDB.",
     },
@@ -79,25 +72,16 @@
     return "developer";
   }
 
-  function buildNativeStarterTile(tpl) {
-    const tile = make("button", "rebot-starter-tile");
-    tile.type = "button";
-    const icoWrap = make("span", "rebot-starter-ico");
-    if (typeof globalThis.rcIcon === "function") {
-      icoWrap.append(globalThis.rcIcon(tpl.icon, 15));
-    }
-    const body = make("span", "rebot-starter-body");
-    body.append(
-      make("strong", "rebot-starter-title", tpl.name),
-      make("span", "rebot-starter-sub", tpl.shortSub || tpl.summary),
-    );
-    tile.append(icoWrap, body);
-    tile.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
-    return tile;
+  function buildFirstStep(tpl) {
+    const step = make("button", "suggestion", tpl.name);
+    step.type = "button";
+    step.title = tpl.summary;
+    step.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
+    return step;
   }
 
   function syncHomeStarters() {
-    const starters = document.querySelector("#home-view .rebot-shell.is-local .rebot-starters");
+    const starters = document.querySelector("#home-view .rebot-shell.is-local .home-steps");
     if (!starters) return;
     if (starters !== syncedStartersNode) {
       syncedStartersNode = starters;
@@ -106,7 +90,7 @@
     if (currentMode === "builder") {
       if (starters.dataset.rcMode === "builder") return;
       starters.dataset.rcMode = "builder";
-      starters.replaceChildren(...Object.values(BUSINESS_TEMPLATES).map(buildNativeStarterTile));
+      starters.replaceChildren(...Object.values(BUSINESS_TEMPLATES).map(buildFirstStep));
     } else if (starters.dataset.rcMode === "builder") {
       delete starters.dataset.rcMode;
       if (devStarterBackup && devStarterBackup.length) {

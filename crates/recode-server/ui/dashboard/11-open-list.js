@@ -43,18 +43,33 @@ function buttonFor(key) {
 /** What has not changed is not touched: the pointer may be on it. */
 const say = (place, words) => { if (place.textContent !== words) place.textContent = words; };
 
+/** Every chat that can be opened here: first those that are open on this page, then the saved ones, the newest first. */
+function allChats() {
+  const here = new Set(openChats.flatMap((chat) => [stateOf(chat).chatId, stateOf(chat).takeId]));
+  const elsewhere = savedTakes.filter((take) => !here.has(take.id) && !here.has(take.open?.chat ?? take.id));
+  return [
+    ...(sessionMode === "live" ? openChats : []).map((chat) => ({ key: chat, title: titleOf(chat), does: doingOf(chat), about: "" })),
+    ...elsewhere.map((take) => ({
+      key: take.id, title: safe(nameOf(take)), about: safe(take.preview || ""),
+      does: take.open?.state === "working" ? "Working" : formatRelativeAge(take.updated_ms),
+    })),
+  ];
+}
+
+/** Opens one of `allChats` by its key. */
+function goToChat(key) {
+  if (typeof key === "string") return void resumeTake(key);
+  switchView("session");
+  show(key);
+}
+
 function drawOpenChats() {
   const list = ui["rail-convs-list"];
   if (!list) return;
-  const here = new Set(openChats.flatMap((chat) => [stateOf(chat).chatId, stateOf(chat).takeId]));
-  const elsewhere = savedTakes.filter((take) => !here.has(take.id) && !here.has(take.open?.chat ?? take.id));
-  const items = [
-    ...(sessionMode === "live" ? openChats : []).map((chat) => [chat, titleOf(chat), doingOf(chat)]),
-    ...elsewhere.slice(0, MOST_SAVED).map((take) => [
-      take.id, safe(nameOf(take)), take.open?.state === "working" ? "Working" : formatRelativeAge(take.updated_ms),
-    ]),
-  ];
-  const buttons = items.map(([key, title, does]) => {
+  const isSaved = ({ key }) => typeof key === "string";
+  const every = allChats();
+  const items = [...every.filter((one) => !isSaved(one)), ...every.filter(isSaved).slice(0, MOST_SAVED)];
+  const buttons = items.map(({ key, title, does }) => {
     const button = buttonFor(key);
     say(button.children[0], title);
     say(button.children[1], does);
@@ -101,9 +116,5 @@ ui["rail-convs-list"]?.addEventListener("mousedown", (event) => event.preventDef
 ui["rail-convs-list"]?.addEventListener("click", (event) => {
   const button = event.target.closest?.(".rail-conv-item");
   const [key] = [...listed].find(([, one]) => one === button) ?? [];
-  if (typeof key === "string") void resumeTake(key);
-  else if (key) {
-    switchView("session");
-    show(key);
-  }
+  if (key) goToChat(key);
 });

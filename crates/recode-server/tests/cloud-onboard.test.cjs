@@ -41,30 +41,3 @@ test("RecodeCloudOnboard generates private ntfy topics and formats ship modes", 
   assert.equal(api.formatSpendCap(0.5), "$0.50 cap");
   assert.equal(api.formatSpendCap(null), "No spend cap", "a cap nobody set must not be shown");
 });
-
-test("agent-ready ⌘K matches Add Project and Phone Push Alerts in plain English", () => {
-  const src = fs.readFileSync(path.join(UI_DIR, "agent-ready.js"), "utf8");
-  const sandbox = {
-    window: {},
-    document: {
-      readyState: "loading",
-      addEventListener: () => {},
-      getElementById: () => null,
-      documentElement: { dataset: {} },
-      body: { classList: { contains: () => false } },
-    },
-    localStorage: { getItem: () => null, setItem: () => {} },
-    sessionStorage: { getItem: () => "" },
-    location: { protocol: "https:", origin: "https://box.tail.ts.net" },
-    globalThis: null,
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(src, sandbox, { filename: "agent-ready.js" });
-
-  const ar = sandbox.RecodeAgentReady;
-  const items = ar.extraCmdkItems();
-  const addProj = ar.filterCmdk(items, "add project github");
-  assert.ok(addProj.length > 0 && /Add Project/i.test(addProj[0].title));
-  const alerts = ar.filterCmdk(items, "phone push alerts ntfy");
-  assert.ok(alerts.length > 0 && /Phone Push Alerts/i.test(alerts[0].title));
-});

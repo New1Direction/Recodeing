@@ -234,7 +234,7 @@
       },
       {
         id: "walkaway",
-        label: "Walk Away",
+        label: "Background",
         navId: "nav-walkaway",
         badgeId: "rail-walkaway-badge",
         icon: [

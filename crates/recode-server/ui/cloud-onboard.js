@@ -377,10 +377,10 @@
   function buildAlertsChip(alertsData, onRefresh) {
     const on = Boolean(alertsData?.configured);
     return btn(
-      on ? "Alerts: On" : "Phone Alerts",
-      `rebot-chip-btn${on ? " is-clear-on" : ""}`,
+      on ? "Alerts are on" : "Alerts on your phone…",
+      "pill-btn",
       () => openPhoneAlertsModal(alertsData, onRefresh),
-      on ? "Configure Phone Push Alerts (currently on)" : "Set up Phone Push Alerts",
+      on ? "Change the alerts on your phone. They are on" : "Set up alerts on your phone",
     );
   }
 

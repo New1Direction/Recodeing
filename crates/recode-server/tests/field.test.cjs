@@ -153,7 +153,7 @@ test("field.js gives the page its URL and routine checks", () => {
 
 test("the page, its styles and its requests name the browser Field", () => {
   const html = read("index.html");
-  assert.match(html, /aria-label="Browser \(Field\)"/);
+  assert.match(html, /id="nav-field"[^>]*aria-label="Browser"/);
   assert.match(html, /<script src="\/field\.js" defer><\/script>/);
   assert.match(html, /data-split-target="field"/);
   assert.doesNotMatch(html, /Aside/);
