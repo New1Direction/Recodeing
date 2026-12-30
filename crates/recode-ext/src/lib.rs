@@ -40,6 +40,7 @@ pub mod corrections;
 pub mod jsonc;
 pub mod lessons;
 pub mod mcp_catalog;
+pub mod own_servers;
 pub mod presets;
 pub mod replace;
 pub mod riff_book;

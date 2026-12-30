@@ -171,6 +171,11 @@ impl Dirs {
         self.data.join("outside-sandbox.json")
     }
 
+    /// Records where Recodeing's own servers listen, so that commands can be kept from them.
+    pub fn own_servers_dir(&self) -> PathBuf {
+        self.data.join("servers")
+    }
+
     /// Records which project MCP servers the person has approved.
     pub fn mcp_approvals_file(&self) -> PathBuf {
         self.data.join("mcp-approvals.json")

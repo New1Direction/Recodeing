@@ -18,7 +18,9 @@ use kept::Kept;
 pub(crate) use kept::OUTPUT_OMITTED;
 pub use options::{Booth, ExecutionOptions, TestRoom};
 use recode_core::config::BoothNetwork;
+use recode_core::paths::Dirs;
 use recode_core::{Display, ToolOutput};
+use recode_ext::own_servers::{self, Servers};
 use recode_ffi::{NativeError, ProcessOptions};
 use serde_json::json;
 use snapshot::{diff_snapshots, format_change_report, snapshot_workspace};
@@ -44,6 +46,17 @@ fn booth_refused(what: &str, options: &ExecutionOptions) -> ToolOutput {
         None => what.to_string(),
     };
     ToolOutput::error(text).with_data(json!({"booth": "refused", "code": BOOTH_UNAVAILABLE}))
+}
+
+/// Where Recodeing itself listens, for a command whose network is on: whoever reaches the dashboard can answer
+/// for the person. `Err` says why that could not be found out. Only a booth that can refuse single servers gets
+/// a list (macOS). On Linux nothing keeps a command with the network away from them.
+fn servers_to_refuse(network: BoothNetwork) -> Result<Servers, String> {
+    if network == BoothNetwork::Deny || !recode_ffi::can_refuse_servers() {
+        return Ok(Servers::default());
+    }
+    let dirs = Dirs::from_env().map_err(|error| error.to_string())?;
+    own_servers::running(&dirs.own_servers_dir()).map_err(|error| error.to_string())
 }
 
 /// Whether a confined command's result is the jail launcher's own failure to start the sandbox,
@@ -79,6 +92,7 @@ pub(crate) fn run_command(
     options.env_allow.add_to(&mut env);
     let secrets = options.env_allow.secrets();
     let mut caches = Vec::new();
+    let mut own_ports = Vec::new();
     let confinement = match options.booth {
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
@@ -89,6 +103,15 @@ pub(crate) fn run_command(
                 );
             };
             let unreadable = unreadable_requested(&options.unreadable_paths);
+            let servers = match servers_to_refuse(options.network) {
+                Ok(servers) => servers,
+                Err(error) => {
+                    let what = format!(
+                        "the command could not be kept from Recodeing's own servers, so it did not run: {error}"
+                    );
+                    return booth_refused(&what, options);
+                }
+            };
             let place = tool_cache::Place {
                 root,
                 cwd,
@@ -104,13 +127,14 @@ pub(crate) fn run_command(
                 unreadable,
                 git_guard: options.git_guard,
                 network: options.network,
-                refused_ports: &[],
-                refused_sockets: &[],
+                refused_ports: &servers.ports,
+                refused_sockets: &servers.sockets,
             };
             match recode_ffi::wrap_jail_with_policy(exe, &policy, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
                     caches = own_caches;
+                    own_ports = servers.ports;
                     "requested"
                 }
                 Err(NativeError::Native { status: -4, .. }) if options.booth == Booth::Auto => {
@@ -228,7 +252,7 @@ pub(crate) fn run_command(
             git_guard: options.git_guard,
             unreadable: unreadable_requested(&options.unreadable_paths),
             network: options.network,
-            own_ports: &[],
+            own_ports: &own_ports,
             stdout: &result.stdout,
             stderr: &result.stderr,
         })

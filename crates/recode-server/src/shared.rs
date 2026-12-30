@@ -6,6 +6,7 @@ use crate::{
     cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api, router_api, sandbox_api,
     session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
 };
+use recode_ext::own_servers::{self, Record, Server, ServersError};
 use recode_tools::HeldFolder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,6 +79,16 @@ impl Shared {
         self.dirs_override
             .clone()
             .or_else(|| recode_core::paths::Dirs::from_env().ok())
+    }
+
+    /// Notes that a server of this dashboard listens on `port`, for as long as the record is kept: commands in
+    /// the sandbox must not reach it, whatever they may do on the network. Without a data folder there is
+    /// nowhere to note it, and then no command starts with the network on.
+    pub(crate) fn note_server(&self, port: u16) -> Result<Option<Record>, ServersError> {
+        let Some(dirs) = self.resolve_dirs() else {
+            return Ok(None);
+        };
+        own_servers::record(&dirs.own_servers_dir(), &Server::Port(port)).map(Some)
     }
 
     /// Where folders are made for what a program outside the sandbox runs or reads. No command can change what is in one.

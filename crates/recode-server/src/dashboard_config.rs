@@ -97,6 +97,9 @@ pub enum DashboardError {
     /// Bots could not start (set `RECODE_BOTS=0` to disable them).
     #[error("bots could not start: {0}")]
     Bots(String),
+    /// Commands could not be kept from the dashboard.
+    #[error(transparent)]
+    Servers(#[from] recode_ext::own_servers::ServersError),
 }
 
 impl Coded for DashboardError {
@@ -105,6 +108,7 @@ impl Coded for DashboardError {
             Self::Random => "dashboard_random_unavailable",
             Self::Listener(_) => "dashboard_listener_failed",
             Self::Bots(_) => "dashboard_bots_failed",
+            Self::Servers(error) => error.code(),
         }
     }
 }
