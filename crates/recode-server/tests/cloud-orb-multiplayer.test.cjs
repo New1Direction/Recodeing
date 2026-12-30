@@ -169,7 +169,7 @@ test("composer-context.js detects multi-line stack traces while ignoring normal 
       "    at mountIndeterminateComponent (node_modules/react-dom/index.js:120:3)",
   );
   assert.ok(trace, "expected JS stack trace to be detected");
-  assert.match(trace.label, /Stack Trace · 4 lines/);
+  assert.match(trace.label, /Stack trace, 4 lines/);
   assert.match(trace.label, /List\.tsx:42/);
 
   const prose = sandbox.RecodeComposerContext.detectStackTrace(

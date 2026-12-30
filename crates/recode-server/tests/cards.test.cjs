@@ -141,3 +141,27 @@ test("an Ollama that could not be asked is not shown as if nothing was wrong", a
   await page.RecodeProviderConnect.refresh();
   assert.match(words(list), /Ollama could not be asked\. No answer\./);
 });
+
+// ---- what goes into the message box ------------------------------------------------------------------
+
+test("a pasted stack trace is a chip with a name, and can be taken away", async () => {
+  const { $, document, press, settle } = await openWith([]);
+  const trace = "TypeError: no\n    at a (src/a.js:1:2)\n    at b (src/b.js:3:4)\n    at c (src/c.js:5:6)";
+  $("prompt").dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { getData: () => trace, items: [] } }));
+  await settle();
+  const chips = document.querySelector(".rc-paste-chips");
+  assert.match(words(chips), /Stack trace, 4 lines \(src\/a\.js:1:2\)/);
+  assert.deepEqual(oddWords(chips), []);
+  await press("Remove", chips);
+  assert.equal(chips.hidden, true);
+});
+
+test("the panel that restyles a part of the page has the name of its command", async () => {
+  const { page, document, load } = await openWith([]);
+  load("pick-css.js");
+  load("pick.js");
+  page.RecodePick.start();
+  const panel = document.querySelector(".pick-panel");
+  assert.equal(panel.getAttribute("aria-label"), "Restyle one part of the page");
+  assert.deepEqual(oddWords(panel), []);
+});
