@@ -3554,25 +3554,16 @@
       <div class="theme-pop-head">
         <div>
           <strong>Changes</strong>
-          <small>Review diffs, commit, or rewind to a checkpoint.</small>
+          <small>See what changed, take it back, or go back to a checkpoint.</small>
         </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="changes-close"
-          aria-label="Close review changes"
-        >
+        <button type="button" class="button quiet btn-xs" id="changes-close" aria-label="Close review changes">
           ✕
         </button>
       </div>
       <div class="models-banner" id="changes-feedback" hidden></div>
       <div class="changes-toolbar">
         <div class="secondary-actions">
-          <button
-            type="button"
-            class="button primary btn-xs"
-            id="checkpoint-save-btn"
-          >
+          <button type="button" class="button primary btn-xs" id="checkpoint-save-btn">
             + Save checkpoint
           </button>
           <button
@@ -3624,6 +3615,10 @@
         >
           Tidy into commits
         </button>
+      </div>
+      <div class="changes-commit-bar" id="changes-keep-bar" hidden>
+        <button type="button" class="button primary btn-xs" id="changes-keep-btn">Keep changes</button>
+        <small>Later changes are then compared with the files as they are now.</small>
       </div>
       <div class="changes-pr-bar" id="changes-pr-bar" hidden>
         <div class="changes-pr-meta">

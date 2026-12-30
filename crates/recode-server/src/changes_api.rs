@@ -1,4 +1,6 @@
-//! Interactive diff inspection, per-file revert, and non-destructive Git checkpoints/rewind.
+//! Interactive diff inspection, per-file revert, and non-destructive checkpoints and rewind. In a project with a
+//! repository the files are compared with the last commit, in any other folder with how they were before agents
+//! changed them ([`plain`]).
 
 use crate::chat_visuals_assets::ship_api::ship_run::open_pull_request;
 use crate::worktree_api::push;
@@ -27,13 +29,16 @@ mod commit;
 mod findings;
 mod git;
 mod part;
+mod plain;
 mod revert;
 mod snapshot;
 mod view;
 pub(crate) mod winner;
+use checkpoints::to_the_end;
 pub(crate) use checkpoints::{FilesGate, create_checkpoint, rewind_checkpoint, tell_refused};
 pub(crate) use commit::commit_changes;
 use git::{current_branch, is_git_repo};
+pub(crate) use plain::keep_changes;
 pub(crate) use revert::{revert_file, revert_hunk, revert_line, stage_hunk};
 use view::{collect_changed_files, collect_changes_fast};
 
@@ -135,8 +140,18 @@ async fn changes_view_for(
     } else {
         serde_json::Value::Array(Vec::new())
     };
-    let changes = match collect_changes_fast(&target_dir).await {
-        Ok(changes) => changes,
+    // A copy that an agent works in always has a repository.
+    let with_git = resolved_wt_id.is_some() || plain::has_repository(state, &target_dir);
+    let changes = match with_git {
+        true => collect_changes_fast(&target_dir).await,
+        false => Ok(None),
+    };
+    let plain = match &changes {
+        Ok(None) => plain::changes(state, &target_dir).await,
+        _ => Ok(plain::Plain::default()),
+    };
+    let (changes, plain) = match changes.and_then(|changes| Ok((changes, plain?))) {
+        Ok(found) => found,
         Err(msg) => {
             let message = redact_string(&msg).0;
             return (
@@ -153,7 +168,7 @@ async fn changes_view_for(
             found.more_omitted,
             found.outside,
         ),
-        None => Default::default(),
+        None => (None, plain.files, plain.more_omitted, Default::default()),
     };
     // For isolated worktrees whose agent already committed its edits, include the committed diff
     // against `base_commit` split per file when working-tree `collect_changes_fast` has no dirty files.
@@ -235,6 +250,7 @@ async fn changes_view_for(
             "files": files,
             "more_omitted": more_omitted,
             "outside": outside,
+            "notes": plain.notes,
             "checkpoints": checkpoints,
         }),
     )
@@ -249,14 +265,25 @@ pub(crate) async fn push_changes(State(state): State<Arc<Shared>>, headers: Head
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    if !is_git_repo(&project).await {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "not_git_repo", "message": "Git push requires a Git workspace." }),
-        );
+    if let Err((status, answer)) =
+        plain::refuse_without_repository(&state, &project, "Nothing was pushed").await
+    {
+        return json_response(&state, status, answer);
     }
     push::push_plainly(&state, &project).await
+}
+
+/// The changed files that the panel shows of `project`.
+async fn changed_files(
+    state: &Shared,
+    project: &Path,
+) -> Result<Vec<view::ChangedFileView>, String> {
+    match plain::has_repository(state, project) {
+        true => collect_changed_files(project).await.map(|(files, _)| files),
+        false => plain::changes(state, project)
+            .await
+            .map(|found| found.files),
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -284,22 +311,8 @@ pub(crate) async fn review_changes(
         .filter(|s| !s.is_empty());
 
     let project = state.current_project();
-    if !is_git_repo(&project).await {
-        return json_response(
-            &state,
-            StatusCode::OK,
-            json!({
-                "ok": true,
-                "reviewer": "Oracle Diff Reviewer",
-                "files_reviewed": 0,
-                "findings": [],
-                "summary": "Not a Git repository yet — initialize Git or switch to Browser OS to review workspace diffs.",
-            }),
-        );
-    }
-
-    let files = match collect_changed_files(&project).await {
-        Ok((files, _)) => files,
+    let files = match changed_files(&state, &project).await {
+        Ok(files) => files,
         Err(said) => {
             let message = format!("Nothing was reviewed: {}", redact_string(&said).0);
             let answer = json!({ "error": "changes_failed", "message": message });
@@ -312,7 +325,7 @@ pub(crate) async fn review_changes(
         .count();
     let findings = findings::in_changes(&files, target_filter.as_deref());
     let summary = if reviewed_count == 0 {
-        "Working tree is clean — no changed files to review.".to_string()
+        "There are no changed files to review.".to_string()
     } else if findings.is_empty() {
         format!(
             "Reviewed {reviewed_count} changed file(s) — zero bugs, safety risks, or leftover debug traces detected."
@@ -360,7 +373,7 @@ pub(crate) async fn get_pr_status(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    let is_git = is_git_repo(&project).await;
+    let is_git = plain::has_repository(&state, &project) && is_git_repo(&project).await;
     let gh_available = which::which("gh").is_ok();
     if !is_git || !gh_available {
         return json_response(
@@ -569,11 +582,12 @@ pub(crate) async fn get_ci_logs(
         serde_json::from_slice::<CiLogsRequest>(&body).unwrap_or_default()
     };
     let project = state.current_project();
-    if !is_git_repo(&project).await || which::which("gh").is_err() {
+    let is_git = plain::has_repository(&state, &project) && is_git_repo(&project).await;
+    if !is_git || which::which("gh").is_err() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Requires a Git repo and GitHub CLI (`gh`)." }),
+            json!({ "error": "There is no pull request to look at: that takes a project on GitHub and its program `gh`." }),
         );
     }
     let branch = current_branch(&project).await;

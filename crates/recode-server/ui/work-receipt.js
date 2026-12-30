@@ -154,7 +154,7 @@
             await api("POST", "/api/changes/checkpoint", { label: "Receipt snapshot" });
             setIco(b, "check", "Saved", 13);
           } catch { b.textContent = "Retry"; b.disabled = false; }
-        }, "Create a non-destructive Git checkpoint you can rewind to in 1 click"),
+        }, "Save the files as they are now, to go back to in 1 click"),
         stays,
       );
     }

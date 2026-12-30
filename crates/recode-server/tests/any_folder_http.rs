@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "any_folder/changes.rs"]
+mod changes;
 #[path = "any_folder/home.rs"]
 mod home;
 

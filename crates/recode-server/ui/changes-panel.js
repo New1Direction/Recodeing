@@ -1,6 +1,7 @@
 "use strict";
 // The Changes panel and the chat's "files changed" bar. renderChangesUi draws them from the
-// server's list of changed files; dashboard.js calls it and owns the page state it reads and
+// server's list of changed files. In a folder without a repository these are the files that agents
+// changed, and "Keep changes" takes the place of a commit; dashboard.js calls it and owns the page state it reads and
 // sets (ui, changesState, selectedDiffPath and the diff comment helpers). This file loads just
 // before dashboard.js, so the function exists by the time dashboard.js first runs.
 
@@ -28,11 +29,14 @@ function checkpointSummary(data) {
     return "Checkpoint saved. The list could not be read, so it is not known whether files are missing from it.";
   }
   const { left_out: leftOut, unreadable } = data.checkpoints?.[0] || {};
+  const isPlain = data.is_git_repo === false;
+  const which = isPlain ? "look" : "Git does not track and that look";
   const others = leftOut
-    ? ` Not in it: ${countFiles(leftOut)} that Git does not track and that look private, are too large or cannot be saved.`
+    ? ` Not in it: ${countFiles(leftOut)} that ${which} private, are too large or cannot be saved.`
     : "";
   const closed = unreadableNames(unreadable);
-  return `Checkpoint saved.${others}${closed && ` Not in it, because it cannot be read: ${closed}.`}`;
+  const made = isPlain ? " Folders that a program can make again, such as node_modules, are never in it." : "";
+  return `Checkpoint saved.${others}${closed && ` Not in it, because it cannot be read: ${closed}.`}${made}`;
 }
 
 /** What a rewind did, what it left alone, and how to undo it. A number that is not known is not zero. */
@@ -93,6 +97,7 @@ async function rewindToCheckpoint() {
 /** What a revert did, how to undo it, and what cannot be undone. `what` says it was done. */
 function revertSummary(data, what) {
   if (!data.revert) return `${what} There is no copy, so this cannot be undone.`;
+  if (data.revert.undo) return `${what} Undo brings it back.`;
   const { safety_checkpoint: copy, still_staged: staged, staged_was_other: stagedWasOther } = data.revert;
   const label = (data.checkpoints || []).find((checkpoint) => checkpoint.id === copy)?.label;
   const notes = [what];
@@ -182,10 +187,53 @@ function askAboutDiffLineInChat(path, lineNumber, rawLine) {
   promptEl.setSelectionRange(end, end);
 }
 
+/** In a folder without a repository: the files as they are now are what later changes are compared with. */
+async function keepChanges() {
+  const say = (text, kind) => setBanner(ui["changes-feedback"], text, kind);
+  try {
+    const res = await fetch("/api/changes/keep", { method: "POST", credentials: "same-origin", headers: apiHeaders(true) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      say(data.message || "This could not be done.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    say("Kept. From now on the files are compared with how they are now.", "ok");
+  } catch {
+    say("The connection was lost. Open Changes again to see whether it was done.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+/** What belongs to commits is for a repository. Any other folder has the button that keeps the changes. */
+function showWaysToKeep(isPlain, count) {
+  const keep = document.getElementById("changes-keep-bar");
+  const button = document.getElementById("changes-keep-btn");
+  if (ui["changes-commit-bar"]) ui["changes-commit-bar"].hidden = isPlain;
+  if (isPlain && ui["changes-pr-bar"]) ui["changes-pr-bar"].hidden = true;
+  if (!keep || !button) return;
+  keep.hidden = !isPlain;
+  button.disabled = count === 0;
+  button.onclick = () => {
+    pendingAction = keepChanges();
+  };
+}
+
+/** One line of text in the list of files. */
+function listNote(text) {
+  const note = document.createElement("li");
+  note.className = "saved-takes-empty";
+  note.textContent = safe(text);
+  return note;
+}
+
 function renderChangesUi(data) {
   if (!data) return;
   changesState = data;
   const files = Array.isArray(data.files) ? data.files : [];
+  const isPlain = data.is_git_repo === false;
+  showWaysToKeep(isPlain, files.length);
   const badge = ui["changes-count-badge"];
   if (badge) {
     badge.hidden = files.length === 0;
@@ -251,36 +299,18 @@ function renderChangesUi(data) {
   if (!list) return;
   list.replaceChildren();
 
-  if (!data.is_git_repo) {
-    const li = document.createElement("li");
-    li.className = "saved-takes-empty";
-    li.textContent = "Not a Git repository — open a Git project to review diffs and checkpoints.";
-    list.append(li);
-    if (preview) {
-      preview.classList.add("is-empty");
-      preview.textContent = "Git checkpoints and file diff inspection require a `.git` repository.";
-    }
-    return;
-  }
-
   const outside = outsideSummary(data.outside);
-  if (outside) {
-    const note = document.createElement("li");
-    note.className = "saved-takes-empty";
-    note.textContent = safe(outside);
-    list.append(note);
-  }
+  const notes = Array.isArray(data.notes) ? data.notes : [];
+  list.append(...[outside, ...notes].filter(Boolean).map(listNote));
 
   if (files.length === 0) {
-    const li = document.createElement("li");
-    li.className = "saved-takes-empty";
-    li.textContent = outside
-      ? "No uncommitted changes in this folder."
-      : "Working tree clean — no uncommitted changes.";
-    list.append(li);
+    let none = "Working tree clean — no uncommitted changes.";
+    if (isPlain) none = "No agent has changed anything here since you last kept the changes.";
+    else if (outside) none = "No uncommitted changes in this folder.";
+    list.append(listNote(none));
     if (preview) {
       preview.classList.add("is-empty");
-      preview.textContent = "No uncommitted diffs right now.";
+      preview.textContent = isPlain ? "What an agent changes shows up here." : "No uncommitted diffs right now.";
     }
     return;
   }
@@ -374,7 +404,7 @@ function renderChangesUi(data) {
         hRevBtn.addEventListener("click", () => {
           pendingAction = revertChangedHunk(activeFile, Number(h.index ?? 0));
         });
-        hunkActs.append(hStageBtn, hRevBtn);
+        hunkActs.append(...(isPlain ? [] : [hStageBtn]), hRevBtn);
         head.append(hdrSpan, hunkActs);
 
         const body = document.createElement("div");

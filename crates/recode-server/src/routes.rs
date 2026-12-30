@@ -228,6 +228,7 @@ fn changes() -> Router<Arc<Shared>> {
         .route("/api/changes/revert-file", post(changes_api::revert_file))
         .route("/api/changes/revert-hunk", post(changes_api::revert_hunk))
         .route("/api/changes/rewind", post(changes_api::rewind_checkpoint))
+        .route("/api/changes/keep", post(changes_api::keep_changes))
         .route("/api/changes/commit", post(changes_api::commit_changes))
         .route("/api/changes/push", post(changes_api::push_changes))
         .route("/api/changes/review", post(changes_api::review_changes))
