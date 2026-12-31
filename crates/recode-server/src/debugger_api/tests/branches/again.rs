@@ -378,7 +378,7 @@ async fn one_whose_check_was_stopped_has_only_that_check_when_it_goes_on() {
     let event = chat.event_of("c3").await;
     let go = chat.at("marks/go").display().to_string();
     let check =
-        format!("printf 'x' >> made.txt; echo begun; [ -e '{go}' ] || sleep 600; cat made.txt");
+        format!("printf 'x' >> made.txt; echo begun; [ -e '{go}' ] || sleep 30; cat made.txt");
     let id = chat
         .begins(event, json!({ "check": check, "ceiling_micro_usd": 100 }))
         .await;
@@ -452,7 +452,7 @@ async fn one_that_failed_stays_so_when_its_check_is_stopped() {
     }
     chat.agent("printf 'half\\n' > made.txt; fails 'the model is gone' 7");
     let event = chat.event_of("c3").await;
-    let id = chat.begins(event, json!({ "check": "sleep 600" })).await;
+    let id = chat.begins(event, json!({ "check": "sleep 30" })).await;
     chat.until(&id, "it is checked", |group| states(group) == ["checking"])
         .await;
     let (_, group) = chat.asks_of(&id, "stop", json!({ "branch": 1 })).await;

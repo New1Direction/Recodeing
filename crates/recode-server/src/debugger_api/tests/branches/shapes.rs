@@ -16,7 +16,7 @@ const WORK: &str = r#"case $said in
     waits) waits_for go; says 'Late.' 1 ;;
     esac"#;
 /// Passes for a good file. One that is left alone takes its time.
-const CHECK: &str = "echo looking; grep good a.txt || { grep -q bad a.txt || sleep 1000; false; }";
+const CHECK: &str = "echo looking; grep good a.txt || { grep -q bad a.txt || sleep 30; false; }";
 
 fn each(names: &[&str]) -> Value {
     let one = |name: &&str| json!({ "name": name, "instruction": name });
@@ -88,6 +88,10 @@ async fn the_answers_about_branches_are_what_the_tests_of_the_page_expect() {
     let (_, refused) = paid.asks_of(&done, "again", again).await;
     assert_eq!(refused["error"], "limit_too_low");
     found.add("POST /branches/*/again 409", &refused);
+
+    // Of a check that did not run less is known.
+    let group = super::check::not_checked().await;
+    found.add("/branches", &json!({ "groups": [group] }));
 
     // One after the other: one that passes, one that does not, one that fails, and one that is stopped.
     let mut branches = each(&["right", "wrong", "fails", "waits", "fails"]);

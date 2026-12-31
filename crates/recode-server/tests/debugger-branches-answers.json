@@ -226,7 +226,7 @@
     ".branches[].verdict.exit": "null|number",
     ".branches[].verdict.state": "string",
     ".branches[].verdict.text": "string",
-    ".branches[].verdict.wall_ms": "number",
+    ".branches[].verdict.wall_ms": "null|number",
     ".branches[].verdict.why": "null|string",
     ".branches[].without": "array",
     ".branches[].without[]": "string",

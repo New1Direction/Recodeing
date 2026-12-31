@@ -167,6 +167,11 @@ impl AtWork {
         self.folder.join(n.to_string()).join(self.name())
     }
 
+    /// Where the branch `n` is checked.
+    pub fn place_to_check(&self, n: u32) -> PathBuf {
+        self.folder.join(format!("{n}.check")).join(self.name())
+    }
+
     /// Of the project's folder, which programs show and take for the name of the project.
     fn name(&self) -> OsString {
         let now = lock(&self.group);
@@ -252,10 +257,15 @@ pub(super) fn look_after(state: &Arc<Shared>, at_work: Arc<AtWork>) {
             at_work: &at_work,
             tasks: JoinSet::new(),
             numbers: HashMap::new(),
-            has_start: false,
+            start: None,
         };
-        // One that is left from an earlier time may be half of one.
+        // What is left from an earlier time may be half of what it was to be.
         file::discard(at_work.folder.join("start"));
+        let numbers = at_work.now().branches.into_iter().map(|branch| branch.n);
+        let checked = numbers.map(|n| at_work.place_to_check(n));
+        for left in checked.filter_map(|place| Some(place.parent()?.to_path_buf())) {
+            file::discard(left);
+        }
         queue.run().await;
         file::discard(at_work.folder.join("start"));
         let saved = at_work.change(|group| {
@@ -283,8 +293,8 @@ struct Queue<'a> {
     tasks: JoinSet<()>,
     /// Which branch each task works on.
     numbers: HashMap<Id, u32>,
-    /// Whether the folder is there that the copies are made from.
-    has_start: bool,
+    /// Whether the folder that the copies are made from is there. `None` until somebody needed it.
+    start: Option<bool>,
 }
 
 impl Queue<'_> {
@@ -350,10 +360,17 @@ impl Queue<'_> {
             }
         }
         let goes_on = group.branch(n).is_some_and(|it| it.goes_on);
-        if !goes_on && !self.has_start {
-            match prepare(self.state, self.at_work).await {
-                Ok(()) => self.has_start = true,
-                Err(why) => self.cannot_start(&why),
+        let is_missing = match goes_on {
+            // Its check needs a copy too. It can work without one.
+            true => group.check.is_some() && self.start.is_none(),
+            false => self.start != Some(true),
+        };
+        if is_missing {
+            let made = prepare(self.state, self.at_work).await;
+            self.start = Some(made.is_ok());
+            if let Err(why) = made {
+                file::discard(self.at_work.folder.join("start"));
+                self.cannot_start(&why);
             }
             // Somebody may have stopped them meanwhile.
             return;

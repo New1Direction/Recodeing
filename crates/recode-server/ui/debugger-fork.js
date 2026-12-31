@@ -318,7 +318,7 @@
       ...above, whatField, make("div", "orch-field", make("span", "", "How many branches"), counts),
       make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), ...(not ? [text(noPrice(not))] : []), tools.list,
       differ,
-      make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "Recodeing runs this in each branch at its end, so nobody has to take the agent's word."), atOnce, limitField),
+      make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "When a branch is done, Recodeing runs this in a new copy with only what the branch changed, so nobody has to take the agent's word."), atOnce, limitField),
       gaps, ...filesOf(files), agreed.node,
     ], "Start", async () => {
       try {

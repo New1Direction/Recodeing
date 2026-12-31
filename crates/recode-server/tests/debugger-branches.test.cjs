@@ -188,6 +188,13 @@ test("what was not checked is not called right", async () => {
   unknown.rows()[0].querySelector("button").click();
   await unknown.pass(200);
   assert.match(unknown.said(), /The check was stopped after 10 minutes\./);
+  // One that did not run took no time.
+  const why = "Its copy of the project could not be made: the disk is full.";
+  const unmade = await opened([group([branch(1, { verdict: verdict("unknown", { why, text: "", wall_ms: null }) })])]);
+  unmade.rows()[0].querySelector("button").click();
+  await unmade.pass(200);
+  assert.match(unmade.said(), /Nobody knows whether it is right.*Its copy of the project could not be made: the disk is full\./);
+  assert.equal(words(unmade.dock().querySelector(".dbg-ran")), "node --test");
 });
 
 test("a branch that changed the tests says so, and what nobody has a copy of", async () => {

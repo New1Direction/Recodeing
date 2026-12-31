@@ -247,7 +247,7 @@ fn can_go_on(branch: &Branch, database: Option<&FilePath>) -> Answer<()> {
         return Err(cannot_go_on(format!("{name} is done.")));
     }
     let has_folder = branch.folder.as_ref().is_some_and(|it| it.is_dir());
-    if branch.is_made && has_folder {
+    if branch.is_made && (has_folder || branch.files.is_some()) {
         return Ok(());
     }
     let (Some(take), Some(database), true) = (&branch.take, database, has_folder) else {

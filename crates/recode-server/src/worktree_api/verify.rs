@@ -12,7 +12,9 @@ const VERIFY_TIMEOUT: Duration = Duration::from_secs(90);
 /// there call for. If the attempt took that away, it is judged by the one `project` calls for.
 ///
 /// Limits: an attempt can still change what the command does, such as the `test` script in
-/// `package.json`. That is in its diff, which a person sees before a merge.
+/// `package.json`. That is in its diff, which a person sees before a merge. The command runs in the
+/// attempt's own folder, and what the attempt changed there where Git ignores it, such as an installed
+/// dependency, is in no diff.
 pub(crate) fn check_for(
     asked: Option<&str>,
     copy: &Path,

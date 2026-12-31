@@ -305,7 +305,7 @@ async fn the_check_runs_on_what_a_branch_made_and_leaves_nothing_in_it() {
     }
 
     // Somebody stops it.
-    let id = chat.begins(event, json!({ "check": "sleep 600" })).await;
+    let id = chat.begins(event, json!({ "check": "sleep 30" })).await;
     chat.until(&id, "it is checked", |group| states(group) == ["checking"])
         .await;
     let (_, group) = chat.asks_of(&id, "stop", json!({ "branch": 1 })).await;

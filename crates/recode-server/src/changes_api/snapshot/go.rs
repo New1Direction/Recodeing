@@ -68,8 +68,8 @@ pub(in crate::changes_api) async fn go(store: &Store, plan: &Plan) -> Result<(),
     })
 }
 
-/// Write the files of a plan that has nothing else into a folder that is empty and that nobody else knows of. That is much
-/// faster than [`go`] with many files. When one fails, the folder is empty again.
+/// Write the files of a plan that has nothing else into a folder that nobody else knows of, to places where nothing is. That
+/// is much faster than [`go`] with many files. When one fails, the folder is empty.
 pub(in crate::changes_api) async fn fill(store: &Store, plan: &Plan) -> Result<(), SnapshotError> {
     let mut places = Places::new(store.project(), plan);
     let filled = fill_all(store, &plan.steps, &mut places).await;

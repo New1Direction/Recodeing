@@ -7,6 +7,7 @@
 //! | `lock` | Held by whoever works on the group, and by what looks after its agents |
 //! | `start/<project>/` | The files that all branches begin with, while some may still start |
 //! | `<n>/<project>/` | Where the branch with that number works |
+//! | `<n>.check/<project>/` | What is kept of it, while that is checked |
 //!
 //! # Limits
 //!

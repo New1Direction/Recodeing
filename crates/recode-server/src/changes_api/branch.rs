@@ -10,6 +10,7 @@
 //! | [`repository`] | Gives that folder a repository of its own |
 //! | [`outside`] | What Git ignores in the project: installed dependencies come along, the rest is named |
 //! | [`end`](mod@end) | Keeps what a branch made |
+//! | [`made`] | Makes a folder with only that, for a check to run in |
 //! | [`compare`] | Says how two of the trees differ |
 //! | [`bring`](mod@bring) | Brings what a branch changed into the project |
 //!
@@ -26,12 +27,14 @@
 mod bring;
 mod compare;
 mod end;
+mod made;
 mod outside;
 mod repository;
 
 pub(crate) use bring::{Asked, bring, preview};
 pub(crate) use compare::{change, changes};
 pub(crate) use end::{End, end};
+pub(crate) use made::make;
 pub(crate) use outside::outside;
 
 use super::checkpoints::{self, Answer, failed};

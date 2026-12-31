@@ -24,8 +24,9 @@
 //!
 //! - An agent of a branch works without a person: it can change the files of its copy and run commands in the sandbox
 //!   without the network. What needs more is refused.
-//! - The folder of a branch that is done is gone. What it made is kept until its group is deleted. The folder of one that
-//!   failed or was stopped stays as long, so that it can go on.
+//! - The folder of a branch whose agent is done is gone. What it made is kept until its group is deleted. The folder of one
+//!   that failed or was stopped stays as long, so that it can go on.
+//! - A check sees only what is kept of a branch, and not what its agent built or installed where Git ignores it.
 //! - The chats of the branches stay when a group is deleted.
 //! - Another Recodeing on the same data folder shows the group, and cannot stop it.
 

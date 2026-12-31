@@ -137,7 +137,7 @@ fn check_folder(
 }
 
 fn run(command: &str, folder: &Path, options: &ExecutionOptions) -> Checked {
-    let ended = booth_check::run(command, folder, options);
+    let ended = booth_check::run(command, folder, None, options);
     Checked {
         check: match ended.passed {
             Some(true) => ArmCheck::Passed,

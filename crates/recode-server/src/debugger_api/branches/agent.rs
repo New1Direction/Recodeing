@@ -11,7 +11,7 @@
 //!   and keeps the agent's output open.
 //! - An agent that was killed in the middle of a request leaves a cost that nobody knows.
 
-use super::check::check;
+use super::check::{check, not_run};
 use super::group::{Branch, Group, State, WorstCase};
 use super::numbers::{next_tokens, numbers};
 use super::price::Price;
@@ -19,7 +19,7 @@ use super::queue::AtWork;
 use super::said::{Ended, Heard, Why, ended, listen};
 use super::{canonical, file, sentence};
 use crate::Shared;
-use crate::changes_api::branch::{End, Of, end};
+use crate::changes_api::branch::{End, Of, end, make};
 use crate::debugger_api::viewed::now;
 use crate::leash::Leash;
 use crate::project_fs::truncate_chars;
@@ -77,8 +77,10 @@ pub(super) async fn work(state: &Arc<Shared>, at_work: &AtWork, n: u32, stop: &S
         false => ended,
     };
     // What it made is in the store, and its chat has the rest.
-    let is_needed =
-        |branch: &Branch| ended != State::Done && branch.take.is_some() || branch.files.is_none();
+    let is_needed = |branch: &Branch| {
+        let goes_on = ended != State::Done && branch.take.is_some() && !branch.is_made;
+        goes_on || branch.files.is_none()
+    };
     let mut gone = None;
     at_work.branch(n, |branch| {
         if !is_needed(branch) {
@@ -117,18 +119,14 @@ impl One<'_> {
     async fn work(&self) -> Result<Ended, String> {
         let (_, branch) = self.group()?;
         let (folder, ended) = match branch.is_made {
-            true => {
-                let folder = branch.folder.filter(|folder| folder.is_dir());
-                let folder = folder.ok_or("The folder with what it made is gone.")?;
-                (folder, (State::Done, None))
-            }
+            true => (branch.folder, (State::Done, None)),
             false => {
                 let (folder, take, before) = self.settle_in().await?;
                 if self.stop.is_stopped() {
                     return Ok((State::Stopped, None));
                 }
                 let ended = self.have_made(&folder, &take, before).await?;
-                (folder, ended)
+                (Some(folder), ended)
             }
         };
         let is_made = ended.0 == State::Done;
@@ -140,15 +138,17 @@ impl One<'_> {
                 ended
             });
         }
-        // What an earlier check left in the folder is nothing that the branch made.
-        let is_kept = is_made && branch.files.is_some();
-        let changed = match is_kept {
+        let changed = match is_made && branch.files.is_some() {
             true => 0,
-            false => self.keep(&folder).await?,
+            false => {
+                let folder = folder.filter(|folder| folder.is_dir());
+                let folder = folder.ok_or("The folder with what it made is gone.")?;
+                self.keep(&folder).await?
+            }
         };
         // Somebody who stopped its agent does not wait for a check, and what failed at once has nothing to check.
         let is_to_be_checked = is_made || changed > 0 && !self.stop.is_stopped();
-        if is_to_be_checked && self.check(&folder).await && is_made {
+        if is_to_be_checked && self.check().await && is_made {
             return Ok((State::Stopped, None));
         }
         Ok(ended)
@@ -418,19 +418,47 @@ impl One<'_> {
         Ok(changed)
     }
 
-    /// Runs the check of the group, when there is one. The answer is whether somebody stopped it.
-    async fn check(&self, folder: &Path) -> bool {
-        let Some(command) = self.at_work.now().check else {
+    /// Runs the check of the group, when there is one, on what is kept of the branch. The answer is whether somebody stopped
+    /// it.
+    async fn check(&self) -> bool {
+        let group = self.at_work.now();
+        let Some(command) = group.check.clone() else {
             return false;
         };
         self.at_work.branch(self.n, |branch| {
             branch.state = State::Checking;
             branch.doing = None;
         });
-        let (verdict, is_stopped) = check(command, folder, self.stop).await;
+        let place = self.at_work.place_to_check(self.n);
+        let (verdict, is_stopped) = match self.lay_out(&group, &place).await {
+            Ok(folder) => check(self.state, command, &folder, self.stop).await,
+            Err(why) => (not_run(&command, &why), self.stop.is_stopped()),
+        };
+        if let Some(own) = place.parent() {
+            file::discard(own.to_path_buf());
+        }
         self.at_work
             .branch(self.n, |branch| branch.verdict = Some(verdict));
         is_stopped
+    }
+
+    /// Makes `place` a folder with what is kept of the branch, and with nothing else that its agent did.
+    async fn lay_out(&self, group: &Group, place: &Path) -> Result<PathBuf, String> {
+        let (start, into) = (self.at_work.start(), place.to_path_buf());
+        let folder = blocking(move || copy(&start, &into)).await?;
+        let of = Of {
+            state: self.state,
+            project: &group.project,
+            group: &group.id,
+        };
+        let made = make(of, self.n, &folder).await;
+        made.map_err(|why| {
+            format!(
+                "A copy with what it made could not be made. {}",
+                sentence(why)
+            )
+        })?;
+        Ok(folder)
     }
 }
 
