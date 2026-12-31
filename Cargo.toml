@@ -136,7 +136,8 @@ opt-level = 3
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+# "thin" builds in about 70% of the time, and the program is 16% larger.
+lto = "fat"
 strip = "symbols"
 codegen-units = 1
 
