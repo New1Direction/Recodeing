@@ -575,7 +575,7 @@ impl Index {
             self.carried_later(event, id)?
         };
         let pieces = message.map(|message| {
-            let asked = Some(event.id).filter(|_| event.kind == Kind::Request);
+            let asked = (event.kind == Kind::Request).then_some(event.id);
             let blocks = message.blocks.iter();
             let pieces = blocks.map(|block| self.piece(event.by, asked, block, most));
             pieces.collect::<Result<Vec<_>>>()
@@ -590,7 +590,7 @@ impl Index {
         };
         let mut found = None;
         Chains(&self.db).back(self.last_sent(next)?, |sent| {
-            found = Some(sent.body).filter(|_| sent.message == id);
+            found = (sent.message == id).then_some(sent.body);
             found.is_some()
         })?;
         let text = found.and_then(|body| self.text(&body));
@@ -646,7 +646,7 @@ impl Index {
     fn reply_before(&self, carried: &Carried, place: u64) -> Result<Option<String>> {
         let mut found = None;
         let mut is_it = |sent: Sent| {
-            found = Some(sent.message).filter(|_| sent.sort == Sort::Reply);
+            found = (sent.sort == Sort::Reply).then_some(sent.message);
             found.is_some()
         };
         match &carried.messages {
