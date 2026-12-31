@@ -75,7 +75,8 @@ fn git(project: &Path, script: &str) -> String {
         .current_dir(project)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .args(["-ec", &script])
+        // Which permission bits a new file gets is a setting of the person who runs this.
+        .args(["-ec", &format!("umask 022; {script}")])
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&done.stderr);
@@ -135,7 +136,7 @@ impl Recorded {
             fs::write(project.join("run.sh"), "#!/bin/sh\n").unwrap();
             git(
                 project,
-                "git init -q -b main; git add -A; git commit -qm one",
+                "chmod 644 run.sh; git init -q -b main; git add -A; git commit -qm one",
             );
         };
         Self::of("project", make).await
@@ -147,6 +148,14 @@ impl Recorded {
         let project = dir.path().canonicalize().unwrap().join(name);
         fs::create_dir_all(&project).unwrap();
         make(&project);
+        // On a fast computer Git's list is as old as the files, and then it does not say whether they are as listed.
+        // A program that the project has Git run is not started for this.
+        git(
+            &project,
+            "if git config --get-regexp '^filter' > /dev/null 2>&1; then exit; fi
+            find . -name '.gi[t]' -prune -o -exec touch -h -t 202601010000 {} +
+            git update-index -q --refresh > /dev/null 2>&1 || true",
+        );
 
         let database = dir.path().join("data/recode.db");
         let store = Store::open(&database).unwrap();
@@ -412,7 +421,7 @@ async fn worked() -> Recorded {
         chat.write("new.txt", "new\n");
         chat.write(".env", "TOKEN=not for the page\n");
         fs::remove_file(chat.project.join("b.txt")).unwrap();
-        git(&chat.project, "chmod +x run.sh");
+        git(&chat.project, "chmod 755 run.sh");
     };
     chat.runs("c2", work, "done", End::Done);
     let command = json!({"command": "npm test"});

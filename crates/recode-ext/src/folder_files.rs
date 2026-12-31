@@ -11,7 +11,9 @@
 //! - A link is on the list as a link. What it leads to is not looked at.
 //! - Of a repository inside the folder the files are on the list, as they are now. Its history is not.
 
-use ignore::WalkBuilder;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{Match, WalkBuilder};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -139,6 +141,42 @@ pub fn list(folder: &Path, home: Option<&Path>) -> Result<FolderFiles, FolderErr
     Ok(found)
 }
 
+/// What the `.gitignore` files of a folder name when the folder is not on the disk, by the same rules as in [`list`].
+#[derive(Default)]
+pub struct Rules(HashMap<PathBuf, Gitignore>);
+
+impl Rules {
+    /// Adds the `.gitignore` with this `text` in `folder`. A line that cannot be understood counts for nothing.
+    pub fn add(&mut self, folder: &Path, text: &str) {
+        let mut rules = GitignoreBuilder::new(Path::new("/").join(folder));
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            drop(rules.add_line(None, line));
+        }
+        if let Ok(rules) = rules.build() {
+            self.0.insert(folder.to_path_buf(), rules);
+        }
+    }
+
+    /// Whether they leave out `file`, or a folder that it is in.
+    pub fn leave_out(&self, file: &Path) -> bool {
+        let mut up = file.ancestors().skip(1);
+        self.name(file, false) || up.any(|folder| self.name(folder, true))
+    }
+
+    /// The nearest file with rules that says something about `path` decides.
+    fn name(&self, path: &Path, is_folder: bool) -> bool {
+        let place = Path::new("/").join(path);
+        let near = path.ancestors().skip(1);
+        let mut near = near.filter_map(|folder| self.0.get(folder));
+        near.find_map(|rules| match rules.matched(&place, is_folder) {
+            Match::None => None,
+            Match::Ignore(_) => Some(true),
+            Match::Whitelist(_) => Some(false),
+        })
+        .unwrap_or(false)
+    }
+}
+
 /// Whether the folder at `path` is one that is not copied.
 fn is_passed_over(root: &Path, path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -213,6 +251,57 @@ mod tests {
         );
         assert_eq!(found.too_large, [Path::new("movie.bin")]);
         assert!(found.closed.is_empty());
+    }
+
+    #[test]
+    fn rules_say_the_same_about_names_as_about_files_that_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = [
+            (
+                "",
+                "\u{feff}*.log\n!keep.log\n/top.txt\nout/\nsub/deep/*.x\n[\n# no.txt\n\\#yes.txt\n",
+            ),
+            ("sub", "!b.log\n*.tmp\ntop.txt\n/own/\n"),
+            ("sub/deep", "!*.tmp\n*\n!.gitignore\n!c.x\n"),
+            ("out", "!*\n"),
+        ];
+        let names = [
+            "a.log",
+            "keep.log",
+            "top.txt",
+            "no.txt",
+            "#yes.txt",
+            "out/a.txt",
+            "sub/a.log",
+            "sub/b.log",
+            "sub/keep.log",
+            "sub/a.tmp",
+            "sub/top.txt",
+            "sub/own/a.txt",
+            "sub/out",
+            "sub/deep/a.tmp",
+            "sub/deep/b.txt",
+            "sub/deep/c.x",
+            "sub/deep/more/c.x",
+            "own/a.txt",
+            "with/out/b.txt",
+            "with/a.log/b.txt",
+            "caf\u{e9}/\u{e9}.log",
+        ];
+        for name in names {
+            write(dir.path(), name, 1);
+        }
+        let mut told = Rules::default();
+        for (folder, text) in rules {
+            fs::write(dir.path().join(folder).join(".gitignore"), text).unwrap();
+            told.add(Path::new(folder), text);
+        }
+        let own = rules.map(|(folder, _)| Path::new(folder).join(".gitignore"));
+        let mut left: Vec<PathBuf> = names.map(PathBuf::from).into_iter().chain(own).collect();
+        left.retain(|name| !told.leave_out(name));
+        left.sort();
+        assert_eq!(left, list(dir.path(), None).unwrap().files);
+        assert!(left.len() > 8 && left.len() < names.len(), "{left:?}");
     }
 
     #[test]

@@ -90,8 +90,8 @@ async fn a_new_spelling_is_brought_in_and_goes_back() {
             let is_one = is_one_name(&chat.project);
             let look = |project: &Path| {
                 let mut wanted = RENAMED.map(String::from).to_vec();
-                if !is_one && !repository.is_empty() {
-                    // What Git ignores stays in the old folder.
+                if !is_one {
+                    // What is ignored stays in the old folder.
                     wanted[3] = "src/kept.o".to_owned();
                     wanted.sort();
                 }
@@ -102,6 +102,39 @@ async fn a_new_spelling_is_brought_in_and_goes_back() {
                     "one\nbranch\n"
                 };
                 assert_eq!(read(project, "A.txt"), text);
+            };
+            chat.there_and_back(&id, json!({}), look).await;
+        }
+    }
+}
+
+/// What a `.gitignore` names is not in a branch, and bringing the branch in leaves it alone. That holds as well in a
+/// folder without a repository, of which the recording has every file.
+#[tokio::test]
+async fn a_folder_that_gets_another_name_leaves_there_what_is_ignored() {
+    for repository in [WITH_GIT, ""] {
+        for files in ["then", "now"] {
+            let (chat, event) = chat_in(repository).await;
+            let more = json!({ "files": files });
+            let (id, group) = chat.branch_does(event, "ls src; mv src lib", more).await;
+            let changed = [
+                "lib/deep/more.rs",
+                "lib/lib.rs",
+                "src/deep/more.rs",
+                "src/lib.rs",
+            ];
+            let branch = &group["branches"][0];
+            assert_eq!(branch["files"]["paths"], json!(changed), "{group}");
+            let look = |project: &Path| {
+                let wanted = [
+                    ".gitignore",
+                    "a.txt",
+                    "lib/deep/more.rs",
+                    "lib/lib.rs",
+                    "src/kept.o",
+                ];
+                assert_eq!(names(project), wanted, "{repository:?}, {files}");
+                assert_eq!(read(project, "src/kept.o"), "made\n");
             };
             chat.there_and_back(&id, json!({}), look).await;
         }

@@ -129,12 +129,18 @@ pub(crate) async fn begin(of: Of<'_>, from: Begin) -> Result<Vec<Behind>, Answer
             Begin::Then(recorded) => {
                 let commit = recorded.moment.commit.clone();
                 let was = moment::was(&store, *recorded).await?;
-                keep(&store, &name, &was.tree, &was.modes, commit).await?;
-                let behind = was.missing.into_iter().map(|file| Behind {
-                    path: file.path,
-                    is_there: file.is_there,
-                });
-                Ok(behind.collect())
+                let (tree, ignored) = match super::has_repository(of.state, of.project) {
+                    true => (was.tree, Vec::new()),
+                    false => outside::by_rules(&store, was.tree).await?,
+                };
+                keep(&store, &name, &tree, &was.modes, commit).await?;
+                let missing = was.missing.into_iter();
+                let behind = missing.map(|file| (file.path, file.is_there));
+                // The recording has them, so nothing is lost.
+                let behind = behind.chain(ignored.into_iter().map(|path| (path, true)));
+                Ok(behind
+                    .map(|(path, is_there)| Behind { path, is_there })
+                    .collect())
             }
             Begin::Now => {
                 let saved = snapshot::save(&store, &[]).await?;

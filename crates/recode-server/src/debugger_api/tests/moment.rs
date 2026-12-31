@@ -55,7 +55,11 @@ impl Recorded {
         let missing = write_out(&self.state, self.take.as_str(), event, &into).await;
         let missing = missing.unwrap_or_else(|refused| panic!("{refused:?}"));
         for one in &missing {
-            eprintln!("not written out: {} ({})", one.path.display(), one.why.code());
+            eprintln!(
+                "not written out: {} ({})",
+                one.path.display(),
+                one.why.code()
+            );
         }
         let names = missing.iter().map(|one| one.path.display().to_string());
         (into, names.collect())
@@ -224,6 +228,7 @@ async fn a_program_that_a_filter_names_is_never_started() {
         let files = r"
             git init -q -b main; printf '*.big filter=up\n' > .gitattributes
             printf 'one\n' > one.big; printf 'two\n' > two.big; printf 'a\n' > a.txt
+            touch -t 202601010000 one.big two.big a.txt .gitattributes
             git config filter.up.clean 'touch ../ran; tr a-z A-Z'
             git config filter.up.smudge 'touch ../ran; tr A-Z a-z'
             git config filter.up.required true

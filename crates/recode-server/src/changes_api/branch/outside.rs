@@ -13,9 +13,12 @@
 //!   project that was installed in it to be edited is found where the original is.
 
 use super::super::has_repository;
-use super::super::snapshot::{self, Belonging, SnapshotError, ask_project, files, paths};
+use super::super::snapshot::{
+    self, Belonging, SnapshotError, Store, ask_project, entries, files, paths,
+};
+use super::end::tree_with;
 use crate::Shared;
-use recode_ext::folder_files::MADE_AGAIN;
+use recode_ext::folder_files::{MADE_AGAIN, Rules};
 use recode_ffi::{CloneLimits, clone_tree};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -134,6 +137,38 @@ pub(crate) async fn not_held(
         Err(why @ SnapshotError::NoList(_)) => Ok(Err(why.to_string())),
         Err(cause) => Err(super::cannot(cause)),
     }
+}
+
+/// `tree`, which is of a folder without a repository, without what its own `.gitignore` files name, and which files those
+/// are. The recording has them like all others. What a branch made is listed without them, so they would look deleted
+/// once their folder has another name.
+pub(super) async fn by_rules(
+    store: &Store,
+    tree: String,
+) -> Result<(String, Vec<PathBuf>), SnapshotError> {
+    let all = entries(store, &tree, &[]).await?;
+    let mut rules = Rules::default();
+    for (path, file) in &all {
+        if path.file_name() == Some(OsStr::new(".gitignore")) && file.mode.starts_with("100") {
+            let text = store.git(&["cat-file", "blob", &file.id]).await?;
+            let folder = path.parent().unwrap_or(Path::new(""));
+            rules.add(folder, &String::from_utf8_lossy(&text));
+        }
+    }
+    let ignored: Vec<PathBuf> = all
+        .keys()
+        .filter(|path| rules.leave_out(path))
+        .cloned()
+        .collect();
+    if ignored.is_empty() {
+        return Ok((tree, ignored));
+    }
+    let others = all.into_iter().filter(|(path, _)| !rules.leave_out(path));
+    let others: Vec<_> = others
+        .map(|(path, file)| (path, (file.mode, file.id)))
+        .collect();
+    let tree = tree_with(store, others.iter().map(|(path, file)| (path, file))).await?;
+    Ok((tree, ignored))
 }
 
 /// All of them by their names, and a folder without a `/` at the end.
