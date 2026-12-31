@@ -79,7 +79,7 @@ def section(source: str, start: str, end: str) -> str:
 
 def rust_sources(root: Path, folder: str) -> list[Path]:
     paths = sorted((root / folder).rglob("*.rs"))
-    return [path for path in paths if not re.search(r"(^|_)tests?\.rs$|/tests/", path.as_posix())]
+    return [path for path in paths if not re.search(r"(^|_)tests?\.rs$|/tests/", path.relative_to(root).as_posix())]
 
 
 def call_body(source: str, start: int) -> str:
@@ -296,7 +296,8 @@ def files_of_no_feature(root: Path, features: list[dict]) -> list[str]:
         return any(name.as_posix() in named for name in
                    (path, *(folder.with_suffix(".rs") for folder in above), *(folder / "mod.rs" for folder in above)))
 
-    paths = [path.relative_to(root) for path in rust_sources(root, "crates") if "/src/" in path.as_posix()]
+    paths = [path.relative_to(root) for path in rust_sources(root, "crates")]
+    paths = [path for path in paths if "/src/" in path.as_posix()]
     return [f"`{path.as_posix()}` belongs to no feature" for path in paths
             if not re.search(r"_tests/|/tests\.rs$", path.as_posix()) and not has_owner(path)]
 

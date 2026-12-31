@@ -68,6 +68,17 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(feature_map.files_of_no_feature(root, [owned]),
                              ["`crates/x/src/loose.rs` belongs to no feature"])
 
+    def test_where_the_checkout_lies_does_not_say_where_a_file_is(self) -> None:
+        with tempfile.TemporaryDirectory() as top:
+            for place in ("src", "tests", "src/tests/copy"):
+                root = Path(top) / place / "Recodeing"
+                for name in ("src/loose.rs", "build.rs", "tests/all.rs"):
+                    path = root / "crates/x" / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("")
+                self.assertEqual(feature_map.files_of_no_feature(root, []),
+                                 ["`crates/x/src/loose.rs` belongs to no feature"], place)
+
     def test_files_dependencies_tiers_and_repeats_are_checked(self) -> None:
         self.assertEqual(self.problems(feature(tests=[])), ["`a` names no test"])
         for path in ("README.md", "scripts/feature_map.py", "crates/recode-core/src/lib.rs"):
