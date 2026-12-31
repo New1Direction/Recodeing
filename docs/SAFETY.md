@@ -315,7 +315,9 @@ Limits:
 - A command that ran in the booth first and then outside it has run twice.
 - A folder is its path. A folder in it, a linked worktree and a moved folder each have an answer of their own.
 - Helpers, swarm workers and worktree tasks keep the network the run was started with, without your answer.
-- Another conversation that is already open sees a change at its next start. The page starts its agents again.
+- An answer that you take back, wherever that is, counts for the next command of every conversation. One that you
+  give counts in another open conversation from its next start. The page starts its agents again for both.
+- A command that is at work keeps the network until it ends. **Off** in the page ends it.
 - A file that cannot be read allows nothing and is left as it is. You are told, and an answer you give meanwhile
   lasts for that conversation.
 

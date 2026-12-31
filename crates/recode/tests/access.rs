@@ -292,11 +292,14 @@ async fn the_page_turns_the_network_of_a_folder_on_and_off() {
     assert_eq!(status, 400);
     assert_eq!(dash.get("permissions").await["ultraspeed"], false);
 
-    let (_, shown) = dash.call("permissions", choose("folder_off")).await;
-    assert_eq!(
-        (&shown["network"], &shown["restarted"]),
-        (&off, &json!(true))
-    );
+    // Also when it was off already: an agent can have an answer that was only for its conversation.
+    for _ in 0..2 {
+        let (_, shown) = dash.call("permissions", choose("folder_off")).await;
+        assert_eq!(
+            (&shown["network"], &shown["restarted"]),
+            (&off, &json!(true))
+        );
+    }
     dash.turn(&connect).await;
     assert!(listener.accept().is_err());
 

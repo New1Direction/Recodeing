@@ -91,7 +91,6 @@ pub(crate) fn command(what: Option<What>, switch: Option<Switch>) -> Result<()> 
 /// `/access network on|off`: for the running agent, and kept for the folder unless the run saves nothing.
 fn network(agent: &mut Agent, word: &str, folder: &FolderNetwork, saved: bool) -> AccessResult {
     let to = Switch::parse(word.trim()).ok_or("Use /access network on or /access network off.")?;
-    agent.allow_network_in_folder(to == Switch::On);
     let said = match saved {
         true => Dirs::from_env()
             .map_err(anyhow::Error::from)
@@ -105,6 +104,8 @@ fn network(agent: &mut Agent, word: &str, folder: &FolderNetwork, saved: bool) -
         )),
     };
     let said = said.unwrap_or_else(|error| format!("For this session only: {error}"));
+    // After it was kept: the agent looks whether it was.
+    agent.allow_network_in_folder(to == Switch::On);
     let held = match folder.rule.from {
         NetworkFrom::Flag => " This session keeps the network of its --booth-network.",
         _ => "",

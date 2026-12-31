@@ -124,6 +124,11 @@ impl Seen {
 
 /// One turn with a live front end that gives `answers` in order.
 async fn turn(agent: &mut Agent, answers: &[&str]) -> Seen {
+    turn_while(agent, answers, |_| {}).await
+}
+
+/// `after` hears how many commands have ended, after each.
+async fn turn_while(agent: &mut Agent, answers: &[&str], mut after: impl FnMut(usize)) -> Seen {
     let mut seen = Seen::default();
     let (choices, _choice_receiver) = mpsc::channel(1);
     let (approvals, mut receiver) = mpsc::channel::<ApprovalRequest>(1);
@@ -131,7 +136,10 @@ async fn turn(agent: &mut Agent, answers: &[&str]) -> Seen {
     let turn = agent.turn_observed_with_interactions(
         "Run the commands",
         |update| match update {
-            Update::ToolResult(output) => results.push(output.text()),
+            Update::ToolResult(output) => {
+                results.push(output.text());
+                after(results.len());
+            }
             Update::Notice(text) => notices.push(text.to_string()),
             _ => {}
         },
@@ -336,6 +344,15 @@ async fn the_switch_holds_from_the_next_command() {
     turn(&mut agent, &[]).await;
     assert_eq!(world.confined()[1], "deny touch one.txt");
 
+    // One that is kept can be taken back elsewhere.
+    folder_network::set(&world.file(), &world.at("app"), true).unwrap();
+    let mut agent = world.agent_without("app", &one);
+    agent.set_folder_network(NOBODY, Some(world.file()), None);
+    agent.allow_network_in_folder(true);
+    assert_eq!(agent.command_network(), BoothNetwork::Allow);
+    folder_network::set(&world.file(), &world.at("app"), false).unwrap();
+    assert_eq!(agent.command_network(), BoothNetwork::Deny);
+
     // A flag stands above the switch.
     let mut agent = world.agent_without("app", &one);
     let flag = NetworkRule {
@@ -347,6 +364,61 @@ async fn the_switch_holds_from_the_next_command() {
     agent.allow_network_in_folder(true);
     turn(&mut agent, &[]).await;
     assert_eq!(world.confined()[2], "deny touch one.txt");
+}
+
+/// In a terminal or in another window.
+#[tokio::test]
+async fn an_answer_that_is_taken_back_elsewhere_does_not_count_for_the_next_command() {
+    let world = World::new();
+    folder_network::set(&world.file(), &world.at("app"), true).unwrap();
+    let commands = [
+        ("touch one.txt", false),
+        ("touch two.txt", false),
+        ("touch three.txt", true),
+        ("touch four.txt", false),
+    ];
+    let mut agent = world.agent("app", &commands);
+
+    let seen = turn_while(&mut agent, &[NETWORK], |ended| {
+        if ended == 1 {
+            folder_network::set(&world.file(), &world.at("app"), false).unwrap();
+        }
+    })
+    .await;
+
+    let expected = [
+        "allow touch one.txt",
+        "deny touch two.txt",
+        "allow touch three.txt",
+        "allow touch four.txt",
+    ];
+    assert_eq!(world.confined(), expected);
+    // The person is told once, and can give the answer again.
+    let told = seen
+        .notices
+        .iter()
+        .filter(|said| said.contains("turned off"));
+    assert_eq!(told.count(), 1, "{:?}", seen.notices);
+    assert_eq!(seen.options(), [[ONCE, NETWORK, ALWAYS_TOUCH, "Deny"]]);
+}
+
+/// One that could not be kept lasts for the conversation, and there is no file that says anything else.
+#[tokio::test]
+async fn an_answer_that_is_not_kept_lasts_for_the_conversation() {
+    let world = World::new();
+    std::fs::write(world.at("data"), "a file where a folder should be").unwrap();
+    let commands = [("touch one.txt", true), ("touch two.txt", false)];
+    let mut agent = world.agent_without("app", &commands);
+    agent.set_folder_network(NOBODY, Some(world.file()), None);
+
+    let seen = turn(&mut agent, &[NETWORK]).await;
+
+    assert_eq!(
+        world.confined(),
+        ["allow touch one.txt", "allow touch two.txt"]
+    );
+    let told = |said: &String| said.contains("allowed for this conversation only");
+    assert!(seen.notices.iter().any(told), "{:?}", seen.notices);
 }
 
 #[tokio::test]
