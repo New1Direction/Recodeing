@@ -132,12 +132,17 @@ fn a_conversation_without_a_title_goes_by_its_first_words() {
     let words = format!("\n  Fix {}\nand more", "x".repeat(100));
     let message = recode_core::Message::user(words);
     runs.append_message(&spoken, &message).unwrap();
+    let secret = runs.create_take(&new).unwrap().id;
+    let message = recode_core::Message::user("Log in with password=hunter2secret");
+    runs.append_message(&secret, &message).unwrap();
     runs.create_take(&new).unwrap();
     let mut all = monitor_snapshot(&file, 5).unwrap().unwrap();
     name_the_untitled(&file, &mut all).unwrap();
     let mut titles: Vec<_> = all.agents.into_iter().map(|agent| agent.title).collect();
     titles.sort();
-    assert_eq!(titles, [None, Some(format!("Fix {}…", "x".repeat(76)))]);
+    let long = format!("Fix {}…", "x".repeat(76));
+    let closed = "Log in with password=[REDACTED:named_secret]".to_owned();
+    assert_eq!(titles, [None, Some(long), Some(closed)]);
 }
 
 #[tokio::test]

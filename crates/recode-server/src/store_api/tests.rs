@@ -73,3 +73,27 @@ fn the_conversation_preview_skips_a_helper_report() {
     let preview = super::first_user_preview(&[helper_report(1), prompt]).unwrap();
     assert!(preview.starts_with("the real prompt"), "{preview}");
 }
+
+/// The list of chats stands open on a screen that others can see. What was said is only in the chat itself.
+#[test]
+fn a_password_beside_its_name_is_not_in_the_list_of_chats() {
+    let long = "x ".repeat(40_000);
+    for text in [
+        "log in with\npassword: hunter2secret\nand look",
+        "use password=hunter2secret here",
+        &format!("apiKey: 'hunter2secret' {long}"),
+        &format!("{} token=hunter2secret {long}", "y".repeat(90)),
+    ] {
+        let prompt = recode_store::StoredMessage {
+            seq: 1,
+            message: recode_core::Message::user(text),
+        };
+        let preview = super::first_user_preview(&[prompt]).unwrap();
+        assert!(!preview.contains("hunter2"), "{preview}");
+        assert!(preview.contains("REDACTED"), "{preview}");
+        let title = super::start_for_a_list(text);
+        assert!(!title.contains("hunter2"), "{title}");
+    }
+    let plain = "Fix the token count\n and say so";
+    assert_eq!(super::start_for_a_list(plain), plain);
+}

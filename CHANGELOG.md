@@ -38,6 +38,7 @@ All notable changes to **Recodeing** are documented in this file.
 - An automation runs to its end, for up to ten minutes, and is not started twice. Background runs stand in the right column of the board.
 - Bots: **With your own commands** can be saved, and pausing a bot no longer throws away what you wrote in its other settings.
 - The button for notifications turns them on, and a picture or note that could not be saved says so.
+- The list of chats shows how a chat began without what stands beside a name such as `password`.
 - The browser version no longer says that checks passed or agents ran when nothing had run. It says what needs Recodeing on a computer, and it can open a folder.
 
 ## [1.36.0] - 2026-12-30

@@ -17,7 +17,7 @@ use axum::{
 use recode_core::{Block, MessageKind, Part, Role};
 use recode_store::{Store, StoreError, Take};
 use recode_tape::receipt::extract_receipt;
-use recode_tape::redact::{redact, redact_string};
+use recode_tape::redact::{redact, redact_strict, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
@@ -28,6 +28,8 @@ pub(crate) use fork_api::fork_take;
 
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
+/// How much of a text is looked at for a list, which shows far less of it.
+const START_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct TakeSummary {
@@ -76,12 +78,18 @@ fn project_matches(take: &Take, project: &Path) -> bool {
     )
 }
 
+/// The start of `text` for a list that stands open on a screen, without anything that has the shape of a secret.
+pub(crate) fn start_for_a_list(text: &str) -> String {
+    let clean = redact_string(text.trim_start()).0;
+    redact_strict(&clean[..clean.floor_char_boundary(START_BYTES)])
+}
+
 fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String> {
     for stored in messages {
         if stored.message.role == Role::User && stored.message.meta.kind.is_written_by_person() {
             for block in &stored.message.blocks {
                 if let Block::Text { text } = block {
-                    let clean = redact_string(text).0;
+                    let clean = start_for_a_list(text);
                     let compact = clean.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !compact.is_empty() {
                         return Some(crate::project_fs::truncate_chars(&compact, 120));
@@ -102,7 +110,7 @@ pub(crate) fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
     let title = take
         .title
         .as_deref()
-        .map(|t| redact_string(t).0.trim().to_string())
+        .map(|t| start_for_a_list(t).trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| fallback_preview.clone());
     let model = redact_string(&take.model.to_string()).0;
