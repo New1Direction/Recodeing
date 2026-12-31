@@ -73,7 +73,10 @@ pub(super) enum Belonging {
 
 #[derive(Debug)]
 pub(in crate::changes_api) struct Store {
+    /// The work tree: the project, or another folder while its files are saved.
     project: PathBuf,
+    /// The project itself, whose repository can be asked. Another folder can have one that nobody vouches for.
+    owner: PathBuf,
     dir: PathBuf,
     belonging: Belonging,
     /// The project's objects, as Git takes them in its environment. Empty when it has none.
@@ -119,6 +122,7 @@ impl Store {
                 Belonging::Names { .. } => private::objects(&project)
                     .map_or_else(OsString::new, |objects| quoted(&objects)),
             },
+            owner: project.clone(),
             project,
             dir,
             belonging,
@@ -145,6 +149,7 @@ impl Store {
         let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         Ok(dir.join(ATTRIBUTES).exists().then(|| Self {
+            owner: project.clone(),
             project,
             dir,
             belonging: Belonging::Git,
@@ -159,6 +164,7 @@ impl Store {
     pub fn aside(&self, folder: &Path) -> Result<Self, SnapshotError> {
         let aside = Self {
             project: in_place(folder)?,
+            owner: self.owner.clone(),
             dir: self.dir.clone(),
             belonging: self.belonging.clone(),
             borrowed: self.borrowed.clone(),
@@ -285,7 +291,7 @@ impl Store {
         let last = match self.belonging {
             Belonging::Git => {
                 let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
-                in_project(&self.project, &last).await.ok()
+                in_project(&self.owner, &last).await.ok()
             }
             // Its last commit is of Recodeing, and replaced by the next one.
             Belonging::Names { .. } => None,
