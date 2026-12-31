@@ -102,6 +102,11 @@ pub fn worst_case_cost_micro_usd(
         input: Some(0),
         output,
         cache_write: Some(input),
+        // The provider can choose the longer lifetime. Reserve it before admitting a call.
+        cache_creation: Some(recode_core::model::CacheCreation {
+            ephemeral_5m_input_tokens: 0,
+            ephemeral_1h_input_tokens: input,
+        }),
         web_searches,
         ..Usage::default()
     };
@@ -178,6 +183,14 @@ mod tests {
             Effect::ReadOnly,
         ));
         assert!(input_token_bound(&with_tool) >= plain + TOOL_PROMPT_TOKENS + 21);
+    }
+
+    #[test]
+    fn one_hour_writes_fit_under_the_reserved_ceiling() {
+        let model = "claude-fable-5-2";
+        let req = request(10, 10, 25);
+        let worst = worst_case_cost_micro_usd(model, &crate::caps::caps(model), &req);
+        assert_eq!(worst, Some(input_token_bound(&req) * 16 + 25 * 40));
     }
 
     #[test]

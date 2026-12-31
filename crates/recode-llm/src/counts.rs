@@ -5,6 +5,7 @@
 //! hold. The rule is the one of Solo; `recode-reply-counts-v1.json` has the cases for both.
 
 use recode_core::Usage;
+use recode_core::model::CacheCreation;
 use serde_json::Value;
 
 fn count(object: &Value, pointer: &str) -> Option<u64> {
@@ -25,6 +26,7 @@ pub(crate) fn grown(known: Usage, report: Usage) -> Usage {
         output: known.output.max(report.output),
         cache_read,
         cache_write: known.cache_write.max(report.cache_write),
+        cache_creation: None,
         reasoning: known.reasoning.max(report.reasoning),
         web_searches: known.web_searches.max(report.web_searches),
     }
@@ -51,6 +53,26 @@ pub(crate) fn anthropic(known: &mut Usage, usage: &Value, at_start: bool) -> boo
     take(&mut known.reasoning, thinking);
     let searches = "/server_tool_use/web_search_requests";
     take(&mut known.web_searches, searches);
+    // Start, delta and final messages can repeat the same counters. They are snapshots.
+    if let (Some(short), Some(long)) = (
+        count(usage, "/cache_creation/ephemeral_5m_input_tokens"),
+        count(usage, "/cache_creation/ephemeral_1h_input_tokens"),
+    ) {
+        let split = CacheCreation {
+            ephemeral_5m_input_tokens: short,
+            ephemeral_1h_input_tokens: long,
+        };
+        if count(usage, "/cache_creation_input_tokens").is_none() {
+            known.cache_write = known.cache_write.max(split.total());
+        }
+        if split.matches(known.cache_write) {
+            known.cache_creation = Some(split);
+        }
+        any = true;
+    }
+    known.cache_creation = known
+        .cache_creation
+        .filter(|split| split.matches(known.cache_write));
     any
 }
 
@@ -75,10 +97,8 @@ pub(crate) fn chat(value: &Value, known: Usage) -> Result<Option<Usage>, &'stati
         input: fresh,
         output: count(usage, "/completion_tokens"),
         cache_read: cached,
-        cache_write: None,
         reasoning: count(usage, "/completion_tokens_details/reasoning_tokens"),
-        // Chat Completions requests carry no provider tools.
-        web_searches: None,
+        ..Usage::default()
     };
     Ok(Some(grown(known, report)))
 }
@@ -87,6 +107,34 @@ pub(crate) fn chat(value: &Value, known: Usage) -> Result<Option<Usage>, &'stati
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn claude_write_lifetimes_survive_repeated_and_partial_events() {
+        let mut known = Usage::default();
+        let report = json!({"input_tokens":2,"cache_read_input_tokens":15,
+            "cache_creation_input_tokens":300,
+            "cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200}});
+        assert!(anthropic(&mut known, &report, true));
+        assert!(anthropic(&mut known, &report, false));
+        assert!(anthropic(&mut known, &json!({"output_tokens":1}), false));
+        let price = |usage: &Usage| {
+            crate::caps::cost_micro_usd("claude-fable-5-2", usage, recode_core::Tempo::Steady)
+        };
+        assert_eq!(known.context_tokens(), Some(317));
+        assert_eq!(price(&known), Some(4259));
+        anthropic(
+            &mut known,
+            &json!({"cache_creation_input_tokens":301}),
+            false,
+        );
+        assert_eq!(known.cache_creation, None);
+        assert_eq!(price(&known), None);
+        let mut bad = report;
+        bad["cache_creation_input_tokens"] = json!(299);
+        let mut other = Usage::default();
+        anthropic(&mut other, &bad, false);
+        assert_eq!(other.cache_creation, None);
+    }
 
     #[test]
     fn a_known_count_never_goes_down() {

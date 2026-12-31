@@ -365,9 +365,15 @@ pub fn caps_for_vendor(vendor: Vendor, model: &str) -> ModelCaps {
 /// What one request cost, in micro-dollars. `None` whenever the rate or the token counts are not
 /// known; an unknown cost is never zero.
 pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
-    lookup(model)?
-        .price(usage, tempo, now_unix())?
-        .cost_micro_usd(usage)
+    let model = lookup(model)?;
+    let price = model.price(usage, tempo, now_unix())?;
+    if model.vendor == Vendor::Anthropic && usage.cache_write.is_some_and(|n| n > 0) {
+        // Claude's table lists the five-minute rate. One hour costs twice the input rate,
+        // including when a long prompt changes that rate. A missing split is not a short write.
+        usage.cache_creation?;
+        return price.cost_with_hourly_rate(usage, price.input.checked_mul(2)?);
+    }
+    price.cost_micro_usd(usage)
 }
 
 /// What one search by a provider's own web search tool costs, in micro-dollars, on top of the

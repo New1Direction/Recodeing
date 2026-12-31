@@ -97,6 +97,11 @@ except in a [Walk Away run](STUDIO_AND_CLOUD.md#what-a-walk-away-run-may-do), wh
 `--swarm` and `--worktree-task` with no chosen mode work in their own copies under the
 `workspace` rules.
 
+With `--full-auto`, the normal agent asks the model to summarize a verified edit in one line,
+including the files and check result. This instruction stays the same from the first request.
+**Limits.** The model can still explain failed checks, missing verification or blockers, and
+follow requests for a specific format or more detail. The CLI never cuts a reply short.
+
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
 booth still confines commands such a rule allows. A command may write inside the project's
@@ -2412,6 +2417,10 @@ their rounded total. `micro-USD` in a message and `_micro_usd` in JSON are whole
 rounded. `orbd` writes its own amounts.
 
 ### When a cost is unknown
+
+For Claude, the meter uses the five-minute and one-hour write counts reported for each request.
+When the provider reports cache writes but their lifetime counts are missing or inconsistent,
+the list-price cost is unknown. A spend ceiling reserves the one-hour rate before the call.
 
 Under a ceiling, a request to a model with no price is not sent, since the most it could cost is
 unknown: the run stops with `spend_unpriced`. Declare a price, as above. When a request's cost

@@ -433,6 +433,37 @@ fn spend_refusals_happen_before_anything_is_sent_and_may_be_resumed() {
 }
 
 #[test]
+fn write_breakdown_requires_complete_usage_and_survives_overlapping_requests() {
+    let budget = RunBudget::new(ten_requests()).unwrap();
+    let write = Usage {
+        cache_write: Some(5),
+        cache_creation: Some(CacheCreation {
+            ephemeral_5m_input_tokens: 2,
+            ephemeral_1h_input_tokens: 3,
+        }),
+        ..reported()
+    };
+    budget.reserve().unwrap();
+    budget.reserve().unwrap();
+    budget.finish(Some(&write), Some(1)).unwrap();
+    assert_eq!(budget.usage().unwrap().cache_creation, None);
+    budget.finish(Some(&write), Some(1)).unwrap();
+    budget.record_elsewhere(Some(&write), Some(1)).unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.cache_write_tokens, Some(15));
+    assert_eq!(usage.cache_creation.unwrap().ephemeral_1h_input_tokens, 9);
+    let older = Usage {
+        cache_creation: None,
+        ..write
+    };
+    budget.record_elsewhere(Some(&older), None).unwrap();
+    let usage = budget.usage().unwrap();
+    assert_eq!(usage.cache_write_tokens, Some(20));
+    assert_eq!(usage.cache_creation, None);
+    assert_eq!(usage.spent_micro_usd, None);
+}
+
+#[test]
 fn usage_forwards_measured_spent_micro_usd() {
     let budget = RunBudget::new(ten_requests()).unwrap();
     let _ = budget.reserve().unwrap();
@@ -442,7 +473,7 @@ fn usage_forwards_measured_spent_micro_usd() {
         cache_read: Some(500_000),
         cache_write: None,
         reasoning: None,
-        web_searches: None,
+        ..Usage::default()
     };
     let cost =
         recode_llm::caps::cost_micro_usd("claude-opus-5-5", &usage, recode_core::Tempo::Steady);

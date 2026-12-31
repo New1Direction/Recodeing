@@ -60,6 +60,7 @@ fn reported_total(usage: &RunUsage, is_resumed: bool) -> Total {
             output: usage.output_tokens,
             cache_read: usage.cache_read_tokens,
             cache_write: usage.cache_write_tokens,
+            cache_creation: usage.cache_creation,
             reasoning: usage.reasoning_tokens,
             // The run's usage counts tokens; what searches cost is in its cost.
             web_searches: None,

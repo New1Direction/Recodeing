@@ -526,7 +526,7 @@ fn read_call_row(row: &Row<'_>) -> rusqlite::Result<CallRow> {
             cache_write: row.get(16)?,
             reasoning: row.get(17)?,
             // Not stored: the call's cost already holds what its searches cost.
-            web_searches: None,
+            ..Usage::default()
         },
         cost_micro_usd: row.get(18)?,
         message: row.get(19)?,
