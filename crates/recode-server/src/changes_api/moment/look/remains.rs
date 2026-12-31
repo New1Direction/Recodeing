@@ -21,7 +21,7 @@
 use super::{Change, Seen, State, What};
 use recode_debugger::index::{Moment, Part};
 use recode_debugger::trace::{Held, Kept};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -38,19 +38,13 @@ pub(super) fn keep(seen: &mut [Seen], changes: &[Change], there: &[Option<Mark>]
     let marks: HashSet<Mark> = lost.iter().filter_map(|file| mark_of(&file.then)).collect();
     let is_moved = |now: Mark| now.1.is_some() && marks.contains(&now);
     let goes = |file: &Seen| matches!(file.state, State::Ready | State::Touched);
-    // One that is there cannot stand for two that were alike.
-    let is_only_one = |mark: Mark| {
-        let is_so = |held: &Held<'_>| mark_in(held) == Some(mark);
-        let of_seen = seen.iter().filter(|file| mark_of(&file.then) == Some(mark));
-        let is_seen = |path: &str| seen.iter().any(|file| file.path == Path::new(path));
-        let known = moment.files.iter().filter(|(_, part)| is_so(&part.held));
-        of_seen.count() + known.filter(|(path, _)| !is_seen(path)).count() == 1
-    };
+    let alike = alike(seen, moment);
     let there_now = seen.iter().zip(there);
     let found: HashSet<Mark> = there_now
         .filter(|(file, _)| goes(file))
         .filter_map(|(_, now)| now.filter(|now| is_moved(*now)))
-        .filter(|now| tells_apart(*now) && is_only_one(*now))
+        // One that is there cannot stand for two that were alike.
+        .filter(|now| tells_apart(*now) && alike.get(now) == Some(&1))
         .collect();
     let open = lost
         .iter()
@@ -99,6 +93,19 @@ pub(super) fn keep(seen: &mut [Seen], changes: &[Change], there: &[Option<Mark>]
     }
 }
 
+/// How many files without a copy had each size and time at the moment.
+fn alike(seen: &[Seen], moment: &Moment) -> HashMap<Mark, usize> {
+    let paths: HashSet<&Path> = seen.iter().map(|file| file.path.as_path()).collect();
+    let others = moment.files.iter();
+    let others = others.filter(|(path, _)| !paths.contains(Path::new(path)));
+    let mut alike = HashMap::new();
+    let marks = seen.iter().filter_map(|file| mark_of(&file.then));
+    for mark in marks.chain(others.filter_map(|(_, part)| mark_in(&part.held))) {
+        *alike.entry(mark).or_default() += 1;
+    }
+    alike
+}
+
 /// Whether the project has the file no more as it was, and nobody can bring it back.
 fn is_lost(file: &Seen) -> bool {
     matches!(file.state, State::Unknown(_)) && matches!(file.what, What::Added | What::Changed)
@@ -133,4 +140,74 @@ fn content_of<'a>(held: &'a Held<'_>) -> Option<&'a str> {
 
 fn name_of(path: &Path) -> &[u8] {
     path.file_name().map_or(&[], OsStr::as_encoded_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::NoCopy;
+    use super::*;
+    use recode_debugger::trace::Why;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    /// A command moved a thousand files that are as long as each other and have the same time, and nobody has a copy of
+    /// any. Going through all of them for each one took more than a minute.
+    #[test]
+    fn a_thousand_files_that_are_alike_stay_at_once() {
+        let mark: Mark = (3_000, Some(1_700_000_000_123_456_789));
+        let without = || Part {
+            held: Held::Without {
+                why: Why::Large,
+                bytes: mark.0,
+                time: mark.1,
+                shown: None,
+            },
+            mode: Some(0o644),
+        };
+        let gone = || Part {
+            held: Held::Gone,
+            mode: None,
+        };
+        let (mut seen, mut changes, mut there) = (Vec::new(), Vec::new(), Vec::new());
+        let mut moment = Moment::default();
+        for n in 0..1_000 {
+            let (from, to) = (format!("in/{n}.txt"), format!("out/{n}.txt"));
+            moment.files.insert(from.clone(), without());
+            let moved = [
+                (from, without(), gone(), What::Added, None),
+                (to, gone(), without(), What::Deleted, Some(mark)),
+            ];
+            for (path, then, last, what, now) in moved {
+                let path = PathBuf::from(path);
+                let state = match what {
+                    What::Added => State::Unknown(NoCopy::Recorded(Why::Large)),
+                    _ => State::Ready,
+                };
+                seen.push(Seen {
+                    path: path.clone(),
+                    then: Some(then.clone()),
+                    what,
+                    state,
+                    has_copy: what == What::Deleted,
+                });
+                changes.push(Change {
+                    path,
+                    then: Some(then.clone()),
+                    found: then,
+                    last,
+                    is_told: true,
+                    is_written: false,
+                });
+                there.push(now);
+            }
+        }
+        let began = Instant::now();
+        keep(&mut seen, &changes, &there, &moment);
+        let took = began.elapsed();
+        // It takes milliseconds, and took more than a minute.
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        let made = seen.iter().filter(|file| file.what == What::Deleted);
+        assert!(made.clone().all(|file| file.state == State::Remains));
+        assert_eq!(made.count(), 1_000);
+    }
 }
