@@ -3,14 +3,14 @@
     "recode": {
       "first_request_bytes": 26518,
       "requests": 1,
-      "size_bytes": 56390432,
+      "size_bytes": 53039136,
       "start_ms": 2.1,
       "turn_peak_kib": 28780
     },
     "recode-minimal": {
       "first_request_bytes": 26518,
       "requests": 1,
-      "size_bytes": 30687896,
+      "size_bytes": 27528608,
       "start_ms": 1.7,
       "turn_peak_kib": 24472
     },
@@ -24,7 +24,7 @@
     "recode-standard": {
       "first_request_bytes": 26518,
       "requests": 1,
-      "size_bytes": 53735968,
+      "size_bytes": 50801184,
       "start_ms": 2.0,
       "turn_peak_kib": 27372
     }
