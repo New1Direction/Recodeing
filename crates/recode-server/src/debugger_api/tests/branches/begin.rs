@@ -333,3 +333,56 @@ async fn installed_dependencies_come_along_and_private_files_do_not() {
         "{group}"
     );
 }
+
+#[tokio::test]
+async fn a_model_that_nobody_knows_the_price_of_needs_another_one_for_the_branches() {
+    let mut chat = Recorded::new().await;
+    chat.cost = None;
+    chat.agent("says '' 1");
+    let event = chat.works("c1", "printf 'more\\n' >> a.txt").await;
+    let told = chat.get(&format!("/fork/{event}")).await;
+    assert_eq!(
+        (&told["has_price"], &told["why_not"]),
+        (&json!(false), &Value::Null)
+    );
+    let one = |model: Option<&str>| json!({ "instruction": "try it", "model": model });
+    // What the chat itself went on with is no other one, also when it is named.
+    for same in [None, Some("mock/one")] {
+        let more = json!({ "branches": [one(Some("mock/two")), one(same)] });
+        let (status, refused) = chat.branches(event, more).await;
+        assert_eq!(
+            (status, &refused["error"]),
+            (StatusCode::CONFLICT, &json!("no_price")),
+            "{refused}"
+        );
+        assert!(
+            refused["message"].as_str().unwrap().contains("mock/one"),
+            "{refused}"
+        );
+    }
+    assert_eq!(chat.groups().await, [] as [Value; 0]);
+    let id = chat
+        .begins(event, json!({ "branches": [one(Some("mock/two"))] }))
+        .await;
+    assert_eq!(chat.ended(&id).await["state"], "done");
+}
+
+#[tokio::test]
+async fn the_home_folder_has_no_branches() {
+    let mut chat = Recorded::of("home", |_| {}).await;
+    chat.agent("says '' 1");
+    let event = chat.works("c1", "printf 'more\\n' >> a.txt").await;
+    let told = chat.get(&format!("/fork/{event}")).await;
+    assert!(
+        told["why_not"].as_str().unwrap().contains("home folder"),
+        "{told}"
+    );
+    let more = json!({ "with_gaps": true });
+    let (status, refused) = chat.branches(event, more).await;
+    assert_eq!(
+        (status, &refused["message"]),
+        (StatusCode::CONFLICT, &told["why_not"]),
+        "{refused}"
+    );
+    assert_eq!(chat.marked("started"), "");
+}

@@ -246,6 +246,19 @@ test("what cannot be read or done is said, and can be tried again", async () => 
   assert.match(other.said(), /Another window of Recodeing runs them\./);
 });
 
+test("what cannot be read while they work is said, and what is known stays", async () => {
+  const atWork = (all) => group(all, { state: "working" });
+  const page = await opened([atWork([working(1), waiting(2)])]);
+  page.made.lines[0].say({ error: "store_failed", message: "The saved chats cannot be read." });
+  await page.pass(50);
+  assert.match(page.said(), /The saved chats cannot be read\./);
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2"]);
+  page.made.goesOn(atWork([working(1), working(2)]));
+  await page.pass(50);
+  assert.doesNotMatch(page.said(), /cannot be read/, "it can again");
+  assert.equal(page.made.lines.length, 1, "over the same line");
+});
+
 test("a group that could not be made says why", async () => {
   const page = await opened([group([waiting(1)], { state: "failed", error: "The files of that step could not be written: the disk is full." })]);
   assert.match(page.said(), /The files of that step could not be written: the disk is full\./);

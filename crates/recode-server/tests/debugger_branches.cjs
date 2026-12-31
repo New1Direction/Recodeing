@@ -40,7 +40,7 @@ const group = (branches = [branch(1)], more = {}) => ({
 
 /** The checkpoint that is made before files are replaced. */
 const checkpoint = (more = {}) => ({
-  id: "cp_9", label: "Before branch 1 of a chat", number: 9, safety: true, created_unix: 1_798_000_020, git_ref: "refs/checkpoints/9", changed_count: 1, left_out: 0, unreadable: 0, part: false, unfinished: false, ...more,
+  id: "cp_9", label: "Before branch 1 of a chat", number: 9, safety: true, created_unix: 1_798_000_020, git_ref: "refs/checkpoints/9", changed_count: 1, left_out: 0, unreadable: { count: 0, names: [] }, part: false, unfinished: false, ...more,
 });
 
 /** A made-up server of the branches of a chat. `routes` are for `recorded()`, and the thing itself for `withChat()`. Whoever
@@ -51,7 +51,7 @@ function crew(groups, more = {}) {
   it.routes = {
     "/branches": () => ({ groups: it.groups }),
     "/branches/live": (query, rest, { signal }) => {
-      const line = openLine(it.lines, signal);
+      const line = openLine("/branches/live", it.lines, signal);
       it.lines.at(-1).say({ groups: it.groups });
       return line;
     },

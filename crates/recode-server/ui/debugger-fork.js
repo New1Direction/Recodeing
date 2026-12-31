@@ -52,10 +52,10 @@
   const dollars = (micro) => globalThis.RecodeDollars.text(micro, "exact");
   const listen = (node, name, run) => { node.addEventListener(name, run); return node; };
 
-  /** A select with the models that are connected. The first choice is the one that changes nothing. */
-  function modelField(first) {
+  /** A select with the models that are connected, but for `not`. The first choice is the one that changes nothing. */
+  function modelField(first, not) {
     const field = choiceField([]);
-    populateRoutingSelect(field, providersState?.models, "", "", first);
+    populateRoutingSelect(field, (providersState?.models ?? []).filter((one) => `${one.provider}/${one.model}` !== not), "", "", first);
     return field;
   }
   const effortField = (first) => choiceField([["", first], ...Object.entries(EFFORTS)]);
@@ -133,7 +133,11 @@
     const what = textField({ rows: 3, value: plan.instruction || (isAgain ? "Go on." : ""), placeholder: "Try it another way" });
     const whatField = sheetField("What should it do?", what);
     const chat = (name) => (name ? `${name}, as in this chat` : "As in this chat");
-    const model = modelField(chat(plan.model && Words.modelOf(plan.model)));
+    const own = plan.model ? Words.modelOf(plan.model) : "";
+    // Without a price nothing can be held to a limit.
+    const not = plan.has_price === false ? plan.model : null;
+    const noPrice = `Nobody knows what ${own || "the model of this chat"} costs, so a branch with it cannot be held to a limit.`;
+    const model = modelField(not ? "Choose a model" : chat(own), not);
     const effort = effortField(chat(EFFORTS[plan.effort]));
     const tools = toolsField(plan.tools);
 
@@ -144,7 +148,7 @@
 
     function newRow() {
       const [, way] = WAYS.find(([, said]) => rows.every((row) => row.way.value !== said)) ?? ["", ""];
-      const row = { way: textField({ value: way, maxLength: 2000 }), model: modelField("The same model"), effort: effortField("The same effort"), tools: toolsField(plan.tools, "The same tools", () => tools.without) };
+      const row = { way: textField({ value: way, maxLength: 2000 }), model: modelField("The same model", not), effort: effortField("The same effort"), tools: toolsField(plan.tools, "The same tools", () => tools.without) };
       row.number = make("span", "dbg-number");
       row.remove = press("button icon-btn", () => {
         rows.splice(rows.indexOf(row), 1);
@@ -188,10 +192,16 @@
 
     const from = choiceField([["then", "As they were then"], ["now", "As they are now"]]);
     const known = tick("Go on with what is known");
-    const gaps = make("div", "dbg-fork-part", ...unknowns(files.gaps), known.node);
-    const isUnknown = () => from.value === "then" && !gaps.hidden;
-    gaps.hidden = files.is_exact;
-    listen(from, "change", () => { gaps.hidden = files.is_exact || from.value === "now"; });
+    const gaps = make("div", "dbg-fork-part");
+    let isExact = true;
+    const isUnknown = () => from.value === "then" && !isExact;
+    function sayGaps(all) {
+      isExact = !all.length;
+      gaps.replaceChildren(...unknowns(all), known.node);
+      gaps.hidden = !isUnknown();
+    }
+    sayGaps(files.gaps);
+    listen(from, "change", () => { gaps.hidden = !isUnknown(); });
     const check = textField({ value: plan.check?.command ?? "", placeholder: "npm test" });
     const most = choiceField(Array.from({ length: Math.max(1, plan.at_once) }, (one, at) => [String(at + 1), String(at + 1)]), String(plan.at_once));
     const atOnce = sheetField("How many work at once", most);
@@ -227,10 +237,12 @@
       const list = rows.slice(0, count).map((row, at) => {
         const way = count > 1 ? row.way.value.trim() : "";
         if (!all && !way) throw new Error(count > 1 ? `Say what branch ${at + 1} should do.` : "Say what it should do.");
-        const own = way || (count > 1 ? `Branch ${at + 1}` : all);
+        const told = way || (count > 1 ? `Branch ${at + 1}` : all);
+        const withModel = valueOf(row.model) ?? valueOf(model);
+        if (not && !withModel) throw new Error(`${noPrice} Choose another model${count > 1 ? ` for branch ${at + 1}` : ""}.`);
         return {
-          name: WAYS.find(([, said]) => said === own)?.[0] ?? own.split("\n", 1)[0].slice(0, 60), instruction: [all, way].filter(Boolean).join("\n\n"),
-          model: valueOf(row.model) ?? valueOf(model), effort: valueOf(row.effort) ?? valueOf(effort), without: row.tools.without,
+          name: WAYS.find(([, said]) => said === told)?.[0] ?? told.split("\n", 1)[0].slice(0, 60), instruction: [all, way].filter(Boolean).join("\n\n"),
+          model: withModel, effort: valueOf(row.effort) ?? valueOf(effort), without: row.tools.without,
         };
       });
       const { micro } = limit;
@@ -245,7 +257,7 @@
 
     const form = sheetForm([
       ...above, whatField, make("div", "orch-field", make("span", "", "How many branches"), counts),
-      make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), tools.list,
+      make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), ...(not ? [text(noPrice)] : []), tools.list,
       differ,
       make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "Recodeing runs this in each branch at its end, so nobody has to take the agent's word."), atOnce, limitField),
       gaps, ...filesOf(files), agreed.node,
@@ -254,7 +266,7 @@
         await start(wanted());
       } catch (error) {
         // The files have changed since this was opened, so that not all of them are known any more.
-        if (error.code === "not_exact") gaps.hidden = false;
+        if (error.code === "not_exact") sayGaps(error.said.gaps);
         throw error;
       }
     });

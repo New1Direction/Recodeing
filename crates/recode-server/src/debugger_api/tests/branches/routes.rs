@@ -114,7 +114,7 @@ async fn the_chat_of_a_branch_opens_like_any_other_and_nothing_goes_back_in_it()
     assert_eq!(group["branches"][0]["doing"], doing);
     let totals = json!({
         "input": 300, "output": 60, "cache_read": null, "cache_write": null, "reasoning": null, "requests": 3,
-        "calls": 3, "failures": 2, "repeated": 0, "cost_micro_usd": 21, "peak_bytes": null, "cpu_ms": null,
+        "calls": 3, "failures": 2, "repeated": 1, "cost_micro_usd": 21, "peak_bytes": null, "cpu_ms": null,
     });
     assert_eq!(group["branches"][0]["totals"], totals);
     assert_eq!(group["spent_micro_usd"], 21);
@@ -209,7 +209,7 @@ async fn a_page_is_told_of_the_groups_that_changed() {
 }
 
 /// Takes the right to write in `folder` away, or gives it back.
-fn close(folder: &Path, is_closed: bool) {
+pub(super) fn close(folder: &Path, is_closed: bool) {
     let mode = if is_closed { 0o500 } else { 0o700 };
     fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
 }

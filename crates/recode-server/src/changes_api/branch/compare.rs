@@ -17,6 +17,14 @@ use std::path::{Path, PathBuf};
 /// The largest file of which a difference is shown, in bytes.
 const LARGEST_SHOWN: u64 = 8 * 1024 * 1024;
 
+/// Why the difference of a file is not shown: in a word for a program, and in a sentence for a person.
+pub(crate) type NotShown = (&'static str, &'static str);
+const PRIVATE: NotShown = (
+    "private",
+    "Its name says that it can hold credentials, so what is in it is not shown.",
+);
+const LARGE: NotShown = ("large", "It is too large to be shown.");
+
 /// A file that is different in two trees.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Changed {
@@ -104,17 +112,17 @@ fn lines_in(listed: &[u8]) -> HashMap<PathBuf, (Option<u64>, Option<u64>)> {
     files.filter_map(file).collect()
 }
 
-/// How the file `path` is different in `to` than in `from`. `Err` says in a word why that cannot be shown, and `None` that
-/// it is in neither.
+/// How the file `path` is different in `to` than in `from`. `Err` says why that cannot be shown, and `None` that it is in
+/// neither.
 pub(crate) async fn change(
     of: Of<'_>,
     from: Side,
     to: Side,
     path: &Path,
-) -> Result<Result<Option<ChangedFileView>, &'static str>, Answer> {
+) -> Result<Result<Option<ChangedFileView>, NotShown>, Answer> {
     // What is in it is not read, whatever there is to show.
     if sensitive_project_path(path) {
-        return Ok(Err("private"));
+        return Ok(Err(PRIVATE));
     }
     let compared = async {
         let store = of.store().await?;
@@ -141,7 +149,7 @@ async fn content(
     store: &Store,
     tree: &str,
     path: &Path,
-) -> Result<Option<Result<Vec<u8>, &'static str>>, SnapshotError> {
+) -> Result<Option<Result<Vec<u8>, NotShown>>, SnapshotError> {
     let Some(path) = path.to_str() else {
         return Ok(None);
     };
@@ -154,7 +162,7 @@ async fn content(
     };
     let size = first_line(&store.git(&["cat-file", "-s", id]).await?);
     if size.parse::<u64>().is_ok_and(|size| size > LARGEST_SHOWN) {
-        return Ok(Some(Err("large")));
+        return Ok(Some(Err(LARGE)));
     }
     let content = store.git(&["cat-file", "blob", id]).await?;
     Ok(Some(Ok(content)))

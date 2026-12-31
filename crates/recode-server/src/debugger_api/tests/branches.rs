@@ -7,6 +7,7 @@ mod bring;
 mod compare;
 mod queue;
 mod routes;
+mod shapes;
 
 use super::moment::assert_same;
 use super::stream::Page;

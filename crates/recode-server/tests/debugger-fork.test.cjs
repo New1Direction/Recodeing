@@ -295,18 +295,47 @@ test("for a step in between it says that the decision before it is where they be
 });
 
 test("when it cannot be done there is only the reason", async () => {
-  const page = await opened({ why_not: "Nobody knows what this model costs, so no limit can hold." });
-  assert.match(words(page.sheet()), /Nobody knows what this model costs, so no limit can hold\./);
+  const page = await opened({ why_not: "The open project is your home folder, or holds it, and no copies are made of that." });
+  assert.match(words(page.sheet()), /The open project is your home folder/);
   assert.equal(page.sheet().querySelector("button[type=submit]"), null);
 });
 
+test("a model that nobody knows the price of cannot go on, so another one has to be chosen", async () => {
+  const page = await opened({ has_price: false });
+  assert.match(allInSight(page.sheet()), /Nobody knows what Claude Sonnet 5\.6 costs, so a branch with it cannot be held to a limit\./);
+  assert.deepEqual(page.names(page.field("Model")), ["Choose a model", "Gemini 4 Neon"], "its own is no choice");
+  await page.write(page.field("What should it do?"), "Look.");
+  await page.agree();
+  await page.pressIn("Start 1 branch");
+  assert.match(page.wrong(), /Choose another model/);
+  assert.deepEqual(page.sent, []);
+  choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pressIn("Start 1 branch");
+  assert.equal(page.sent[0].branches[0].model, "gemini/gemini-4-neon");
+});
+
+test("each of several branches can have the other model that is needed", async () => {
+  const page = await opened({ has_price: false });
+  await page.pressIn("5");
+  assert.deepEqual(page.names(page.rows()[0].querySelector("select")), ["The same model", "Gemini 4 Neon"]);
+  for (const row of page.rows().slice(1)) choose(row.querySelector("select"), "gemini::gemini-4-neon");
+  await page.agree();
+  await page.pressIn("Start 5 branches");
+  assert.match(page.wrong(), /Choose another model/, "the first one has none yet");
+  choose(page.rows()[0].querySelector("select"), "gemini::gemini-4-neon");
+  await page.pressIn("Start 5 branches");
+  assert.deepEqual(page.sent[0].branches.map(({ model }) => model), Array(5).fill("gemini/gemini-4-neon"));
+});
+
 test("what the server refuses is said, and can be sent again", async () => {
-  const refused = { code_: 409, said_: { error: "not_exact", message: "Some of the files are not known as they were then." } };
+  const gaps = [{ why: "files", text: "There is no copy of what was in these files.", paths: ["big.bin"], count: 1 }];
+  const refused = { code_: 409, said_: { error: "not_exact", message: "Some of the files are not known as they were then.", gaps } };
   const page = await opened({}, { start: (body) => (body.with_gaps ? started() : refused) });
   await page.write(page.field("What should it do?"), "Look.");
   await page.agree();
   await page.pressIn("Start 1 branch");
   assert.match(page.wrong(), /Some of the files are not known as they were then\./);
+  assert.match(words(page.sheet()), /There is no copy of what was in these files\.\s*big\.bin/, "it says which");
   await page.tick(page.field("Go on with what is known"));
   await page.pressIn("Start 1 branch");
   assert.equal(page.sent.length, 2);

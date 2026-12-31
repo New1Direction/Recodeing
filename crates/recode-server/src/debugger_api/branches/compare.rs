@@ -111,7 +111,7 @@ pub(super) async fn change(
         let from = side(&group, against)?;
         let of = work(&state, &group);
         let found = branch::change(of, from, Side::Branch(n), &file[0]).await?;
-        let (unknown, file) = match found {
+        let (not_shown, file) = match found {
             Ok(None) => {
                 let message = "Neither of the two has this file.";
                 return Err(Refusal::new(StatusCode::NOT_FOUND, "file_not_found", message).into());
@@ -119,7 +119,8 @@ pub(super) async fn change(
             Ok(file) => (None, file),
             Err(why) => (Some(why), None),
         };
-        let said = json!({ "path": path, "unknown": unknown, "file": file });
+        let (unknown, why) = not_shown.unzip();
+        let said = json!({ "path": path, "unknown": unknown, "why": why, "file": file });
         Ok((StatusCode::OK, clean(&said)?))
     };
     answered(&state, &headers, work).await

@@ -3,8 +3,8 @@
 //! # Limits
 //!
 //! - A group is answered for before its files are made, so whether they could be made is told by the group itself.
-//! - Whether a model has a price is asked of the chat's own model. One that the person chose for a branch and that has
-//!   none is refused by the branch's agent, before it spends anything.
+//! - Whether a model has a price is asked of the chat's own model. When that has none, the branches need another one. One
+//!   that the person chose and that has none is refused by the branch's agent, before it spends anything.
 
 use super::super::back::{Said, gaps, recorded};
 use super::super::viewed::{self, Viewed, now};
@@ -81,7 +81,6 @@ pub(super) async fn fork(
             .iter()
             .map(|path| path.display().to_string());
         let left_out: BTreeSet<String> = left_out.chain(looked.left_out).collect();
-        let why_not = why_not(&state, &project, &decision);
         let said = json!({
             "event": decision.event,
             "turn": decision.turn,
@@ -102,7 +101,7 @@ pub(super) async fn fork(
             "at_once": AT_ONCE,
             "most": MOST,
             "has_price": decision.has_price,
-            "why_not": why_not,
+            "why_not": why_not(&state, &project),
         });
         Ok((StatusCode::OK, clean(&said)?))
     };
@@ -138,20 +137,26 @@ async fn files_at(
     })
 }
 
-fn why_not(state: &Shared, project: &FilePath, decision: &Decision) -> Option<String> {
+/// Why nothing at all can go on from any step.
+fn why_not(state: &Shared, project: &FilePath) -> Option<&'static str> {
     let home = state.home_folder();
-    if recode_ext::home_folder::wide(project, home.as_deref()).is_some() {
-        let why =
-            "The open project is your home folder, or holds it, and no copies are made of that.";
-        return Some(why.to_owned());
+    recode_ext::home_folder::wide(project, home.as_deref()).map(
+        |_| "The open project is your home folder, or holds it, and no copies are made of that.",
+    )
+}
+
+/// Refused when a branch would go on with the chat's own model and nobody knows what that costs.
+fn has_known_price(decision: &Decision, branches: &[WantedBranch]) -> Answer<()> {
+    let is_own = |branch: &WantedBranch| branch.model.is_none() || branch.model == decision.model;
+    if decision.has_price != Some(false) || !branches.iter().any(is_own) {
+        return Ok(());
     }
     let model = decision.model.as_deref().unwrap_or("this model");
-    (decision.has_price == Some(false)).then(|| {
-        format!(
-            "Nobody knows what {model} costs, so a branch with it cannot be held to a limit. Choose another model for \
-             the branches."
-        )
-    })
+    let message = format!(
+        "Nobody knows what {model} costs, so a branch with it cannot be held to a limit. Choose another model for the \
+         branches."
+    );
+    Err(Refusal::new(StatusCode::CONFLICT, "no_price", message))
 }
 
 #[derive(Deserialize)]
@@ -295,12 +300,10 @@ pub(super) async fn begin(
         let decision = Arc::clone(&viewed)
             .ask_all(move |it| decide(it, id))
             .await?;
-        if let Some(why) = why_not(&shared, &project, &decision)
-            && (decision.has_price != Some(false)
-                || wanted.branches.iter().any(|it| it.model.is_none()))
-        {
+        if let Some(why) = why_not(&shared, &project) {
             return Err(Refusal::new(StatusCode::CONFLICT, "cannot_fork", why).into());
         }
+        has_known_price(&decision, &wanted.branches)?;
         let source = viewed.take().clone();
         let gaps = match wanted.files {
             Files::Then => {

@@ -41,6 +41,11 @@ struct Recorded {
     calls: HashMap<String, (String, String)>,
     /// The messages that the last request had.
     sent: usize,
+    /// What each request uses, and what that costs when it is known.
+    usage: Usage,
+    cost: Option<u64>,
+    /// What each request has besides its messages.
+    rest: Rest<'static>,
     state: Arc<Shared>,
     origin: String,
     server: tokio::task::JoinHandle<()>,
@@ -111,6 +116,7 @@ async fn dashboard(
     state.config.project = project.to_path_buf();
     state.config.executable = root.join("agent");
     state.dirs_override = Some(temp_dirs(root));
+    state.home_override = Some(root.join("home"));
     // Whatever this computer is short of.
     state.debugger.branches.is_short_of(None);
     serve_test_state(state).await
@@ -155,6 +161,15 @@ impl Recorded {
             turn: None,
             calls: HashMap::new(),
             sent: 0,
+            usage: usage(100, 20),
+            cost: Some(7),
+            rest: Rest {
+                digest: "rest".into(),
+                system: None,
+                parts: Vec::new(),
+                tools: None,
+                settings: None,
+            },
             state,
             origin,
             server,
@@ -228,13 +243,7 @@ impl Recorded {
             step: turn.steps,
             model: "mock/one".into(),
             hash: "h".into(),
-            rest: Rest {
-                digest: "rest".into(),
-                system: None,
-                parts: Vec::new(),
-                tools: None,
-                settings: None,
-            },
+            rest: self.rest.clone(),
             same: self.sent as u32,
             added: added.collect(),
             window: Some(1_000),
@@ -244,9 +253,9 @@ impl Recorded {
             id: id.clone().into(),
         });
         let done = ModelCallDone {
-            usage: usage(100, 20),
+            usage: self.usage,
             stop: StopReason::ToolUse,
-            cost_micro_usd: Some(7),
+            cost_micro_usd: self.cost,
             served_by: None,
         };
         let reply = Message::assistant(reply);
@@ -256,8 +265,8 @@ impl Recorded {
         let message = stored.unwrap().map(|stored| stored.message.id.to_string());
         self.trace.note(What::Reply {
             id: id.into(),
-            usage: usage(100, 20),
-            cost: Some(7),
+            usage: self.usage,
+            cost: self.cost,
             stop: "tool_use".into(),
             message: message.map(Into::into),
             label: "".into(),

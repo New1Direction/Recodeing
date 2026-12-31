@@ -10,19 +10,25 @@ use std::time::Duration;
 
 /// What was found at each place of the answers, by the route.
 #[derive(Default)]
-struct Shapes(BTreeMap<String, BTreeMap<String, BTreeSet<&'static str>>>);
+pub(super) struct Shapes(BTreeMap<String, BTreeMap<String, BTreeSet<&'static str>>>);
 
 /// What a call or a provider decides, and not this server.
 const FREE: [&str; 3] = [".input.value", ".settings", ".difference.settings[]"];
 
 impl Shapes {
-    fn add(&mut self, route: &str, value: &Value) {
+    pub(super) fn add(&mut self, route: &str, value: &Value) {
         self.look(route, "", value);
     }
 
-    /// An event is the same everywhere, so what it is made of stands once, as if it were a route.
+    /// An event and a group of branches are the same everywhere, so what they are made of stands once, as if they were
+    /// routes.
     fn look(&mut self, route: &str, place: &str, value: &Value) {
-        let is_event = value.get("lane").is_some() && value.get("row").is_some();
+        let has = |name: &str| value.get(name).is_some();
+        let own = match value {
+            _ if has("lane") && has("row") => Some("event"),
+            _ if has("branches") && has("ceiling_micro_usd") => Some("group"),
+            _ => None,
+        };
         let word = match value {
             Value::Null => "null",
             _ if FREE.contains(&place) => "any",
@@ -30,8 +36,7 @@ impl Shapes {
             Value::Number(_) => "number",
             Value::String(_) => "string",
             Value::Array(_) => "array",
-            Value::Object(_) if is_event => "event",
-            Value::Object(_) => "object",
+            Value::Object(_) => own.unwrap_or("object"),
         };
         let places = self.0.entry(route.to_owned()).or_default();
         places.entry(place.to_owned()).or_default().insert(word);
@@ -42,11 +47,7 @@ impl Shapes {
                 }
             }
             Value::Object(all) if word != "any" => {
-                let (route, place) = if is_event {
-                    ("event", "")
-                } else {
-                    (route, place)
-                };
+                let (route, place) = own.map_or((route, place), |own| (own, ""));
                 for (name, one) in all {
                     self.look(route, &format!("{place}.{name}"), one);
                 }
@@ -63,6 +64,20 @@ impl Shapes {
         let routes = routes.map(|(name, places)| (name, places.into_iter().map(words).collect()));
         let routes: BTreeMap<String, BTreeMap<String, String>> = routes.collect();
         serde_json::to_string_pretty(&routes).unwrap() + "\n"
+    }
+
+    /// Fails when this is not what the tests of the page have in `file`.
+    pub(super) fn are_known(self, file: &str) {
+        let found = self.told();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(file);
+        if std::env::var("RECODE_BLESS").is_ok_and(|value| value == "1") {
+            fs::write(&path, &found).unwrap();
+        }
+        let known = fs::read_to_string(&path).unwrap_or_default();
+        let news: Vec<_> = found.lines().filter(|line| !known.contains(line)).collect();
+        assert!(known == found, "the answers have changed: {news:#?}");
     }
 }
 
@@ -290,7 +305,7 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
     found.add("/moment/*/restore", &went);
 
     // It goes on, and a page follows it.
-    let mut page = Page::of(&chat).await;
+    let mut page = Page::of(&chat, "live").await;
     let manager = chat.state.live_manager.as_ref().unwrap();
     manager.set_turn_running_for_test(true).await;
     chat.begin("and now the other one");
@@ -307,12 +322,5 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
         }
     }
 
-    let found = found.told();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/debugger-answers.json");
-    if std::env::var("RECODE_BLESS").is_ok_and(|value| value == "1") {
-        fs::write(&path, &found).unwrap();
-    }
-    let known = fs::read_to_string(&path).unwrap_or_default();
-    let news: Vec<_> = found.lines().filter(|line| !known.contains(line)).collect();
-    assert!(known == found, "the answers have changed: {news:#?}");
+    found.are_known("debugger-answers.json");
 }

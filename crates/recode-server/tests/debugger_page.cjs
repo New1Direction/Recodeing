@@ -7,8 +7,11 @@ const { dashboard, openPage, system } = require("./whole_page.cjs");
 const { words } = require("./at_the_page.cjs");
 const { Event } = require("./small_dom.cjs");
 const { KINDS, LANES, STATES } = require("../ui/debugger-time.js");
-/** What each answer of the real server is made of. A test of the server writes it (src/debugger_api/tests/shapes.rs). */
-const ANSWERS = require("./debugger-answers.json");
+/** What each answer of the real server is made of. Two tests of the server write it (shapes.rs and branches/shapes.rs in
+ *  src/debugger_api/tests). */
+const ANSWERS = { ...require("./debugger-answers.json"), ...require("./debugger-branches-answers.json") };
+/** What is the same in every answer that has it, and stands there once. */
+const KEPT = ["event", "group"];
 
 const T = 1_798_000_000_000_000;
 const at = (ms) => T + ms * 1000;
@@ -84,25 +87,25 @@ const slim = (event) => [
 const madeUp = new Set();
 after(() => assert.deepEqual([...madeUp], [], "the made-up server says what the real one never says"));
 
-/** The routes of branches, which the server of this branch of the work does not have yet. TODO: the real answers. */
-const PLANNED = /^\/(?:fork|branches)\b/;
-
 function check(route, said, place = "") {
-  if (PLANNED.test(route.replace(/^[A-Z]+ /, ""))) return;
   const known = ANSWERS[route]?.[place]?.split("|") ?? [];
   if (known.includes("any") || said === null) return;
   const word = Array.isArray(said) ? "array" : typeof said;
-  const isEvent = word === "object" && known.includes("event");
-  if (!isEvent && !known.includes(word)) madeUp.add(`${route} ${place || "itself"}: ${word}, and not ${known.join(" or ") || "known at all"}`);
+  const own = word === "object" && KEPT.find((name) => known.includes(name));
+  if (!own && !known.includes(word)) madeUp.add(`${route} ${place || "itself"}: ${word}, and not ${known.join(" or ") || "known at all"}`);
   else if (word === "array") for (const one of said) check(route, one, `${place}[]`);
-  else if (word === "object") for (const [name, one] of Object.entries(said)) if (one !== undefined) check(isEvent ? "event" : route, one, `${isEvent ? "" : place}.${name}`);
+  else if (word === "object") for (const [name, one] of Object.entries(said)) if (one !== undefined) check(own || route, one, `${own ? "" : place}.${name}`);
 }
 
-/** A line that stays open, on which the server says something now and then. It is kept in `lines`. */
-function openLine(lines, signal) {
+/** A line that stays open, on which the server says something now and then, as it does at `route`. It is kept in `lines`. */
+function openLine(route, lines, signal) {
   let put;
   const stream = new ReadableStream({ start: (controller) => { put = controller; } });
-  const line = { isClosed: false, say: (said) => put.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(said)}\n\n`)) };
+  const say = (said) => {
+    if (!said.error) check(route, said);
+    put.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(said)}\n\n`));
+  };
+  const line = { isClosed: false, say };
   signal.addEventListener("abort", () => { line.isClosed = true; put.error(new Error("aborted")); });
   lines.push(line);
   return { ok: true, status: 200, body: stream };
@@ -162,7 +165,7 @@ function recorded(events = STEPS, more = {}) {
   it.answer = async (rest, { method = "GET", signal, body } = {}) => {
     const { pathname, searchParams } = new URL(rest, "http://localhost/");
     if (it.refuses) return { ok: false, status: it.refuses.status, json: async () => it.refuses.said };
-    if (rest === "/live") return openLine(it.streams, signal);
+    if (rest === "/live") return openLine("/live", it.streams, signal);
     const [, part, id = ""] = pathname.match(/^\/?((?:[a-z]+\/)?)(.*)$/);
     const name = part ? `/${part}` : `/${id}`.replace(/^\/$/, "");
     const how = Object.keys(it.answers).filter((one) => pathname === (one || "/") || (one.endsWith("/") && pathname.startsWith(one))).sort((a, b) => b.length - a.length)[0] ?? name;
@@ -178,7 +181,6 @@ function recorded(events = STEPS, more = {}) {
       else it.events[place] = event;
     }
     const said = { ...state(), changed: news.map(slim) };
-    check("/live", said);
     it.streams.at(-1).say(said);
   };
   return it;

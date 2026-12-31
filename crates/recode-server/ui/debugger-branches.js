@@ -194,7 +194,7 @@
     let table = null;
 
     const chatOf = (seat) => {
-      if (!chats.has(seat.take)) chats.set(seat.take, { seat, groups: null, chosen: null, filter: "all", order: null, isDown: false, open: null, line: null, error: null, refused: "" });
+      if (!chats.has(seat.take)) chats.set(seat.take, { seat, groups: null, chosen: null, filter: "all", order: null, isDown: false, open: null, line: null, error: null, refused: "", trouble: "" });
       return chats.get(seat.take);
     };
     const current = (chat) => chat.groups?.find(({ id }) => id === (chat.seat.group ?? chat.chosen)) ?? chat.groups?.[0] ?? null;
@@ -226,7 +226,10 @@
       if (isNeeded === Boolean(chat.line)) return;
       if (!isNeeded) return leaveLine(chat);
       chat.line = new AbortController();
-      void Data.follow(`${Data.placeOf(chat.seat.take)}/branches/live`, ({ groups }) => take(chat, groups), chat.line.signal);
+      void Data.follow(`${Data.placeOf(chat.seat.take)}/branches/live`, ({ groups = [], message = "" }) => {
+        chat.trouble = message;
+        take(chat, groups);
+      }, chat.line.signal);
     }
     function leaveLine(chat) {
       chat.line?.abort();
@@ -450,7 +453,7 @@
       if (open) return void drawBranch(chat, group, open).catch((failure) => node.replaceChildren(wrong(`This could not be opened. ${failure.message}`)));
       page = null;
       const parts = [
-        head(chat, group), chat.refused && wrong(chat.refused), group.error && wrong(group.error),
+        head(chat, group), chat.trouble && wrong(chat.trouble), chat.refused && wrong(chat.refused), group.error && wrong(group.error),
         make("p", "dbg-aside", [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ")), meter(group), filters(chat, group),
       ].filter(Boolean);
       // The table stays where it is: a row that has the keys would lose them if it were put in anew.
