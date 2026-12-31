@@ -60,7 +60,7 @@
   /** What a branch came to as a tag, or what it is doing. */
   function tagOf(branch) {
     const [, says, tone] = resultOf(branch);
-    return tone ? make("span", `bots-pill tone-${tone}`, says) : make("span", "dbg-now", says || nowOf(branch));
+    return tone ? make("span", `bots-pill tone-${tone}`, says) : make("span", `dbg-now${says ? "" : " is-busy"}`, says || nowOf(branch));
   }
 
   /** What can make a check that passed worth less, and what is missing. */

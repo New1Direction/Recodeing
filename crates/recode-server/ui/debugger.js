@@ -481,7 +481,8 @@
         if (mine === seat) void dock.openTab("branches");
       };
       try {
-        await loadPart("debugger-fork", { hasStyle: true });
+        // What is started there is followed in the tab, and the two share their looks.
+        await Promise.all([loadPart("debugger-fork"), loadPart("debugger-branches", { hasStyle: true })]);
         await globalThis.RecodeDebuggerFork.open(mine, event, { ...how, pick, begun });
       } catch (error) {
         dock.say(error.message);

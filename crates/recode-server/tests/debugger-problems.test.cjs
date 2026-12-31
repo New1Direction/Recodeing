@@ -3,7 +3,8 @@
 // and that comparing shows what the model knew at one attempt and not at the other.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MODEL, STEPS, difference, line, recorded, request, step, withChat } = require("./debugger_page.cjs");
+const { MODEL, STEPS, difference, line, profile, recorded, request, step, withChat } = require("./debugger_page.cjs");
+const { plan } = require("./debugger_branches.cjs");
 const { words } = require("./at_the_page.cjs");
 
 const asks = (id, from, more) => step(id, "request", "models", [from, from + 100], { name: MODEL, ...more });
@@ -22,7 +23,7 @@ const wrong = (id, kind, event, more = {}) => ({ id, wrong: kind, turn: 2, event
 async function openProblems(findings, { events = TRIES, answers = {}, thread } = {}) {
   const say = () => ({ findings, events: events.filter((event) => findings.some((one) => one.event === event.id || one.settled === event.id)), is_behind: false });
   const it = thread ?? recorded(events, { "/findings": say, ...answers });
-  const page = await withChat({ threads: { tk_a: it } });
+  const page = await withChat({ threads: { tk_a: it }, answers: { "GET /api/providers": () => ({ providers: [], models: [], available_models: [] }) } });
   await page.toggle();
   await page.press("Problems");
   return page;
@@ -70,6 +71,38 @@ test("looking at a problem opens its step", async () => {
   await page.pass(400);
   assert.equal(line(page.find(".dbg-head-line")).startsWith("Edited"), true, line(page.find(".dbg-head-line")));
   assert.equal(page.find(".dbg-tabs .active").textContent, "Step");
+});
+
+test("from before a problem the person goes on in other ways, or once more as it was", async () => {
+  const findings = [wrong(1, "check", 4, { amount: 2 }), wrong(2, "repeated", 8, { other: 4, amount: 2 })];
+  const answers = { "/fork/": () => plan({ event: 3, instruction: "" }), "/profile": () => profile() };
+  const page = await openProblems(findings, { answers });
+  const sheet = () => page.document.querySelector(".sheet");
+  named(problems(page)[0], "Fork before this…").click();
+  await page.pass(300);
+  assert.deepEqual(asked(page, "/fork/"), ["GET /fork/4"], "before the first of the two failures");
+  assert.match(words(sheet()), /^Fork before this/);
+  assert.equal(sheet().querySelector("textarea").value, "");
+  const other = await openProblems(findings, { answers });
+  named(problems(other)[0], "Retry in a copy…").click();
+  await other.pass(300);
+  const again = other.document.querySelector(".sheet");
+  assert.match(words(again), /^Retry in a copy/);
+  assert.equal(again.querySelector("textarea").value, "Go on.");
+  assert.deepEqual(other.asks.filter((one) => one.startsWith("POST")), [], "nothing runs by itself");
+});
+
+test("a failure at the end of a row is retried from its beginning", async () => {
+  const page = await openProblems([wrong(1, "in_a_row", 8, { other: 4, amount: 3 })], { answers: { "/fork/": () => plan({ event: 3 }), "/profile": () => profile() } });
+  named(problems(page)[0], "Fork before this…").click();
+  await page.pass(300);
+  assert.deepEqual(asked(page, "/fork/"), ["GET /fork/4"]);
+});
+
+test("what went well later in the turn is not retried", async () => {
+  const page = await openProblems([wrong(1, "check", 4, { settled: 10, amount: 2 })]);
+  assert.equal(named(problems(page)[0], "Retry in a copy…"), undefined);
+  assert.ok(named(problems(page)[0], "Fork before this…"));
 });
 
 test("problems stand by turn, and the first of a turn is marked when there are more", async () => {

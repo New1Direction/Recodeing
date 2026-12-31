@@ -125,10 +125,12 @@ test("the words of each stand beside each other, after what was checked", async 
 });
 
 test("one that is still at work can be compared, and its files are not", async () => {
-  const page = await compared([...TWO(), working(4)], {}, { state: "working" });
+  const page = await compared([...TWO(), working(4, { files: files() })], {}, { state: "working" });
   await page.choose(page.sides()[1], "4");
   assert.deepEqual(page.table().Check, ["Passed", "Running node --test"]);
   assert.match(words(page.sheet()), /4 Way 4 is still at work, so its files are not compared yet\./);
+  assert.ok(page.button("Bring 1 into the folder…"));
+  assert.equal(page.button("Bring 4 into the folder…"), undefined);
 });
 
 test("one that ends while it is compared is followed", async () => {

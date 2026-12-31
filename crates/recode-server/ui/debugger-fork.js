@@ -76,7 +76,7 @@
       list.append(node);
       return box;
     });
-    const button = press("button tiny", () => {
+    const button = press("button", () => {
       list.hidden = !list.hidden;
       button.setAttribute("aria-expanded", String(!list.hidden));
       say();
@@ -122,7 +122,7 @@
   }
 
   /** The form. `start(asked)` sends it. */
-  function formOf(plan, cost, instruction, start, above) {
+  function formOf(plan, cost, isAgain, start, above) {
     const { files } = plan;
     let count = 1;
     /** What the person was asked to agree to last. */
@@ -130,7 +130,7 @@
 
     // ---- what all of them get ----
 
-    const what = textField({ rows: 3, value: instruction ?? plan.instruction, placeholder: "Try it another way" });
+    const what = textField({ rows: 3, value: plan.instruction || (isAgain ? "Go on." : ""), placeholder: "Try it another way" });
     const whatField = sheetField("What should it do?", what);
     const chat = (name) => (name ? `${name}, as in this chat` : "As in this chat");
     const model = modelField(chat(plan.model && Words.modelOf(plan.model)));
@@ -244,7 +244,7 @@
     }
 
     const form = sheetForm([
-      ...above, whatField, counts,
+      ...above, whatField, make("div", "orch-field", make("span", "", "How many branches"), counts),
       make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), tools.list,
       differ,
       make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "Recodeing runs this in each branch at its end, so nobody has to take the agent's word."), atOnce, limitField),
@@ -265,9 +265,9 @@
     return form;
   }
 
-  /** Asks how to go on from just before `event`. `instruction` stands there already, `pick(event)` looks at a step, and
+  /** Asks how to go on from just before `event`. With `isAgain` it is to do the same once more, `pick(event)` looks at a step, and
    *  `begun(group)` hears of the branches that have started. */
-  async function open({ thread }, event, { title = "Fork from here", instruction = null, pick = () => {}, begun = () => {} } = {}) {
+  async function open({ thread }, event, { title = "Fork from here", isAgain = false, pick = () => {}, begun = () => {} } = {}) {
     const content = make("div", "dbg-back", text("Reading"));
     openSheet(title, content, { wide: true });
     const toStep = (one) => { closeSheet(); pick(one); };
@@ -283,7 +283,7 @@
         closeSheet();
         begun(group);
       };
-      content.replaceChildren(formOf(plan, cost, instruction, start, placeOf(thread, plan, first, event, toStep)));
+      content.replaceChildren(formOf(plan, cost, isAgain, start, placeOf(thread, plan, first, event, toStep)));
       startInSheet();
     } catch (error) {
       content.replaceChildren(text(`This could not be read. ${error.message}`));

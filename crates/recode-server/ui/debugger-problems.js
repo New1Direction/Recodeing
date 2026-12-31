@@ -55,12 +55,21 @@
         const [now, before] = await Promise.all((settled ? [settled, event] : last ? [last, event] : [event, other]).map(read));
         if (hands.seat === seat && now) void hands.compare(now, before);
       };
+      /** The first failure: what comes before it is where it can still go another way. */
+      const start = (it.wrong === "repeated" || it.wrong === "in_a_row") && other ? other : event;
+      const fork = async (how) => {
+        const from = typeof start === "number" ? await seat.thread.event(start) : start;
+        if (hands.seat === seat && from) void hands.fork(from, how);
+      };
       const compares = settled ? "What the model was given when it went well, against when it failed" : last ? "What the model was given at the last attempt, against the first"
         : "What the model was given for this, against the request before";
       return make("article", "dbg-problem",
         make("div", "dbg-head-line", make("h4", "", title), isFirst && make("span", "dbg-row-facts", "The first of this turn"), make("span", "dbg-room"),
           press("button tiny", () => { hands.pick(event); void hands.openTab("step"); }, "Inspect"),
-          Object.assign(press("button tiny", () => { void compare(); }, "Compare"), { title: compares })),
+          Object.assign(press("button tiny", () => { void compare(); }, "Compare"), { title: compares }),
+          press("button tiny", () => { void fork({ title: "Fork before this" }); }, "Fork before this…"),
+          !it.settled && Object.assign(press("button tiny", () => { void fork({ title: "Retry in a copy", isAgain: true }); }, "Retry in a copy…"),
+            { title: "The agent tries once more from before this, in a copy of the folder. Nothing in the folder changes." })),
         make("div", "dbg-rows-of", line(event, seat.thread.now, hands.pick)),
         ...said.filter(Boolean).length ? [make("p", "dbg-aside", said.filter(Boolean).join(" "))] : []);
     }

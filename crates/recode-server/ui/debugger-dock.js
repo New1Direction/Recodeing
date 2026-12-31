@@ -14,13 +14,13 @@
   /** How long the details wait for the next step while many go by, in milliseconds. */
   const CALM = 150;
 
-  /** The tabs, and the file and the name of what fills them. */
+  /** The tabs: their name, the file and the name of what fills them, and whether it has looks of its own. */
   const TABS = {
     step: ["Step", "debugger-step", "RecodeDebuggerStep"],
     context: ["Context", "debugger-context", "RecodeDebuggerContext"],
     profile: ["Profile", "debugger-profile", "RecodeDebuggerProfile"],
     problems: ["Problems", "debugger-problems", "RecodeDebuggerProblems"],
-    branches: ["Branches", "debugger-branches", "RecodeDebuggerBranches"],
+    branches: ["Branches", "debugger-branches", "RecodeDebuggerBranches", true],
   };
 
   /** Drawings of 16 by 16. The ones with `true` are filled. */
@@ -274,11 +274,11 @@
       }
       below.classList.toggle("is-at-list", name === "steps");
       if (name === "steps") return does.redraw();
-      const [title, file, part] = TABS[name];
+      const [title, file, part, hasStyle] = TABS[name];
       panel.setAttribute("aria-label", title);
       if (!parts[name]) {
         try {
-          await loadPart(file);
+          await loadPart(file, { hasStyle });
           parts[name] ??= globalThis[part].tab(hands);
         } catch (error) {
           panel.replaceChildren(make("p", "dbg-none", `This could not be opened. ${error.message}`));

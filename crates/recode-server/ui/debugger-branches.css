@@ -1,0 +1,349 @@
+/* The branches of a chat: the sheet that starts them, the tab that follows them, two of them beside each other, and one of
+   them on its way into the folder. Loaded when the first of these is needed. */
+
+/* ---- starting them (debugger-fork.js) ---- */
+
+.dbg-fork-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.dbg-fork .orch-field > .button {
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+.dbg-fork .rebot-mode-seg {
+  justify-self: start;
+}
+
+.dbg-fork-part {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dbg-fork-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-3);
+}
+
+.dbg-ways {
+  display: grid;
+  gap: 6px;
+}
+
+.dbg-way {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 176px 132px 128px 28px;
+  gap: 6px;
+  align-items: center;
+}
+
+.dbg-way > .dbg-number {
+  text-align: right;
+}
+
+.dbg-way > .button {
+  overflow: hidden;
+}
+
+/* ---- all of them (debugger-branches.js) ---- */
+
+.dbg-branches {
+  display: grid;
+  gap: 10px;
+}
+
+.dbg-branches > * {
+  margin: 0;
+}
+
+.dbg-branches h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dbg-branches .dbg-head-line {
+  flex-wrap: wrap;
+}
+
+.dbg-branches h3 .dbg-link {
+  color: inherit;
+  text-transform: lowercase;
+}
+
+.dbg-which {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dbg-branches > .rebot-mode-seg {
+  justify-self: start;
+}
+
+.dbg-crew :is(th, td):nth-child(2) {
+  text-align: left;
+}
+
+/* The order is that of the column with the arrow. */
+.dbg-crew thead .dbg-link {
+  color: inherit;
+}
+
+.dbg-crew [aria-sort] {
+  color: var(--text);
+}
+
+.dbg-crew [aria-sort="ascending"] .dbg-link::after {
+  content: " ↑";
+}
+
+.dbg-crew [aria-sort="descending"] .dbg-link::after {
+  content: " ↓";
+}
+
+.dbg-crew tbody tr {
+  height: 30px;
+  cursor: pointer;
+}
+
+.dbg-crew tbody :is(th, td) {
+  border-top: 1px solid var(--border-soft);
+  vertical-align: middle;
+}
+
+.dbg-crew tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.dbg-crew tbody .dbg-link {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.dbg-crew tbody .dbg-number {
+  display: inline-block;
+  min-width: 18px;
+}
+
+.dbg-kept {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.dbg-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 230px;
+  color: var(--muted);
+}
+
+.dbg-now.is-busy::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  animation: dbg-live 1.6s ease-in-out infinite;
+  content: "";
+}
+
+.dbg-crew .dbg-now {
+  display: flex;
+  overflow: hidden;
+}
+
+/* What is less needed goes first where there is little room. */
+@container dbg (max-width: 860px) {
+  .dbg-crew :is(th, td):nth-child(6) {
+    display: none;
+  }
+}
+
+@container dbg (max-width: 560px) {
+  .dbg-crew :is(th, td):nth-child(3) {
+    display: none;
+  }
+
+  .dbg-crew :is(th, td) {
+    padding-left: 10px;
+  }
+}
+
+/* ---- one of them (debugger-branch.js) ---- */
+
+.dbg-ran {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+.dbg-ran code {
+  color: var(--text);
+}
+
+/* The chat below is another one than the one whose steps are seen. */
+.dbg-visit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid var(--violet-border);
+  background: var(--violet-soft);
+}
+
+.dbg-visit strong {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- two of them (debugger-compare.js) ---- */
+
+.dbg-compare {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.dbg-both {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.dbg-beside-box {
+  overflow-x: auto;
+}
+
+.dbg-beside {
+  width: 100%;
+  min-width: 460px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-beside :is(th, td) {
+  padding: 5px 0 5px 16px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.dbg-beside :is(th, td):first-child {
+  width: 128px;
+  padding-left: 0;
+}
+
+.dbg-beside thead th {
+  padding-bottom: 8px;
+}
+
+.dbg-beside select {
+  width: 100%;
+  font-weight: 500;
+}
+
+.dbg-beside tbody th {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.dbg-beside tbody tr {
+  border-top: 1px solid var(--border-soft);
+}
+
+.dbg-beside .dbg-text {
+  max-height: 180px;
+}
+
+/* The steps of one, as long as its part of the longest time. */
+.dbg-strip-of {
+  position: relative;
+  min-width: 4px;
+  height: 14px;
+  margin: 2px 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--fill);
+}
+
+.dbg-strip-of > i {
+  position: absolute;
+  top: 0;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--look);
+}
+
+.dbg-compare-files {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dbg-compare-files > .dbg-head-line {
+  flex-wrap: wrap;
+}
+
+.dbg-compare-files h3 {
+  margin: 0;
+}
+
+/* ---- one of them on its way into the folder (debugger-bring.js) ---- */
+
+.dbg-bring-back {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-3);
+}
+
+@media (max-width: 780px) {
+  .dbg-way {
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) 28px;
+    padding-bottom: 6px;
+  }
+
+  .dbg-way > .field-input:first-of-type {
+    grid-column: 2 / 4;
+  }
+
+  .dbg-way > .icon-btn {
+    grid-row: 1;
+    grid-column: 4;
+  }
+
+  .dbg-way > select,
+  .dbg-way > .button:not(.icon-btn) {
+    width: 100%;
+  }
+
+  .dbg-way > select:first-of-type {
+    grid-column: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbg-now.is-busy::before {
+    animation: none;
+  }
+}
