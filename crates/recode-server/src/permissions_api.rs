@@ -145,8 +145,12 @@ fn available_modes_json() -> serde_json::Value {
 }
 
 fn failed(error: &crate::folder_network::NetworkError) -> Response {
+    let status = match error {
+        crate::folder_network::NetworkError::OtherFolder => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
     let body = Json(json!({ "error": error.to_string(), "code": error.code() }));
-    (StatusCode::INTERNAL_SERVER_ERROR, body).into_response()
+    (status, body).into_response()
 }
 
 /// The answer to both requests.
@@ -222,6 +226,8 @@ pub(crate) struct UpdatePermissionRequest {
     unplugged: Option<bool>,
     /// `folder_on` or `folder_off`: whether commands in this project may use the network.
     network: Option<String>,
+    /// The project that `network` is for, as the answer to a request named it.
+    network_folder: Option<String>,
 }
 
 pub(crate) async fn set_permissions(
@@ -283,11 +289,15 @@ pub(crate) async fn set_permissions(
                 )
                     .into_response();
             };
+            let Some(folder) = body.network_folder.as_deref() else {
+                let error = "Say which folder the network is for (`network_folder`).";
+                return (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response();
+            };
             if state.config.intro.mode != "live" {
                 let error = "The demo keeps no answer about the network.";
                 return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
             }
-            match crate::folder_network::keep(&state, allowed).await {
+            match crate::folder_network::keep(&state, folder, allowed).await {
                 Ok(changed) => changed,
                 Err(error) => return failed(&error),
             }

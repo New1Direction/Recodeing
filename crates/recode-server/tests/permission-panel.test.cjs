@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { atWork } = require("./whole_page.cjs");
+const { Event } = require("./small_dom.cjs");
 
 const crate = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(crate, "ui/index.html"), "utf8");
@@ -39,6 +41,40 @@ test("a level has one name, in the panel, in the message box and in what the ser
 test("the internet is a switch of its own, for this folder", () => {
   assert.match(panel, /<label class="perm-flag-row" for="perm-network"/);
   assert.match(panel, /Commands may use the internet/);
+});
+
+test("the switch says which folder it is for, and a refused one goes back to what is so", async () => {
+  const folder = "/work/shop";
+  let commands = "deny";
+  const answer = () => ({ gate_mode: "ask", network: { commands, from: "default", folder } });
+  let refuses = false;
+  const { page } = await atWork("Hello", {
+    answers: {
+      "GET /api/permissions": answer,
+      "POST /api/permissions": () => {
+        if (refuses) return { code: 409, error: "Another folder is open now, so nothing was changed." };
+        commands = "allow";
+        return answer();
+      },
+    },
+  });
+  const flip = async (isOn) => {
+    page.$("perm-network").checked = isOn;
+    page.$("perm-network").dispatchEvent(new Event("change", { bubbles: true }));
+    await page.settle();
+  };
+  const sent = () => page.asked.filter((one) => one.what === "POST /api/permissions").map((one) => one.body);
+  page.$("perm-trigger").click();
+  await page.settle();
+  await flip(true);
+  assert.deepEqual(sent(), [{ network: "folder_on", network_folder: folder }]);
+  assert.equal(page.$("perm-network").checked, true);
+
+  refuses = true;
+  await flip(false);
+  assert.deepEqual(sent().at(-1), { network: "folder_off", network_folder: folder });
+  assert.equal(page.$("perm-network").checked, true, "it is still on");
+  assert.match(page.$("perm-feedback").textContent, /Another folder is open now/);
 });
 
 test("who sees the simple page can still change what the agent may do", () => {

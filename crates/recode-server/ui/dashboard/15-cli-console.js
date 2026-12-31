@@ -177,7 +177,7 @@ ui["perm-unplugged"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ unplugged: Boolean(ev.target.checked) });
 });
 ui["perm-network"]?.addEventListener("change", (ev) => {
-  void updatePermissionFlags({ network: ev.target.checked ? "folder_on" : "folder_off" });
+  void updatePermissionFlags({ network: ev.target.checked ? "folder_on" : "folder_off", network_folder: networkFolder });
 });
 ui["perm-no-push"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });

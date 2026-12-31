@@ -7,6 +7,9 @@ function permissionModeLabel(mode) {
   return "Ask first";
 }
 
+// The folder whose network the switch shows. Another window can open a different one.
+let networkFolder = null;
+
 function renderPermissionUi(data) {
   const mode = typeof data?.gate_mode === "string" ? data.gate_mode : currentPermissionMode;
   currentPermissionMode = mode;
@@ -41,6 +44,7 @@ function renderPermissionUi(data) {
   const network = data?.network;
   if (ui["perm-network-row"]) ui["perm-network-row"].hidden = !network || (mode === "free" && !sandboxed);
   if (ui["perm-network"] && network) {
+    networkFolder = network.folder;
     ui["perm-network"].checked = network.commands === "allow";
     // What a flag or the project's own settings say holds for the whole run.
     ui["perm-network"].disabled = network.from === "flag" || network.from === "project";

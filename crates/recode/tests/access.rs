@@ -244,7 +244,10 @@ async fn the_dashboard_keeps_the_choice_and_starts_with_it() {
 async fn the_page_turns_the_network_of_a_folder_on_and_off() {
     let mut dash = Dashboard::new().await;
     let file = dash.top.path().join("state/data/sandbox-network.json");
-    let off = json!({"commands": "deny", "from": "default"});
+    let project = dash.top.path().join("project").canonicalize().unwrap();
+    let project = project.to_str().unwrap();
+    let choose = |choice: &str| json!({"network": choice, "network_folder": project});
+    let off = json!({"commands": "deny", "from": "default", "folder": project});
     assert_eq!(dash.get("permissions").await["network"], off);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -253,37 +256,43 @@ async fn the_page_turns_the_network_of_a_folder_on_and_off() {
     dash.turn(&connect).await;
     assert!(listener.accept().is_err(), "the network is off");
 
-    let (status, shown) = dash
-        .call("permissions", json!({"network": "folder_on"}))
-        .await;
+    // Another window can have opened a different folder: an answer is only for the one that it names.
+    let other = json!({"network": "folder_on", "network_folder": dash.top.path()});
+    let (status, answer) = dash.call("permissions", other).await;
+    assert_eq!(
+        (status, &answer["code"]),
+        (409, &json!("folder_network_other_folder")),
+        "{answer}"
+    );
+    let unnamed = json!({"network": "folder_on"});
+    assert_eq!(dash.call("permissions", unnamed).await.0, 400);
+    assert_eq!(dash.get("permissions").await["network"], off);
+    assert!(!file.exists(), "nothing was kept");
+
+    let (status, shown) = dash.call("permissions", choose("folder_on")).await;
     assert_eq!(status, 200, "{shown}");
-    let on = json!({"commands": "allow", "from": "folder"});
+    let on = json!({"commands": "allow", "from": "folder", "folder": project});
     assert_eq!(
         (&shown["network"], &shown["restarted"]),
         (&on, &json!(true))
     );
     assert_eq!(dash.get("permissions").await["network"], on);
-    let project = dash.top.path().join("project").canonicalize().unwrap();
     let kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(kept["projects"][project.to_str().unwrap()], "allow");
+    assert_eq!(kept["projects"][project], "allow");
     // The agent that was running has it, too.
     dash.turn(&connect).await;
     assert!(listener.accept().is_ok(), "the network is on");
 
     // The same answer again starts nothing anew, and a word that is no answer changes nothing.
-    let (_, shown) = dash
-        .call("permissions", json!({"network": "folder_on"}))
-        .await;
+    let (_, shown) = dash.call("permissions", choose("folder_on")).await;
     assert_eq!(shown["restarted"], false);
     let unknown = json!({"network": "everywhere", "ultraspeed": true});
     let (status, _) = dash.call("permissions", unknown).await;
     assert_eq!(status, 400);
     assert_eq!(dash.get("permissions").await["ultraspeed"], false);
 
-    let (_, shown) = dash
-        .call("permissions", json!({"network": "folder_off"}))
-        .await;
+    let (_, shown) = dash.call("permissions", choose("folder_off")).await;
     assert_eq!(
         (&shown["network"], &shown["restarted"]),
         (&off, &json!(true))
@@ -293,9 +302,7 @@ async fn the_page_turns_the_network_of_a_folder_on_and_off() {
 
     // A file that cannot be read is left alone, and the page is told.
     std::fs::write(&file, "{ not json").unwrap();
-    let (status, answer) = dash
-        .call("permissions", json!({"network": "folder_on"}))
-        .await;
+    let (status, answer) = dash.call("permissions", choose("folder_on")).await;
     assert_eq!(status, 500, "{answer}");
     assert_eq!(answer["code"], "state_file_damaged", "{answer}");
     assert!(
@@ -324,11 +331,11 @@ async fn the_projects_own_limit_stands_above_the_page() {
         std::fs::write(folder.join("settings.json"), settings).unwrap();
     })
     .await;
-    let (status, shown) = dash
-        .call("permissions", json!({"network": "folder_on"}))
-        .await;
+    let project = dash.top.path().join("project").canonicalize().unwrap();
+    let choice = json!({"network": "folder_on", "network_folder": project});
+    let (status, shown) = dash.call("permissions", choice).await;
     assert_eq!(status, 200);
-    let held = json!({"commands": "deny", "from": "project"});
+    let held = json!({"commands": "deny", "from": "project", "folder": project});
     assert_eq!(
         (&shown["network"], &shown["restarted"]),
         (&held, &json!(false))

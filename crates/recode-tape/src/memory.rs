@@ -9,7 +9,7 @@ mod index;
 use index::{IndexEntry, update_global_index, update_project_index};
 
 use crate::receipt::extract_receipt_iter;
-use crate::redact::{is_clean, redact, redact_string};
+use crate::redact::{is_clean, redact, redact_strict, redact_string};
 use recode_core::{Block, Coded, Message, MessageKind, Part, Role};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -459,7 +459,7 @@ impl MemoryPattern {
             let at = self.0.find(line.as_bytes(), 0);
             let failed = |error: recode_ffi::EngineError| PatternError::Failed(error.to_string());
             if is_said && at.map_err(failed)?.is_some() {
-                let clean = redact_string(line.trim()).0;
+                let clean = redact_strict(line.trim());
                 return Ok(Some(truncate_chars(&clean, MAX_SNIPPET_CHARS)));
             }
         }

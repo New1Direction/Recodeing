@@ -186,6 +186,26 @@ async fn a_secret_is_not_shown_where_something_was_found() {
     }
 }
 
+/// A copy that is made for a search takes more than one that is saved: a password has no shape of its own.
+#[tokio::test]
+async fn a_password_beside_its_name_is_not_shown_where_something_was_found() {
+    let past = Past::new();
+    // Made up, in the form of a real one.
+    let key = format!("glpat-{}", "a1B2c3D4e5F6g7H8i9J0");
+    let said = &format!("The throttle signs in with password=hunter22 and {key} today");
+    past.chat("shop", said, "Thank you.");
+    for asked in ["throttle", "/throttle/"] {
+        let found = past.finds(asked).await;
+        assert_eq!(found.len(), 1, "{asked}");
+        let shown = &found[0].1;
+        assert!(shown.contains("throttle"), "{shown}");
+        assert!(
+            !shown.contains("hunter22") && !shown.contains("glpat-a1B2"),
+            "{shown}"
+        );
+    }
+}
+
 #[test]
 fn the_chats_of_a_folder_are_listed_behind_any_number_of_others() {
     let past = Past::new();

@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_store::{MAX_QUERY_TERMS, ReelQuery, Store, StoreError, Take, Term};
 use recode_tape::memory::{MemoryPattern, PatternError, memory_file};
-use recode_tape::redact::redact_string;
+use recode_tape::redact::redact_strict;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -175,7 +175,7 @@ fn find(
     let mut found = store.reel_where(&query, MOST_LISTED, is_wanted)?;
     found.sort_by_key(|entry| std::cmp::Reverse(entry.take.updated_ms));
     let with_excerpt = found.into_iter().map(|entry| Found {
-        excerpt: entry.snippet.map(|snippet| redact_string(&snippet.text).0),
+        excerpt: entry.snippet.map(|snippet| redact_strict(&snippet.text)),
         take: entry.take,
     });
     Ok(with_excerpt.collect())
