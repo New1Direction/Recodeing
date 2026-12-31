@@ -87,6 +87,37 @@ fn a_project_inside_the_data_folder_may_change_its_own_files_and_nothing_else_th
             .is_none()
     );
 
+    // The folder of a branch of a chat holds other things beside its copy of the project.
+    let group = "/home/ada/.local/share/recode/branches/bg_1";
+    let copy = format!("{group}/2/app");
+    let in_branch = GuardDirs {
+        roots: vec![PathBuf::from(&copy)],
+        ..dirs()
+    };
+    let guarded = GuardedSet::new(&GateSettings::default(), &in_branch, false)
+        .unwrap()
+        .letting_project_copies_change_their_files(&in_branch, false)
+        .unwrap();
+    for path in ["", "/lib.rs", "/start/app/lib.rs", "/.git/index"] {
+        let path = format!("{copy}{path}");
+        assert!(guarded.check(&at(&path)).is_none(), "{path}");
+    }
+    for path in [
+        format!("{group}/group.json"),
+        format!("{group}/lock"),
+        format!("{group}/start/app/lib.rs"),
+        format!("{group}/1/app/lib.rs"),
+        format!("{group}/2/app2/lib.rs"),
+        format!("{group}/2/other"),
+        "/home/ada/.local/share/recode/branches/bg_2/2/app/lib.rs".to_string(),
+        "/home/ada/.local/share/recode/recode.db".to_string(),
+        "/home/ada/.local/share/recode/checkpoints/x.git/HEAD".to_string(),
+        format!("{copy}/.env"),
+        format!("{copy}/.recode/settings.json"),
+    ] {
+        assert!(guarded.check(&at(&path)).is_some(), "{path}");
+    }
+
     // A project that holds the data folder does not lift its guard.
     let around = GuardDirs {
         roots: vec![PathBuf::from("/home/ada")],

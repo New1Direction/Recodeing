@@ -336,12 +336,12 @@ fn anchored_to_product_dir(source: &str) -> bool {
 }
 
 /// The folders in the data directory where Recodeing keeps working copies of a project: bots'
-/// task worktrees and swarms' role worktrees.
-const WORKING_COPY_DIRS: &[&str] = &["bots", "swarms"];
+/// task worktrees, swarms' role worktrees and the copies of a chat's branches.
+const WORKING_COPY_DIRS: &[&str] = &["bots", "branches", "swarms"];
 
 /// Globs for the project roots that lie strictly inside one of the [`WORKING_COPY_DIRS`] of
-/// Recodeing's data folder, and for everything in them. Such a root is a bot's or a swarm's
-/// working copy: its files are the project's, not Recodeing's records, so the patterns anchored to
+/// Recodeing's data folder, and for everything in them. Such a root is the working copy of a bot, a
+/// swarm or a branch of a chat: its files are the project's, not Recodeing's records, so the patterns anchored to
 /// the data folder do not guard them. The rest of the data folder stays guarded, the settings
 /// folder is never lifted, and whatever another pattern guards inside the copy, such as its
 /// `.recode/settings.json`, stays guarded. A project started anywhere else in those folders lifts
@@ -426,7 +426,7 @@ impl GuardedSet {
     }
 
     /// For the gate of an agent at work in the project: a project that lives in Recodeing's
-    /// settings or data folder, such as a bot's or a swarm's working copy, may change its own
+    /// settings or data folder, such as the working copy of a bot, a swarm or a chat's branch, may change its own
     /// files. Helpers that copy or read a project for others do not call this, and keep
     /// refusing such a project.
     pub fn letting_project_copies_change_their_files(
