@@ -72,7 +72,14 @@ struct ExitInfo {
     stderr_bytes: u64,
     stdout_dropped: u64,
     stderr_dropped: u64,
+    cpu_us: u64,
+    peak_bytes: u64,
+    has_usage: i32,
+    has_peak: i32,
 }
+
+// The native library fills all of its own struct, so it would write past the end of a smaller one here.
+const _: () = assert!(std::mem::size_of::<ExitInfo>() == 96);
 
 #[repr(C)]
 struct NativeBuf {
@@ -274,6 +281,24 @@ pub struct ProcessResult {
     pub stdout_gap: Option<Range<usize>>,
     /// The same for `stderr`.
     pub stderr_gap: Option<Range<usize>>,
+    /// `None` when the system did not say it, because something else in this program collected the command.
+    pub usage: Option<Usage>,
+}
+
+/// What a command used, together with every process below it whose parent waited for it, such as what a shell runs in
+/// the foreground.
+///
+/// # Limits
+/// A process that nobody waited for is not in it, such as one that was left running in the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    /// Processor time, user and system, in microseconds. It is the sum over all of them, so it can be more than the
+    /// time that passed.
+    pub cpu_us: u64,
+    /// The most memory (resident) that one of them had at a time, in bytes: that of the largest, not the sum.
+    /// `None` on Linux for a command that needed no more than this program had needed until it started the command.
+    /// What the system says there is the larger of the two.
+    pub peak_bytes: Option<u64>,
 }
 
 /// Host capabilities reported by the native sandbox probe, before validating any particular path.
@@ -486,6 +511,10 @@ fn run_inner(
         stderr_dropped: info.stderr_dropped,
         stdout_gap,
         stderr_gap,
+        usage: (info.has_usage != 0).then(|| Usage {
+            cpu_us: info.cpu_us,
+            peak_bytes: (info.has_peak != 0).then_some(info.peak_bytes),
+        }),
     })
 }
 

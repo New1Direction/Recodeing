@@ -219,9 +219,23 @@ typedef struct rcn_exit_info {
   uint64_t stderr_bytes;
   uint64_t stdout_dropped; /* bytes produced but not retained (the middle that was cut) */
   uint64_t stderr_dropped;
+  uint64_t cpu_us;     /* processor time, user and system, in microseconds; valid when has_usage is 1 */
+  uint64_t peak_bytes; /* the most memory in use at a time (resident); valid when has_peak is 1 */
+  int32_t has_usage;   /* 1 = the system said what was used when the child was collected */
+  int32_t has_peak;    /* 1 = and its peak is the command's own */
 } rcn_exit_info;
 
-/* Valid after RCN_EV_EXIT; RCN_E_STATE before. */
+/* Valid after RCN_EV_EXIT; RCN_E_STATE before.
+ *
+ * What was used is that of the child and of every descendant whose parent waited for it, such as what a shell
+ * runs in the foreground. A process nobody waited for is not in it, such as one left running in the background.
+ * cpu_us is the sum over them, so it can be more than wall_ms. peak_bytes is that of the largest single process
+ * and not the sum of those that ran together.
+ *
+ * has_usage is 0 when the status was not observed either: the host ignores SIGCHLD, or collected the child itself.
+ * has_peak is 0 then too, and on Linux also when the command's peak is not above the host's own. A program begins
+ * there with the peak of the one that started it, so a lower one of its own is never told. A number that is not valid
+ * is 0, and means unknown. */
 rcn_status rcn_proc_exit_info(const rcn_proc *proc, rcn_exit_info *out);
 
 /* The retained output of one stream (RCN_EV_STDOUT or RCN_EV_STDERR): the head, then if anything

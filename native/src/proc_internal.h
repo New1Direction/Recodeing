@@ -3,6 +3,7 @@
  *   proc_capture.c  what is kept of a stream: its first bytes and its last bytes
  *   proc_mux.c      one wait for output, child exit, timers and a wake-up from other threads
  *   proc_spawn.c    a new process, its few async-signal-safe steps, exec, and proof that exec happened
+ *   proc_reap.c     collecting a child that has ended, and what the system says it used
  *   proc.c          the public functions
  */
 #ifndef RCN_PROC_INTERNAL_H
@@ -146,5 +147,23 @@ typedef struct pr_child {
  * is running the new image. mux must be open; the child is registered with it. On failure nothing
  * is left behind: no process, no descriptor. */
 rcn_status pr_launch(const rcn_spawn_opts *opts, pr_mux *mux, pr_child *child);
+
+/* ------------------------------------------------------------------------------------------------
+ * Collecting (proc_reap.c)
+ * ---------------------------------------------------------------------------------------------- */
+
+typedef struct pr_usage {
+  bool known;
+  uint64_t cpu_us;
+  uint64_t peak_bytes;
+} pr_usage;
+
+/* waitpid for one child, also after an interruption. When it was collected, `used` (may be NULL) receives what the
+ * child and all that was waited for below it used; otherwise `used` is left as it is. */
+pid_t pr_reap(pid_t pid, int *status, int flags, pr_usage *used);
+
+/* The peak that a child begins with before it needed any memory itself. On Linux exec hands it on, and it is the
+ * host's. Ask once the child runs its program: the host's peak only rises, so it is then no lower than that. */
+uint64_t pr_inherited_peak(void);
 
 #endif /* RCN_PROC_INTERNAL_H */

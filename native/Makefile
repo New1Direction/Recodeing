@@ -1,6 +1,6 @@
 # Build and test the C native layer without cargo.
 #   make test            every module
-#   make test-proc       one module (proc, jail, tape)
+#   make test-proc       one module (proc, jail, tape, files)
 #   make test SAN=address,undefined
 #   make test WERROR=1      warnings fail the build (CI sets it)
 
@@ -28,8 +28,9 @@ FILES := $(wildcard src/files*.c)
 .PHONY: test test-proc test-proc-loop test-jail test-tape test-files clean
 test: test-proc test-proc-loop test-jail test-tape test-files
 
-test-proc: $(BUILD)/test_proc $(BUILD)/test_spawn_cost
+test-proc: $(BUILD)/test_proc $(BUILD)/test_proc_usage $(BUILD)/test_spawn_cost
 	./$(BUILD)/test_proc
+	./$(BUILD)/test_proc_usage
 	./$(BUILD)/test_spawn_cost
 
 test-proc-loop: $(BUILD)/test_proc_loop
@@ -54,6 +55,10 @@ $(BUILD)/test_proc: tests/test_proc.c tests/proc_helpers.h $(PROC) $(COMMON) inc
 $(BUILD)/test_proc_loop: tests/test_proc_loop.c $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc_loop.c $(PROC) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_proc_usage: tests/test_proc_usage.c $(PROC) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc_usage.c $(PROC) $(COMMON) $(LDLIBS)
 
 $(BUILD)/test_spawn_cost: tests/test_spawn_cost.c $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)

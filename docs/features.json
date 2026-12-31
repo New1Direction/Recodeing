@@ -3341,14 +3341,17 @@
         "native/src/proc_spawn.c",
         "native/src/proc_mux.c",
         "native/src/proc_capture.c",
+        "native/src/proc_reap.c",
         "native/src/common.c",
         "crates/recode-ffi/src/process/retained.rs"
       ],
       "tests": [
         "native/tests/test_proc.c",
         "native/tests/test_proc_loop.c",
+        "native/tests/test_proc_usage.c",
         "native/tests/test_spawn_cost.c",
-        "crates/recode-ffi/tests/process.rs"
+        "crates/recode-ffi/tests/process.rs",
+        "crates/recode-ffi/tests/usage.rs"
       ],
       "depends_on": [],
       "in_solo": "yes",
