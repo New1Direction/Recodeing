@@ -65,7 +65,7 @@ function crew(groups, more = {}) {
     "POST /again": (query, { id }) => find(id),
     "DELETE ": () => ({ deleted: true }),
     "GET /apply": () => ({ files: [{ path: "src/cart.mjs", what: "changed", state: "ready" }], count: 1, touched_count: 0, back: [], back_count: 0, why_not: null }),
-    "POST /apply": (query, { body }) => ({ applied: body.paths?.length ?? 1, paths: body.paths ?? [], left: [], checkpoint: checkpoint(), differs: { count: 0, paths: [] } }),
+    "POST /apply": (query, { body }) => ({ applied: body.paths?.length ?? 1, went_back: 0, paths: body.paths ?? [], left: [], checkpoint: checkpoint(), differs: { count: 0, paths: [] } }),
     ...more,
   };
   it.answer = async (rest, { method = "GET", body } = {}) => {

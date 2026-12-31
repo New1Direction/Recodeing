@@ -54,6 +54,14 @@ test("a branch that is looked at is compared with the best of the others", async
   assert.deepEqual(page.sheet().querySelectorAll("select").slice(0, 2).map((one) => one.value), ["3", "1"]);
 });
 
+test("it stays a table for those who hear it, also where a narrow page lays it out anew", async () => {
+  const page = await compared();
+  const node = page.sheet().querySelector(".dbg-beside");
+  const roles = (which) => [...new Set(node.querySelectorAll(which).map((one) => one.getAttribute("role")))];
+  assert.equal(node.getAttribute("role"), "table");
+  assert.deepEqual([roles("tr"), roles("thead th"), roles("tbody th"), roles("tbody td")], [["row"], ["columnheader"], ["rowheader"], ["cell"]]);
+});
+
 test("the one cannot be compared with itself", async () => {
   const page = await compared();
   const [first, second] = page.sides();

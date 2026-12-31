@@ -60,7 +60,9 @@
         const came = await Data.call(`${place}/apply`, { method: "POST", body: { with_back: Boolean(back?.box.checked), paths: isAll ? chosen() : null, anyway } });
         const { count, paths } = came.differs;
         const rest = count ? [make("p", "", `The folder is not the same as what was checked: ${files(count)} ${count === 1 ? "differs" : "differ"}. `, ...names(paths.map((path) => ({ path }))))] : [];
-        outcome(content, `${files(came.applied)} of the branch ${came.applied === 1 ? "is" : "are"} in the folder now.`, came, ...rest);
+        const went = came.went_back;
+        const also = went ? `, and ${files(went)} ${went === 1 ? "is again as it was" : "are again as they were"} at that step` : "";
+        outcome(content, `${files(came.applied)} of the branch ${came.applied === 1 ? "is" : "are"} in the folder now${also}.`, came, ...rest);
         changed();
       } catch (error) {
         if (error.code === "changed_since") name(error.said.anyway);

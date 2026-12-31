@@ -67,8 +67,8 @@
         make("div", "dbg-head-line", make("h4", "", title), isFirst && make("span", "dbg-row-facts", "The first of this turn"), make("span", "dbg-room"),
           press("button tiny", () => { hands.pick(event); void hands.openTab("step"); }, "Inspect"),
           Object.assign(press("button tiny", () => { void compare(); }, "Compare"), { title: compares }),
-          press("button tiny", () => { void fork({ title: "Fork before this" }); }, "Fork before this…"),
-          !it.settled && Object.assign(press("button tiny", () => { void fork({ title: "Retry in a copy", isAgain: true }); }, "Retry in a copy…"),
+          !hands.isVisit && press("button tiny", () => { void fork({ title: "Fork before this" }); }, "Fork before this…"),
+          !hands.isVisit && !it.settled && Object.assign(press("button tiny", () => { void fork({ title: "Retry in a copy", isAgain: true }); }, "Retry in a copy…"),
             { title: "The agent tries once more from before this, in a copy of the folder. Nothing in the folder changes." })),
         make("div", "dbg-rows-of", line(event, seat.thread.now, hands.pick)),
         ...said.filter(Boolean).length ? [make("p", "dbg-aside", said.filter(Boolean).join(" "))] : []);

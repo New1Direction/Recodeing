@@ -70,7 +70,7 @@ fn printed(output: &str) -> String {
     let (words, errors) = printed
         .split_once("\n--- stderr ---\n")
         .unwrap_or((printed, ""));
-    let both = [words.trim_end(), errors.trim_end()];
+    let both = [words, errors].map(|part| part.trim_end().trim_start_matches(['\r', '\n']));
     let both = both.into_iter().filter(|part| !part.is_empty());
     both.collect::<Vec<_>>().join("\n")
 }
@@ -89,6 +89,9 @@ mod tests {
         assert_eq!(printed(&told("one\ntwo\n", "three\n")), "one\ntwo\nthree");
         assert_eq!(printed(&told("", "three\n")), "three");
         assert_eq!(printed(&told("one\n", "")), "one");
+        // npm begins with an empty line.
+        assert_eq!(printed(&told("\n> test\n  one\n", "\n\n")), "> test\n  one");
+        assert_eq!(printed(&told("\n\n", "\n  three\n")), "  three");
         assert_eq!(printed(&told("", "")), "");
         assert_eq!(printed("it did not run"), "it did not run");
     }

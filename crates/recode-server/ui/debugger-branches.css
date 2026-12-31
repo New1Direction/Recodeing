@@ -3,6 +3,11 @@
 
 /* ---- starting them (debugger-fork.js) ---- */
 
+/* A long line in it does not make the sheet wider than the page. */
+.dbg-fork {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .dbg-fork-all {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -88,10 +93,6 @@
   min-width: 0;
 }
 
-.dbg-branches > .rebot-mode-seg {
-  justify-self: start;
-}
-
 .dbg-crew :is(th, td):nth-child(2) {
   text-align: left;
 }
@@ -138,6 +139,7 @@
 }
 
 .dbg-kept {
+  margin-left: 6px;
   color: var(--dim);
   font-size: 11px;
   font-weight: 400;
@@ -164,6 +166,19 @@
 .dbg-crew .dbg-now {
   display: flex;
   overflow: hidden;
+}
+
+/* What came of them, and which of them are shown. */
+.dbg-crew-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.dbg-crew-line p {
+  margin: 0;
 }
 
 /* What is less needed goes first where there is little room. */
@@ -323,7 +338,7 @@
     padding-bottom: 6px;
   }
 
-  .dbg-way > .field-input:first-of-type {
+  .dbg-way > input {
     grid-column: 2 / 4;
   }
 
@@ -332,13 +347,50 @@
     grid-column: 4;
   }
 
-  .dbg-way > select,
-  .dbg-way > .button:not(.icon-btn) {
+  .dbg-way > select {
     width: 100%;
   }
 
-  .dbg-way > select:first-of-type {
+  .dbg-way > .button:not(.icon-btn) {
+    grid-column: 2 / 4;
+  }
+
+  /* The page puts a list of its own in the place of a select, right after it. */
+  .dbg-way > :is(select, .dd):first-of-type {
     grid-column: 2;
+  }
+}
+
+/* No room for the names beside what is said of both. */
+@media (max-width: 560px) {
+  .dbg-beside {
+    min-width: 0;
+  }
+
+  .dbg-beside,
+  .dbg-beside :is(thead, tbody) {
+    display: block;
+  }
+
+  .dbg-beside tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 14px;
+    padding: 6px 0;
+  }
+
+  .dbg-beside :is(th, td) {
+    padding: 0;
+  }
+
+  .dbg-beside tbody th {
+    grid-column: 1 / -1;
+    width: auto;
+    padding-bottom: 2px;
+  }
+
+  .dbg-beside thead td {
+    display: none;
   }
 }
 

@@ -9,7 +9,7 @@ use super::super::viewed::{self, now};
 use super::super::{Answer, Refusal, clean};
 use super::group::{Branch, Files, Group};
 use super::queue::AtWork;
-use super::{answered, blocking, data, done, file, group_of, no_branch, no_group};
+use super::{answered, blocking, canonical, data, done, file, group_of, no_branch, no_group, read};
 use crate::Shared;
 use crate::changes_api::branch::{self, Asked, Of, Side};
 use crate::changes_api::moment::Recorded;
@@ -204,7 +204,12 @@ async fn brings(state: &Arc<Shared>, id: String, n: u32, body: &[u8]) -> Result<
     let brought = branch::bring(work(state, &group), n, &branch.name, asked, read).await?;
     if let Some(checkpoint) = brought["checkpoint"]["id"].as_str() {
         let kept = json!({ "checkpoint": checkpoint, "at_ms": now() / 1_000 });
-        let noted = blocking(state, move |state| note(state, &group.id, n, kept)).await;
+        let put = move |group: &mut Group| {
+            if let Some(branch) = group.branch_mut(n) {
+                branch.kept = Some(kept.clone());
+            }
+        };
+        let noted = blocking(state, move |state| note(state, &group.id, put)).await;
         // It is in the project all the same, and the answer has the checkpoint.
         if let Err(why) = noted {
             tracing::warn!(
@@ -216,15 +221,43 @@ async fn brings(state: &Arc<Shared>, id: String, n: u32, body: &[u8]) -> Result<
     Ok(clean(&brought)?)
 }
 
-/// Writes down that the branch `n` was brought in.
-fn note(state: &Arc<Shared>, id: &str, n: u32, kept: Value) -> Answer<()> {
-    let put = |group: &mut Group| {
-        if let Some(branch) = group.branch_mut(n) {
-            branch.kept = Some(kept.clone());
+/// The project went back to a checkpoint. What was brought in after that is not in it any more: `is_undone` says so of the
+/// checkpoint that was saved just before.
+pub(crate) async fn went_back(
+    state: &Arc<Shared>,
+    project: PathBuf,
+    is_undone: impl Fn(&str) -> bool + Send + 'static,
+) {
+    let forgets = move |state: &Arc<Shared>| {
+        let (data, project) = (data(state)?, canonical(&project));
+        let is_gone = |branch: &Branch| {
+            let before = branch.kept.as_ref().map(|kept| &kept["checkpoint"]);
+            before.and_then(Value::as_str).is_some_and(&is_undone)
+        };
+        for id in file::ids(&data) {
+            let group = read(state, &data, &id).filter(|group| group.project == project);
+            if group.is_some_and(|group| group.branches.iter().any(is_gone)) {
+                note(state, &id, |group| {
+                    let branches = group.branches.iter_mut();
+                    for branch in branches.filter(|branch| is_gone(branch)) {
+                        branch.kept = None;
+                    }
+                })?;
+            }
         }
+        Ok(())
     };
+    // The files are back all the same.
+    if let Err(why) = blocking(state, forgets).await {
+        let why = why.message;
+        tracing::warn!(why, "that a branch was taken out again is not written down");
+    }
+}
+
+/// Writes something down about the group `id`, also while it works.
+fn note(state: &Arc<Shared>, id: &str, put: impl Fn(&mut Group)) -> Answer<()> {
     let at_work: Option<Arc<AtWork>> = state.debugger.branches.at_work(id);
-    if at_work.is_some_and(|at_work| at_work.ask(put).is_some()) {
+    if at_work.is_some_and(|at_work| at_work.ask(&put).is_some()) {
         return Ok(());
     }
     let failed = |error: std::io::Error| {

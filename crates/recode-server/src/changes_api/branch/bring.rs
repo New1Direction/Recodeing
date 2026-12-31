@@ -32,7 +32,7 @@ use recode_core::paths::sensitive_project_path;
 use recode_debugger::trace::Held;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 const FAILED: &str = "apply_failed";
@@ -247,6 +247,7 @@ pub(crate) async fn bring(
     let there = entries(&store, &before.tree, &[]).await.map_err(cannot)?;
 
     let mut theirs = touched(&project, &changes, &there);
+    let own: BTreeSet<PathBuf> = changes.keys().cloned().collect();
     let mut to: BTreeMap<PathBuf, Option<Version>> = changes
         .into_iter()
         .map(|(path, change)| (path, change.new))
@@ -294,8 +295,10 @@ pub(crate) async fn bring(
     left.sort();
     let left = left.iter().take(MOST_NAMED);
     let left = left.map(|(path, why)| json!({ "path": path.display().to_string(), "why": why }));
+    let went_back = plan.paths().filter(|path| !own.contains(*path)).count();
     Ok(json!({
-        "applied": plan.written() + plan.removed(),
+        "applied": plan.paths().count() - went_back,
+        "went_back": went_back,
         "paths": told(plan.paths(), MOST_NAMED),
         "left": left.collect::<Vec<_>>(),
         "checkpoint": checkpoint,

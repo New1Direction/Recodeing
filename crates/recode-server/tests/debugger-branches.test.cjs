@@ -225,10 +225,10 @@ test("what is left of the limit can be the reason that the next one waits", asyn
 });
 
 test("the page of a branch says what it could spend", async () => {
-  const page = await opened([group([branch(1)])]);
+  const page = await opened([group([branch(1, { limit_micro_usd: 591_819 })])]);
   page.rows()[0].querySelector("button").click();
   await page.pass(200);
-  assert.match(page.said(), /Limit\s*\$0\.30/);
+  assert.match(page.said(), /Limit\s*\$0\.5918(?!\d)/, "as finely as what it cost");
 });
 
 test("of several groups the newest is shown, and another one can be chosen", async () => {
@@ -344,4 +344,29 @@ test("the steps of a branch are looked at in the same debugger, and the chat is 
   await page.press("Back to the chat");
   assert.ok(page.steps().every((one) => !/in a branch/.test(one)));
   assert.equal(page.step(), "1 Way 1", "the branch is still open");
+});
+
+test("nothing is offered at the steps of a branch that only works at those of a chat", async () => {
+  const failed = STEPS.find(({ state }) => state === "failed");
+  const wrong = { id: 1, wrong: "call", turn: 2, event: failed.id, other: null, settled: null, amount: 1 };
+  const own = recorded(STEPS, { "/findings": () => ({ findings: [wrong], events: [failed], is_behind: false }) });
+  const page = await opened([group([branch(1)])], {}, { threads: { tk_b1: own } });
+  const offered = (names) => names.filter((name) => page.button(name, page.dock()));
+  const ofStep = ["Show in chat", "Go back…", "Fork from here…"];
+  await page.press("Step");
+  assert.deepEqual(offered(ofStep), ofStep);
+  await page.press("Branches");
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  await page.press("Look at its steps");
+  await page.press("Step");
+  assert.deepEqual(offered(ofStep), []);
+  await page.press("Problems");
+  assert.deepEqual(offered(["Inspect", "Compare", "Fork before this…", "Retry in a copy…"]), ["Inspect", "Compare"]);
+  await page.press("Branches");
+  assert.match(page.said(), /This is a branch itself/);
+  assert.deepEqual(offered(["Fork from this step…"]), []);
+  await page.press("Back to the chat");
+  await page.press("Step");
+  assert.deepEqual(offered(ofStep), ofStep);
 });

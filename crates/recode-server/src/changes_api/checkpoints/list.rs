@@ -38,6 +38,15 @@ pub(crate) struct CheckpointEntry {
     pub went_to: Option<String>,
 }
 
+impl CheckpointEntry {
+    /// Whether this is the checkpoint `id`, or was saved before it.
+    pub fn is_no_later_than(&self, id: &str) -> bool {
+        let number = id.strip_prefix("cp-").and_then(|id| id.split('-').next());
+        let number = number.and_then(|number| number.parse::<u64>().ok());
+        number.is_some_and(|number| self.note.number <= number)
+    }
+}
+
 /// What a checkpoint's commit message says about it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Note {

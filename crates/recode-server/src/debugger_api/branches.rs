@@ -48,6 +48,7 @@ use super::viewed::lock;
 use super::{Answer, Refusal};
 use crate::changes_api::to_the_end;
 use crate::{Shared, api_authenticated, json_response, status_response};
+pub(crate) use compare::went_back;
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;

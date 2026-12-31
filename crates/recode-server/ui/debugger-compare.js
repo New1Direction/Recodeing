@@ -108,13 +108,19 @@
       const longest = Math.max(1, timeOf(a) ?? 0, timeOf(b) ?? 0);
       void drawSteps(steps[0], a, longest);
       void drawSteps(steps[1], b, longest);
-      return make("table", "dbg-beside", make("thead", "", make("tr", "", ...heads)), make("tbody", "",
+      const all = make("table", "dbg-beside", make("thead", "", make("tr", "", ...heads)), make("tbody", "",
         ...(own.some(Boolean) ? [row("Told", own.map((words) => words || "Nothing more"))] : []),
         row("Check", [tagOf(a), tagOf(b)]), ...facts, row("Steps", steps),
         ...said(({ verdict }) => verdict?.text, code).map((cells) => row("What the check said", cells)),
         ...said((it) => it.said, (words) => words).map((cells) => row("What they say themselves", cells)),
         row("", [a, b].map((it) => (hasEnded(it) && it.files?.changed ? press("button tiny", () => bring(it), `Bring ${it.n} into the folder…`) : ""))),
       ));
+      // A narrow page lays its lines out anew, and a browser then no longer says by itself that this is a table.
+      all.setAttribute("role", "table");
+      for (const [which, role] of [["tr", "row"], ["td", "cell"], ["thead th", "columnheader"], ["tbody th", "rowheader"]]) {
+        for (const one of all.querySelectorAll(which)) one.setAttribute("role", role);
+      }
+      return all;
     }
 
     // ---- their files ----

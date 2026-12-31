@@ -623,6 +623,11 @@
 }
 
 @container dbg (max-width: 470px) {
+  .dbg-tabs.dbg-tabs {
+    gap: 13px;
+    padding: 0 10px;
+  }
+
   .dbg-bar > .dbg-time,
   .dbg-tools > .dbg-speed,
   .dbg-tools > .is-zoom {

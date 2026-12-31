@@ -29,13 +29,25 @@ test("it says first what would change, and does nothing yet", async () => {
 });
 
 test("it is brought in and can be undone", async () => {
-  const page = await bringing();
+  const left = [{ path: "src/link", why: "It is a link now." }];
+  const page = await bringing({ "POST /apply": (query, { body }) => ({ applied: 1, went_back: 0, paths: body.paths, left, checkpoint: checkpoint(), differs: { count: 1, paths: ["src/link"] } }) });
   await page.inSheet("Bring in 1 file");
   assert.deepEqual(page.made.sent, [["POST /apply", "br_1", 1, { with_back: false, paths: ["src/cart.mjs"], anyway: null }]]);
   assert.match(words(page.sheet()), /1 file of the branch is in the folder now\./);
   await page.inSheet("Undo");
   assert.deepEqual(page.undone, [{ checkpoint_id: "cp_9" }]);
   assert.match(words(page.sheet()), /Undone\. The files are as they were before\./);
+  assert.doesNotMatch(words(page.sheet()), /src\/link|was checked|Undo$/, "what was said of the files before that is over");
+});
+
+test("what is brought in and what goes back are counted apart", async () => {
+  const says = async (applied, went) => {
+    const page = await bringing({ "POST /apply": () => ({ applied, went_back: went, paths: [], left: [], checkpoint: checkpoint(), differs: { count: 0, paths: [] } }) });
+    await page.inSheet("Bring in 1 file");
+    return words(page.sheet());
+  };
+  assert.match(await says(1, 1), /1 file of the branch is in the folder now, and 1 file is again as it was at that step\./);
+  assert.match(await says(3, 2), /3 files of the branch are in the folder now, and 2 files are again as they were at that step\./);
 });
 
 test("what the change in a file is can be looked at before", async () => {
@@ -66,7 +78,7 @@ test("a file that something else changed stays, unless the person says so twice"
   const page = await bringing({
     "GET /apply": () => review([file("src/cart.mjs"), file("src/mine.mjs", "changed", "touched")]),
     "POST /apply": (query, { body }) => {
-      if (body.anyway === "d1") return { applied: 2, paths: body.paths, left: [], checkpoint: checkpoint(), differs: { count: 0, paths: [] } };
+      if (body.anyway === "d1") return { applied: 2, went_back: 0, paths: body.paths, left: [], checkpoint: checkpoint(), differs: { count: 0, paths: [] } };
       isAsked = true;
       return { code_: 409, said_: { error: "changed_since", message: "src/mine.mjs has changed since the branch began.", files: ["src/mine.mjs"], anyway: "d1" } };
     },
@@ -90,7 +102,7 @@ test("one that no check has passed says so before anything else", async () => {
 });
 
 test("what still differs from what was checked is said", async () => {
-  const page = await bringing({ "POST /apply": (query, { body }) => ({ applied: 1, paths: body.paths, left: [{ path: "src/link", why: "It is a link now." }], checkpoint: checkpoint(), differs: { count: 2, paths: ["notes.txt", "src/link"] } }) });
+  const page = await bringing({ "POST /apply": (query, { body }) => ({ applied: 1, went_back: 0, paths: body.paths, left: [{ path: "src/link", why: "It is a link now." }], checkpoint: checkpoint(), differs: { count: 2, paths: ["notes.txt", "src/link"] } }) });
   await page.inSheet("Bring in 1 file");
   assert.match(words(page.sheet()), /Left as they are.*src\/link It is a link now\./);
   assert.match(words(page.sheet()), /The folder is not the same as what was checked: 2 files differ\. notes\.txt, src\/link/);

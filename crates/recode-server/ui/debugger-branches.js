@@ -99,7 +99,7 @@
       ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
       ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],
       ["Cost", ...of((it) => [Words.money(it.cost_micro_usd), false]), "By the price list and the tokens that the provider reported. The provider does not report a cost."],
-      ["Limit", ...(branch.limit_micro_usd === null ? none : [dollars(branch.limit_micro_usd), false]), "What it can spend, with room for the most that its next request can cost. A request is only sent when as much is left."],
+      ["Limit", ...(branch.limit_micro_usd === null ? none : [Words.money(branch.limit_micro_usd), false]), "What it can spend, with room for the most that its next request can cost. A request is only sent when as much is left."],
       ["Read", ...of((it) => tokens(it.input))],
       ["From the cache", ...of((it) => (it.cache_read === 0 ? ["0", true] : known(it.cache_read, (value) => `${Words.tokens(value)} tokens`)))],
       ["Wrote", ...of((it) => tokens(it.output))],
@@ -312,6 +312,10 @@
       return said;
     };
 
+    /** For those who look at the steps of a branch. */
+    const ofBranch = () => make("div", "dbg-empty", make("strong", "", "This is a branch itself"),
+      make("p", "", "The others are with the chat that it comes from. New ones begin there too."), press("button btn-xs", hands.endVisit, "Back to the chat"));
+
     function empty(chat) {
       return make("div", "dbg-empty", make("strong", "", "No branches yet"),
         make("p", "", "Go on from an earlier step in other ways. Each branch works in a copy of the project of its own, and you keep the one that turns out best."),
@@ -465,7 +469,7 @@
       page = null;
       const parts = [
         head(chat, group), chat.trouble && wrong(chat.trouble), chat.refused && wrong(chat.refused), group.error && wrong(group.error),
-        make("p", "dbg-aside", [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ")), meter(group), filters(chat, group),
+        make("div", "dbg-crew-line", make("p", "dbg-aside", [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ")), filters(chat, group)), meter(group),
       ].filter(Boolean);
       // The table stays where it is: a row that has the keys would lose them if it were put in anew.
       const list = drawTable(chat, group);
@@ -479,6 +483,11 @@
     return {
       node,
       show(seat) {
+        if (hands.isVisit) {
+          this.leave();
+          node.replaceChildren(ofBranch());
+          return;
+        }
         const chat = chatOf(seat);
         const isOther = shown !== chat;
         if (isOther && shown) leaveLine(shown);

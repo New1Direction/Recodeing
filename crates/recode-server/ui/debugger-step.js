@@ -60,9 +60,12 @@
           make("h3", "", title), event.state === "done" ? null : make("span", `bots-pill tone-${tone}`, state),
           make("span", "dbg-room"),
           /^(?:turn|helper)$/.test(event.kind) && press("button tiny", () => { void hands.totals(event); }, "Its totals"),
-          press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat"),
-          press("button tiny", () => { void goBack(seat, event); }, "Go back…"),
-          press("button tiny", () => { void hands.fork(event); }, "Fork from here…")),
+          // The chat below is not that of a branch, and the folder of a branch is gone when it has ended.
+          ...(hands.isVisit ? [] : [
+            press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat"),
+            press("button tiny", () => { void goBack(seat, event); }, "Go back…"),
+            press("button tiny", () => { void hands.fork(event); }, "Fork from here…"),
+          ])),
         ...(about ? [make(isCode ? "code" : "p", "dbg-about", about)] : []),
         ...(led.length ? [chain] : []),
       );

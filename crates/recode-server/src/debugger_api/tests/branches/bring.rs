@@ -95,7 +95,8 @@ async fn only_what_the_branch_changed_is_brought_in_and_that_can_be_undone() {
 
     let (status, brought) = chat.brings(&id, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{brought}");
-    assert_eq!(brought["applied"], 3);
+    let count = (&brought["applied"], &brought["went_back"]);
+    assert_eq!(count, (&json!(3), &json!(0)), "{brought}");
     assert_eq!(brought["paths"], json!(["a.txt", "made/by.txt", "run.sh"]));
     assert_eq!(brought["left"], json!([]));
     // Everything else is as it was.
@@ -113,6 +114,34 @@ async fn only_what_the_branch_changed_is_brought_in_and_that_can_be_undone() {
 
     chat.undoes_it(&brought).await;
     assert_same(&chat.at("looked"), &chat.copied("undone"), "undone");
+    // It is not in the project any more, and nothing says that it is.
+    let kept = &chat.group(&id).await["branches"][0]["kept"];
+    assert_eq!(kept, &Value::Null);
+}
+
+#[tokio::test]
+async fn a_branch_counts_as_brought_in_until_the_project_goes_back_to_before_that() {
+    let (chat, event) = went_on().await;
+    chat.agent(WORK);
+    let id = chat.branched(event).await;
+    let saves = async || {
+        let (status, said) = chat.posts("/api/changes/checkpoint", &json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        said["checkpoints"][0]["id"].clone()
+    };
+    let goes_to = async |checkpoint: &Value| {
+        let to = json!({ "checkpoint_id": checkpoint });
+        let (status, said) = chat.posts("/api/changes/rewind", &to).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        chat.group(&id).await["branches"][0]["kept"].clone()
+    };
+    let earlier = saves().await;
+    let (_, brought) = chat.brings(&id, json!({})).await;
+    let later = saves().await;
+    chat.write("a.txt", "something else\n");
+    let kept = goes_to(&later).await;
+    assert_eq!(kept["checkpoint"], brought["checkpoint"]["id"], "{kept}");
+    assert_eq!(goes_to(&earlier).await, Value::Null);
 }
 
 #[tokio::test]
@@ -123,7 +152,8 @@ async fn with_what_the_chat_did_since_the_project_is_what_the_branch_had() {
     let before = chat.copied("before");
     let (status, brought) = chat.brings(&id, json!({ "with_back": true })).await;
     assert_eq!(status, StatusCode::OK, "{brought}");
-    assert_eq!(brought["applied"], 5);
+    let count = (&brought["applied"], &brought["went_back"]);
+    assert_eq!(count, (&json!(3), &json!(2)), "{brought}");
     assert_eq!(brought["differs"], json!({ "count": 0, "paths": [] }));
     assert_same(&chat.made(), &chat.copied("after"), "as the branch had it");
     // Once more there is nothing to do.

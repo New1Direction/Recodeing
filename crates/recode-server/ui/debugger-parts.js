@@ -172,15 +172,17 @@
       undo.disabled = true;
       const say = (what, tone) => {
         said.textContent = what;
-        if (tone === "ok") undo.remove();
-        else undo.disabled = !tone;
+        if (tone !== "ok") undo.disabled = !tone;
+        // What was said of the files is not true any more.
+        else for (const one of [undo, ...about]) one.remove();
       };
       void rewindToCheckpoint(checkpoint.id, { summary: undoneSummary, say });
     }, "Undo");
     const close = press("button primary", closeSheet, "Done");
     const stays = left.map(({ path, why }) => make("li", "", make("code", "", path), " ", why));
+    const about = [...(stays.length ? [make("h3", "", "Left as they are"), make("ul", "dbg-back-list", ...stays)] : []), ...more];
     content.replaceChildren(
-      said, ...(stays.length ? [make("h3", "", "Left as they are"), make("ul", "dbg-back-list", ...stays)] : []), ...more,
+      said, ...about,
       make("div", "sheet-actions", ...(checkpoint ? [undo] : []), close),
     );
     close.focus();

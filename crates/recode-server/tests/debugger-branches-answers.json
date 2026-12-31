@@ -148,7 +148,8 @@
     ".left[].path": "string",
     ".left[].why": "string",
     ".paths": "array",
-    ".paths[]": "string"
+    ".paths[]": "string",
+    ".went_back": "number"
   },
   "POST /branches/*/*/apply 409": {
     "": "object",

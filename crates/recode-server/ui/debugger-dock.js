@@ -110,6 +110,9 @@
     return node;
   }
 
+  /** The part of the height that the timeline can have, so that both it and what is below it can be seen. */
+  const shareOf = (share) => Math.min(0.8, Math.max(0.15, share));
+
   /** `does` says what the presses do, and `hands` what the parts in the tabs can do. */
   function dock(does, hands) {
     let settings = { height: 0, lanes: 0, split: 0.42, speed: 1, isFolded: false };
@@ -311,7 +314,7 @@
     const below = make("div", "dbg-below", list.node, split, make("section", "dbg-details", row, panel));
     const between = handle("dbg-between", "Height of the timeline", false, (by) => {
       const share = (lanes.node.offsetHeight + by) / Math.max(1, body.clientHeight);
-      keep({ lanes: Math.min(0.8, Math.max(0.15, share)) });
+      keep({ lanes: shareOf(share) });
       sizeUp();
       does.redraw();
     });
@@ -334,7 +337,7 @@
       const most = Math.max(LEAST_HEIGHT, column - LEAST_CHAT);
       const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column * 0.62)));
       node.style.height = settings.isFolded ? "" : `${Math.round(height)}px`;
-      node.style.setProperty("--dbg-lanes", `${((settings.lanes || 0.46) * 100).toFixed(1)}%`);
+      node.style.setProperty("--dbg-lanes", `${(shareOf(settings.lanes || 0.46) * 100).toFixed(1)}%`);
       below.style.setProperty("--dbg-split", `${(settings.split * 100).toFixed(1)}%`);
       node.classList.toggle("is-folded", settings.isFolded);
       fold.replaceChildren(picture(settings.isFolded ? "unfold" : "fold"));

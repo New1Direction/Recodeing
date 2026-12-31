@@ -28,7 +28,7 @@ mod list;
 
 use super::snapshot::{self, Plan, SnapshotError, Store};
 use super::{MAX_BODY_BYTES, changed_files, changes_view, plain};
-use crate::{Shared, api_authenticated, json_response, status_response};
+use crate::{Shared, api_authenticated, debugger_api, json_response, status_response};
 use axum::{
     body::Bytes,
     extract::State,
@@ -241,7 +241,7 @@ async fn trim(store: &Store) {
     }
 }
 
-async fn rewind(state: &Shared, body: &[u8]) -> Result<Value, Answer> {
+async fn rewind(state: &Arc<Shared>, body: &[u8]) -> Result<Value, Answer> {
     let request: RewindRequest = parsed(body, "Missing checkpoint_id.")?;
     let _alone = state.files_gate.alone().await;
     let project = state.current_project();
@@ -276,14 +276,17 @@ async fn rewind(state: &Shared, body: &[u8]) -> Result<Value, Answer> {
             Some(carry_out(state, &store, &plan, going).await?.id)
         }
     };
-    Ok(json!({
+    let said = json!({
         "restored": plan.written(),
         "removed": plan.removed(),
         "not_in_checkpoint": plan.left_alone,
         "only_these": target.note.part,
         "unreadable": Unreadable::of(&plan.before),
         "safety_checkpoint": safety,
-    }))
+    });
+    let is_undone = move |before: &str| target.is_no_later_than(before);
+    debugger_api::went_back(state, project, is_undone).await;
+    Ok(said)
 }
 
 impl Shared {

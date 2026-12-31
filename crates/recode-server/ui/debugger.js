@@ -451,6 +451,11 @@
     later = setTimeout(redraw, Math.min(1000, Math.max(16, halfAPixel)));
   }
 
+  function endVisit() {
+    visit = null;
+    void show(onScreen());
+  }
+
   /** What the parts in the tabs can do. */
   const hands = {
     get seat() { return seat; },
@@ -493,6 +498,8 @@
       visit = { take, name, of: onScreen() };
       void show(take);
     },
+    get isVisit() { return visit !== null; },
+    endVisit,
     toChat: (event) => toRow(event),
     inSight: (from, until) => {
       const { clock } = seat.thread;
@@ -548,10 +555,7 @@
     ({ RecodeDebuggerTime: Time, RecodeDebuggerData: Data } = globalThis);
     const does = {
       play, step, toFailure, goLive, zoom, close, pick, see, mark, redraw,
-      endVisit() {
-        visit = null;
-        void show(onScreen());
-      },
+      endVisit,
       showAll: () => see(whole()),
       scrub: (place) => { void scrub(place); },
       retry: () => { void show(seat?.take ?? null); },
