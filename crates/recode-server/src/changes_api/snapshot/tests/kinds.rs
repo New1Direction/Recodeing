@@ -302,7 +302,7 @@ async fn a_hard_link_of_a_file_with_two_spellings_stays() {
 
     let back = plan(&store, &saved.tree, &saved.modes, None).await.unwrap();
     assert_eq!((back.written(), back.removed(), back.left_alone), (1, 0, 2));
-    let paths: BTreeSet<&Path> = back.paths().collect();
+    let paths: std::collections::BTreeSet<&Path> = back.paths().collect();
     assert_eq!(paths, ["README", "Readme"].map(Path::new).into());
     go(&store, &back).await.unwrap();
     let texts = || ["A", "README", "Z"].map(|name| read(&project.join(name)));

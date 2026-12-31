@@ -22,7 +22,7 @@ if FAULT == "has none": sys.exit(print("unrecognized subcommand", file=sys.stder
 if FAULT == "is not built": sys.exit(print("[feature_not_built] this build has no dashboard", file=sys.stderr) or 2)
 if FAULT == "cannot start": sys.exit(print("damaged", file=sys.stderr) or 1)
 def read():
-    return json.load(open(kept)) if os.path.exists(kept) else {"lessons": [], "bounce": {}, "content": ""}
+    return json.load(open(kept)) if os.path.exists(kept) else {"lessons": [], "bounce": {}, "content": "", "config": {"fly_region": "iad"}}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def answer(self, code, reply):
@@ -43,10 +43,11 @@ class Handler(BaseHTTPRequestHandler):
         saved = read()
         if "lessons" in self.path: saved["lessons"] = ([] if FAULT == "keeps only the last" else saved["lessons"]) + [body]
         elif "bounce" in self.path: saved["bounce"] = body
+        elif "config" in self.path: saved["config"] = ({} if FAULT == "keeps only what is new" else saved["config"]) | body
         else: saved["content"] += body["content"]
         json.dump(saved, open(kept, "w"))
         self.answer(200, {"ok": True})
-PATHS = ("/api/memory/lessons", "/api/memory/bounce", "/api/field/memory")
+PATHS = ("/api/memory/lessons", "/api/memory/bounce", "/api/field/memory", "/api/orbs/config", "/api/orbs")
 server = HTTPServer(("127.0.0.1", 0), Handler)
 print("Open this private link:"); print(f"http://127.0.0.1:{server.server_port}/#secret", flush=True)
 server.serve_forever()
@@ -98,7 +99,8 @@ class UpgradeDashboard(unittest.TestCase):
                     pass
 
     def test_what_is_kept_is_named(self) -> None:
-        good = "dashboard: lessons, handoffs, browser notes kept; the old one still reads them"
+        # The second entry of the remote agents sets a value that the first look has as well. That is no loss.
+        good = "dashboard: lessons, handoffs, browser notes, remote agents kept; the old one still reads them"
         self.assertEqual(self.check(), good)
         self.assertEqual(self.check("shows more"), good)
 
@@ -109,6 +111,7 @@ class UpgradeDashboard(unittest.TestCase):
             "refuses to save": "lessons: saving ended with 500",
             "changes a value": "handoffs.threshold_percent: 70 became 1",
             "keeps only the last": 'lessons: no .*"lesson": "Run them first."',
+            "keeps only what is new": "remote agents.default_driver: 'ssh_docker' became None",
         }
 
         def found(fault: str) -> str:
@@ -125,7 +128,7 @@ class UpgradeDashboard(unittest.TestCase):
     def test_what_a_version_or_a_build_does_not_have_is_said(self) -> None:
         self.assertIn("the old program has none (unrecognized subcommand)", self.check(old="has none"))
         self.assertEqual(self.check("is not built"), "dashboard not checked: this build has none")
-        self.assertIn("handoffs, browser notes kept, lessons not in this build", self.check("has no lessons"))
+        self.assertIn("handoffs, browser notes, remote agents kept, lessons not in this build", self.check("has no lessons"))
 
     def test_an_old_dashboard_that_saves_nothing_checks_nothing(self) -> None:
         with self.assertRaisesRegex(upgrade_dashboard.Failed, "saving ended with 500"):

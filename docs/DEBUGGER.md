@@ -126,7 +126,8 @@ The chat you come from goes on meanwhile, and your files stay as they are.
   nothing that an agent built out of sight can make it pass. A branch that changed tests is marked.
 
 What does not come along to a branch is named before it starts: files that Git ignores, private ones such as `.env`, large new files, and the
-history of a repository inside the project. Installed dependencies do come along.
+history of a repository inside the project. In a folder without Git, what a `.gitignore` in it names stays behind too, and is named once
+the branches have begun. Installed dependencies do come along.
 
 ## Compare branches and keep one
 
