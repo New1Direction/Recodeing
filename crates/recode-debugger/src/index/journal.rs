@@ -425,11 +425,17 @@ impl Writer<'_> {
             };
             (us(end.ended_ms), state)
         });
+        let output = call.end.as_ref().and_then(|end| end.output_hash.as_deref());
         match (known, end) {
-            (Some(known), Some((at, state))) if known.is_uncertain() => {
-                self.change_end(known.id, at, state)
+            (Some(known), end) => {
+                self.answered(known.id, output)?;
+                match end {
+                    Some((at, state)) if known.is_uncertain() => {
+                        self.change_end(known.id, at, state)
+                    }
+                    _ => Ok(()),
+                }
             }
-            (Some(_), _) => Ok(()),
             (None, end) => {
                 if let Some(reply) = asked.reply.take() {
                     asked.labels = Some(self.labels_in(&reply)?);
@@ -447,9 +453,20 @@ impl Writer<'_> {
                 let state = end.map_or(State::Open, |(_, state)| state);
                 let event = self.add(new, end.map(|(at, _)| at), state)?;
                 let effect = serde_json::to_value(call.effect).unwrap_or_default();
-                self.about_call(event, effect.as_str().unwrap_or_default(), &call.input_hash)
+                self.about_call(event, effect.as_str().unwrap_or_default(), &call.input_hash)?;
+                self.answered(event, output)
             }
         }
+    }
+
+    /// Note by which number the answer of a call is known.
+    fn answered(&self, event: i64, output: Option<&str>) -> Result<()> {
+        if let Some(output) = output {
+            self.db
+                .prepare_cached("UPDATE calls SET output = ?2 WHERE event = ?1")?
+                .execute(params![event, super::write::mark(output)])?;
+        }
+        Ok(())
     }
 
     /// What each call in a stored reply is about, by its id.

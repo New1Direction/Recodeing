@@ -156,7 +156,7 @@ fn event(row: &Row<'_>) -> rusqlite::Result<Event> {
 }
 
 /// A time as SQLite can hold it.
-fn stored(time: u64) -> i64 {
+pub(super) fn stored(time: u64) -> i64 {
     i64::try_from(time).unwrap_or(i64::MAX)
 }
 
@@ -227,6 +227,12 @@ impl Index {
             found.extend(self.event(*id)?);
         }
         Ok(found)
+    }
+
+    /// The events with ids from `first` to `last`.
+    pub(super) fn between(&self, first: i64, last: i64) -> Result<Vec<Event>> {
+        let sql = format!("SELECT {COLUMNS} WHERE e.id BETWEEN ? AND ? ORDER BY e.id");
+        self.events(&sql, [Value::Integer(first), Value::Integer(last)])
     }
 
     /// What this event has as parts of it, in order, at most `limit`.

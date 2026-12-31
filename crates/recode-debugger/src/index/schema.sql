@@ -148,7 +148,9 @@ CREATE TABLE calls (
     since  INTEGER,
     code   TEXT,
     -- Whether the model was shown only a part of what came back. NULL when nobody recorded that.
-    is_cut INTEGER
+    is_cut INTEGER,
+    -- A number made from the digest of what came back, when the journal has that.
+    output INTEGER
 ) STRICT;
 
 CREATE TABLE commands (

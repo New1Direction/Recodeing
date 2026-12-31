@@ -1,6 +1,7 @@
 mod asked;
 mod context;
 mod detail;
+mod profile;
 
 use super::*;
 use crate::event::{Crowd, Event, Kind, Lane, State};

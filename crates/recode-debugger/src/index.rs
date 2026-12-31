@@ -19,6 +19,8 @@ mod detail;
 mod files;
 mod journal;
 mod lines;
+mod path;
+mod profile;
 mod view;
 mod write;
 
@@ -27,6 +29,8 @@ pub use context::{
 };
 pub use detail::{Body, Call, Command, RestOf};
 pub use files::{Gap, Later, Moment, Part};
+pub use path::{Path as CriticalPath, Step, Together, What as Doing};
+pub use profile::{Disk, Profile, Repeated, Share, Spread, Waits};
 pub use view::{Agent, Filter, List, Name, Numbers, Sent, Summary, Totals, Window};
 
 use crate::trace::{self, Reading, TraceError};

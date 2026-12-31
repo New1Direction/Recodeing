@@ -262,7 +262,9 @@ fn a_request_that_nobody_recorded_is_put_together_from_the_conversation() {
         sorts(requests[2]),
         [Sort::Summary, Sort::You, Sort::Reply, Sort::You]
     );
-    let turns = all(&index).into_iter().find(|event| event.kind == Kind::Turn);
+    let turns = all(&index)
+        .into_iter()
+        .find(|event| event.kind == Kind::Turn);
     let turn = turns.unwrap().id;
     assert_eq!(
         index.carried(&chat.store, turn).unwrap(),
