@@ -1,6 +1,8 @@
 //! A project is put together again at every step of a turn by programs from outside, Git and `tar`, and compared with
 //! a copy that `cp` made at that step.
 
+mod limits;
+
 use super::*;
 use crate::checkout::tests::Repository;
 use crate::event::Kind;
@@ -517,113 +519,6 @@ fn a_folder_without_a_repository_is_told_file_by_file_and_only_once() {
     let grown = chat.size(crate::contents::FILE) - before;
     assert!((100..20_000).contains(&grown), "{grown}");
     chat.is_put_together_again("");
-}
-
-#[test]
-fn a_file_that_can_hold_credentials_is_never_copied() {
-    let place = plain();
-    place.write(".env", "TOKEN=hunter2");
-    place.write("keys/server.pem", "hunter2");
-    let mut chat = Chat::new(place, "");
-    let mut turn = chat.turn();
-    chat.call(&mut turn, |chat| {
-        chat.write(".env", "TOKEN=hunter2-changed");
-        chat.write("keys/new.key", "hunter2");
-        fs::remove_file(chat.project.join("keys/server.pem")).unwrap();
-    });
-    chat.end(turn);
-    let found = sh(&chat.folder, "grep -r hunter2 . || echo nothing");
-    assert_eq!(found, "nothing\n");
-    let index = chat.index();
-    let moment = chat.moment(&index, "rn_1.2");
-    let held = |path: &str| moment.files[path].held.clone();
-    let without = |held: Held<'_>, length: u64| matches!(held, Held::Without { why: Why::Private, bytes, time: Some(_) } if bytes == length);
-    assert!(without(held(".env"), 21));
-    assert!(without(held("keys/new.key"), 7));
-    assert_eq!(held("keys/server.pem"), Held::Gone);
-    // What was in it is not known at any time, and that is said.
-    assert!(without(
-        chat.moment(&index, "rn_1.1").files["keys/server.pem"]
-            .held
-            .clone(),
-        7
-    ));
-}
-
-#[test]
-fn a_large_file_is_known_by_its_length_and_time_until_it_changes() {
-    let place = plain();
-    let large = "z".repeat(MOST_OF_ONE as usize + 5);
-    place.write("data.bin", &large);
-    let mut chat = Chat::new(place, "");
-    let mut turn = chat.turn();
-    chat.call(&mut turn, |chat| chat.write("data.bin", "small now"));
-    chat.call(&mut turn, |chat| {
-        chat.write("data.bin", large.replace('z', "y"))
-    });
-    chat.end(turn);
-    let index = chat.index();
-    let held = |id: &str| chat.moment(&index, id).files["data.bin"].held.clone();
-    let is_large = |held: &Held<'_>| matches!(held, Held::Without { why: Why::Large, bytes, .. } if *bytes == MOST_OF_ONE + 5);
-    assert!(is_large(&held("rn_1.1")), "{:?}", held("rn_1.1"));
-    assert_eq!(index.content(&held("rn_1.2")).unwrap(), b"small now");
-    assert!(is_large(&held("rn_1.3")));
-    assert_ne!(held("rn_1.1"), held("rn_1.3"), "written at another time");
-}
-
-#[test]
-fn a_home_folder_that_nobody_looks_through_is_in_doubt_and_not_empty() {
-    let place = filled();
-    let mut chat = Chat::new(place, "");
-    let mut turn = chat.turn_with(Look::NamedFiles);
-    turn.guard.as_mut().unwrap().capture_before_edit("a.txt");
-    chat.call(&mut turn, |chat| chat.write("a.txt", "changed\n"));
-    chat.end(turn);
-    let index = chat.index();
-    let everything = Gap::Folder("./".into());
-    let before = chat.moment(&index, "rn_1.1");
-    assert_eq!(before.gaps, [everything]);
-    // What the call changed is known all the same, before and after it.
-    let known: Vec<&String> = before.files.keys().collect();
-    assert_eq!(known, ["a.txt"]);
-    assert_eq!(
-        index.content(&before.files["a.txt"].held).unwrap(),
-        b"this is a.txt\n"
-    );
-    let after = chat.moment(&index, "rn_1.2");
-    assert_eq!(
-        index.content(&after.files["a.txt"].held).unwrap(),
-        b"changed\n"
-    );
-}
-
-#[test]
-fn a_call_after_which_nobody_looked_leaves_a_gap() {
-    let mut chat = Chat::new(filled(), "");
-    let mut turn = chat.turn();
-    chat.call(&mut turn, |chat| chat.write("a.txt", "one\n"));
-    chat.trace.note(What::Tool {
-        id: "rn_1/cut".into(),
-        request: "rn_1.2".into(),
-        name: "execute_command".into(),
-        label: "work".into(),
-        effect: "non_idempotent_effect".into(),
-        input: "i".into(),
-    });
-    turn.guard.as_mut().unwrap().call_begins("execute_command");
-    chat.write("b.txt", "two\n");
-    chat.request(&mut turn);
-    let index = chat.index();
-    let cut = index.find("cut").unwrap().unwrap().id;
-    assert_eq!(chat.moment(&index, "rn_1.3").gaps, [Gap::Call(cut)]);
-    // The end of the turn looks once more, and from then on it is known again.
-    drop(turn.guard.take());
-    let index = chat.index();
-    assert_eq!(chat.moment(&index, "rn_1.2").gaps, []);
-    let turn = index.event(cut).unwrap().unwrap().turn.unwrap();
-    let after = index.moment_after(turn).unwrap();
-    assert_eq!(after.gaps, []);
-    assert_eq!(index.content(&after.files["b.txt"].held).unwrap(), b"two\n");
 }
 
 #[test]

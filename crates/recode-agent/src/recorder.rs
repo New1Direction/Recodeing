@@ -13,14 +13,18 @@
 //! - What a helper was told and found is kept, as nobody else saves it, but not what the model thought.
 
 use crate::checked_history::{CheckedHistory, Digest, Seen};
+use crate::turn_undo::TurnUndoGuard;
 use crate::*;
 use recode_debugger::trace::{Added, Cause, End, Kept, Rest, Trace, What};
+use recode_debugger::workspace::Workspace;
 use recode_debugger::{bodies, label};
 use std::sync::atomic::AtomicBool;
 
 /// Records what one agent does: the main one, or a helper.
 pub(crate) struct Recorder {
     trace: Trace,
+    /// The files of the project. What a helper changes belongs to the call that started it.
+    workspace: Option<Arc<Workspace>>,
     take: TakeId,
     run: String,
     /// Whether the message that began the turn is written down.
@@ -71,7 +75,7 @@ impl Caller {
         let trace = self
             .trace
             .helper(&self.call, kind, model, &label::of_text(task));
-        let mut recorder = Recorder::new(trace, self.take.clone());
+        let mut recorder = Recorder::new(trace, None, self.take.clone());
         recorder.run.clone_from(&self.run);
         recorder.helper = Some((End::Stopped, None));
         recorder
@@ -88,9 +92,10 @@ pub(crate) struct Ended {
 }
 
 impl Recorder {
-    fn new(trace: Trace, take: TakeId) -> Self {
+    fn new(trace: Trace, workspace: Option<Arc<Workspace>>, take: TakeId) -> Self {
         Self {
             trace,
+            workspace,
             take,
             run: String::new(),
             has_begun: AtomicBool::new(false),
@@ -116,13 +121,22 @@ impl Recorder {
             Some(recorder) => recorder,
             None => {
                 let folder = recode_debugger::folder(db, take)?;
-                Self::new(Trace::open(&folder, take, root).ok()?, take.clone())
+                let trace = Trace::open(&folder, take, root).ok()?;
+                Self::new(trace, Some(Workspace::of(&folder)), take.clone())
             }
         };
         recorder.run = run.to_string();
         recorder.has_begun = AtomicBool::new(false);
         recorder.requests = 0;
         Some(recorder)
+    }
+
+    /// Tells the recording what the looks of `guard` find in the project.
+    pub(crate) fn watch(&self, guard: TurnUndoGuard) -> TurnUndoGuard {
+        match &self.workspace {
+            Some(workspace) => guard.watched_by(workspace.turn(&self.trace, &self.run)),
+            None => guard,
+        }
     }
 
     /// Until this is dropped nobody else records the conversation.

@@ -59,13 +59,19 @@ impl Contents {
         }
     }
 
+    /// Where the version with this digest is, when it is known to be there.
+    pub fn find(&mut self, digest: &str) -> Option<u64> {
+        self.ready(false).ok()?;
+        self.known.get(digest).map(|(at, _)| *at)
+    }
+
     /// Keep `bytes`, whose digest is `digest`, by its difference from `like` when that takes less room. Where it is, or
     /// `None` when it could not be kept.
     pub fn keep(&mut self, digest: &str, bytes: &[u8], like: Option<Like<'_>>) -> Option<u64> {
         if bytes.len() > MOST_BYTES {
             return None;
         }
-        self.ready().ok()?;
+        self.ready(true).ok()?;
         if let Some((at, _)) = self.known.get(digest) {
             return Some(*at);
         }
@@ -92,14 +98,14 @@ impl Contents {
     }
 
     /// Opens the file, unless it is open, and finds out what is in it.
-    fn ready(&mut self) -> io::Result<()> {
+    fn ready(&mut self, makes_it: bool) -> io::Result<()> {
         let file = self.file.as_ref();
         // A folder that was deleted meanwhile took its files along.
         if file.is_some_and(|file| file.metadata().is_ok_and(|about| about.nlink() > 0)) {
             return Ok(());
         }
         let mut options = File::options();
-        let options = options.append(true).create(true).mode(0o600);
+        let options = options.append(true).create(makes_it).mode(0o600);
         let file = options.open(&self.path)?;
         self.length = file.metadata()?.len();
         let there = There::in_file(&self.path, self.length);

@@ -69,6 +69,7 @@ impl Agent {
             let effect = self.record_tool_intent(with.run, tools, &call).await?;
             super::finish::call_begins(rolling, &call.name, &call.input, effect);
             let starts_server = tools.starts_server(&call);
+            let id = call.id.clone();
             let started = Instant::now();
             on_update(Update::ToolCall(&call));
             on_observation(TurnObservation::ToolStarted {
@@ -120,7 +121,7 @@ impl Agent {
                     &mut *on_observation,
                 )
                 .await?;
-            super::finish::call_ended(rolling, effect);
+            super::finish::call_ended(rolling, &id, effect);
             results.push(block);
             // The server that just started may list its tools differently than last
             // time. If the new list cannot be taken, calls to it say why.

@@ -79,6 +79,9 @@ pub enum Held<'a> {
         bytes: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         time: Option<i64>,
+        /// The text without the credentials in it, for reading. It is not what was in the file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<Kept<'a>>,
     },
     /// There was no such file.
     Gone,
@@ -90,6 +93,8 @@ pub enum Held<'a> {
 pub enum Why {
     /// By its name it can hold credentials.
     Private,
+    /// Something in it looks like a credential.
+    Secret,
     Large,
     /// There was no room left for one.
     Many,

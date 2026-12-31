@@ -1,12 +1,13 @@
 //! How the project is as a turn begins.
 
 use super::{
-    LINK, MOST_AT_A_START, MOST_FILES, MOST_OF_A_PLAIN_FOLDER, PART, Seen, State, as_seen,
-    is_private, nanos,
+    LINK, MOST_AT_A_START, MOST_FILES, MOST_OF_A_PLAIN_FOLDER, PART, State, as_seen, digest,
+    folder_of, nanos,
 };
 use crate::checkout::{Checkout, Cover, Entry, List, blob_id};
-use crate::trace::{At, Held, Kept, Text, Why};
+use crate::trace::{At, Held, Kept, Text};
 use recode_ext::turn_undo::{FileSeen, View};
+use recode_tape::redact::is_clean_str;
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -64,11 +65,17 @@ pub(super) fn tell(
         }
     }
     let files = start.kept();
-    let (doubt, more) = (start.doubt, start.more);
-    let trees = cover.trees.iter();
-    let trees = trees.map(|(folder, tree)| (folder.clone().into(), tree.clone().into()));
+    let (mut doubt, more) = (start.doubt, start.more);
+    let mut trees = Vec::new();
+    for (folder, tree) in &cover.trees {
+        if is_clean_str(folder) {
+            trees.push((folder.clone().into(), tree.clone().into()));
+        } else {
+            doubt.insert(folder_of(folder));
+        }
+    }
     Some(Started {
-        trees: trees.collect(),
+        trees,
         files,
         doubt,
         more,
@@ -221,17 +228,8 @@ impl Start<'_, '_> {
     }
 
     fn copied(&mut self, file: &FileSeen<'_>) {
-        let seen = Seen::of(file);
-        let (held, mode) = match file.content {
-            _ if is_private(file.path) => (seen.without(Why::Private), file.mode),
-            None => self.state.read(self.project.root(), file, &mut self.room),
-            Some(bytes) if bytes.len() as u64 > self.room => (seen.without(Why::Many), file.mode),
-            Some(bytes) => {
-                self.room -= bytes.len() as u64;
-                let copy = self.state.copy(bytes, None);
-                (copy.unwrap_or_else(|| seen.without(Why::Many)), file.mode)
-            }
-        };
+        let root = self.project.root();
+        let (held, mode) = self.state.held(root, file, &mut self.room);
         self.tell(file.path, held, mode);
     }
 
@@ -246,10 +244,20 @@ impl Start<'_, '_> {
             hasher.finish().is_multiple_of(PART as u64)
         };
         for list in files.split_inclusive(ends_with) {
-            let text = serde_json::to_vec(list).ok();
-            match text.and_then(|text| self.state.copy(&text, None)) {
-                Some(Held::Copy(list)) => lists.push(list),
-                _ => self.more += list.len() as u64,
+            let mut text = serde_json::to_string(list).unwrap_or_default();
+            if !is_clean_str(&text) {
+                let (named, unnamed): (Vec<&At<'_>>, Vec<&At<'_>>) =
+                    list.iter().partition(|file| is_clean_str(&file.0));
+                let folders = unnamed.iter().map(|file| folder_of(&file.0));
+                self.doubt.extend(folders);
+                text = serde_json::to_string(&named).unwrap_or_default();
+            }
+            let kept = self
+                .state
+                .keep(digest(text.as_bytes()), text.as_bytes(), None);
+            match kept {
+                Some(list) => lists.push(list),
+                None => self.more += list.len() as u64,
             }
         }
         lists

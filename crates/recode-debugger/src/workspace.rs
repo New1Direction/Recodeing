@@ -13,6 +13,9 @@
 //! - What Git ignores is not told at a start. A call that changes such a file is told like any other.
 //! - A file whose name says that it can hold credentials is never copied. It is told by its length and its time, and so
 //!   is one of more than [`MOST_OF_ONE`] that undo did not read either.
+//! - One with something in it that looks like a credential ([`recode_tape::redact`]) is told in the same way, unless Git
+//!   has it. Its text is kept without the credential, for reading. A name that has one in it is not told at all: its
+//!   folder is then in doubt.
 //! - All copies of one start together have at most [`MOST_AT_A_START`], and in a folder without a repository
 //!   [`MOST_OF_A_PLAIN_FOLDER`]: there every file is told, and most of them never change.
 //! - A start tells no more than [`MOST_FILES`] files one by one. It then says how many more there are.
@@ -29,6 +32,7 @@ use crate::trace::{Held, Kept, Trace, Why};
 use changed::Told;
 use recode_core::paths::sensitive_project_path;
 use recode_ext::turn_undo::{Changes, FileSeen, View, Watch};
+use recode_tape::redact::{is_clean_str, redact_strict};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, Metadata};
 use std::io::Read as _;
@@ -59,8 +63,8 @@ pub struct Workspace {
 
 struct State {
     contents: Contents,
-    /// Files that had to be read, as they were then, so that they are not read for every turn.
-    read: HashMap<String, Copied>,
+    /// Files that were copied, as they were then, so that they are not looked at again for every turn.
+    copied: HashMap<String, Copied>,
     /// What Git has of its list, for the list and the commit that it was asked about.
     cover: Option<(Option<Stamp>, Option<String>, Arc<Cover>)>,
 }
@@ -72,11 +76,10 @@ struct Seen {
     time: Option<i64>,
 }
 
-#[derive(Clone)]
 struct Copied {
     seen: Seen,
     held: Held<'static>,
-    mode: Option<u32>,
+    is_link: bool,
 }
 
 impl Seen {
@@ -93,6 +96,7 @@ impl Seen {
             why,
             bytes: self.bytes,
             time: self.time,
+            shown: None,
         }
     }
 }
@@ -112,7 +116,7 @@ impl Workspace {
     pub fn of(folder: &Path) -> Arc<Self> {
         let state = State {
             contents: Contents::of(folder),
-            read: HashMap::new(),
+            copied: HashMap::new(),
             cover: None,
         };
         Arc::new(Self {
@@ -176,7 +180,7 @@ impl Watch for Turn {
             doubt: started
                 .doubt
                 .iter()
-                .map(|folder| folder.as_str().into())
+                .map(|name| name.as_str().into())
                 .collect(),
             more: started.more,
         });
@@ -203,52 +207,112 @@ impl Watch for Turn {
 }
 
 impl State {
-    /// A copy of `bytes`, told by its difference from `like` when that is shorter.
-    fn copy(&mut self, bytes: &[u8], like: Option<&[u8]>) -> Option<Held<'static>> {
+    /// A copy of `bytes`, told by its difference from `like` when that is shorter, or why there is none.
+    fn copy(&mut self, bytes: &[u8], like: Option<&[u8]>, seen: Seen) -> Held<'static> {
         let name = digest(bytes);
+        if let Some(at) = self.contents.find(&name) {
+            return Held::Copy(Kept(name.into(), bytes.len() as u64, Some(at)));
+        }
+        match checked(bytes) {
+            Ok(()) => {
+                let kept = self.keep(name, bytes, like);
+                kept.map_or_else(|| seen.without(Why::Many), Held::Copy)
+            }
+            Err(rest) => {
+                let like = like.and_then(|like| checked(like).err()?);
+                let like = like.as_ref().map(String::as_bytes);
+                let shown = rest.and_then(|rest| {
+                    let name = digest(rest.as_bytes());
+                    self.keep(name, rest.as_bytes(), like)
+                });
+                Held::Without {
+                    why: Why::Secret,
+                    bytes: seen.bytes,
+                    time: seen.time,
+                    shown,
+                }
+            }
+        }
+    }
+
+    fn keep(&mut self, name: String, bytes: &[u8], like: Option<&[u8]>) -> Option<Kept<'static>> {
         let like = like.map(|like| (digest(like), like));
         let like = like.as_ref().map(|(name, like)| (name.as_str(), *like));
         let at = self.contents.keep(&name, bytes, like)?;
-        Some(Held::Copy(Kept(name.into(), bytes.len() as u64, Some(at))))
+        Some(Kept(name.into(), bytes.len() as u64, Some(at)))
     }
 
-    /// A copy of a file that undo did not read, or why there is none. `room` is for how many bytes there is some left.
-    fn read(
-        &mut self,
-        root: &Path,
-        file: &FileSeen<'_>,
-        room: &mut u64,
-    ) -> (Held<'static>, Option<u32>) {
+    /// A copy of `file`, or why there is none. `room` is for how many bytes there is some left.
+    fn held(&mut self, root: &Path, file: &FileSeen<'_>, room: &mut u64) -> Side {
         let seen = Seen::of(file);
-        if let Some(copied) = self.read.get(file.path)
+        if let Some(copied) = self.copied.get(file.path)
             && copied.seen == seen
         {
-            return (copied.held.clone(), copied.mode);
+            let link = if copied.is_link { LINK } else { 0 };
+            return (copied.held.clone(), file.mode.map(|mode| mode | link));
         }
         let without = |why| (seen.without(why), file.mode);
         if is_private(file.path) {
             return without(Why::Private);
         }
-        if seen.bytes > MOST_OF_ONE {
+        if file.content.is_none() && seen.bytes > MOST_OF_ONE {
             return without(Why::Large);
         }
         if seen.bytes > *room {
             return without(Why::Many);
         }
-        let Some((bytes, mode)) = as_seen(root, file) else {
-            return without(Why::Unread);
+        let read;
+        let (bytes, mode) = match file.content {
+            Some(bytes) => (bytes, file.mode),
+            None => {
+                let Some(found) = as_seen(root, file) else {
+                    return without(Why::Unread);
+                };
+                read = found;
+                (&*read.0, read.1)
+            }
         };
         *room -= seen.bytes;
-        let Some(held) = self.copy(&bytes, None) else {
-            return without(Why::Many);
-        };
+        let held = self.copy(bytes, None, seen);
         let is_settled = file.modified.and_then(|time| time.elapsed().ok());
         if is_settled.is_some_and(|age| age > SETTLED) {
-            let (held, path) = (held.clone(), file.path.to_owned());
-            self.read.insert(path, Copied { seen, held, mode });
+            if self.copied.len() >= 2 * MOST_FILES {
+                self.copied.clear();
+            }
+            let copied = Copied {
+                seen,
+                held: held.clone(),
+                is_link: mode != file.mode,
+            };
+            self.copied.insert(file.path.to_owned(), copied);
         }
         (held, mode)
     }
+}
+
+/// What was in a file, and its permission bits.
+type Side = (Held<'static>, Option<u32>);
+
+/// Whether nothing in `bytes` looks like a credential. If something does: the rest, when it is a text.
+fn checked(bytes: &[u8]) -> Result<(), Option<String>> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) if is_clean_str(text) => Ok(()),
+        Ok(text) => Err(Some(redact_strict(text))),
+        Err(_) if is_clean_str(&String::from_utf8_lossy(bytes)) => Ok(()),
+        Err(_) => Err(None),
+    }
+}
+
+/// The nearest folder above `path` whose name can be written down.
+fn folder_of(path: &str) -> String {
+    let mut up = path.trim_end_matches('/');
+    while let Some((folder, _)) = up.rsplit_once('/') {
+        if is_clean_str(folder) {
+            return format!("{folder}/");
+        }
+        up = folder;
+    }
+    "./".to_owned()
 }
 
 fn is_private(path: &str) -> bool {

@@ -101,11 +101,11 @@ fn tool_target_paths(input: &serde_json::Value) -> Vec<&str> {
 }
 
 /// It has ended, and so have the hooks that run after it.
-pub(crate) fn call_ended(rolling: &mut Option<Rolling>, effect: Effect) {
+pub(crate) fn call_ended(rolling: &mut Option<Rolling>, call: &str, effect: Effect) {
     if effect != Effect::ReadOnly
         && let Some(guard) = undo_guard(rolling)
     {
-        guard.call_ended();
+        guard.look_after(Some(call));
     }
 }
 
@@ -217,8 +217,12 @@ impl Agent {
                 };
                 let guard =
                     crate::turn_undo::TurnUndoGuard::capture_by(&self.root, &folder, &label, look);
-                match begins {
+                let guard = match begins {
                     Some(message) => guard.for_message(message.id.as_str()),
+                    None => guard,
+                };
+                match &self.recorder {
+                    Some(recorder) => recorder.watch(guard),
                     None => guard,
                 }
             })
