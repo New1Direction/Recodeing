@@ -584,7 +584,9 @@ fn permissions_that_a_call_changes_are_told_too() {
     assert_eq!(modes("rn_1.6", "a.txt"), Some(0o644));
     // What went there and back again is as it was.
     let since = |id: &str| {
-        let later = index.changed_since(&chat.moment(&index, id)).unwrap();
+        let later = index
+            .changed_since(&chat.moment(&index, id), &chat.project)
+            .unwrap();
         let modes = |file: crate::index::Later| (file.path, file.then.mode, file.last.mode);
         later.into_iter().map(modes).collect::<Vec<_>>()
     };
@@ -648,7 +650,9 @@ fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
     chat.end(turn);
     let index = chat.index();
     let since = |id: &str| {
-        let later = index.changed_since(&chat.moment(&index, id)).unwrap();
+        let later = index
+            .changed_since(&chat.moment(&index, id), &chat.project)
+            .unwrap();
         let text = |part: &Part| match &part.held {
             Held::Gone => "-".to_owned(),
             held => String::from_utf8(index.content(held).unwrap()).unwrap(),

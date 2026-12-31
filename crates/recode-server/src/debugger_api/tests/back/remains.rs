@@ -22,6 +22,26 @@ async fn chat_in(repository: &str) -> Recorded {
     Recorded::of("project", make).await
 }
 
+impl Recorded {
+    /// The agent writes the file `path` with its own tool.
+    fn writes(&mut self, id: &str, path: &str) {
+        let input = json!({ "path": path, "content": "x\n" });
+        self.asks(vec![call(id, "write_file", input)]);
+        let write = |chat: &Self| fs::write(chat.project.join(path), "x\n").unwrap();
+        self.runs(id, write, "written", End::Done);
+    }
+
+    fn commands(&mut self, id: &str, script: &str) {
+        self.asks(vec![call(
+            id,
+            "execute_command",
+            json!({ "command": script }),
+        )]);
+        let run = |chat: &Self| drop(git(&chat.project, script));
+        self.runs(id, run, "done", End::Done);
+    }
+}
+
 /// Why each file stayed, by its name.
 fn left(went: &Value) -> Vec<(&str, &str)> {
     let pair = |file| (text_of(file, "path"), text_of(file, "why"));
@@ -154,4 +174,93 @@ async fn a_file_that_the_agent_wrote_goes_although_another_one_cannot_come_back(
             ("made.txt", REMAINS),
         ]
     );
+}
+
+/// A file that the agent made with its own tool, and that a command filled with the only copy of another one.
+#[tokio::test]
+async fn a_file_that_the_agent_wrote_stays_once_a_command_changed_it() {
+    let works = [
+        "cat big.bin >> all.bin; rm big.bin",
+        "cp big.bin all.bin; rm big.bin",
+    ];
+    for repository in [WITH_GIT, ""] {
+        for work in works {
+            let mut chat = chat_in(repository).await;
+            chat.begin("go on");
+            chat.writes("c1", "all.bin");
+            chat.commands("c2", work);
+            chat.end();
+            let event = chat.event_of("c1").await;
+            let went = chat.goes_back(event, json!({})).await;
+            assert_eq!(
+                left(&went),
+                [("all.bin", REMAINS), ("big.bin", LARGE)],
+                "{work}"
+            );
+        }
+    }
+}
+
+/// The agent wrote a file of that name in another folder, and said where that is on the disk.
+#[tokio::test]
+async fn a_file_that_a_command_made_is_not_taken_for_one_of_the_same_name() {
+    for repository in [WITH_GIT, ""] {
+        let mut chat = chat_in(repository).await;
+        fs::create_dir(chat.project.join("out")).unwrap();
+        chat.begin("go on");
+        let elsewhere = chat.project.join("out/all.bin");
+        chat.writes("c1", elsewhere.to_str().unwrap());
+        chat.commands("c2", "mv big.bin all.bin; touch all.bin");
+        chat.end();
+        let event = chat.event_of("c1").await;
+        let went = chat.goes_back(event, json!({})).await;
+        assert_eq!(names(&went["paths"]), ["out/all.bin"]);
+        assert_eq!(left(&went), [("all.bin", REMAINS), ("big.bin", LARGE)]);
+    }
+}
+
+/// What comes out of one archive can be as long as each other and have the same time. One that is there does not stand for
+/// both.
+#[tokio::test]
+async fn one_file_does_not_stand_for_another_that_was_as_long_and_as_old() {
+    // How the time of the second one is set, what the command does, and what it made.
+    let cases = [
+        (
+            "touch -t 202301010000 big.bin twin.bin",
+            "mv big.bin moved.bin; gzip twin.bin",
+        ),
+        // To the last digit.
+        (
+            "touch -r big.bin twin.bin",
+            "mv big.bin moved.bin; gzip twin.bin",
+        ),
+        (
+            "touch -t 202301010000 big.bin twin.bin",
+            "cp -p big.bin moved.bin; gzip twin.bin",
+        ),
+        (
+            "touch -r big.bin twin.bin",
+            "cp -p big.bin moved.bin; gzip twin.bin",
+        ),
+    ];
+    for repository in [WITH_GIT, ""] {
+        for (times, work) in cases {
+            let make = |project: &Path| {
+                fs::write(project.join("a.txt"), "one\n").unwrap();
+                git(project, repository);
+                for (name, first) in [("big.bin", 0_u32), ("twin.bin", 1)] {
+                    let large = (first..first + 800_000).flat_map(u32::to_le_bytes);
+                    fs::write(project.join(name), large.collect::<Vec<u8>>()).unwrap();
+                }
+                git(project, times);
+            };
+            let mut chat = Recorded::of("project", make).await;
+            let event = chat.works("c1", work).await;
+            let went = chat.goes_back(event, json!({})).await;
+            let left = left(&went);
+            for made in ["moved.bin", "twin.bin.gz"] {
+                assert!(left.contains(&(made, REMAINS)), "{times}; {work}: {left:?}");
+            }
+        }
+    }
 }

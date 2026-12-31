@@ -49,7 +49,9 @@ impl From<Refusal> for Said {
 pub(super) async fn recorded(viewed: Arc<Viewed>, id: i64) -> Answer<Recorded> {
     let ask = move |it: &mut Looking<'_>| {
         let moment = it.index.moment(id)?.ok_or_else(Refusal::no_event)?;
-        let later = it.index.changed_since(&moment)?;
+        let later = it
+            .index
+            .changed_since(&moment, it.take.project_root.as_ref())?;
         Ok((moment, later))
     };
     let (moment, later) = Arc::clone(&viewed).ask_all(ask).await?;

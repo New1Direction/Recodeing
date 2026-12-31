@@ -212,7 +212,8 @@ Only the page with your own session token can read any of this. Guests of a [sha
 
 - With more than 500 changed files, single ones cannot be left out.
 - A file without a copy that a command moved is known by its size and its time, and does not go back to its old place. When one is gone and nobody can say
-  where to, all files that commands made since then stay.
+  where to, all files that commands made or changed since then stay. Files out of one archive can be alike in both, so that is not enough to say where one is.
+- A file that was there at the step goes back to what it was, also when a command added to it what was in a file without a copy. **Undo** brings that back.
 - What was staged is not restored. Git's attributes and sparse settings are those of now.
 - Nothing goes back while an agent works in the folder, and not in your home folder.
 

@@ -8,7 +8,6 @@ use crate::trace::{At, Change, Held, Kept, Text, What};
 use rusqlite::{OptionalExtension as _, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 use std::path::Path;
 
 /// How the project was at one event, as far as it is known.
@@ -75,8 +74,8 @@ pub struct Later {
     pub last: Part,
     /// Something else changed it too, between two of those calls.
     pub is_mixed: bool,
-    /// The last time that it was made, the agent did so with a tool that it told what to write. A command can have made it
-    /// of another file.
+    /// Since it was made for the last time, only tools that the agent told what to write have changed it. A command can have
+    /// put another file into it.
     pub is_written: bool,
 }
 
@@ -161,33 +160,24 @@ impl Writer<'_> {
     }
 }
 
-/// The files that calls wrote, as their labels name them: of a call for many files only the first ones. By the last part of
-/// the name, each with the call.
-#[derive(Default)]
-struct Written(BTreeMap<String, Vec<(i64, String)>>);
-
-impl Written {
-    fn add(&mut self, call: i64, label: &str) {
-        for name in label.split(", ") {
-            let name = name.strip_prefix("./").unwrap_or(name);
-            let calls = self.0.entry(last_part(name).to_owned()).or_default();
-            calls.push((call, name.to_owned()));
-        }
-    }
-
-    /// Whether one of the calls `during` these events names the file `path`. The agent can have said where in the project it
-    /// is, or where on the disk.
-    fn names(&self, path: &str, during: &Range<i64>) -> bool {
-        let calls = self.0.get(last_part(path));
-        calls.into_iter().flatten().any(|(call, name)| {
-            let on_disk = || name.starts_with('/') && Path::new(name).ends_with(path);
-            during.contains(call) && (name == path || on_disk())
-        })
-    }
+/// The calls that wrote files with the agent's own tools, each with its label. That names the files: of many only the first
+/// ones.
+struct Written<'a> {
+    project: &'a Path,
+    calls: BTreeMap<i64, String>,
 }
 
-fn last_part(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+impl Written<'_> {
+    /// Whether `call` is one of them and names the file `path`. The agent can have said where in the project it is, or where
+    /// on the disk.
+    fn names(&self, call: i64, path: &str) -> bool {
+        let label = self.calls.get(&call);
+        let mut names = label.into_iter().flat_map(|label| label.split(", "));
+        names.any(|name| {
+            name.strip_prefix("./").unwrap_or(name) == path
+                || Path::new(name) == self.project.join(path)
+        })
+    }
 }
 
 fn json<T: Serialize + ?Sized>(what: &T) -> Result<String> {
@@ -389,29 +379,30 @@ impl Index {
         Ok(changes)
     }
 
-    /// The files that calls changed after `moment`.
-    pub fn changed_since(&self, moment: &Moment) -> Result<Vec<Later>> {
+    /// The files that calls changed in `project` after `moment`.
+    pub fn changed_since(&self, moment: &Moment, project: &Path) -> Result<Vec<Later>> {
         let mut looks = self.db.prepare_cached(
-            "SELECT event FROM looks WHERE event IS NOT NULL AND (turn > ?1 OR (turn = ?1 AND after >= ?2 AND event >= ?2)) \
-             ORDER BY id",
+            "SELECT event, after FROM looks WHERE event IS NOT NULL \
+             AND (turn > ?1 OR (turn = ?1 AND after >= ?2 AND event >= ?2)) ORDER BY id",
         )?;
-        let looks = looks.query_map([moment.turn, moment.event], |row| row.get(0))?;
-        let written = self.written_since(moment.event)?;
+        let looks = looks.query_map([moment.turn, moment.event], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        let written = Written {
+            project,
+            calls: self.written_since(moment.event)?,
+        };
         let mut later: BTreeMap<String, Later> = BTreeMap::new();
-        // The last look at a file that told of it.
-        let mut told: BTreeMap<String, i64> = BTreeMap::new();
-        for event in looks {
-            let event = event?;
+        for look in looks {
+            let (event, call): (i64, i64) = look?;
             for (path, before, now) in self.changes_of(Some(event))? {
-                let since = told.insert(path.clone(), event).unwrap_or(moment.event);
                 let is_made = before.held == Held::Gone;
-                let is_written = is_made && written.names(&path, &(since..event));
+                let is_by_agent = written.names(call, &path);
                 if let Some(known) = later.get_mut(&path) {
-                    known.is_mixed |= known.last != before;
+                    let is_as_left = known.last == before;
+                    known.is_mixed |= !is_as_left;
+                    known.is_written = is_by_agent && (is_made || known.is_written && is_as_left);
                     known.last = now;
-                    if is_made {
-                        known.is_written = is_written;
-                    }
                     continue;
                 }
                 // The moment knows it better when it has a copy.
@@ -422,7 +413,7 @@ impl Index {
                     found: before,
                     last: now,
                     is_mixed: false,
-                    is_written,
+                    is_written: is_made && is_by_agent,
                 };
                 later.insert(path, new);
             }
@@ -434,19 +425,18 @@ impl Index {
             .collect())
     }
 
-    /// What the agent and its helpers wrote from the event `from` on.
-    fn written_since(&self, from: i64) -> Result<Written> {
+    /// The calls from the event `from` on that wrote files with the tools of the agent and its helpers, and their labels.
+    fn written_since(&self, from: i64) -> Result<BTreeMap<i64, String>> {
         let mut calls = self.db.prepare_cached(
             "SELECT c.event, e.label FROM calls c JOIN events e ON e.id = c.event JOIN names n ON n.id = e.name \
              WHERE c.event >= ?1 AND e.state = ?2 AND n.name IN (?3, ?4) ORDER BY c.event",
         )?;
         let [write, patch] = WRITES;
-        let mut calls = calls.query(params![from, State::Done.number(), write, patch])?;
-        let mut written = Written::default();
-        while let Some(call) = calls.next()? {
-            written.add(call.get(0)?, &call.get::<_, String>(1)?);
-        }
-        Ok(written)
+        let done = State::Done.number();
+        let calls = calls.query_map(params![from, done, write, patch], |call| {
+            Ok((call.get(0)?, call.get(1)?))
+        })?;
+        Ok(calls.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The files that calls changed during `turn`, the last ones first and at most `limit` of them, and how many there are.

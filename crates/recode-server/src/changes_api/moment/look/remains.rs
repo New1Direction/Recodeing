@@ -10,15 +10,16 @@
 //! | Is there, and is not as it was | A file as long as it was, and one that a command named after it |
 //! | Nobody knows of it | A file that a command made and that is older than the moment |
 //!
-//! A file that the agent wrote itself holds nothing of another one, so it goes.
+//! A file that only the agent's own tools wrote holds nothing of another one, so it goes.
 //!
 //! # Limits
 //!
+//! - One that a helper wrote, and that a command of another helper filled in the very same moment, counts as such a file.
 //! - A file that was there at the moment, and to which a command added what was in another one, goes back.
 //! - Of a file that is there and is not as it was, a copy in another form and under a name of its own is not found.
 
 use super::{Change, Seen, State, What};
-use recode_debugger::index::Moment;
+use recode_debugger::index::{Moment, Part};
 use recode_debugger::trace::{Held, Kept};
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -34,22 +35,31 @@ pub(super) fn keep(seen: &mut [Seen], changes: &[Change], there: &[Option<Mark>]
     if lost.is_empty() && !has_gaps {
         return;
     }
-    let marks: HashSet<Mark> = lost.iter().filter_map(|file| mark_of(file)).collect();
+    let marks: HashSet<Mark> = lost.iter().filter_map(|file| mark_of(&file.then)).collect();
     let is_moved = |now: Mark| now.1.is_some() && marks.contains(&now);
     let goes = |file: &Seen| matches!(file.state, State::Ready | State::Touched);
+    // One that is there cannot stand for two that were alike.
+    let is_only_one = |mark: Mark| {
+        let is_so = |held: &Held<'_>| mark_in(held) == Some(mark);
+        let of_seen = seen.iter().filter(|file| mark_of(&file.then) == Some(mark));
+        let is_seen = |path: &str| seen.iter().any(|file| file.path == Path::new(path));
+        let known = moment.files.iter().filter(|(_, part)| is_so(&part.held));
+        of_seen.count() + known.filter(|(path, _)| !is_seen(path)).count() == 1
+    };
     let there_now = seen.iter().zip(there);
     let found: HashSet<Mark> = there_now
         .filter(|(file, _)| goes(file))
         .filter_map(|(_, now)| now.filter(|now| is_moved(*now)))
+        .filter(|now| tells_apart(*now) && is_only_one(*now))
         .collect();
     let open = lost
         .iter()
-        .filter(|file| mark_of(file).is_none_or(|mark| !found.contains(&mark)));
+        .filter(|file| mark_of(&file.then).is_none_or(|mark| !found.contains(&mark)));
     let (gone, changed): (Vec<&Seen>, Vec<&Seen>) =
         open.copied().partition(|file| file.what == What::Added);
     let sizes: HashSet<u64> = changed
         .iter()
-        .filter_map(|file| Some(mark_of(file)?.0))
+        .filter_map(|file| Some(mark_of(&file.then)?.0))
         .collect();
     let names: HashSet<&[u8]> = changed.iter().map(|file| name_of(&file.path)).collect();
     let is_copy = |path: &Path, size: u64| {
@@ -75,7 +85,8 @@ pub(super) fn keep(seen: &mut [Seen], changes: &[Change], there: &[Option<Mark>]
             let Some(now) = now.filter(|_| goes(file)) else {
                 return false;
             };
-            let is_made = file.what == What::Deleted && !change.is_written;
+            let is_by_agent = change.is_written && file.state == State::Ready;
+            let is_made = file.what == What::Deleted && !is_by_agent;
             is_moved(now)
                 || is_made
                     && (!gone.is_empty()
@@ -93,12 +104,22 @@ fn is_lost(file: &Seen) -> bool {
     matches!(file.state, State::Unknown(_)) && matches!(file.what, What::Added | What::Changed)
 }
 
-/// How the file was at the moment.
-fn mark_of(file: &Seen) -> Option<Mark> {
-    match file.then.as_ref()?.held {
-        Held::Without { bytes, time, .. } => Some((bytes, time)),
+/// How a file without a copy was at the moment.
+fn mark_of(then: &Option<Part>) -> Option<Mark> {
+    mark_in(&then.as_ref()?.held)
+}
+
+fn mark_in(held: &Held<'_>) -> Option<Mark> {
+    match held {
+        Held::Without { bytes, time, .. } => Some((*bytes, *time)),
         _ => None,
     }
+}
+
+/// Whether no other file will have had the same time. All that comes out of one archive can have the same, and that is one
+/// of whole seconds.
+fn tells_apart((_, time): Mark) -> bool {
+    time.is_some_and(|time| time % 1_000_000_000 != 0)
 }
 
 /// What tells whether two versions are the same one, for those of which somebody has a copy.

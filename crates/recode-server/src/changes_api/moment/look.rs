@@ -143,7 +143,7 @@ struct Change {
     last: Part,
     /// Whether the moment tells of the file at all.
     is_told: bool,
-    /// The agent wrote it itself, and no command made it.
+    /// Only the agent's own tools wrote it, from when it was made.
     is_written: bool,
 }
 
