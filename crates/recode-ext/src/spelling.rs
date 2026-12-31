@@ -263,20 +263,39 @@ mod tests {
 
     #[test]
     fn a_name_that_cannot_be_changed_leaves_all_as_they_were() {
+        let Some(dir) = folder(&["src/deep/a.txt"]) else {
+            return;
+        };
+        // The outer folder can get its new name, the one in it or its file cannot.
+        let deep = dir.path().join("src/deep");
+        fs::set_permissions(&deep, fs::Permissions::from_mode(0o500)).unwrap();
+        let mut listed = Listed::of(dir.path());
+        let changed = listed.respell(Path::new("Src/Deep/A.txt"));
+        fs::set_permissions(&deep, fs::Permissions::from_mode(0o700)).unwrap();
+        if changed.is_err() {
+            assert_eq!(names(dir.path()), ["src"]);
+            assert_eq!(names(&dir.path().join("src")), ["deep"]);
+            assert!(listed.has(Path::new("src/deep/a.txt")));
+        } else {
+            // Root may do everything.
+            assert_eq!(names(&dir.path().join("Src/Deep")), ["A.txt"]);
+        }
+    }
+
+    #[test]
+    fn a_folder_that_has_its_old_name_again_is_read_again() {
         let Some(dir) = folder(&["src/a.txt"]) else {
             return;
         };
-        let src = dir.path().join("src");
-        fs::set_permissions(&src, fs::Permissions::from_mode(0o500)).unwrap();
         let mut listed = Listed::of(dir.path());
-        let changed = listed.respell(Path::new("Src/A.txt"));
-        fs::set_permissions(&src, fs::Permissions::from_mode(0o700)).unwrap();
-        if changed.is_err() {
-            assert_eq!(names(dir.path()), ["src"]);
-            assert!(listed.has(Path::new("src/a.txt")));
-        } else {
-            // Root may do everything.
-            assert_eq!(names(&dir.path().join("Src")), ["A.txt"]);
+        for (to, from) in [("Src/A.txt", "src/a.txt"), ("src", "Src")] {
+            assert_eq!(
+                listed.respell(Path::new(to)).unwrap(),
+                Some(from.into()),
+                "{to}"
+            );
         }
+        assert!(listed.has(Path::new("src/A.txt")));
+        assert!(!listed.has(Path::new("src/a.txt")));
     }
 }
