@@ -22,6 +22,7 @@ use recode_debugger::sort::Sort;
 use recode_debugger::trace::{Held, Why};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::path::Path as FilePath;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -48,7 +49,9 @@ impl Serialize for Slim<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let it = self.0;
         let end = it.label.char_indices().nth(SHORT_LABEL);
-        let label = end.map_or(&*it.label, |(end, _)| &it.label[..end]);
+        let label = end.map_or(Cow::from(&*it.label), |(end, _)| {
+            format!("{}…", &it.label[..end]).into()
+        });
         let numbers = (it.kind as u8, it.lane as u8, it.state as u8);
         let (kind, lane, state) = numbers;
         let (start, end, mid) = (it.start, it.end, it.mid);
@@ -112,8 +115,11 @@ pub(super) async fn thread(
 
 #[derive(Deserialize)]
 pub(super) struct WhichWindow {
+    /// Without these it is all of the conversation.
+    #[serde(default)]
     from: u64,
-    until: u64,
+    #[serde(default)]
+    until: Option<u64>,
     /// How many events a row can have before it is summed up.
     #[serde(default)]
     most: Option<u32>,
@@ -140,7 +146,8 @@ pub(super) async fn window(
 ) -> Response {
     let ask = move |it: &mut Looking<'_>| {
         let most = which.most.unwrap_or(300).clamp(1, 2_000);
-        let window = it.index.window(which.from, which.until, most)?;
+        let until = which.until.unwrap_or(u64::MAX);
+        let window = it.index.window(which.from, until, most)?;
         Ok(Window {
             now: now(),
             is_behind: it.is_behind,

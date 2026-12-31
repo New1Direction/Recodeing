@@ -104,9 +104,7 @@ async fn the_timeline_has_every_event_in_few_words() {
     assert!(thread["now"].as_u64().unwrap() > 1_700_000_000_000_000);
     assert!(thread["disk"]["recording"].as_u64().unwrap() > 0);
 
-    let window = chat
-        .get(&format!("/window?from=0&until={}", u64::MAX / 4))
-        .await;
+    let window = chat.get("/window").await;
     assert_eq!(window["events"], summary["events"]);
     let shown = window["shown"].as_array().unwrap();
     assert_eq!(shown.len(), summary["events"].as_u64().unwrap() as usize);
@@ -133,6 +131,30 @@ async fn the_timeline_has_every_event_in_few_words() {
         summary["events"].as_u64().unwrap(),
         "{window}"
     );
+}
+
+#[tokio::test]
+async fn a_label_that_is_cut_for_the_timeline_says_so() {
+    let mut chat = Recorded::new().await;
+    chat.begin("Run it.");
+    let long = format!("sh change.sh {}", "word ".repeat(18).trim_end());
+    let run = |id, command: &str| call(id, "execute_command", json!({ "command": command }));
+    chat.asks(vec![run("c1", &long), run("c2", "sh change.sh")]);
+    chat.runs("c1", |_| {}, "done", End::Done);
+    chat.runs("c2", |_| {}, "done", End::Done);
+    let slim = async |call| {
+        let id = chat.event_of(call).await;
+        let window = chat.get("/window").await;
+        let shown = window["shown"].as_array().unwrap();
+        let slim = shown.iter().find(|event| event[0] == id).unwrap();
+        slim[10].as_str().unwrap().to_owned()
+    };
+    assert_eq!(slim("c1").await, format!("{}…", &long[..72]));
+    assert_eq!(slim("c2").await, "sh change.sh");
+    // Everywhere else it is whole.
+    let id = chat.event_of("c1").await;
+    let about = chat.get(&format!("/events/{id}")).await;
+    assert_eq!(about["event"]["label"], long);
 }
 
 #[tokio::test]
