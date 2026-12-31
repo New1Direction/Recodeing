@@ -7,6 +7,7 @@ use super::moments::{Moment, reached};
 use super::store::Contents;
 use super::{Change, Entry, Plan, SnapshotError, path_of};
 use recode_ext::replace::{Beside, Knows, Place, ReplaceError};
+use std::fs::OpenOptions;
 use std::io::{ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
@@ -33,14 +34,41 @@ impl<'a> Places<'a> {
 
     /// Make one change and say whether it had to be made. When this is an error, the place has what it had.
     pub fn take(&mut self, change: &Change, contents: &mut Contents) -> Taken {
-        let path = &change.path;
-        if let Some(other) = Disk::new(self.project).in_the_way(path)? {
-            let why = format!("something else has the place of `{}` now", other.display());
-            return Err(SnapshotError::Files(why));
-        }
+        self.is_free(&change.path)?;
         match &change.new {
             Some(new) => self.write(change, new, contents),
             None => self.remove(change),
+        }
+    }
+
+    /// Write the new file of `change` into a folder that only has what this wrote and that nobody else knows of. So nothing
+    /// is looked at a second time, and a file that was written half stays.
+    pub fn fill(
+        &mut self,
+        change: &Change,
+        contents: &mut Contents,
+    ) -> std::result::Result<(), SnapshotError> {
+        let path = &change.path;
+        // Where upper and lower case are not told apart, a link can have the name of a folder.
+        self.is_free(path)?;
+        let Some(new) = &change.new else {
+            return Ok(());
+        };
+        let place = self.project.join(path);
+        reached(Moment::Writing, path)
+            .and_then(|()| self.make_folders(path))
+            .and_then(|()| put(&place, new, contents))
+            .map_err(|error| disk::about(path, &error))
+    }
+
+    /// Whether nothing else is where the file `path` or one of its folders belongs.
+    fn is_free(&self, path: &Path) -> std::result::Result<(), SnapshotError> {
+        match Disk::new(self.project).in_the_way(path)? {
+            None => Ok(()),
+            Some(other) => Err(SnapshotError::Files(format!(
+                "something else has the place of `{}` now",
+                other.display()
+            ))),
         }
     }
 
@@ -160,6 +188,21 @@ fn beside(place: &Place<'_>, new: &Entry, contents: &mut Contents) -> Result<Bes
         |file| contents.copy(&new.id, file),
         |file| disk::set_bits(file, bits),
     )
+}
+
+/// Write a new file or link to `place`, where nothing is.
+fn put(place: &Path, new: &Entry, contents: &mut Contents) -> Result<()> {
+    let Some(bits) = new.bits else {
+        let mut to = Vec::new();
+        contents.copy(&new.id, &mut to)?;
+        return disk::make_link(&path_of(&to), place);
+    };
+    let mut open = OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    contents.copy(&new.id, &mut open.open(place)?)?;
+    disk::set_bits(place, bits)
 }
 
 /// Whether what is at `place` is what `change` expects there: the very file that was saved, or one with

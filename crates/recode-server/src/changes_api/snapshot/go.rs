@@ -5,7 +5,7 @@ use super::place::{Places, is_as_known};
 use super::store::{Contents, Store};
 use super::{Change, Plan, SnapshotError};
 use std::fmt::{Display, Formatter};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How many files a message names. It counts the others.
 pub(in crate::changes_api) const MOST_NAMES: usize = 10;
@@ -68,6 +68,56 @@ pub(in crate::changes_api) async fn go(store: &Store, plan: &Plan) -> Result<(),
     })
 }
 
+/// Write the files of a plan that has nothing else into a folder that is empty and that nobody else knows of. That is much
+/// faster than [`go`] with many files. When one fails, the folder is empty again.
+pub(in crate::changes_api) async fn fill(store: &Store, plan: &Plan) -> Result<(), SnapshotError> {
+    let mut places = Places::new(store.project(), plan);
+    let filled = fill_all(store, &plan.steps, &mut places).await;
+    if filled.is_err() {
+        empty(store.project());
+    }
+    filled
+}
+
+async fn fill_all(
+    store: &Store,
+    steps: &[Change],
+    places: &mut Places<'_>,
+) -> Result<(), SnapshotError> {
+    let mut contents = contents_for(store, steps).await?;
+    for step in steps {
+        places.fill(step, &mut contents)?;
+        tokio::task::yield_now().await;
+    }
+    closed(places)
+}
+
+/// Remove everything in `folder`.
+fn empty(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let place = entry.path();
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone = match is_folder {
+            true => std::fs::remove_dir_all(&place),
+            false => std::fs::remove_file(&place),
+        };
+        if let Err(error) = gone {
+            tracing::warn!(%error, "a file that was written half way stays");
+        }
+    }
+}
+
+/// Give the folders that were made their permission bits.
+fn closed(places: &Places<'_>) -> Result<(), SnapshotError> {
+    match &places.close_folders()[..] {
+        [] => Ok(()),
+        open => Err(SnapshotError::Files(format!(
+            "the permission bits of {} could not be set",
+            names(open)
+        ))),
+    }
+}
+
 /// Take `steps` one after another and stop at the first that fails, which changed nothing. Those that
 /// changed something are added to `done`.
 async fn carry_out(
@@ -88,13 +138,7 @@ async fn carry_out(
         // Many files take a while, and the dashboard has more to do.
         tokio::task::yield_now().await;
     }
-    match &places.close_folders()[..] {
-        [] => Ok(()),
-        open => Err(SnapshotError::Files(format!(
-            "the permission bits of {} could not be set",
-            names(open)
-        ))),
-    }
+    closed(places)
 }
 
 async fn contents_for(store: &Store, steps: &[Change]) -> Result<Contents, SnapshotError> {

@@ -270,8 +270,7 @@ pub(super) async fn write_out(store: &Store, was: Was, into: &Path) -> Result<()
     let nothing = snapshot::save_only(store, into, &[]).await?;
     let into = store.aside(into)?;
     let plan = snapshot::plan_to(&into, nothing, &was.tree, was.modes, &[]).await?;
-    snapshot::unchanged(&into, &plan)?;
-    snapshot::go(&into, &plan).await
+    snapshot::fill(&into, &plan).await
 }
 
 /// The files of the project as they were at a moment, all that are known.

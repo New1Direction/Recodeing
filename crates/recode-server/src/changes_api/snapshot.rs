@@ -48,7 +48,7 @@ mod tests;
 pub(super) use blob::id_of;
 pub(super) use disk::{Disk, Found, Stamp, There};
 pub(super) use disk::{MAX_NEW_FILE_BYTES, folder_bits, is_same_file, make_link, set_run};
-pub(super) use go::{MOST_NAMES, NotBack, go, names, unchanged};
+pub(super) use go::{MOST_NAMES, NotBack, fill, go, names, unchanged};
 pub(super) use modes::Modes;
 #[cfg(test)]
 pub(crate) use moments::{Moment, act};
