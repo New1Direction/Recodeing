@@ -57,8 +57,8 @@ function pieces(text, size) {
 
 /**
  * Starts the model. `script(asked)` gets `{ first, last, steps, body }`: what the person said first and last in the
- * conversation, and how many replies the model gave since. It gives `{ think, say, call, pace }`. A conversation is
- * known by what was said first in it.
+ * conversation, and how many replies the model gave since. It gives `{ think, say, call, pace }`, or `{ fail }` with
+ * `{ status, type, message }` to refuse the request. A conversation is known by what was said first in it.
  */
 export async function startModel(script) {
   const requests = [];
@@ -99,6 +99,13 @@ export async function startModel(script) {
       said: '', whole: planned.say ?? '', done: false, cut: false, endedAt: null,
     };
     requests.push(entry);
+    if (planned.fail) {
+      const { status, type, message } = planned.fail;
+      Object.assign(entry, { done: true, endedAt: clock() });
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ type: 'error', error: { type, message } }));
+      return;
+    }
 
     let open = true;
     response.on('close', () => {
