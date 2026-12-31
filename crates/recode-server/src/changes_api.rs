@@ -29,6 +29,7 @@ mod checkpoints;
 mod commit;
 mod findings;
 mod git;
+pub(crate) mod moment;
 mod new_files;
 mod part;
 mod plain;
@@ -36,12 +37,15 @@ mod revert;
 mod snapshot;
 mod view;
 pub(crate) mod winner;
-use checkpoints::to_the_end;
-pub(crate) use checkpoints::{FilesGate, create_checkpoint, rewind_checkpoint, tell_refused};
+pub(crate) use checkpoints::{
+    FilesGate, create_checkpoint, parsed_up_to, rewind_checkpoint, tell_refused, to_the_end,
+};
 pub(crate) use commit::commit_changes;
 use git::{current_branch, is_git_repo};
 pub(crate) use plain::{between, has_repository, keep_changes};
 pub(crate) use revert::{revert_file, revert_hunk, revert_line, stage_hunk};
+#[cfg(test)]
+pub(crate) use snapshot::{Moment, act};
 pub(crate) use view::ChangedFileView;
 use view::{Wanted, collect_changed_files, collect_changes_fast, diff_of, files_in};
 

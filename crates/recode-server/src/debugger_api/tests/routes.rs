@@ -2,7 +2,7 @@
 
 use super::*;
 
-const ROUTES: [&str; 13] = [
+const ROUTES: [&str; 15] = [
     "",
     "/window?from=0&until=1",
     "/events",
@@ -16,6 +16,8 @@ const ROUTES: [&str; 13] = [
     "/profile",
     "/findings",
     "/live",
+    "/moment/1",
+    "/moment/1/file?path=a.txt",
 ];
 
 #[tokio::test]

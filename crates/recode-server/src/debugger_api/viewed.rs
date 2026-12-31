@@ -15,7 +15,7 @@ use crate::project_fs::project_matches_canonical;
 use axum::http::StatusCode;
 use recode_core::{Coded, TakeId};
 use recode_debugger::index::{Changed, Index, IndexError, Size};
-use recode_debugger::trace;
+use recode_debugger::trace::{self, Held};
 use recode_ffi::{Watch, Woken};
 use recode_store::{Store, Take};
 use serde::Serialize;
@@ -110,6 +110,15 @@ struct News<'a> {
 
 /// The conversation `take` of the open project.
 pub(super) async fn open(state: &Arc<Shared>, take: &str) -> Answer<Arc<Viewed>> {
+    open_in(state, take, &state.current_project()).await
+}
+
+/// The conversation `take` of `project`, which was open when somebody asked for it.
+pub(super) async fn open_in(
+    state: &Arc<Shared>,
+    take: &str,
+    project: &Path,
+) -> Answer<Arc<Viewed>> {
     let unknown = || {
         let message = "The open project has no saved chat with this name.";
         Refusal::new(StatusCode::NOT_FOUND, "take_not_found", message)
@@ -120,7 +129,7 @@ pub(super) async fn open(state: &Arc<Shared>, take: &str) -> Answer<Arc<Viewed>>
         Refusal::new(StatusCode::NOT_FOUND, "not_saved", message)
     })?;
     let id = TakeId::parse(take).map_err(|_| unknown())?;
-    let project = state.current_project();
+    let project = project.to_path_buf();
     let known = lock(&state.debugger.viewed).get(&id).cloned();
     let viewed = match known {
         Some(viewed) if belongs(&viewed.take, &project) => viewed,
@@ -220,6 +229,34 @@ impl Viewed {
             })
         })
         .await
+    }
+
+    /// As [`ask`](Self::ask), once everything that was recorded so far has been read.
+    pub(super) async fn ask_all<T: Send + 'static>(
+        self: Arc<Self>,
+        ask: impl FnOnce(&mut Looking<'_>) -> Answer<T> + Send + 'static,
+    ) -> Answer<T> {
+        blocking(move || {
+            loop {
+                // Others can have the index in between.
+                let mut index = lock(&self.index);
+                if self.read_on(&mut index)?.is_behind {
+                    continue;
+                }
+                return ask(&mut Looking {
+                    index: &mut index,
+                    store: &self.store,
+                    take: &self.take,
+                    is_behind: false,
+                });
+            }
+        })
+        .await
+    }
+
+    /// What was in a file of which the recording has a copy. Waits for the disk.
+    pub(super) fn content(&self, held: &Held<'_>) -> Option<Vec<u8>> {
+        lock(&self.index).content(held)
     }
 
     /// Read a part of what is new and tell it.

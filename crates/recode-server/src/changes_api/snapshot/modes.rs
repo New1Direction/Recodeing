@@ -31,7 +31,7 @@ const SPECIAL: u32 = 0o7000;
 const ALL_DIGITS: usize = 4;
 
 impl Modes {
-    pub(super) fn of(
+    pub(in crate::changes_api) fn of(
         files: impl Iterator<Item = (PathBuf, u32)>,
         folders: impl Iterator<Item = (PathBuf, u32)>,
     ) -> Self {

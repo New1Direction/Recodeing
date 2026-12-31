@@ -10,7 +10,7 @@ const AT_ONCE: usize = 64 * 1024;
 
 /// The name of what is in `file`, or of where it leads when it `is_link`. `like` is a name from the same
 /// repository.
-pub(super) fn id_of(file: &Path, is_link: bool, like: &str) -> Result<String> {
+pub(in crate::changes_api) fn id_of(file: &Path, is_link: bool, like: &str) -> Result<String> {
     if is_link {
         let to = std::fs::read_link(file)?;
         let to = to.as_os_str().as_encoded_bytes();

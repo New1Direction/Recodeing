@@ -45,12 +45,13 @@ mod store;
 #[cfg(all(test, unix))]
 mod tests;
 
-use disk::{Disk, Found, Stamp, There};
-pub(super) use disk::{MAX_NEW_FILE_BYTES, is_same_file, make_link, set_run};
+pub(super) use blob::id_of;
+pub(super) use disk::{Disk, Found, Stamp, There};
+pub(super) use disk::{MAX_NEW_FILE_BYTES, folder_bits, is_same_file, make_link, set_run};
 pub(super) use go::{MOST_NAMES, NotBack, go, names, unchanged};
 pub(super) use modes::Modes;
 #[cfg(test)]
-pub(super) use moments::{Moment, act};
+pub(crate) use moments::{Moment, act};
 use recode_core::Coded;
 use recode_core::paths::sensitive_project_path;
 use recode_ext::folder_files::{self, FolderError};
@@ -58,7 +59,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{Belonging, in_project};
-pub(super) use store::{Store, first_line, joined, paths};
+pub(super) use store::{
+    Store, ask_project, ask_project_long, files, first_line, in_place, joined, paths, remove,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SnapshotError {
@@ -94,6 +97,11 @@ pub(super) enum SnapshotError {
          Nothing was changed."
     )]
     Incomplete,
+    /// A step of a chat.
+    #[error(
+        "The project's Git has deleted a commit that the files of this step were in. Nothing was changed."
+    )]
+    Forgotten,
     #[error(
         "`{}` is in the way: something else is to be there by that name, and writing it would delete this. \
          Move or rename it, then try again. Nothing was changed.",
@@ -133,6 +141,7 @@ impl Coded for SnapshotError {
             Self::Busy => "checkpoints_busy",
             Self::Unsaved(_) => "file_not_saved",
             Self::Incomplete => "checkpoint_incomplete",
+            Self::Forgotten => "files_forgotten",
             Self::InTheWay(_) => "rewind_blocked",
             Self::Unreadable(_) => "file_unreadable",
             Self::Changing(_) | Self::Changed(_) | Self::SetAside { .. } => "files_changing",
@@ -238,6 +247,11 @@ impl Plan {
 
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
+    }
+
+    /// The files that are written or removed.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.steps.iter().map(|step| step.path.as_path())
     }
 
     /// The permission bits for a folder that has to be made. The files before the rewind know those that
@@ -621,6 +635,31 @@ pub(super) async fn plan_for(
     wanted: Saved,
     paths: &[PathBuf],
 ) -> Result<Plan, SnapshotError> {
+    let known = [&before.modes, &wanted.modes];
+    let new = entries(store, &wanted.tree, &known).await?;
+    bring(store, before, new, wanted.modes, paths).await
+}
+
+/// As [`plan_for`], to how they are in `tree`, with all the permission bits that `modes` has for them.
+pub(super) async fn plan_to(
+    store: &Store,
+    before: Saved,
+    tree: &str,
+    modes: Modes,
+    paths: &[PathBuf],
+) -> Result<Plan, SnapshotError> {
+    let new = entries(store, tree, &[&modes, &before.modes]).await?;
+    bring(store, before, new, modes, paths).await
+}
+
+/// Work out what brings `paths`, which are saved in `before`, to `new`.
+async fn bring(
+    store: &Store,
+    before: Saved,
+    new: Files,
+    modes: Modes,
+    paths: &[PathBuf],
+) -> Result<Plan, SnapshotError> {
     let is_closed = |path: &&PathBuf| before.unreadable.iter().any(|by| path.starts_with(by));
     if let Some(closed) = paths.iter().find(is_closed) {
         return Err(SnapshotError::Unreadable(closed.clone()));
@@ -628,8 +667,6 @@ pub(super) async fn plan_for(
     let asked: HashSet<&PathBuf> = paths.iter().collect();
     let mut there = entries(store, &before.tree, &[&before.modes]).await?;
     there.retain(|path, _| asked.contains(path));
-    let known = [&before.modes, &wanted.modes];
-    let new = entries(store, &wanted.tree, &known).await?;
     let (write, remove): (Vec<Change>, Vec<Change>) = between(&there, &before.seen, &new)
         .into_iter()
         .partition(|change| change.new.is_some());
@@ -639,9 +676,24 @@ pub(super) async fn plan_for(
     Ok(Plan {
         left_alone: 0,
         before,
-        modes: wanted.modes,
+        modes,
         steps: write.into_iter().chain(remove).collect(),
     })
+}
+
+/// What names each of `paths` as it was `saved`: its kind, its content and its permission bits. `None` for one that
+/// was not there.
+pub(super) async fn versions(
+    store: &Store,
+    saved: &Saved,
+    paths: &[PathBuf],
+) -> Result<Vec<Option<String>>, SnapshotError> {
+    let files = entries(store, &saved.tree, &[&saved.modes]).await?;
+    let version = |path: &PathBuf| {
+        let Entry { mode, id, bits } = files.get(path)?;
+        Some(format!("{mode} {id} {:o}", bits.unwrap_or(0)))
+    };
+    Ok(paths.iter().map(version).collect())
 }
 
 /// Refuse when something else is where one of these files is to be.

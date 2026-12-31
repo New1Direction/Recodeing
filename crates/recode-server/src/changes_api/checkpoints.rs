@@ -77,6 +77,7 @@ pub(super) fn failed(error: &str, cause: &SnapshotError) -> Answer {
     let (status, error) = match cause {
         SnapshotError::Busy
         | SnapshotError::Incomplete
+        | SnapshotError::Forgotten
         | SnapshotError::InTheWay(_)
         | SnapshotError::Changing(_)
         | SnapshotError::Changed(_)
@@ -97,7 +98,16 @@ pub(super) fn failed(error: &str, cause: &SnapshotError) -> Answer {
 }
 
 pub(super) fn parsed<T: DeserializeOwned>(body: &[u8], incomplete: &str) -> Result<T, Answer> {
-    if body.len() > MAX_BODY_BYTES {
+    parsed_up_to(MAX_BODY_BYTES, body, incomplete)
+}
+
+/// As [`parsed`], for a body with at most so many bytes.
+pub(crate) fn parsed_up_to<T: DeserializeOwned>(
+    most: usize,
+    body: &[u8],
+    incomplete: &str,
+) -> Result<T, Answer> {
+    if body.len() > most {
         return Err(bad_request("Request body too large."));
     }
     let text =

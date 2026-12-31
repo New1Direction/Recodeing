@@ -6,9 +6,10 @@
 //! | [`look`] | The timeline, lists, one event, and what a call changed in a file |
 //! | [`asked`] | What a model was given with a request, where the time went, and what went wrong |
 //! | [`live`] | Tells the page what is new |
+//! | [`back`] | What going back to a step would do to the project's files, and doing it |
 //!
-//! Every answer comes from the recording and the journal. Nothing here runs a tool, sends a request, answers a question
-//! or writes into a project.
+//! Every answer comes from the recording and the journal. Nothing here runs a tool, sends a request or answers a question.
+//! Only [`back`] writes into a project, when the person asks for it.
 //!
 //! # Limits
 //!
@@ -18,6 +19,7 @@
 //! - A conversation that is not saved has no recording.
 
 mod asked;
+mod back;
 mod live;
 mod look;
 #[cfg(test)]
@@ -31,7 +33,7 @@ use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use recode_core::Coded;
 use recode_debugger::index::IndexError;
 use recode_store::StoreError;
@@ -57,6 +59,9 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route(&of("/profile"), get(asked::profile))
         .route(&of("/findings"), get(asked::findings))
         .route(&of("/live"), get(live::live))
+        .route(&of("/moment/{event}"), get(back::moment))
+        .route(&of("/moment/{event}/file"), get(back::file))
+        .route(&of("/moment/{event}/restore"), post(back::restore))
 }
 
 /// Why there is no answer.

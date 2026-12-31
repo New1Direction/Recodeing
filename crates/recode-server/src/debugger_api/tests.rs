@@ -1,5 +1,7 @@
 //! A conversation in a real Git project is recorded as the agent records it, and a dashboard is asked about it.
 
+mod back;
+mod moment;
 mod routes;
 mod stream;
 
@@ -55,7 +57,8 @@ impl Drop for Recorded {
     }
 }
 
-fn git(project: &Path, script: &str) {
+/// Runs `script` in `project` and gives back what it printed.
+fn git(project: &Path, script: &str) -> String {
     let settings = "-c user.name=T -c user.email=t@t -c commit.gpgsign=false";
     let script = script.replace("git ", &format!("git {settings} "));
     let done = Command::new("sh")
@@ -66,7 +69,9 @@ fn git(project: &Path, script: &str) {
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&done.stderr);
-    assert!(done.status.success(), "{script}: {error}");
+    let said = String::from_utf8_lossy(&done.stdout).into_owned();
+    assert!(done.status.success(), "{script}: {said}{error}");
+    said
 }
 
 fn new_take(store: &Store, project: &Path) -> TakeId {
@@ -95,17 +100,26 @@ fn call(id: &str, name: &str, input: Value) -> Block {
 
 impl Recorded {
     async fn new() -> Self {
+        let make = |project: &Path| {
+            fs::create_dir_all(project.join("src")).unwrap();
+            fs::write(project.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+            fs::write(project.join("b.txt"), "to be deleted\n").unwrap();
+            fs::write(project.join("src/lib.rs"), "fn one() {}\n").unwrap();
+            fs::write(project.join("run.sh"), "#!/bin/sh\n").unwrap();
+            git(
+                project,
+                "git init -q -b main; git add -A; git commit -qm one",
+            );
+        };
+        Self::of("project", make).await
+    }
+
+    /// In the folder `name`, which `make` fills.
+    async fn of(name: &str, make: impl FnOnce(&Path)) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().canonicalize().unwrap().join("project");
-        fs::create_dir_all(project.join("src")).unwrap();
-        fs::write(project.join("a.txt"), "one\ntwo\nthree\n").unwrap();
-        fs::write(project.join("b.txt"), "to be deleted\n").unwrap();
-        fs::write(project.join("src/lib.rs"), "fn one() {}\n").unwrap();
-        fs::write(project.join("run.sh"), "#!/bin/sh\n").unwrap();
-        git(
-            &project,
-            "git init -q -b main; git add -A; git commit -qm one",
-        );
+        let project = dir.path().canonicalize().unwrap().join(name);
+        fs::create_dir_all(&project).unwrap();
+        make(&project);
 
         let database = dir.path().join("data/recode.db");
         let store = Store::open(&database).unwrap();

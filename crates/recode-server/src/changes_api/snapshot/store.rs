@@ -245,6 +245,17 @@ impl Store {
         run(command, input).await.map(|out| out.stdout)
     }
 
+    /// As [`git_with`](Self::git_with), for an input that can be too long to be held in memory.
+    pub async fn git_from(&self, args: &[&str], input: File) -> Result<Vec<u8>, SnapshotError> {
+        let command = self.command(args, Objects::AndTheProjects);
+        run_from(command, input).await.map(|out| out.stdout)
+    }
+
+    /// A file without a name, for such an input.
+    pub fn unnamed(&self) -> Result<File, SnapshotError> {
+        tempfile::tempfile_in(&self.dir).map_err(files)
+    }
+
     /// The content of the files that Git names `ids`. One that is missing is an error.
     pub(super) async fn contents(
         &self,
@@ -401,6 +412,28 @@ pub(super) async fn in_project(
     run(look(project, args).await, Vec::new()).await
 }
 
+/// As [`in_project`], for a command that reads `input` and takes the name of a file as that of one file.
+pub(in crate::changes_api) async fn ask_project(
+    project: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, SnapshotError> {
+    let mut command = look(project, args).await;
+    command.env("GIT_LITERAL_PATHSPECS", "1");
+    run(command, input).await.map(|out| out.stdout)
+}
+
+/// As [`ask_project`], with the answer in a file: it can be too long to be held in memory.
+pub(in crate::changes_api) async fn ask_project_long(
+    project: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<File, SnapshotError> {
+    let answer = tempfile::tempfile().map_err(files)?;
+    run_into(look(project, args).await, input_file(&input)?, &answer).await?;
+    Ok(answer)
+}
+
 /// `command` without anything the person or this process set for Git.
 fn alone(mut command: Command) -> Command {
     for (name, _) in std::env::vars_os() {
@@ -516,7 +549,7 @@ async fn lock(dir: &Path) -> Result<File, SnapshotError> {
 }
 
 /// Remove `file` if it is there.
-pub(super) fn remove(file: &Path) -> Result<(), SnapshotError> {
+pub(in crate::changes_api) fn remove(file: &Path) -> Result<(), SnapshotError> {
     match std::fs::remove_file(file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(files(error)),
         _ => Ok(()),
@@ -524,12 +557,12 @@ pub(super) fn remove(file: &Path) -> Result<(), SnapshotError> {
 }
 
 /// Where `folder` is, unless a link took its place: that leads to files which are not to be saved or written over.
-fn in_place(folder: &Path) -> Result<PathBuf, SnapshotError> {
+pub(in crate::changes_api) fn in_place(folder: &Path) -> Result<PathBuf, SnapshotError> {
     check_in_place(folder).map_err(|why| SnapshotError::Files(why.to_string()))?;
     folder.canonicalize().map_err(files)
 }
 
-pub(super) fn files(error: std::io::Error) -> SnapshotError {
+pub(in crate::changes_api) fn files(error: std::io::Error) -> SnapshotError {
     SnapshotError::Files(error.to_string())
 }
 
