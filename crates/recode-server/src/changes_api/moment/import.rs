@@ -1,4 +1,9 @@
 //! What `git fast-import` is told, and what it makes of it: one tree in the project's store.
+//!
+//! # Limits
+//!
+//! - Every run uses the same reference, so only one can go on in a store. The lock of an open [`Store`] sees to that.
+//! - Of the permission bits a tree has only whether a file can be run.
 
 use super::super::snapshot::{SnapshotError, Store, first_line, remove};
 use std::fs::File;

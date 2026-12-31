@@ -371,15 +371,25 @@ async fn an_edit_at_the_very_moment_stays_and_stops_it() {
     assert_same(&is, &chat.copied("now"), "all others are back");
 }
 
-/// Somebody edits a file that was as in the last commit, and a later turn goes on with that.
+/// Somebody edits files that were as in the last commit, and a later turn goes on with that.
 #[tokio::test]
 async fn a_file_is_as_it_was_then_and_not_as_a_later_turn_found_it() {
     let mut chat = Recorded::new().await;
+    // Git can take a name that begins like these for that of other files.
+    let more = r"printf 'x\n' | tee ':b.txt' ':!c' ':(glob)d' tool > /dev/null; chmod 755 tool
+        git add -A; git commit -qm two";
+    git(&chat.project, more);
     let was = chat.copied("was");
     let first = chat.works("c1", "printf 'x\\n' >> a.txt").await;
-    chat.write("b.txt", "by hand\n");
+    let by_hand =
+        r"printf 'by hand\n' | tee b.txt ':b.txt' ':!c' ':(glob)d' > /dev/null; chmod 644 tool";
+    git(&chat.project, by_hand);
     let is_second = chat.copied("second");
-    let second = chat.works("c2", "printf 'more\\n' >> b.txt").await;
+    let work = "printf 'more\\n' | tee -a b.txt ':b.txt' ':!c' ':(glob)d' tool > /dev/null";
+    let second = chat.works("c2", work).await;
+    let (into, missing) = chat.written_out(first).await;
+    assert_eq!(missing, [""; 0]);
+    assert_same(&was, &into, "written out as it was at first");
     let is = chat.copied("is");
     let went = chat.goes_back(first, json!({})).await;
     assert_same(&was, &chat.copied("now"), "as it was at first");

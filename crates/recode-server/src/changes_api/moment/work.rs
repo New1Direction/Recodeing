@@ -1,4 +1,10 @@
 //! Goes through the files of a moment, finds the bytes of each and tells Git.
+//!
+//! # Limits
+//!
+//! - It stops when a file that is read from the project is changed meanwhile.
+//! - Where the recording does not have all permission bits, whether a file can be run is as it was then, and the others
+//!   are those that it has now, or the usual ones.
 
 use super::super::snapshot::{Disk, Found, Modes, SnapshotError, Stamp, files, folder_bits};
 use super::files::Wanted;

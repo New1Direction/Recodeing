@@ -1,5 +1,10 @@
 //! Which files there were at a moment: those in the trees that the recording names, and over them the ones that it tells
 //! one by one.
+//!
+//! # Limits
+//!
+//! - When Git has deleted a tree of the moment, the files in it are not known, so there is no list of all.
+//! - Which files a sparse checkout leaves out is known as it is now, not as it was at that moment.
 
 use super::super::snapshot::{Disk, Found, SnapshotError, ask_project, path_of};
 use super::blocking;

@@ -21,6 +21,7 @@
 //! - The right of a program to run as its owner or group is not given back.
 //! - Of a repository inside the project the files are there as far as the recording tells them, and not the repository.
 //! - Files that a sparse checkout leaves out are not in the tree.
+//! - One at a time uses the store. While a moment is written out, a checkpoint waits, and gives up after half a minute.
 
 mod back;
 mod files;

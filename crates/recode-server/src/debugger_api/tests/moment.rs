@@ -281,6 +281,27 @@ async fn files_of_a_repository_inside_are_there_and_those_left_out_are_not() {
     assert_same(&copy, &into, "without what makes it a repository");
 }
 
+/// Several branches can be made at once, and another dashboard can have the same project open.
+#[tokio::test]
+async fn moments_that_are_written_out_at_the_same_time_are_not_mixed_up() {
+    let mut chat = Recorded::new().await;
+    let mut steps = Vec::new();
+    for step in ["1", "2", "3", "4"] {
+        let copy = chat.copied(step);
+        let event = chat
+            .works(step, &format!("printf '{step}\\n' > a.txt"))
+            .await;
+        steps.push((event, copy));
+    }
+    let chat = &chat;
+    let all = steps.iter().map(|(event, _)| chat.written_out(*event));
+    let all = futures_util::future::join_all(all).await;
+    for ((event, copy), (into, missing)) in steps.iter().zip(all) {
+        assert_eq!(missing, [""; 0]);
+        assert_same(copy, &into, &format!("before {event}"));
+    }
+}
+
 /// The folder has to be empty, and is empty again when something cannot be written.
 #[tokio::test]
 async fn a_moment_is_only_written_into_an_empty_folder() {
