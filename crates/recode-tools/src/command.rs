@@ -199,7 +199,7 @@ pub(crate) fn run_command(
     let run = run_with_live_stream(root, command, &process_options, &secrets, cancel);
     let (result, process) = match run {
         Ok(mut result) => {
-            let process = began.until_now(&result);
+            let process = began.until_now(&result, options.network);
             secrets.hide_in(&mut result);
             (result, process)
         }

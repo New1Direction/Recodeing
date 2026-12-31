@@ -2,6 +2,14 @@
 
 use crate::*;
 
+/// Why existing files may not be replaced yet.
+pub(crate) struct Unread {
+    /// For the model.
+    pub(crate) text: String,
+    /// `not_read`, or `changed_since_read` when something else changed them meanwhile.
+    code: &'static str,
+}
+
 impl Agent {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn finish_tool_call(
@@ -310,7 +318,9 @@ impl Agent {
             && let Some(refusal) = self.refusal_until_read(&prepared)
         {
             self.call_runs(call, false);
-            return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
+            let output = ToolOutput::error(refusal.text);
+            let output = output.with_data(serde_json::json!({"code": refusal.code}));
+            return Ok(BuiltinPrepared::Finish(output));
         }
         let mut options = self.execution.clone();
         if let Some(cancel) = cancel {
@@ -534,7 +544,7 @@ impl Agent {
     /// deletes text it did not write out needs every such file read, as the file is now: a read
     /// from before something else changed it would let the call erase a change nobody showed the
     /// model.
-    fn refusal_until_read(&self, prepared: &recode_tools::PreparedCall) -> Option<String> {
+    fn refusal_until_read(&self, prepared: &recode_tools::PreparedCall) -> Option<Unread> {
         let required = prepared.requires_prior_read_paths(|id| {
             self.previewed_reviews
                 .lock()
@@ -544,20 +554,23 @@ impl Agent {
     }
 
     /// Why these existing files may not be replaced yet, if they may not.
-    pub(crate) fn refusal_until_paths_read(&self, required: &[PathBuf]) -> Option<String> {
+    pub(crate) fn refusal_until_paths_read(&self, required: &[PathBuf]) -> Option<Unread> {
         let unread = self.unread_paths(required);
         if !unread.is_empty() {
-            return Some(format!(
+            let text = format!(
                 "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
                 self.quoted_names(&unread)
-            ));
+            );
+            let code = "not_read";
+            return Some(Unread { text, code });
         }
         let changed = self.changed_since_read(required);
-        (!changed.is_empty()).then(|| {
-            format!(
+        (!changed.is_empty()).then(|| Unread {
+            text: format!(
                 "Read {} again with read_file before overwriting or deleting it: it has changed since you read it. Keep what changed unless you were asked to remove it; nothing was written. If read_file can no longer read it, move it aside with a command first.",
                 self.quoted_names(&changed)
-            )
+            ),
+            code: "changed_since_read",
         })
     }
 

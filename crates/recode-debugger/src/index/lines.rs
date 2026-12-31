@@ -79,8 +79,9 @@ impl Writer<'_> {
                 message,
                 label,
             } => self.turn_begins(at, &run, message.as_deref(), &label)?,
-            What::TurnEnd { run, state, .. } => {
+            What::TurnEnd { run, state, code } => {
                 let turn = self.end(&turn_key(&run), at, state_of(state))?;
+                self.reason(turn, code.as_deref())?;
                 self.end_all_of(turn, at)?;
                 self.live.progress.turn = None;
                 self.live.progress.is_in_turn = false;
@@ -285,8 +286,9 @@ impl Writer<'_> {
                 let event = self.begin(&helper_key(by), new)?;
                 self.live.actors.entry(by).or_default().event = Some(event);
             }
-            What::HelperEnd { state, .. } => {
-                self.end(&helper_key(by), at, state_of(state))?;
+            What::HelperEnd { state, code } => {
+                let helper = self.end(&helper_key(by), at, state_of(state))?;
+                self.reason(helper, code.as_deref())?;
                 self.live.actors.remove(&by);
             }
             What::Start { .. } => self.project_began(at, &what)?,
@@ -427,6 +429,16 @@ impl Writer<'_> {
         let turn = self.begin(&turn_key(run), new)?;
         self.note_turn(turn, at, run, true)?;
         self.live.progress.turn = Some((turn, run.to_owned()));
+        Ok(())
+    }
+
+    /// Note why `event` ended as it did, if there is a reason. The first one counts.
+    pub(super) fn reason(&self, event: Option<i64>, code: Option<&str>) -> Result<()> {
+        if let (Some(event), Some(code)) = (event, code) {
+            self.db
+                .prepare_cached("INSERT OR IGNORE INTO reasons (event, code) VALUES (?1, ?2)")?
+                .execute(params![event, code])?;
+        }
         Ok(())
     }
 

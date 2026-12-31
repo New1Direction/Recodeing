@@ -220,7 +220,7 @@ pub enum What<'a> {
     /// A process of it ended.
     Command {
         id: Text<'a>,
-        /// `sandbox` or `outside`.
+        /// `sandbox`, `online` for one in it that could reach the network, or `outside`.
         place: Text<'a>,
         /// What it was for, when no call says that.
         #[serde(default, skip_serializing_if = "str::is_empty")]

@@ -109,6 +109,14 @@ impl Index {
         Ok(found.optional()?)
     }
 
+    /// Why a turn or a helper ended as it did, by the code of the error.
+    pub fn reason(&self, event: i64) -> Result<Option<String>> {
+        let mut read = self
+            .db
+            .prepare_cached("SELECT code FROM reasons WHERE event = ?1")?;
+        Ok(read.query_row([event], |row| row.get(0)).optional()?)
+    }
+
     /// What a request carried beside its messages. `None` when nobody recorded it.
     pub fn rest(&self, event: i64) -> Result<Option<RestOf>> {
         let sql = "SELECT o.digest, o.system, o.system_bytes, o.system_at, o.tools, o.tools_bytes, o.tools_at, \

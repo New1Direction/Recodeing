@@ -72,12 +72,32 @@ CREATE TABLE turns (
     is_recorded INTEGER NOT NULL,
     -- Whether the journal has been asked about it since it ended.
     is_settled  INTEGER NOT NULL DEFAULT 0,
+    -- Whether its findings are in the index.
+    is_searched INTEGER NOT NULL DEFAULT 0,
     -- As in its event. All turns are looked at together, and here they stand together.
     start       INTEGER NOT NULL,
     until       INTEGER
 ) STRICT;
 
 CREATE INDEX turns_unsettled ON turns (event) WHERE is_settled = 0;
+CREATE INDEX turns_unsearched ON turns (event) WHERE is_searched = 0;
+
+-- Why a turn or a helper ended as it did, when somebody gave a reason.
+CREATE TABLE reasons (
+    event INTEGER PRIMARY KEY,
+    code  TEXT NOT NULL
+) STRICT;
+
+-- What went wrong in turns that have ended.
+CREATE TABLE findings (
+    id      INTEGER PRIMARY KEY,
+    turn    INTEGER NOT NULL,
+    wrong   INTEGER NOT NULL,
+    event   INTEGER NOT NULL,
+    other   INTEGER,
+    settled INTEGER,
+    amount  INTEGER NOT NULL
+) STRICT;
 
 -- Whose last request was which.
 CREATE TABLE actors (
@@ -152,6 +172,8 @@ CREATE TABLE calls (
     -- A number made from the digest of what came back, when the journal has that.
     output INTEGER
 ) STRICT;
+
+CREATE INDEX calls_by_input ON calls (input);
 
 CREATE TABLE commands (
     event INTEGER PRIMARY KEY,

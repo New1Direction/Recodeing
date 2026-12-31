@@ -1,5 +1,7 @@
 //! What a turn leaves for the debugger: real turns with a scripted model, read back from the recording.
 
+mod commands;
+
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, AgentError};
 use recode_core::config::GateMode;
@@ -711,36 +713,4 @@ async fn what_the_model_was_given_is_named_and_proved() {
     assert_eq!(names, ["core", "project_root", "round_trips"]);
     let tools = given.tools.unwrap();
     assert_eq!(tools.len(), sent.tools.len());
-}
-
-#[tokio::test]
-async fn a_command_has_its_time_and_what_it_used() {
-    let bench = bench(vec![
-        MockStep::tool("execute_command", json!({"command": "sleep 0.2; exit 3"})),
-        MockStep::text("It failed."),
-    ]);
-    let (mut agent, take) = bench.agent(None).await;
-    agent.set_gate_mode(GateMode::Free).unwrap();
-    agent.turn("Run it", |_| {}).await.unwrap();
-    let index = bench.index(&take);
-    let events = events(&index);
-    let command = of(&events, Kind::Command)[0];
-    let tool = of(&events, Kind::Tool)[0];
-    assert_eq!(command.parent, Some(tool.id));
-    assert_eq!(command.state, State::Failed);
-    let (start, end) = (command.start, command.end.unwrap());
-    assert!(
-        (200_000..20_000_000).contains(&(end - start)),
-        "{command:?}"
-    );
-    assert!(tool.start <= start && end <= tool.end.unwrap());
-    let used = index.command(command.id).unwrap().unwrap();
-    assert_eq!(used.exit, Some(3));
-    assert!(used.cpu.unwrap() > 0);
-    if cfg!(target_os = "macos") {
-        assert!(used.peak.unwrap() > 100_000);
-    }
-    // The model is not told, so the same work gives the same requests.
-    let told = serde_json::to_string(&bench.provider.requests()[1]).unwrap();
-    assert!(!told.contains("cpu_us") && !told.contains("started_us"));
 }

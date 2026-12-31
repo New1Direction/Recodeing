@@ -209,6 +209,14 @@ impl Index {
         Ok(events.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The events for which `condition` holds, which can go on with an order and a limit.
+    pub(super) fn those_where(&self, condition: &str, values: &[&dyn ToSql]) -> Result<Vec<Event>> {
+        let sql = format!("SELECT {COLUMNS} WHERE {condition}");
+        let mut read = self.db.prepare_cached(&sql)?;
+        let events = read.query_map(values, event)?;
+        Ok(events.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn last_id(&self) -> Result<i64> {
         let sql = "SELECT coalesce(max(id), 0) FROM events";
         Ok(self.db.query_row(sql, (), |row| row.get(0))?)

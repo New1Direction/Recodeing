@@ -396,11 +396,15 @@ impl Recorder {
         else {
             return;
         };
-        let is_inside = output.data["booth"] == "requested";
+        let place = match (output.data["booth"].as_str(), process["network"].as_str()) {
+            (Some("requested"), Some("allow")) => "online",
+            (Some("requested"), _) => "sandbox",
+            _ => "outside",
+        };
         let exit = output.data["exit_code"].as_i64();
         self.trace.note(What::Command {
             id: self.call_id(call).into(),
-            place: if is_inside { "sandbox" } else { "outside" }.into(),
+            place: place.into(),
             about: "".into(),
             since,
             at,
@@ -590,7 +594,10 @@ fn end_of(output: &ToolOutput) -> (End, Option<String>) {
         .iter()
         .find_map(|name| data[*name].as_str());
     let named = named.filter(|code| code.len() <= 64).map(str::to_owned);
-    if is("cancelled") || output.text() == crate::agent::NOT_RUN {
+    if output.text() == crate::agent::NOT_RUN {
+        return (End::Stopped, Some("not_run".to_owned()));
+    }
+    if is("cancelled") {
         return (End::Stopped, named);
     }
     if is("outcome_unknown") {

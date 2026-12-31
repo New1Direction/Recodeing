@@ -333,6 +333,7 @@ impl Writer<'_> {
             let at = ended.or(known.until).unwrap_or(last).max(known.start);
             self.change_end(turn, at, state)?;
         }
+        self.reason(Some(turn), run.error_code.as_deref())?;
         // The next start can still find out how the calls of an interrupted run ended.
         if state != State::Unknown || run.seq < self.live.progress.run {
             self.is_settled(turn)?;

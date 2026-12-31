@@ -256,7 +256,11 @@ impl Chat {
                 "find . -name .git -prune -exec rm -rf {} + ; find . -type d -empty -delete";
             sh(copy, &format!("{clean}; rm -rf {ignored}"));
             sh(&made, "find . -type d -empty -delete");
-            let differ = format!("diff -r '{}' '{}'", copy.display(), made.display());
+            let differ = format!(
+                "diff -r --no-dereference '{}' '{}'",
+                copy.display(),
+                made.display()
+            );
             sh(&self.folder, &differ);
             let listed = "find . -type l -exec ls -l {} + | sed 's/.* \\./\\./' | sort; \
                           find . -type f -perm -u+x | sort";
