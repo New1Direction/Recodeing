@@ -98,6 +98,20 @@ test("one branch gets what was written, with the model, the effort and the tools
   assert.equal(page.sheet(), null, "the sheet is gone when they have started");
 });
 
+test("a branch is called by the first words that it was told", async () => {
+  const nameOf = async (told) => {
+    const page = await opened();
+    await page.write(page.field("What should it do?"), told);
+    await page.agree();
+    await page.pressIn("Start 1 branch");
+    return page.sent[0].branches[0].name;
+  };
+  assert.equal(await nameOf("Round once.\nOnly on the sum of the cart."), "Round once.");
+  assert.equal(await nameOf("Fix the total of order 4417. The tax is rounded once, on the whole cart."), "Fix the total of order 4417. The tax is rounded once, on…");
+  assert.equal(await nameOf("Look at\ttax.mjs"), "Look at tax.mjs", "a name stands in one line");
+  assert.equal(await nameOf("x".repeat(80)), `${"x".repeat(59)}…`);
+});
+
 test("several branches each have a way of their own, on top of what all of them do", async () => {
   const page = await opened();
   await page.pressIn("5");

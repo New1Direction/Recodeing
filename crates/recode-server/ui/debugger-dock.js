@@ -9,6 +9,9 @@
   /** Below this width the list of steps is one of the tabs. */
   const NARROW = 640;
   const LEAST_HEIGHT = 260;
+  /** The height of its bar, and what the list and the details have at least while the person has not divided it. */
+  const BAR = 41;
+  const LEAST_BELOW = 165;
   /** What always stays of the chat below. */
   const LEAST_CHAT = 150;
   /** How long the details wait for the next step while many go by, in milliseconds. */
@@ -337,7 +340,8 @@
       const most = Math.max(LEAST_HEIGHT, column - LEAST_CHAT);
       const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column * 0.62)));
       node.style.height = settings.isFolded ? "" : `${Math.round(height)}px`;
-      node.style.setProperty("--dbg-lanes", `${(shareOf(settings.lanes || 0.46) * 100).toFixed(1)}%`);
+      const usual = Math.min(0.46, 1 - LEAST_BELOW / (height - BAR));
+      node.style.setProperty("--dbg-lanes", `${(shareOf(settings.lanes || usual) * 100).toFixed(1)}%`);
       below.style.setProperty("--dbg-split", `${(settings.split * 100).toFixed(1)}%`);
       node.classList.toggle("is-folded", settings.isFolded);
       fold.replaceChildren(picture(settings.isFolded ? "unfold" : "fold"));

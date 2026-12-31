@@ -24,6 +24,23 @@
   };
   const text = (one) => make("p", "dbg-aside", one);
 
+  /** Has `box` hold these parts, in this order. One that is there already stays where it is, with its keys, with what is
+   *  selected in it, and with a press on it that has only just begun. */
+  function place(box, wanted) {
+    for (const one of [...box.childNodes]) if (!wanted.includes(one)) one.remove();
+    for (const [at, one] of wanted.entries()) if (box.childNodes[at] !== one) box.insertBefore(one, box.childNodes[at] ?? null);
+  }
+  /** Keeps the parts of something that is drawn again and again: `(name, shows, make)` makes one anew only when what it
+   *  `shows` is something else. So what is pressed in it has to look up what it is about. */
+  function steady() {
+    const parts = new Map();
+    return (name, shows, anew) => {
+      const now = JSON.stringify(shows);
+      if (parts.get(name)?.now !== now) parts.set(name, { now, part: anew() });
+      return parts.get(name).part;
+    };
+  }
+
   /** The parts that the person folded or opened themselves, by name. They stay so in the next step, too. */
   const folded = new Map();
 
@@ -290,5 +307,5 @@
     return show;
   }
 
-  globalThis.RecodeDebuggerParts = { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, unknowns, fileChange, fileTick, outcome, tick, amount, inFives, percent, shares, table, following };
+  globalThis.RecodeDebuggerParts = { make, press, text, place, steady, fold, section, line, lines, facts, code, longText, fields, pieces, unknowns, fileChange, fileTick, outcome, tick, amount, inFives, percent, shares, table, following };
 })();

@@ -250,3 +250,20 @@ test("a list that was hidden shows the step at hand once it is seen again", asyn
   page.sized(box, 300);
   assert.equal(box.scrollTop, 0);
 });
+
+test("in a low window the timeline leaves enough of the details to be read", async () => {
+  const page = await withChat();
+  await page.toggle();
+  const dock = page.dock();
+  const set = {};
+  dock.style.setProperty = (name, value) => { set[name] = value; };
+  /** The part of the timeline when the chat has this height. */
+  const share = async (height) => {
+    dock.parentElement.clientHeight = height;
+    await page.press("Show only the timeline");
+    await page.press("Show the steps");
+    return set["--dbg-lanes"];
+  };
+  assert.equal(await share(800), "46.0%");
+  assert.equal(await share(460), "32.4%", "165 of 244 pixels are for what is below it");
+});

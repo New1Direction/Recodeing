@@ -6,7 +6,7 @@
   const Time = globalThis.RecodeDebuggerTime;
   const Words = globalThis.RecodeDebuggerWords;
   const Data = globalThis.RecodeDebuggerData;
-  const { make, press, text, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, place, steady, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
   const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
 
@@ -49,10 +49,11 @@
   }
 
   /** What a branch is doing just now. */
-  function nowOf({ state, doing }) {
+  function nowOf({ state, doing, totals, is_made: isMade }) {
     if (state === "preparing") return "Getting its copy";
     if (state === "checking") return "Running the check";
-    if (!doing) return "Beginning";
+    if (isMade) return "Keeping what it changed";
+    if (!doing) return totals ? "Working" : "Beginning";
     const { title, about } = Words.named({ ...doing, state: "open", by: 0 });
     return `${title} ${about}`.trim();
   }
@@ -103,7 +104,7 @@
       ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
       ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],
       ["Cost", ...of((it) => [Words.money(it.cost_micro_usd), false]), "By the price list and the tokens that the provider reported. The provider does not report a cost."],
-      ["Limit", ...(branch.limit_micro_usd === null ? none : [Words.money(branch.limit_micro_usd), false]), "What it can spend, with room for the most that its next request can cost. A request is only sent when as much is left."],
+      ["Limit", ...(!branch.limit_micro_usd ? none : [Words.money(branch.limit_micro_usd), false]), "What it can spend, with room for the most that its next request can cost. A request is only sent when as much is left."],
       ["Read", ...of((it) => tokens(it.input))],
       ["From the cache", ...of((it) => (it.cache_read === 0 ? ["0", true] : known(it.cache_read, (value) => `${Words.tokens(value)} tokens`)))],
       ["Wrote", ...of((it) => tokens(it.output))],
@@ -261,10 +262,19 @@
       if (isNeeded === Boolean(chat.line)) return;
       if (!isNeeded) return leaveLine(chat);
       chat.line = new AbortController();
+      goOnWithTime(chat, chat.line);
       void Data.follow(`${Data.placeOf(chat.seat.take)}/branches/live`, ({ groups = [], message = "" }) => {
         chat.trouble = message;
         take(chat, groups);
       }, chat.line.signal);
+    }
+    /** The time of those at work goes on, also when nothing else is new. */
+    function goOnWithTime(chat, line) {
+      setTimeout(() => {
+        if (chat.line !== line) return;
+        if (isShown(chat) && node.isConnected && !document.hidden) draw();
+        goOnWithTime(chat, line);
+      }, 1000);
     }
     function leaveLine(chat) {
       chat.line?.abort();
@@ -355,8 +365,12 @@
         press("button btn-xs", () => { if (chat.seat.picked) void hands.fork(chat.seat.picked); }, "Fork from this step…"));
     }
 
+    /** What a group can be told to do, and whether it can just now. */
+    const canDo = (group) => ({ compare: canCompare(group), stop: isAtWork(group), goOn: !isAtWork(group) && group.branches.some(({ state }) => HALTED.includes(state)), forget: !isAtWork(group) });
+
     function head(chat, group) {
       const { groups } = chat;
+      const can = canDo(group);
       const nameOf = (one) => `${branches(one.branches.length)} from step ${one.event}, ${Time.timeOfDay(one.made_ms * 1000, 60_000_000)}`;
       const step = press("dbg-link", () => toStart(chat, group), `Step ${group.event}`);
       let name = make("h3", "", branches(group.branches.length), " from ", step);
@@ -371,19 +385,21 @@
         });
         name = make("div", "dbg-which", choice, step);
       }
-      const isBusy = isAtWork(group);
+      const best = ({ branches: all }) => all.filter(({ take }) => take).sort(byBest)[0];
       return make("div", "dbg-head-line",
         name, make("span", "dbg-room"),
-        canCompare(group) && press("button tiny", () => { void compare(chat, group, group.branches.filter(({ take }) => take).sort(byBest)[0]); }, "Compare…"),
-        isBusy && press("button tiny", () => { void stop(chat, group); }, "Stop all"),
-        !isBusy && group.branches.some(({ state }) => HALTED.includes(state)) && press("button tiny", () => goOn(chat, group), "Go on…"),
-        !isBusy && press("button quiet tiny", () => forget(chat, group), "Delete…"));
+        can.compare && press("button tiny", () => { void compare(chat, current(chat), best(current(chat))); }, "Compare…"),
+        can.stop && press("button tiny", () => { void stop(chat, group); }, "Stop all"),
+        can.goOn && press("button tiny", () => goOn(chat, current(chat)), "Go on…"),
+        can.forget && press("button quiet tiny", () => forget(chat, group), "Delete…"));
     }
+
+    /** How many of the group there are of each sort of result. */
+    const countsOf = (group) => Object.keys(SORTS).map((sort) => [sort, group.branches.filter((one) => sort === "all" || resultOf(one)[0] === sort).length]);
 
     /** What of the group is shown: all, or one sort of result. */
     function filters(chat, group) {
-      const counts = Object.keys(SORTS).map((sort) => [sort, group.branches.filter((one) => sort === "all" || resultOf(one)[0] === sort).length]);
-      const box = make("div", "rebot-mode-seg", ...counts.filter(([sort, count]) => sort === "all" || count).map(([sort, count]) => {
+      const box = make("div", "rebot-mode-seg", ...countsOf(group).filter(([sort, count]) => sort === "all" || count).map(([sort, count]) => {
         const button = press("rebot-mode-opt", () => { chat.filter = sort; draw(); }, `${SORTS[sort]} ${count}`);
         button.classList.toggle("is-active", chat.filter === sort);
         button.setAttribute("aria-pressed", String(chat.filter === sort));
@@ -467,6 +483,7 @@
     }
 
     let page = null;
+    const part = steady();
 
     /** One branch, in place of the table. */
     async function drawBranch(chat, group, branch) {
@@ -485,8 +502,8 @@
         compare: branch.take && canCompare(group) ? () => { void compare(chat, group, branch); } : null,
       };
       const key = `${group.id} ${branch.n}`;
-      if (page?.key !== key) page = { key, ...globalThis.RecodeDebuggerBranch.page(hands) };
-      page.show(chat.seat, group, branch, does, chat.refused);
+      if (page?.key !== key) page = { key, ...globalThis.RecodeDebuggerBranch.page() };
+      page.show(group, branch, does, chat.refused);
       if (node.firstElementChild !== page.node) node.replaceChildren(page.node);
     }
 
@@ -500,16 +517,15 @@
       const open = group.branches.find(({ n }) => n === chat.open);
       if (open) return void drawBranch(chat, group, open).catch((failure) => node.replaceChildren(wrong(`This could not be opened. ${failure.message}`)));
       page = null;
-      const parts = [
-        head(chat, group), chat.trouble && wrong(chat.trouble), chat.refused && wrong(chat.refused), group.error && wrong(group.error),
-        make("div", "dbg-crew-line", make("p", "dbg-aside", [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ")), filters(chat, group)), meter(group),
-      ].filter(Boolean);
-      // The table stays where it is: a row that has the keys would lose them if it were put in anew.
-      const list = drawTable(chat, group);
-      if (list.parentNode === node) {
-        while (node.firstChild !== list) node.firstChild.remove();
-        list.before(...parts);
-      } else node.replaceChildren(...parts, list);
+      const { id, spent_micro_usd: spent, ceiling_micro_usd: most } = group;
+      const progress = [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ");
+      const line = part("line", 0, () => make("div", "dbg-crew-line"));
+      place(line, [part("progress", progress, () => make("p", "dbg-aside", progress)), part("filters", [id, chat.filter, countsOf(group)], () => filters(chat, group))]);
+      place(node, [
+        part("head", [id, groups.map((one) => [one.id, one.branches.length]), canDo(group)], () => head(chat, group)),
+        ...[chat.trouble, chat.refused, group.error].map((what, at) => part(`wrong ${at}`, what || null, () => (what ? wrong(what) : null))),
+        line, part("meter", [spent, most], () => meter(group)), drawTable(chat, group),
+      ].filter(Boolean));
       return undefined;
     }
 

@@ -80,6 +80,13 @@
   flex-wrap: wrap;
 }
 
+/* The buttons go to the next line together. */
+.dbg-does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .dbg-branches h3 .dbg-link {
   color: inherit;
   text-transform: lowercase;

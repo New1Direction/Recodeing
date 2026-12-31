@@ -248,6 +248,69 @@ test("what the check said is shown of one too that reached its limit or failed",
   assert.match(page.said(), /It reached its limit\..*The check passed/);
 });
 
+test("news take nothing away that somebody is about to press or reads", async () => {
+  const all = (cost, more = []) => group([working(1, { totals: totals({ cost_micro_usd: cost }) }), waiting(2), ...more], { state: "working" });
+  const page = await opened([all(10_000)]);
+  const button = (name) => page.button(name, page.dock());
+  /** Whether the same things are still there after news, and the keys too. */
+  const stays = async (find, news) => {
+    const before = find();
+    assert.ok(before.every(Boolean));
+    before[0].focus();
+    page.made.goesOn(news);
+    await page.pass(200);
+    assert.deepEqual(find().map((one, at) => one === before[at]), before.map(() => true));
+    assert.equal(page.document.activeElement, before[0]);
+  };
+  await stays(() => [button("Stop all"), button("All 2")], all(20_000));
+  assert.match(page.said(), /\$0\.02 of \$0\.50 spent/);
+  page.made.goesOn(all(20_000, [branch(3)]));
+  await page.pass(200);
+  assert.ok(button("All 3") && button("Passed 1"), "what is new in them is there");
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  await stays(() => [button("Stop"), page.dock().querySelector(".dbg-said p")], all(30_000));
+  assert.match(page.said(), /\$0\.0300/);
+  // It is done now, so that there is nothing to stop. The keys are not lost with that.
+  page.made.goesOn(group([branch(1), waiting(2)], { state: "working" }));
+  await page.pass(200);
+  assert.equal(button("Stop"), undefined);
+  assert.equal(words(page.document.activeElement), "All branches");
+});
+
+test("the time of a branch at work goes on without news, and only while somebody sees it", async () => {
+  const begun = 1_798_000_000_000;
+  const page = await opened([group([working(1, { started_ms: begun })], { state: "working" })]);
+  const clock = page.of("Date");
+  const drawn = [];
+  clock.now = () => (drawn.push(1), begun + 65_000);
+  await page.pass(1100);
+  assert.equal(page.cells()[0].at(-2), "1 min 5 s");
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  clock.now = () => begun + 80_000;
+  await page.pass(1100);
+  assert.match(page.said(), /Time\s*1 min 20 s so far/);
+  await page.press("Step");
+  clock.now = () => (drawn.push(1), begun + 90_000);
+  drawn.length = 0;
+  await page.pass(5000);
+  assert.deepEqual(drawn, [], "another tab is open");
+});
+
+test("a branch whose agent is between two steps is not said to begin", async () => {
+  const at = (more) => working(1, { doing: null, ...more });
+  const page = await opened([group([at({ totals: null }), at({ n: 2 }), at({ n: 3, is_made: true })], { state: "working" })]);
+  assert.deepEqual(page.cells().map((row) => row[1]), ["Beginning", "Working", "Keeping what it changed"]);
+});
+
+test("a branch that only had its check has no limit to speak of", async () => {
+  const page = await opened([group([branch(1, { limit_micro_usd: 0 })])]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.doesNotMatch(page.said(), /Limit/);
+});
+
 test("how long an interrupted branch worked is not known when nobody saw its end", async () => {
   const page = await opened([group([branch(1), branch(2, { state: "interrupted", ended_ms: null, verdict: null })], { state: "interrupted" })]);
   const times = page.rows().map((row) => words(row.querySelectorAll("td").at(-2)));

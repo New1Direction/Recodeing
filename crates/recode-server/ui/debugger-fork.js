@@ -7,6 +7,8 @@
   const { make, press, text, line, unknowns, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
   const COUNTS = [1, 5, 10, 30];
+  /** The most letters in a name that is made from an instruction. */
+  const LONGEST = 60;
   /** What a branch may spend when nobody knows what the chat itself cost from there. */
   const UNKNOWN_COST = 500_000;
   const CENT = 10_000;
@@ -50,6 +52,13 @@
   ];
 
   const branches = (count) => Words.many(count, "branch", "branches");
+  /** The first line of `told`, or its first words. */
+  function shortOf(told) {
+    const line = told.split("\n", 1)[0].replace(/\s+/g, " ").trim();
+    if (line.length <= LONGEST) return line;
+    const words = line.slice(0, LONGEST - 1);
+    return `${words.includes(" ") ? words.slice(0, words.lastIndexOf(" ")) : words}…`;
+  }
   const dollars = (micro) => globalThis.RecodeDollars.text(micro, "exact");
 
   /** What each of `count` branches can spend of a limit. The most that a next request can cost, `room`, stands aside for as many as
@@ -289,7 +298,7 @@
         const priced = withModel ?? plan.model;
         if (prices.get(priced)?.has_price === false) throw new Error(`${noPrice(priced)} Choose another model${count > 1 ? ` for branch ${at + 1}` : ""}.`);
         return {
-          name: WAYS.find(([, said]) => said === told)?.[0] ?? told.split("\n", 1)[0].slice(0, 60), instruction: [all, way].filter(Boolean).join("\n\n"),
+          name: WAYS.find(([, said]) => said === told)?.[0] ?? shortOf(told), instruction: [all, way].filter(Boolean).join("\n\n"),
           model: withModel, effort: valueOf(row.effort) ?? valueOf(effort), without: row.tools.without,
         };
       });
