@@ -11,7 +11,8 @@
 //! | [`again`] | Stops branches, has some try again, and deletes a group |
 //! | [`group`], [`file`](mod@file) | What a group is, what it may spend, and where that is written down |
 //! | [`queue`] | Starts the branches of a group when there is room, and sees to it that they end |
-//! | [`agent`] | One branch at work: its folder, its chat, its agent and its check |
+//! | [`agent`], [`said`] | One branch at work: its folder, its chat, its agent and what that says |
+//! | [`check`] | The project's check on what a branch made |
 //! | [`numbers`] | What a branch does and has used, from the index of its chat |
 //! | [`live`] | Tells the page what is new |
 //! | [`compare`] | How the branches differ, and bringing one into the project |
@@ -30,6 +31,7 @@
 mod again;
 mod agent;
 mod begin;
+mod check;
 mod compare;
 mod file;
 mod group;
@@ -37,6 +39,7 @@ mod live;
 mod numbers;
 mod plan;
 mod queue;
+mod said;
 
 use super::back::Said;
 use super::viewed::lock;
@@ -105,14 +108,14 @@ pub(super) struct Branches {
 }
 
 /// What holds for every branch.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Rules {
     /// How long one may work.
     longest: Duration,
     /// How soon a group that waits for room looks again.
     look_again: Duration,
     /// What this computer is short of for one more, when its files are in this folder.
-    short_of: Arc<dyn Fn(&Path) -> Option<Waits> + Send + Sync>,
+    short_of: fn(&Path) -> Option<Waits>,
 }
 
 impl Default for Rules {
@@ -120,7 +123,7 @@ impl Default for Rules {
         Self {
             longest: Duration::from_secs(45 * 60),
             look_again: Duration::from_secs(3),
-            short_of: Arc::new(short_of),
+            short_of,
         }
     }
 }
@@ -149,7 +152,7 @@ impl Default for Branches {
 
 impl Branches {
     fn rules(&self) -> Rules {
-        lock(&self.rules).clone()
+        *lock(&self.rules)
     }
 
     fn is_closing(&self) -> bool {
@@ -184,12 +187,12 @@ impl Branches {
 impl Branches {
     /// Has every group find that this computer is short of something: `memory`, `disk` or nothing.
     pub(super) fn is_short_of(&self, what: Option<&str>) {
-        let waits = what.map(|what| match what {
-            "disk" => Waits::Disk,
-            _ => Waits::Memory,
-        });
         let mut rules = lock(&self.rules);
-        rules.short_of = Arc::new(move |_| waits);
+        rules.short_of = match what {
+            None => |_| None,
+            Some("disk") => |_| Some(Waits::Disk),
+            Some(_) => |_| Some(Waits::Memory),
+        };
         rules.look_again = Duration::from_millis(20);
     }
 

@@ -7,41 +7,36 @@
 //!
 //! # Limits
 //!
-//! - The check runs on the folder as the agent left it, and what it changes there is not part of the branch. The agent
-//!   can have changed what the check does.
 //! - A process that the agent left behind when it ended by itself is ended with it only when it is in the agent's group
 //!   and keeps the agent's output open.
 //! - An agent that was killed in the middle of a request leaves a cost that nobody knows.
 
+use super::check::check;
 use super::group::{Branch, Group, State};
 use super::numbers::numbers;
 use super::queue::AtWork;
+use super::said::{Ended, Heard, Why, ended, listen};
 use super::{canonical, file, sentence};
 use crate::Shared;
-use crate::booth_check;
 use crate::changes_api::branch::{End, Of, end};
 use crate::debugger_api::viewed::now;
 use crate::leash::Leash;
-use crate::program_lines::Lines;
 use crate::project_fs::truncate_chars;
 use crate::run_access::Access;
 use crate::stop_signal::StopSignal;
-use crate::worktree_api::verify::launcher;
 use futures_util::future::{FusedFuture as _, FutureExt as _};
 use recode_core::dollars::{micro_usd, plain};
-use recode_core::{CancellationToken, MessageId, ModelRef, TakeId};
+use recode_core::{MessageId, ModelRef, TakeId};
 use recode_ffi::{CloneLimits, clone_tree};
-use recode_line::{ContentBlock, OutMessage, Parsed, ResultLine, parse_out_line};
 use recode_store::{CeilingSpend, Store};
 use recode_tape::redact::redact_string;
-use recode_tools::{Booth, ExecutionOptions};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-use tokio::process::{Child, ChildStderr, ChildStdout, Command};
+use std::time::Duration;
+use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 
 pub(super) const UNKNOWN_COST: &str = "Nobody knows what its chat has cost, because a request was cut off, so it cannot be \
@@ -58,10 +53,8 @@ const COPY: CloneLimits = CloneLimits {
     entries: 2_000_000,
     copied_bytes: 8 * 1024 * 1024 * 1024,
 };
-/// How much is kept of what it said and of its errors, in characters, and of what a check printed, in bytes.
+/// How much is kept of what it said, in characters.
 const MOST_SAID: usize = 400;
-const MOST_ERRORS: usize = 2_000;
-const MOST_PRINTED: usize = 4 * 1024;
 /// How many files are named that nobody has a copy of.
 const MOST_MISSING: usize = 20;
 
@@ -111,27 +104,6 @@ struct One<'a> {
     /// Whether its agent was at work, so that it can have cost something.
     has_begun: AtomicBool,
 }
-
-/// Why an agent was made to end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Why {
-    Stopped,
-    TimeIsUp,
-    /// It had said its last word, and something kept it.
-    SaidAll,
-}
-
-/// What an agent said.
-#[derive(Default)]
-struct Heard {
-    text: Option<String>,
-    /// Its newest call, for when nothing is recorded.
-    call: Option<Value>,
-    result: Option<ResultLine>,
-    errors: String,
-}
-
-type Ended = (State, Option<String>);
 
 impl One<'_> {
     fn group(&self) -> Result<(Group, Branch), String> {
@@ -420,44 +392,7 @@ impl One<'_> {
             branch.state = State::Checking;
             branch.doing = None;
         });
-        let cancel = CancellationToken::new();
-        let options = ExecutionOptions {
-            booth: Booth::Required,
-            launcher: launcher(),
-            skip_shell_change_report: true,
-            cancel: Some(cancel.clone()),
-            output_head_bytes: Some(1024),
-            output_tail_bytes: Some(6 * 1024),
-            ..ExecutionOptions::default()
-        };
-        let begun = Instant::now();
-        let (run, folder) = (command.clone(), folder.to_path_buf());
-        let checking = move || booth_check::run(&run, &folder, &options);
-        let mut checking = tokio::task::spawn_blocking(checking);
-        let (ended, is_stopped) = tokio::select! {
-            ended = &mut checking => (ended, false),
-            () = self.stop.stopped() => {
-                cancel.cancel();
-                (checking.await, true)
-            }
-        };
-        let ended = ended.unwrap_or_else(|error| booth_check::Ended::unknown(error.to_string()));
-        let (state, why) = match ended.passed {
-            _ if is_stopped => ("unknown", Some("It was stopped.".to_owned())),
-            Some(true) => ("passed", None),
-            Some(false) => ("failed", None),
-            None => ("unknown", ended.why),
-        };
-        let printed = redact_string(&ended.output).0;
-        let wall = u64::try_from(begun.elapsed().as_millis()).ok();
-        let verdict = json!({
-            "state": state,
-            "command": command,
-            "exit": ended.exit,
-            "wall_ms": wall,
-            "text": end_of(&printed, MOST_PRINTED),
-            "why": why,
-        });
+        let (verdict, is_stopped) = check(command, folder, self.stop).await;
         self.at_work
             .branch(self.n, |branch| branch.verdict = Some(verdict));
         is_stopped
@@ -484,86 +419,6 @@ fn told(end: &End, missing: &[String]) -> Value {
         "tests": names(&end.tests),
         "missing": missing,
     })
-}
-
-/// What an end was, by what the agent said and how it went.
-fn ended(heard: &Heard, why: Option<Why>, status: Option<i32>, longest: Duration) -> Ended {
-    let minutes = longest.as_secs() / 60;
-    match (why, &heard.result) {
-        (Some(Why::Stopped), _) => (State::Stopped, None),
-        (Some(Why::TimeIsUp), _) => {
-            let why = format!("It was stopped after {minutes} minutes, the most for one branch.");
-            (State::Stopped, Some(why))
-        }
-        (_, Some(result)) if !result.is_error => (State::Done, None),
-        (_, Some(result)) => {
-            let why = result.error.clone();
-            let why = why.unwrap_or_else(|| "The agent failed and did not say why.".to_owned());
-            (State::Failed, Some(why))
-        }
-        (_, None) => {
-            let said = heard.errors.trim().lines().next_back().unwrap_or_default();
-            let status = status.map_or_else(String::new, |status| format!(" with status {status}"));
-            let why = format!("The agent ended{status} before it was done. {said}");
-            (State::Failed, Some(why.trim().to_owned()))
-        }
-    }
-}
-
-/// Reads everything that it says until both of its outputs are closed.
-async fn listen(
-    (stdout, stderr): (Option<ChildStdout>, Option<ChildStderr>),
-    heard: &Mutex<Heard>,
-    has_said_all: &Notify,
-) {
-    let heard = || heard.lock().unwrap_or_else(PoisonError::into_inner);
-    let errors = async {
-        let Some(pipe) = stderr else { return };
-        let mut lines = Lines::new(pipe);
-        while let Some(line) = lines.next().await {
-            let mut heard = heard();
-            let all = format!("{}{}\n", heard.errors, line.text);
-            heard.errors = end_of(&all, MOST_ERRORS).to_owned();
-        }
-    };
-    let work = async {
-        let Some(pipe) = stdout else { return };
-        let mut lines = Lines::new(pipe);
-        let mut number = 0;
-        while let Some(line) = lines.next().await {
-            number += 1;
-            let Ok(Parsed::Known(said)) = parse_out_line(&line.text, number) else {
-                continue;
-            };
-            match *said {
-                OutMessage::Result(result) => {
-                    heard().result = Some(result);
-                    has_said_all.notify_one();
-                }
-                OutMessage::Assistant(said) if said.parent_tool_use_id.is_none() => {
-                    let mut heard = heard();
-                    for block in said.message.content {
-                        match block {
-                            ContentBlock::Text { text } => heard.text = Some(text),
-                            ContentBlock::ToolUse { name, .. } => {
-                                let call = json!({ "kind": "tool", "name": name, "label": "" });
-                                heard.call = Some(call);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    };
-    tokio::join!(errors, work);
-}
-
-/// The last `most` bytes of `text`, or fewer: no letter is cut in two.
-fn end_of(text: &str, most: usize) -> &str {
-    let from = text.len().saturating_sub(most);
-    &text[text.ceil_char_boundary(from)..]
 }
 
 async fn blocking<T: Send + 'static>(

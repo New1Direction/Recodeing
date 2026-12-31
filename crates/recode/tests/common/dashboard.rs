@@ -45,12 +45,10 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
             .await;
         return;
     };
-    let last = request["messages"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
-        .clone();
+    // The program can say something of its own after what the person said.
+    let mut messages = request["messages"].as_array().unwrap().iter();
+    let last = messages.rfind(|message| message["role"] == "user");
+    let last = last.unwrap().clone();
     let model = request["model"].clone();
     requests.lock().unwrap().push(request);
     let last = last["content"].to_string();

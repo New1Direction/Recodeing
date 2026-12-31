@@ -204,10 +204,7 @@ async fn the_check_runs_on_what_a_branch_made_and_leaves_nothing_in_it() {
         "{failed}"
     );
     assert_eq!(passed["command"], check);
-    assert!(
-        passed["text"].as_str().unwrap().contains("looking\ngood"),
-        "{passed}"
-    );
+    assert_eq!(passed["text"], "looking\ngood");
     assert!(passed["wall_ms"].is_u64() && passed["why"].is_null());
     assert_eq!(
         verdict(2),
