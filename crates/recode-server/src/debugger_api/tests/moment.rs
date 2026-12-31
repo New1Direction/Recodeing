@@ -221,6 +221,28 @@ async fn files_that_git_converts_can_be_written_out_at_every_step() {
     chat.proves_every_step(work).await;
 }
 
+/// Git only knows of a file whether it can be run. Which other permission bits files have is a setting of the person.
+/// In a process of its own for each, because a process has only one.
+#[test]
+fn the_same_holds_for_people_whose_files_are_more_open_or_private() {
+    let names = [
+        "a_clean_project_can_be_written_out_at_every_step",
+        "files_that_git_converts_can_be_written_out_at_every_step",
+    ];
+    let names = names.map(|name| format!("debugger_api::tests::moment::{name}"));
+    for umask in ["002", "077"] {
+        let run = Command::new("sh")
+            .args(["-c", "umask \"$0\" && exec \"$@\"", umask])
+            .arg(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .args(&names)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(said.contains("2 passed"), "umask {umask}: {said}");
+    }
+}
+
 /// The project names a program that Git is to run for some files. It leaves a trace when it runs.
 #[tokio::test]
 async fn a_program_that_a_filter_names_is_never_started() {

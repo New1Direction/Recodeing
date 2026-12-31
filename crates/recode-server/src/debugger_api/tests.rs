@@ -75,8 +75,7 @@ fn git(project: &Path, script: &str) -> String {
         .current_dir(project)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        // Which permission bits a new file gets is a setting of the person who runs this.
-        .args(["-ec", &format!("umask 022; {script}")])
+        .args(["-ec", &script])
         .output()
         .unwrap();
     let error = String::from_utf8_lossy(&done.stderr);
@@ -153,7 +152,7 @@ impl Recorded {
         git(
             &project,
             "if git config --get-regexp '^filter' > /dev/null 2>&1; then exit; fi
-            find . -name '.gi[t]' -prune -o -exec touch -h -t 202601010000 {} +
+            find . -name '.gi[t]' -prune -o -exec touch -h -t 202601010000 {} + 2> /dev/null || true
             git update-index -q --refresh > /dev/null 2>&1 || true",
         );
 

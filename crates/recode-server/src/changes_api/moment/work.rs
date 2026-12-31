@@ -170,7 +170,6 @@ impl Work {
 
     /// The permission bits that the files and their folders get.
     fn modes(&self) -> Modes {
-        const USUAL: [u32; 2] = [0o644, 0o755];
         let mut disk = Disk::new(&self.project);
         let mut files = Vec::new();
         for (path, Wanted { part, .. }) in &self.files {
@@ -179,12 +178,11 @@ impl Work {
                 _ => None,
             };
             if let Kind::File { runs, bits } = Kind::of(part) {
-                let usual = USUAL[usize::from(runs == Some(true))];
-                files.push((path.clone(), bits.or(now).unwrap_or(usual) & GIVEN));
+                files.push((path, runs == Some(true), bits.or(now)));
             }
         }
         let mut folders: BTreeMap<PathBuf, u32> = disk.into_folders().collect();
-        let top = folder_bits(&self.project).unwrap_or(USUAL[1]);
+        let top = folder_bits(&self.project).unwrap_or(0o755);
         for path in self.files.keys() {
             let above = path.ancestors().skip(1);
             let above: Vec<&Path> = above.filter(|path| !path.as_os_str().is_empty()).collect();
@@ -194,6 +192,42 @@ impl Work {
                 outer = *folders.entry(folder.to_path_buf()).or_insert(outer & 0o777);
             }
         }
+        let files = files.into_iter().map(|(path, runs, bits)| {
+            let folder = path.parent().and_then(|folder| folders.get(folder));
+            let bits = bits.unwrap_or_else(|| as_open_as(*folder.unwrap_or(&top), runs));
+            (path.clone(), bits & GIVEN)
+        });
+        let files: Vec<(PathBuf, u32)> = files.collect();
         Modes::of(files.into_iter(), folders.into_iter())
+    }
+}
+
+/// The permission bits of a file of which only one is known: whether its owner can run it. Others can do with it what
+/// they can do with its folder, but nobody else than the owner and the group can write.
+fn as_open_as(folder: u32, runs: bool) -> u32 {
+    match runs {
+        true => 0o700 | folder & 0o075,
+        false => 0o600 | folder & 0o064,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_as_open_as_its_folder_and_never_open_to_be_written_by_everyone() {
+        for (folder, file, program) in [
+            (0o755, 0o644, 0o755),
+            (0o775, 0o664, 0o775),
+            (0o700, 0o600, 0o700),
+            (0o750, 0o640, 0o750),
+            (0o2775, 0o664, 0o775),
+            (0o1777, 0o664, 0o775),
+            (0o500, 0o600, 0o700),
+        ] {
+            let bits = [false, true].map(|runs| as_open_as(folder, runs));
+            assert_eq!(bits, [file, program], "{folder:o}");
+        }
     }
 }
