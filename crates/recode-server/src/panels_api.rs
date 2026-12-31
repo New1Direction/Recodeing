@@ -519,7 +519,7 @@ fn name_the_untitled(
 }
 
 fn first_words(text: &str) -> Option<String> {
-    let text = crate::store_api::start_for_a_list(text);
+    let text = crate::history_api::start_for_a_list(text);
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let mut words: String = line.chars().take(MAX_FIRST_WORDS).collect();
     if line.chars().count() > MAX_FIRST_WORDS {

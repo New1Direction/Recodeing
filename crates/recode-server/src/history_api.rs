@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_store::{MAX_QUERY_TERMS, ReelQuery, Store, StoreError, Take, Term};
 use recode_tape::memory::{MemoryPattern, PatternError, memory_file};
-use recode_tape::redact::redact_strict;
+use recode_tape::redact::{redact_strict, redact_string};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -27,6 +27,8 @@ use std::sync::Arc;
 const MOST_LISTED: usize = 50;
 /// A pattern reads one chat after the other, the newest first, and leaves out what is older than these.
 const MOST_READ: usize = 500;
+/// How much of a text is looked at for a list, which shows far less of it.
+const START_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct Asked {
@@ -179,6 +181,12 @@ fn find(
         take: entry.take,
     });
     Ok(with_excerpt.collect())
+}
+
+/// The start of `text` for a list that stands open on a screen, without anything that has the shape of a secret.
+pub(crate) fn start_for_a_list(text: &str) -> String {
+    let clean = redact_string(text.trim_start()).0;
+    redact_strict(&clean[..clean.floor_char_boundary(START_BYTES)])
 }
 
 fn pattern_in(asked: &str) -> Option<&str> {

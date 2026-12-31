@@ -91,9 +91,9 @@ fn a_password_beside_its_name_is_not_in_the_list_of_chats() {
         let preview = super::first_user_preview(&[prompt]).unwrap();
         assert!(!preview.contains("hunter2"), "{preview}");
         assert!(preview.contains("REDACTED"), "{preview}");
-        let title = super::start_for_a_list(text);
+        let title = crate::history_api::start_for_a_list(text);
         assert!(!title.contains("hunter2"), "{title}");
     }
     let plain = "Fix the token count\n and say so";
-    assert_eq!(super::start_for_a_list(plain), plain);
+    assert_eq!(crate::history_api::start_for_a_list(plain), plain);
 }
