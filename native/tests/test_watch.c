@@ -384,14 +384,16 @@ static void test_a_signal_does_not_end_the_wait(void) {
  * Opening and freeing
  * ---------------------------------------------------------------------------------------------- */
 
-static int open_fds(bool *all_close_on_exec) {
+/* How many descriptors are open, and how many of them a program that is started would be given. This one was given some
+ * itself where the tests are run by a service, so only what is added to them says something about a watch. */
+static int open_fds(int *handed_on) {
   int count = 0;
-  *all_close_on_exec = true;
+  *handed_on = 0;
   for (int fd = 3; fd < 4096; fd++) {
     int flags = fcntl(fd, F_GETFD);
     if (flags == -1) continue;
     count++;
-    if (!(flags & FD_CLOEXEC)) *all_close_on_exec = false;
+    if (!(flags & FD_CLOEXEC)) *handed_on += 1;
   }
   return count;
 }
@@ -437,12 +439,11 @@ static void test_only_a_regular_file_is_accepted(void) {
 
 static void test_no_descriptor_is_left_open(void) {
   put(file, O_TRUNC, "text");
-  bool close_on_exec;
-  int before = open_fds(&close_on_exec);
-  CHECK(close_on_exec);
+  int handed_on_before, handed_on;
+  int before = open_fds(&handed_on_before);
   rcn_watch *w = open_watch(file);
-  CHECK(open_fds(&close_on_exec) > before);
-  CHECK(close_on_exec);
+  CHECK(open_fds(&handed_on) > before);
+  CHECK_EQ_INT(handed_on, handed_on_before);
   rcn_watch_free(w);
   for (int round = 0; round < 1000; round++) {
     w = NULL;
@@ -452,7 +453,7 @@ static void test_no_descriptor_is_left_open(void) {
     CHECK(rcn_watch_open(dir, &w) != RCN_OK && rcn_watch_open(other, &w) != RCN_OK);
   }
   CHECK(w == NULL);
-  CHECK_EQ_INT(open_fds(&close_on_exec), before);
+  CHECK_EQ_INT(open_fds(&handed_on), before);
 }
 
 int main(void) {
