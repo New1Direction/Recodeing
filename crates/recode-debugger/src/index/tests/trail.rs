@@ -1,7 +1,9 @@
 //! What led to a failure, and what came of it.
 
+use super::context::{added, answers, calls};
 use super::*;
 use crate::index::Trail;
+use crate::trace::Trace;
 
 fn names(events: &[Event]) -> Vec<String> {
     let name = |event: &Event| format!("{:?} {}", event.kind, event.name);
@@ -231,6 +233,57 @@ fn a_file_that_the_answer_names_comes_first() {
     assert_eq!(said.input.unwrap()["command"], "npm test");
     let answer = said.output.unwrap();
     assert!(answer.is_error && answer.text.contains("is wrong"));
+}
+
+/// Nobody keeps the conversation of a helper. What it asked for and got is in the request after that.
+#[test]
+fn what_a_call_of_a_helper_said_is_in_the_next_request() {
+    let chat = chat();
+    let trace = Trace::open(&chat.folder, &chat.take, std::path::Path::new("/work")).unwrap();
+    trace.note(turn("rn_1"));
+    trace.note(request("rn_1.1", "rn_1", 1, 0, &["ms_1"]));
+    trace.note(reply("rn_1.1"));
+    trace.note(tool("rn_1/a", "rn_1.1", "delegate_investigation"));
+    let helper = trace.helper("rn_1/a", "review", "mock/two", "read it all");
+    let by = helper.by();
+    let messages = [
+        Message::user("Read it all"),
+        calls("read_file", "c1"),
+        answers("c1", "the first"),
+        calls("read_file", "c1"),
+        answers("c1", "the second"),
+    ];
+    // Each request sends on all that was said before, and two calls have the same id.
+    for (step, until) in [(1, 1), (2, 3), (3, 5)] {
+        let id = format!("rn_1.{step}@{by}");
+        let same = if step == 1 { 0 } else { until - 2 };
+        let more = &messages[same..until];
+        let more = more.iter().map(|message| {
+            let text = serde_json::to_value(message).unwrap().to_string();
+            let mut one = added(message);
+            one.4 = trace.keep(&one.0, text.as_bytes());
+            one
+        });
+        let line = request(&id, "rn_1", step, 0, &[]);
+        helper.note(with_messages(line, same, more.collect()));
+        helper.note(reply(&id));
+        if step < 3 {
+            let call = format!("rn_1/c{step}@{by}");
+            helper.note(tool(&call, &id, "read_file"));
+            helper.note(ended(&call, End::Done));
+        }
+    }
+    let index = chat.index();
+    let events = all(&index).into_iter();
+    let read: Vec<_> = events.filter(|event| event.name == "read_file").collect();
+    let said = |n: usize| {
+        let mut call = read[n].clone();
+        call.of = Some("c1".into());
+        let said = index.said(&chat.store, &call).unwrap();
+        (said.input.is_some(), said.output.map(|answer| answer.text))
+    };
+    assert_eq!(said(0), (true, Some("the first".into())));
+    assert_eq!(said(1), (true, Some("the second".into())));
 }
 
 #[test]

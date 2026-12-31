@@ -1,5 +1,6 @@
 //! From the lines of a recording to events.
 
+use super::chain::Chains;
 use super::write::{Actor, CALL_OF_TURN, New, Writer, mark};
 use super::{Changed, LINES_AT_ONCE, Reading, Result, STEP_TIME};
 use crate::event::{Kind, Lane, State};
@@ -407,7 +408,8 @@ impl Writer<'_> {
         label: &str,
     ) -> Result<()> {
         self.live.progress.is_in_turn = true;
-        if self.live.open.contains_key(&turn_key(run)) {
+        if let Some(open) = self.live.open.get(&turn_key(run)) {
+            self.live.progress.turn = Some((open.id, run.to_owned()));
             return Ok(());
         }
         self.before_recorded(run)?;
@@ -592,15 +594,16 @@ impl Writer<'_> {
     /// The last message of a request that has its first `same` in common with the actor's last one, and `added` after
     /// those. `None` when it is not known which those are.
     fn carried(&mut self, actor: &Actor, same: u32, added: &[Added<'_>]) -> Result<Option<i64>> {
+        let chains = Chains(self.db);
         let (mut tip, mut added) = (None, added);
         if same > 0 {
-            let Some(shared) = self.link_at(actor.tip, u64::from(same))? else {
+            let Some(shared) = chains.at(actor.tip, u64::from(same))? else {
                 return Ok(None);
             };
             tip = Some(shared);
         } else if let Some(before) = actor.tip {
             // A process that begins sends the whole conversation, most of which was sent before.
-            let before = self.links_to(before)?;
+            let before = chains.digests(before)?;
             let pairs = before.iter().zip(added);
             let shared = pairs
                 .take_while(|((_, digest), now)| *digest == now.0)
@@ -608,68 +611,12 @@ impl Writer<'_> {
             tip = shared.checked_sub(1).map(|last| before[last].0);
             added = &added[shared..];
         }
-        let mut depth = match tip {
-            None => 0,
-            Some(tip) => self.depth(tip)?,
-        };
-        for Added(digest, message, bytes, sort, at) in added {
+        let mut depth = tip.map_or(Ok(0), |tip| chains.depth(tip))?;
+        for one in added {
             depth += 1;
-            self.db
-                .prepare_cached(
-                    "INSERT INTO links (up, depth, digest, message, bytes, sort, at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                )?
-                .execute(params![
-                    tip,
-                    depth,
-                    digest,
-                    message,
-                    bytes,
-                    sort.number(),
-                    at
-                ])?;
-            tip = Some(self.db.last_insert_rowid());
+            tip = Some(chains.add(tip, depth, one)?);
         }
         Ok(tip)
-    }
-
-    fn depth(&self, link: i64) -> Result<i64> {
-        let mut read = self
-            .db
-            .prepare_cached("SELECT depth FROM links WHERE id = ?1")?;
-        Ok(read.query_row([link], |row| row.get(0))?)
-    }
-
-    /// The link that is `depth` messages from the start, going up from `tip`.
-    fn link_at(&self, tip: Option<i64>, depth: u64) -> Result<Option<i64>> {
-        let mut read = self
-            .db
-            .prepare_cached("SELECT depth, up FROM links WHERE id = ?1")?;
-        let mut at = tip;
-        while let Some(link) = at {
-            let (is, up): (u64, Option<i64>) =
-                read.query_row([link], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            if is <= depth {
-                return Ok((is == depth).then_some(link));
-            }
-            at = up;
-        }
-        Ok(None)
-    }
-
-    /// Every link up to `tip`, the first message first, with its digest.
-    fn links_to(&self, tip: i64) -> Result<Vec<(i64, String)>> {
-        let mut read = self
-            .db
-            .prepare_cached("SELECT digest, up FROM links WHERE id = ?1")?;
-        let (mut links, mut at) = (Vec::new(), Some(tip));
-        while let Some(link) = at {
-            let (digest, up) = read.query_row([link], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            links.push((link, digest));
-            at = up;
-        }
-        links.reverse();
-        Ok(links)
     }
 
     /// The call of a turn by its id, also when it has ended.

@@ -427,12 +427,12 @@ fn told(it: &Looking<'_>, event: &Event, most: usize) -> Answer<Option<Vec<Piece
     let Some(carried) = it.index.carried(it.store, first)? else {
         return Ok(None);
     };
-    let words = carried.messages.iter().zip(0..);
-    let words = words.filter(|(sent, _)| sent.sort == Sort::You).last();
-    let Some((_, place)) = words else {
+    let messages = it.index.messages(&carried, 0, u64::MAX)?;
+    let words = messages.iter().rposition(|sent| sent.sort == Sort::You);
+    let Some(place) = words else {
         return Ok(None);
     };
-    let items = it.index.items(it.store, &carried, place, 1, most)?;
+    let items = it.index.items(it.store, &carried, place as u64, 1, most)?;
     Ok(items.into_iter().next().map(|item| item.pieces))
 }
 

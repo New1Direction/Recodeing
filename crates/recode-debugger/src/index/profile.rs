@@ -6,19 +6,19 @@
 //!   price list, as no provider says what it charged.
 //! - Every request is counted once, in the conversation that sent it. A conversation that goes on from another one does
 //!   not have the requests of that one.
-//! - The critical path is only told of a part with at most [`MOST_EVENTS`] events.
+//! - The critical path is not told when more than [`MOST_EVENTS`] events of one turn are in the part.
 
 use super::path::{Path, Together, Work, Works};
 use super::view::{Between, stored};
 use super::write::ROWS;
 use super::{Index, Result, Totals};
 use crate::event::{Kind, Lane, State};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{OptionalExtension as _, ToSql, params};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 
-/// The longest part of which the path is told.
+/// With more events of one turn than this in a part, its path is not told.
 pub const MOST_EVENTS: u32 = 200_000;
 /// How many kinds of repeated calls are told.
 const MOST_REPEATED: u32 = 50;
@@ -31,6 +31,15 @@ pub(super) const HELPER_LABEL: &str = "SELECT label FROM events WHERE kind = 6 A
 const IN_PART: &str = "e.id BETWEEN ?1 AND ?2 AND e.start >= ?3 AND e.start < ?4";
 const FAILED: &str = "sum(e.state IN (2, 5))";
 const TIME: &str = "sum(max(coalesce(e.until, ?5) - e.start, 0))";
+/// The events `e` with ids from ?1 to ?2, and those with lower ids that went on at the time ?2. In each row of the
+/// timeline that can only be the last one that had begun by then.
+const BEGAN: &str = "events e WHERE e.id BETWEEN ?1 AND ?2";
+const STILL_GOING_ON: &str = "tracks t JOIN events e ON e.id = \
+    (SELECT id FROM events WHERE track = t.track AND start < ?2 ORDER BY start DESC, id DESC LIMIT 1) \
+    WHERE e.id < ?1 AND coalesce(e.until, ?2 + 1) > ?2";
+/// Of a call `e`: when it really began, and when it ended.
+const BEGINS: &str = "coalesce(e.mid, e.start)";
+const ENDS: &str = "max(coalesce(e.until, ?5), coalesce(e.mid, e.start))";
 
 /// Several durations, in microseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -116,7 +125,7 @@ pub struct Profile {
     pub waits: Waits,
     /// `None` when there is too much in the part.
     pub path: Option<Path>,
-    pub together: Option<Together>,
+    pub together: Together,
     pub repeated: Vec<Repeated>,
 }
 
@@ -237,7 +246,6 @@ impl Index {
                 agent.name = helper;
             }
         }
-        let (path, together) = self.path(&part, &turns, now)?.unzip();
         let busy = turns
             .iter()
             .map(|(_, from, until)| until.saturating_sub(*from));
@@ -253,8 +261,8 @@ impl Index {
             agents,
             more_agents,
             waits: self.waits(&part, now)?,
-            path,
-            together,
+            path: self.path(&part, &turns, now)?,
+            together: self.together(&part, now)?,
             repeated: self.repeated(&part, now)?,
         })
     }
@@ -380,25 +388,35 @@ impl Index {
         Ok(turns.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The path through `turns`, and how well what the model asked for at once in the part went. `None` when they have
-    /// too many events.
-    fn path(
-        &self,
-        part: &Between,
-        turns: &[(i64, u64, u64)],
-        now: u64,
-    ) -> Result<Option<(Path, Together)>> {
-        // What the first of the turns began before the part can be in its path.
-        let first = turns.first().map_or(part.first, |(turn, ..)| *turn);
-        let first = first.min(part.first);
-        if part.last.saturating_sub(first) > i64::from(MOST_EVENTS) {
-            return Ok(None);
+    /// The path through `turns`, one turn after another, so that a long conversation takes no more memory than a short
+    /// one. `None` when too much of a turn is in the part.
+    fn path(&self, part: &Between, turns: &[(i64, u64, u64)], now: u64) -> Result<Option<Path>> {
+        let mut path = Path::default();
+        for (turn, from, until) in turns {
+            // While a turn goes on, nothing of the next one has begun.
+            let last = self.last_of(*turn)?.min(part.last);
+            let first = part.first.max(*turn);
+            if last.saturating_sub(first) > i64::from(MOST_EVENTS) {
+                return Ok(None);
+            }
+            // Only the first turn can have begun before the part.
+            let mut works = if part.first > *turn {
+                self.works(STILL_GOING_ON, params![first, stored(*from)])?
+            } else {
+                Vec::new()
+            };
+            works.extend(self.works(BEGAN, params![first, last])?);
+            path.add(Works::new(&works, now).turn(*turn, *from, *until));
         }
-        let mut read = self.db.prepare_cached(
-            "SELECT id, kind, by, coalesce(turn, 0), coalesce(parent, 0), start, mid, until FROM events \
-             WHERE id BETWEEN ?1 AND ?2 AND kind IN (2, 3, 4, 6) ORDER BY id",
-        )?;
-        let works = read.query_map([first, part.last], |row| {
+        Ok(Some(path.finished()))
+    }
+
+    fn works(&self, which: &str, values: &[&dyn ToSql]) -> Result<Vec<Work>> {
+        let mut read = self.db.prepare_cached(&format!(
+            "SELECT e.id, e.kind, e.by, coalesce(e.turn, 0), coalesce(e.parent, 0), e.start, e.mid, e.until \
+             FROM {which} AND e.kind IN (2, 3, 4, 6) ORDER BY e.id"
+        ))?;
+        let works = read.query_map(values, |row| {
             Ok(Work {
                 id: row.get(0)?,
                 kind: Kind::from_number(row.get(1)?).unwrap_or(Kind::Tool),
@@ -410,14 +428,28 @@ impl Index {
                 end: row.get(7)?,
             })
         })?;
-        let works: Vec<Work> = works.collect::<rusqlite::Result<_>>()?;
-        let known = Works::new(&works, now);
-        let mut steps = Vec::new();
-        for (turn, from, until) in turns.iter().rev() {
-            known.turn(*turn, *from, *until, &mut steps);
-        }
-        let together = Together::of(&works, |work| part.has(work.start), now);
-        Ok(Some((Path::of(steps), together)))
+        Ok(works.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// How well the calls went that began in the part and that the same reply asked for. Where nobody knows the reply of
+    /// a call, it belongs to its turn or its helper, and is alone.
+    fn together(&self, part: &Between, now: u64) -> Result<Together> {
+        let mut read = self.db.prepare_cached(&format!(
+            "SELECT count(*), coalesce(sum(calls), 0), coalesce(sum(work), 0), coalesce(sum(until - since), 0), \
+               coalesce(sum(calls * (until - since)), 0) \
+             FROM (SELECT count(*) AS calls, sum({ENDS} - {BEGINS}) AS work, min({BEGINS}) AS since, max({ENDS}) AS until \
+                   FROM events e JOIN events p ON p.id = e.parent AND p.kind = 2 \
+                   WHERE e.kind = 3 AND {IN_PART} GROUP BY e.parent HAVING count(*) > 1)"
+        ))?;
+        Ok(read.query_row(part.values_at(now), |row| {
+            Ok(Together {
+                groups: row.get(0)?,
+                calls: row.get(1)?,
+                work: row.get(2)?,
+                wall: row.get(3)?,
+                room: row.get(4)?,
+            })
+        })?)
     }
 
     /// How much room the recording and what belongs to it take.

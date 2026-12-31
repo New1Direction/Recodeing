@@ -245,7 +245,7 @@ fn the_texts_of_a_request_can_be_read_back() {
         assert_eq!(rest.settings.as_deref(), Some(r#"{"model":"mock/one"}"#));
         assert_eq!(index.text(&rest.system.unwrap()).unwrap(), texts[0]);
         assert_eq!(index.text(&rest.tools.unwrap()).unwrap(), texts[1]);
-        let sent = index.sent(request.id).unwrap();
+        let sent = sent(&chat, &index, request.id);
         assert_eq!(index.text(&sent[0].body).unwrap(), texts[2]);
     }
     // Without the file there is nothing to show, and that is no error.
@@ -263,7 +263,8 @@ fn a_request_that_only_the_journal_knows_has_no_texts() {
     let events = all(&index);
     let request = one(&events, Kind::Request, "mock/one").id;
     assert!(index.rest(request).unwrap().is_none());
-    assert!(index.sent(request).unwrap().is_empty());
+    let carried = index.carried(&chat.store, request).unwrap().unwrap();
+    assert!(!carried.is_recorded());
     let call = index.call(one(&events, Kind::Tool, "read_file").id);
     assert_eq!(call.unwrap().unwrap().since, None);
 }

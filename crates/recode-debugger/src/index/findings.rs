@@ -7,9 +7,11 @@
 //! - Only what the recording and the journal tell can be found. That an answer is wrong is not in either.
 //! - A call counts as a check when its command looks like one, such as the tests of a project.
 
+use super::chain::{Apart, Chains};
 use super::view::stored;
 use super::{Index, Result};
 use crate::event::{Kind, State, numbered};
+use crate::sort::Sort;
 use rusqlite::{Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -401,42 +403,13 @@ impl Index {
     /// How many messages that `before` ends with are not among those that `now` ends with, when no summary took their
     /// place.
     fn forgotten(&self, before: i64, now: i64) -> Result<u64> {
-        let mut read = self
-            .db
-            .prepare_cached("SELECT up, depth, message, sort FROM links WHERE id = ?1")?;
-        let mut link = |id: i64| {
-            read.query_row([id], |row| {
-                let (up, depth): (Option<i64>, u64) = (row.get(0)?, row.get(1)?);
-                Ok((up, depth, row.get::<_, String>(2)?, row.get::<_, i64>(3)?))
-            })
-        };
-        let (mut old, mut new) = (Some(before), Some(now));
-        let mut gone = Vec::new();
-        let mut added = HashSet::new();
-        let mut has_summary = false;
-        // Up from both until they meet.
-        while old != new {
-            let depth = |found: &Option<(Option<i64>, u64, String, i64)>| {
-                found.as_ref().map_or(0, |found| found.1)
-            };
-            let left = old.map(&mut link).transpose()?;
-            let right = new.map(&mut link).transpose()?;
-            let (left_depth, right_depth) = (depth(&left), depth(&right));
-            if let Some((up, _, message, _)) = left.filter(|_| left_depth >= right_depth) {
-                gone.push(message);
-                old = up;
-            }
-            if let Some((up, _, message, sort)) = right.filter(|_| right_depth >= left_depth) {
-                has_summary |= sort == crate::sort::Sort::Summary.number();
-                added.insert(message);
-                new = up;
-            }
-        }
-        if has_summary {
+        let Apart { gone, added, .. } = Chains(&self.db).apart(before, now)?;
+        if added.iter().any(|sent| sent.sort == Sort::Summary) {
             return Ok(0);
         }
         // One that was only sent in another form is not gone.
-        let gone = gone.iter().filter(|message| !added.contains(*message));
+        let added: HashSet<&str> = added.iter().map(|sent| &*sent.message).collect();
+        let gone = gone.iter().filter(|sent| !added.contains(&*sent.message));
         Ok(gone.count() as u64)
     }
 

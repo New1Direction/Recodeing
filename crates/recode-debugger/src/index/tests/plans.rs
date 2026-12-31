@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::index::profile::HELPER_LABEL;
+use crate::index::trail::{SAME_AFTER, SAME_BEFORE};
+use crate::index::view::LAST_OF_ITS_OWN;
 use crate::index::write::CALL_OF_TURN;
 
 /// What SQLite says it does for `sql`.
@@ -31,4 +33,23 @@ fn a_call_is_looked_for_in_its_own_turn_only() {
         plan,
         ["SEARCH events USING INDEX events_by_mark (mark=? AND turn=?)"]
     );
+}
+
+#[test]
+fn the_last_of_many_calls_with_one_id_is_found_without_the_others() {
+    let plan = plan(&format!("SELECT id FROM events e WHERE {LAST_OF_ITS_OWN}"));
+    assert_eq!(plan, ["SEARCH e USING INDEX events_by_mark (mark=?)"]);
+}
+
+/// An agent can run the same tests hundreds of times. The nearest few are found without the others.
+#[test]
+fn the_same_call_is_looked_for_from_the_nearest_on() {
+    for (sql, sign) in [(SAME_BEFORE, "<"), (SAME_AFTER, ">")] {
+        let plan = plan(sql);
+        let nearest =
+            format!("SEARCH c USING COVERING INDEX calls_by_input (input=? AND rowid{sign}?)");
+        assert!(plan.contains(&nearest), "{plan:?}");
+        let has_to_sort = plan.iter().any(|step| step.contains("ORDER BY"));
+        assert!(!has_to_sort, "{plan:?}");
+    }
 }

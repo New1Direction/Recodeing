@@ -1,4 +1,5 @@
 mod asked;
+mod chain;
 mod context;
 mod detail;
 mod effects;
@@ -179,6 +180,15 @@ fn request<'a>(id: &'a str, run: &'a str, step: u32, same: u32, added: &[&'a str
     }
 }
 
+/// The same request with these messages after the `same` first ones of the request before it.
+fn with_messages<'a>(mut request: What<'a>, same: usize, messages: Vec<Added<'a>>) -> What<'a> {
+    if let What::Request { same: n, added, .. } = &mut request {
+        *n = u32::try_from(same).unwrap();
+        *added = messages;
+    }
+    request
+}
+
 fn tool<'a>(id: &'a str, request: &'a str, name: &'a str) -> What<'a> {
     What::Tool {
         id: id.into(),
@@ -302,6 +312,13 @@ fn a_turn(chat: &mut Chat) {
         code: None,
     };
     chat.at(5.1, 0, end);
+}
+
+/// The messages that a request was sent with, all of them.
+fn sent(chat: &Chat, index: &Index, request: i64) -> Vec<Sent> {
+    let carried = index.carried(&chat.store, request).unwrap().unwrap();
+    assert!(carried.is_recorded());
+    index.messages(&carried, 0, u64::MAX).unwrap()
 }
 
 fn all(index: &Index) -> Vec<Event> {
@@ -671,6 +688,34 @@ fn an_index_takes_its_place_when_it_has_everything() {
     Index::discard(&chat.folder).unwrap();
     drop(Index::open(&chat.folder, &chat.take).unwrap());
     assert_eq!(files(), [""; 0]);
+}
+
+#[test]
+fn an_index_that_could_not_take_its_place_takes_it_later() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let events = all(&chat.index());
+    Index::discard(&chat.folder).unwrap();
+    let mut index = Index::open(&chat.folder, &chat.take).unwrap();
+    // Nothing takes the place of a folder.
+    let place = chat.folder.join(FILE);
+    std::fs::create_dir(&place).unwrap();
+    for _ in 0..2 {
+        assert!(index.catch_up(&chat.store).is_err());
+        assert_eq!(all(&index), events, "what it has can still be looked at");
+    }
+    std::fs::remove_dir(&place).unwrap();
+    assert!(!index.catch_up(&chat.store).unwrap().is_behind);
+    assert!(place.is_file());
+    assert_eq!(all(&index), events);
+
+    // It was moved, and then there was no way to open it.
+    index.db = Connection::open_in_memory().unwrap();
+    chat.at(6.0, 0, turn("rn_2"));
+    chat.save();
+    assert!(!index.catch_up(&chat.store).unwrap().is_behind);
+    assert_eq!(all(&index).len(), events.len() + 2);
 }
 
 #[test]

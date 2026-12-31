@@ -25,6 +25,7 @@ Depends on `recode-core` only. Everything below is re-exported from the crate ro
 | --- | --- | --- |
 | `Store::open(path)` | `Store` | Creates the file and its directory, sets WAL and `synchronous=FULL`, applies migrations. A new or empty file is set to mode 0600 (its `-wal` and `-shm` follow); a database that already holds data keeps its mode. `NewerSchema` if a newer build wrote it, `NotAStore` if it is not ours; neither changes the file |
 | `Store::open_in_memory()` | `Store` | Private, for tests |
+| `store.keep_at_most(kib)` | `()` | How much of the database this store keeps in memory, 16 MiB unless told otherwise |
 | `.with_clock(fn() -> u64)` | `Store` | Replace the clock (tests) |
 | `.path()`, `.owner()`, `.now_ms()`, `.schema_version()`, `.applied_migrations()` | | |
 

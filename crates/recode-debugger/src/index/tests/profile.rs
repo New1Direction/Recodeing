@@ -288,7 +288,7 @@ fn calls_of_one_reply_are_judged_together() {
     chat.save();
     let index = chat.index();
     let profile = index.profile(0, u64::MAX, 7 * S).unwrap();
-    let together = profile.together.unwrap();
+    let together = profile.together;
     assert_eq!(
         (together.groups, together.calls),
         (1, 3),
@@ -565,7 +565,7 @@ fn every_part_has_what_began_in_it(index: &Index, now: u64) -> u32 {
                 }
             }
             groups.retain(|_, calls| *calls > 1);
-            let together = it.together.unwrap();
+            let together = it.together;
             assert_eq!(
                 (together.groups, together.calls),
                 (groups.len() as u64, groups.values().sum()),
@@ -666,6 +666,92 @@ fn calls_whose_reply_nobody_knows_are_no_group() {
         .at(8.0, 0, ended("rn_1/b", End::Done));
     chat.save();
     let together = chat.index().profile(0, u64::MAX, 9 * S).unwrap().together;
-    let together = together.unwrap();
     assert_eq!((together.groups, together.calls), (0, 0));
+}
+
+/// What a helper still said when its turn was over belongs to that turn, and what the agent does meanwhile to the next.
+#[test]
+fn a_late_helper_does_not_change_whose_turn_it_is() {
+    let mut chat = chat();
+    let end = |run: &'static str| What::TurnEnd {
+        run: run.into(),
+        state: End::Done,
+        code: None,
+    };
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.1, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.5, 0, reply("rn_1.1"))
+        .at(1.6, 0, tool("rn_1/a", "rn_1.1", "delegate_task"));
+    let helper = What::Helper {
+        call: "rn_1/a".into(),
+        kind: "review".into(),
+        model: "mock/two".into(),
+        label: "read it all".into(),
+    };
+    chat.at(1.7, 9, helper)
+        .at(1.8, 9, request("rn_1.1@9", "rn_1", 1, 0, &["ms_h"]))
+        .at(1.9, 0, ended("rn_1/a", End::Done))
+        .at(2.0, 0, end("rn_1"))
+        .at(3.0, 0, turn("rn_2"))
+        .at(3.1, 9, reply("rn_1.1@9"))
+        .at(3.2, 9, tool("rn_1/b@9", "rn_1.1@9", "read_file"))
+        .at(3.2, 9, tool("rn_1/c@9", "rn_1.1@9", "read_file"))
+        .at(3.4, 0, request("rn_2.1", "rn_2", 1, 0, &["ms_2"]))
+        .at(3.5, 9, ended("rn_1/b@9", End::Done))
+        .at(3.7, 9, ended("rn_1/c@9", End::Done))
+        .at(3.9, 9, request("rn_1.2@9", "rn_1", 2, 1, &["ms_i"]))
+        .at(4.0, 0, end("rn_2"))
+        .at(5.0, 9, reply("rn_1.2@9"))
+        .at(5.1, 9, tool("rn_1/d@9", "rn_1.2@9", "read_file"))
+        .at(5.1, 9, tool("rn_1/e@9", "rn_1.2@9", "patch"))
+        .at(5.4, 9, ended("rn_1/d@9", End::Done))
+        .at(5.5, 9, ended("rn_1/e@9", End::Done));
+    chat.save();
+    let index = chat.index();
+    let turn = |run: &str| index.find(run).unwrap().unwrap().id;
+    for event in all(&index) {
+        let own = if event.by == 0 && event.start >= 3 * S {
+            "rn_2"
+        } else {
+            "rn_1"
+        };
+        assert_eq!(event.turn, Some(turn(own)), "{event:?}");
+    }
+    assert!(every_part_has_what_began_in_it(&index, 7 * S) > 300);
+}
+
+#[test]
+fn of_a_very_long_path_the_longest_steps_are_told() {
+    let mut chat = chat();
+    let turns = 700;
+    for n in 0..turns {
+        let (run, request_id) = (format!("rn_{n}"), format!("rn_{n}.1"));
+        let at = f64::from(n) * 10.0;
+        let first = What::FirstToken {
+            id: request_id.clone().into(),
+        };
+        let end = What::TurnEnd {
+            run: run.clone().into(),
+            state: End::Done,
+            code: None,
+        };
+        // Each turn takes a little longer to write than the one before it.
+        let written = at + 2.0 + f64::from(n) / 1_000.0;
+        chat.at(at, 0, turn(&run))
+            .at(at + 0.1, 0, request(&request_id, &run, 1, 0, &["ms_1"]))
+            .at(at + 1.0, 0, first)
+            .at(written, 0, reply(&request_id))
+            .at(written + 0.2, 0, end);
+    }
+    chat.save();
+    let index = chat.index();
+    let profile = index.profile(0, u64::MAX, u64::MAX).unwrap();
+    let path = profile.path.unwrap();
+    let sum: u64 = path.sums.iter().map(|(_, time)| time).sum();
+    assert_eq!(sum, profile.busy, "the sums are of all steps");
+    let count = |what: Doing| path.steps.iter().filter(|step| step.what == what).count();
+    assert_eq!(path.steps.len(), 2_000);
+    assert_eq!((count(Doing::Writing), count(Doing::FirstWord)), (700, 700));
+    assert_eq!(count(Doing::Own), 600, "the shortest are left out");
+    assert!(path.steps.is_sorted_by_key(|step| step.from));
 }

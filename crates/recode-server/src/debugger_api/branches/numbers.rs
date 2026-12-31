@@ -53,7 +53,8 @@ pub(super) async fn next_tokens(
             return Ok(None);
         };
         let carried = it.index.carried(it.store, last.id)?;
-        let carried = carried.map(|carried| carried.messages).unwrap_or_default();
+        let all = |carried| it.index.messages(&carried, 0, u64::MAX);
+        let carried = carried.map_or(Ok(Vec::new()), all)?;
         let sent: HashSet<&str> = carried.iter().map(|sent| &*sent.message).collect();
         let mut since = 0_u64;
         for_each_mark(it, |mark| {

@@ -14,6 +14,7 @@
 //! - What the recording and the journal both lack is not in the index. [`Summary`] says how much is known to be missing.
 //! - One [`Index`] is for one thread at a time. Two processes can keep the same index up to date.
 
+mod chain;
 mod context;
 mod detail;
 mod effects;
@@ -165,6 +166,10 @@ impl Index {
 
     /// Read what is new in the recording and in `journal`.
     pub fn catch_up(&mut self, journal: &Store) -> Result<Changed> {
+        // It was put in its place, and then it could not be opened there.
+        if self.db.path().is_none_or(str::is_empty) {
+            *self = Self::open(&self.folder, &self.take)?;
+        }
         if self.is_of_another_recording()? {
             let path = beside(&self.folder);
             self.db = made(&path, &self.take)?;
@@ -202,16 +207,21 @@ impl Index {
         self.live.offset()
     }
 
-    /// Put an index that is whole now in its place.
+    /// Put an index that is whole now in its place. As long as that fails, it stays where it is.
     fn finish(&mut self) -> Result<()> {
-        let Some(path) = self.unfinished.take() else {
+        let Some(path) = &self.unfinished else {
             return Ok(());
         };
+        // This waits until the disk has all of it, so what is found by the name later is whole.
+        self.db
+            .execute_batch("PRAGMA synchronous = NORMAL; PRAGMA journal_mode = WAL;")?;
         let _alone = only_one(&self.folder)?;
+        remove(&self.folder)?;
+        // SQLite must not have it open while it gets another name.
         self.db = Connection::open_in_memory()?;
         let place = self.folder.join(FILE);
-        remove(&self.folder)?;
-        fs::rename(&path, &place)?;
+        fs::rename(path, &place)?;
+        self.unfinished = None;
         self.db = connected(&place)?;
         Ok(())
     }
@@ -279,18 +289,23 @@ fn ready(path: &Path, take: &TakeId) -> Result<Option<Connection>> {
     Ok(is_right.then_some(db))
 }
 
-fn connected(path: &Path) -> Result<Connection> {
+/// The database at `path`. A larger cache makes neither reading on nor looking faster, however long the conversation is.
+fn opened(path: &Path) -> Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.set_prepared_statement_cache_capacity(64);
-    db.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -4000;",
-    )?;
+    db.execute_batch("PRAGMA cache_size = -4000;")?;
+    Ok(db)
+}
+
+fn connected(path: &Path) -> Result<Connection> {
+    let db = opened(path)?;
+    db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
     Ok(db)
 }
 
 /// A new, empty index at `path`. Nobody else knows of it, and what a power cut leaves of it is never read, so nothing
-/// waits for the disk. The places where events are found by their ids are spread all over, which takes more memory.
+/// waits for the disk.
 fn made(path: &Path, take: &TakeId) -> Result<Connection> {
     let _ = fs::remove_file(path);
     let mut options = File::options();
@@ -299,11 +314,8 @@ fn made(path: &Path, take: &TakeId) -> Result<Connection> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)?;
-    let db = Connection::open(path)?;
-    db.set_prepared_statement_cache_capacity(64);
-    db.execute_batch(
-        "PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA cache_size = -32000;",
-    )?;
+    let db = opened(path)?;
+    db.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")?;
     let write = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
     write.execute_batch(SCHEMA)?;
     write.execute(

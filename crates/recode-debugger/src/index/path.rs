@@ -10,6 +10,7 @@
 
 use crate::event::Kind;
 use serde::Serialize;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// Times that are closer than this belong together, in microseconds. What ends a wait is written down a little later.
@@ -121,21 +122,20 @@ impl<'a> Works<'a> {
         event.start < at && (is_the_end || self.end(event) <= at.saturating_add(NEAR))
     }
 
-    /// Put the path of the turn `event` between `from` and `until` into `steps`, the last one first.
-    pub fn turn(&self, event: i64, from: u64, until: u64, steps: &mut Vec<Step>) {
-        let before = steps.len();
-        let at = self.walk((event, 0), from, until, steps);
-        put(steps, event, What::Own, from, at);
+    /// The path of the turn `event` between `from` and `until`, the last step first.
+    pub fn turn(&self, event: i64, from: u64, until: u64) -> Vec<Step> {
+        let mut steps = Vec::new();
+        let at = self.walk((event, 0), from, until, &mut steps);
+        put(&mut steps, event, What::Own, from, at);
         // The first one can have begun earlier. The steps have no gaps, so that is only one of them.
-        while steps.len() > before
-            && let Some(first) = steps.last_mut()
-        {
+        while let Some(first) = steps.last_mut() {
             if first.until > from {
                 first.from = first.from.max(from);
                 break;
             }
             steps.pop();
         }
+        steps
     }
 
     /// The same for one agent in a turn, and until when nothing is known of it.
@@ -216,54 +216,34 @@ fn put(steps: &mut Vec<Step>, event: i64, what: What, from: u64, until: u64) {
 }
 
 impl Path {
-    /// From steps that were found backwards.
-    pub(super) fn of(mut steps: Vec<Step>) -> Self {
-        let mut sums: Vec<(What, u64)> = Vec::new();
+    /// Take in the path of one more turn.
+    pub(super) fn add(&mut self, steps: Vec<Step>) {
         for step in &steps {
             let took = step.until - step.from;
-            match sums.iter_mut().find(|(what, _)| *what == step.what) {
+            match self.sums.iter_mut().find(|(what, _)| *what == step.what) {
                 Some((_, sum)) => *sum += took,
-                None => sums.push((step.what, took)),
+                None => self.sums.push((step.what, took)),
             }
         }
-        sums.sort_unstable();
-        if steps.len() > MOST_STEPS {
-            steps.sort_by_key(|step| std::cmp::Reverse(step.until - step.from));
-            steps.truncate(MOST_STEPS);
+        self.steps.extend(steps);
+        if self.steps.len() > 2 * MOST_STEPS {
+            self.keep_the_longest();
         }
-        steps.sort_by_key(|step| step.from);
-        Self { steps, sums }
     }
-}
 
-impl Together {
-    /// Over the calls among `works` that began in a part, which `is_in` knows, and that came from the same reply. All of
-    /// them have to be in the order of their ids.
-    pub(super) fn of(works: &[Work], is_in: impl Fn(&Work) -> bool, until: u64) -> Self {
-        let mut groups: HashMap<i64, (u64, u64, u64, u64)> = HashMap::new();
-        // Where the reply of a call is not known, the call belongs to its turn or its helper.
-        let is_request = |id: i64| {
-            let place = works.binary_search_by_key(&id, |work| work.id);
-            place.is_ok_and(|at| works[at].kind == Kind::Request)
-        };
-        let calls = works.iter().filter(|work| work.kind == Kind::Tool);
-        for call in calls.filter(|call| is_in(call) && is_request(call.parent)) {
-            let begins = call.mid.unwrap_or(call.start);
-            let end = call.end.unwrap_or(until).max(begins);
-            let group = groups.entry(call.parent).or_insert((0, 0, u64::MAX, 0));
-            group.0 += 1;
-            group.1 += end - begins;
-            group.2 = group.2.min(begins);
-            group.3 = group.3.max(end);
+    pub(super) fn finished(mut self) -> Self {
+        self.keep_the_longest();
+        self.steps.sort_unstable_by_key(|step| step.from);
+        self.sums.sort_unstable();
+        self
+    }
+
+    fn keep_the_longest(&mut self) {
+        if self.steps.len() > MOST_STEPS {
+            let shortest_last = |step: &Step| (Reverse(step.until - step.from), step.from);
+            self.steps
+                .select_nth_unstable_by_key(MOST_STEPS, shortest_last);
+            self.steps.truncate(MOST_STEPS);
         }
-        let mut it = Self::default();
-        for (calls, work, from, until) in groups.into_values().filter(|group| group.0 > 1) {
-            it.groups += 1;
-            it.calls += calls;
-            it.work += work;
-            it.wall += until - from;
-            it.room += calls * (until - from);
-        }
-        it
     }
 }

@@ -258,6 +258,13 @@ impl Store {
         self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Keep at most `kib` KiB of the database in memory. For a store that stays open and is asked
+    /// for little at a time.
+    pub fn keep_at_most(&self, kib: u32) -> Result<()> {
+        let size = -i64::from(kib);
+        Ok(self.db().conn.pragma_update(None, "cache_size", size)?)
+    }
+
     /// Run `work` against one snapshot of the database. Statements inside all see the same data
     /// even while other processes write.
     pub(crate) fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -371,5 +378,20 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         assert!(store.owner_is_alive(store.owner()));
         assert!(!store.owner_is_alive("own_someone_else"));
+    }
+
+    #[test]
+    fn a_store_keeps_as_much_in_memory_as_it_was_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path().join("recode.db")).unwrap();
+        let size = || {
+            let ask = |conn: &rusqlite::Connection| {
+                Ok(conn.query_row("PRAGMA cache_size", [], |row| row.get::<_, i64>(0))?)
+            };
+            store.read(ask).unwrap()
+        };
+        assert_eq!(size(), -16_384);
+        store.keep_at_most(2_048).unwrap();
+        assert_eq!(size(), -2_048);
     }
 }

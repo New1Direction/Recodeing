@@ -177,6 +177,42 @@ fn a_call_and_a_message_are_found_by_the_names_the_conversation_has_for_them() {
 }
 
 #[test]
+fn of_calls_with_the_same_id_the_last_one_is_found_as_the_conversation_shows_it() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    let ends = What::TurnEnd {
+        run: "rn_2".into(),
+        state: End::Done,
+        code: None,
+    };
+    chat.at(6.0, 0, turn("rn_2"))
+        .at(6.1, 0, request("rn_2.1", "rn_2", 1, 0, &["ms_2"]))
+        .at(6.2, 0, reply("rn_2.1"))
+        .at(6.3, 0, tool("rn_2/b", "rn_2.1", "read_file"))
+        .at(6.4, 0, ended("rn_2/b", End::Done))
+        .at(6.5, 0, ends);
+    chat.save();
+    let index = chat.index();
+    let found = |id: &str| index.find(id).unwrap().unwrap();
+    assert_eq!(found("b").name, "read_file");
+    // What a helper called so is not in the conversation, and the helper itself is no call.
+    assert_eq!(
+        (found("a").name.as_str(), found("a").by),
+        ("execute_command", 0)
+    );
+    drop(index);
+    let mut chat = super::chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let started = index.find("b").unwrap().unwrap();
+    assert_eq!(
+        (started.name.as_str(), started.kind),
+        ("delegate_task", Kind::Tool)
+    );
+}
+
+#[test]
 fn how_much_there_is_is_known_without_the_rest() {
     let mut chat = chat();
     a_turn(&mut chat);
@@ -215,7 +251,7 @@ fn a_request_has_the_messages_it_was_sent_with() {
         .map(|event| event.id)
         .collect();
     let sent = |n: usize| -> Vec<String> {
-        let sent = index.sent(requests[n]).unwrap();
+        let sent = super::sent(&chat, &index, requests[n]);
         sent.iter().map(|sent| sent.message.clone()).collect()
     };
     assert_eq!(sent(0), ["ms_1"]);
@@ -224,7 +260,7 @@ fn a_request_has_the_messages_it_was_sent_with() {
     assert_eq!(sent(3), ["ms_summary", "ms_results"]);
     assert_eq!(sent(4), ["ms_summary", "ms_results", "ms_more"]);
     assert_eq!(sent(5), ["ms_summary", "ms_other"]);
-    let first = &index.sent(requests[0]).unwrap()[0];
+    let first = &super::sent(&chat, &index, requests[0])[0];
     assert_eq!(
         (first.body.digest.as_str(), first.body.bytes),
         ("digest of ms_1", 10)

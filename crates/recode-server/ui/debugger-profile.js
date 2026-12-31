@@ -110,7 +110,7 @@
     }
 
     function sideBySide({ together: it }) {
-      if (!it?.groups) return null;
+      if (!it.groups) return null;
       const times = it.work / Math.max(1, it.wall);
       return section("Side by side", make("p", "dbg-sentence", [
         `${Words.many(it.calls, "call")} in ${Words.many(it.groups, "group")}.`,

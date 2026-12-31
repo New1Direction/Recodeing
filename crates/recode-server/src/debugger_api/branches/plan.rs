@@ -159,7 +159,8 @@ fn before_message(it: &Looking<'_>, message: &Event) -> Answer<Option<Decision>>
 fn before_answer(it: &Looking<'_>, answer: &Event) -> Answer<Decision> {
     let carried = it.index.carried(it.store, answer.id)?;
     let carried = carried.ok_or_else(Refusal::no_event)?;
-    let sent: HashSet<&str> = carried.messages.iter().map(|sent| &*sent.message).collect();
+    let carried = it.index.messages(&carried, 0, u64::MAX)?;
+    let sent: HashSet<&str> = carried.iter().map(|sent| &*sent.message).collect();
     let mut left = sent.len();
     let (mut upto, mut messages, mut count) = (None, 0, 0);
     // The last in the chat, which need not be the last in the request: a summary stands before what it does not cover.

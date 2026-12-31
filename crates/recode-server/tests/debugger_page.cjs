@@ -74,7 +74,7 @@ const profile = (more = {}) => ({
       ],
       sums: [["first_word", 210_000], ["writing", 430_000], ["tool", 210_000], ["own", 50_000]],
     },
-    together: null, repeated: [], ...more,
+    together: { groups: 0, calls: 0, work: 0, wall: 0, room: 0 }, repeated: [], ...more,
   },
 });
 

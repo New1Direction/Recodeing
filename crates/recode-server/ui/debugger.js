@@ -179,11 +179,14 @@
     see(Time.within(start, room, whole()));
   }
 
-  /** The step whose id in the chat is `of`: that of a call, a message or a reply. */
+  /** The step whose id in the chat is `of`: that of a call, a message or a reply. In older chats several calls can have one
+      id, and the row in the chat is the last of them. */
   async function pickOf(of) {
     const mine = seat;
-    const isIt = (event) => event.of === of && event.kind !== "helper";
-    const event = [...(mine.thread.sheet ?? mine.thread.all).events.values()].find(isIt) ?? await mine.thread.ask(`/find?of=${encodeURIComponent(of)}`);
+    const { all } = mine.thread;
+    const known = all.crowds.length ? [] : [...all.events.values()].filter((event) => event.of === of && event.kind !== "helper");
+    known.sort((one, other) => one.by - other.by || other.id - one.id);
+    const event = known[0] ?? await mine.thread.ask(`/find?of=${encodeURIComponent(of)}`);
     if (!event?.id || mine !== seat) return false;
     mine.isPlaying = false;
     look(event, { isQuiet: true });

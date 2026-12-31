@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 const COLUMNS: &str = "e.id, e.kind, e.track, e.by, e.turn, e.parent, e.start, e.until, e.state, n.name, e.label, e.of, \
                        e.mid \
                        FROM events e JOIN names n ON n.id = e.name";
+/// The last event of the conversation's own agent that is known by an id. In this order, the index gives it first.
+pub(super) const LAST_OF_ITS_OWN: &str =
+    "e.mark = ? AND e.of = ? AND e.by = 0 ORDER BY e.turn DESC, e.id DESC LIMIT 1";
 /// How many ids a search looks at before it checks the time.
 const SEARCHED_AT_ONCE: i64 = 20_000;
 /// How long a search may take before it says where to go on.
@@ -53,11 +56,6 @@ pub(super) struct Between {
 }
 
 impl Between {
-    /// Whether something began in it at `start`.
-    pub fn has(&self, start: u64) -> bool {
-        (self.from..self.until).contains(&stored(start))
-    }
-
     /// For `WHERE id BETWEEN ?1 AND ?2 AND start >= ?3 AND start < ?4`.
     pub fn values(&self) -> [i64; 4] {
         [self.first, self.last, self.from, self.until]
@@ -288,12 +286,18 @@ impl Index {
         self.events(&sql, [Value::Integer(id)])
     }
 
-    /// The event that the conversation knows by the id `of`: a call, a message, or the request that a message answers.
+    /// The event that the conversation knows by the id `of`: a call, a message, or the request that a message answers. In
+    /// older conversations several calls can share an id. The conversation shows the last of them, and this is that one.
     pub fn find(&self, of: &str) -> Result<Option<Event>> {
-        let sql =
-            format!("SELECT {COLUMNS} WHERE e.mark = ? AND e.of = ? ORDER BY e.by, e.id LIMIT 1");
-        let values = [Value::Integer(mark(of)), Value::Text(of.to_owned())];
-        Ok(self.events(&sql, values)?.pop())
+        let last = |which: &str| -> Result<Option<Event>> {
+            let sql = format!("SELECT {COLUMNS} WHERE {which}");
+            let values = [Value::Integer(mark(of)), Value::Text(of.to_owned())];
+            Ok(self.events(&sql, values)?.pop())
+        };
+        match last(LAST_OF_ITS_OWN)? {
+            Some(own) => Ok(Some(own)),
+            None => last("e.mark = ? AND e.of = ? ORDER BY e.by, e.id DESC LIMIT 1"),
+        }
     }
 
     /// Events after the one with the id `after`, at most `limit`. A search that takes long ends early and says where to
@@ -502,37 +506,12 @@ impl Index {
         Ok(found.optional()?)
     }
 
-    /// The messages that a request carried, the first one first. Empty when nobody recorded them.
-    pub fn sent(&self, event: i64) -> Result<Vec<Sent>> {
+    /// The link of the last message that the request `event` carried. `None` when nobody recorded which it carried.
+    pub(super) fn last_sent(&self, event: i64) -> Result<Option<i64>> {
         let sql = "SELECT tip FROM requests WHERE event = ?1";
-        let tip: Option<Option<i64>> = self
-            .db
-            .prepare_cached(sql)?
-            .query_row([event], |row| row.get(0))
-            .optional()?;
-        let mut read = self.db.prepare_cached(
-            "SELECT up, message, digest, bytes, at, sort FROM links WHERE id = ?1",
-        )?;
-        let (mut sent, mut at) = (Vec::new(), tip.flatten());
-        while let Some(link) = at {
-            let (up, message) = read.query_row([link], |row| {
-                let message = Sent {
-                    link,
-                    message: row.get(1)?,
-                    sort: Sort::from_number(row.get(5)?).unwrap_or(Sort::Note),
-                    body: Body {
-                        digest: row.get(2)?,
-                        bytes: row.get(3)?,
-                        at: row.get(4)?,
-                    },
-                };
-                Ok((row.get(0)?, message))
-            })?;
-            sent.push(message);
-            at = up;
-        }
-        sent.reverse();
-        Ok(sent)
+        let mut read = self.db.prepare_cached(sql)?;
+        let tip = read.query_row([event], |row| row.get(0)).optional()?;
+        Ok(tip.flatten())
     }
 
     /// Where to look for what began from `from` on and before `until`. In each row of the timeline later events have

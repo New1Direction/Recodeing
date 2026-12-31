@@ -117,6 +117,23 @@ test("a step finds its row in the chat, and a row its step", async () => {
   assert.deepEqual(page.marked(), [], "nothing stays marked");
 });
 
+test("of calls with one id, the row in the chat is the last one of the chat's own agent", async () => {
+  const again = (id, more) => step(id, "tool", "tools", [900 + id, 910 + id], { name: "read_file", label: "src/cart.mjs", parent: 8, turn: 2, of: "call_1", ...more });
+  const events = [...STEPS, again(9), again(10, { by: 1, lane: "helpers" })];
+  const long = recorded(events);
+  const window = long.answers["/window"];
+  // Of a long chat, only a part is told one by one.
+  long.answers["/window"] = () => ({ ...window(), shown: window().shown.slice(0, STEPS.length), crowds: [[4, 0, at(905), at(925), 2, 0, 20_000]] });
+  long.answers["/find"] = ({ of }) => events.find((event) => event.id === 9 && event.of === of) ?? null;
+  for (const chat of [recorded(events), long]) {
+    const page = await withChat({ threads: { tk_a: chat } });
+    await page.toggle();
+    page.of("toolRowMap").get("call_1").row.click();
+    await page.pass(200);
+    assert.equal(page.find(".dbg-step.is-picked").id, "dbg-step-9");
+  }
+});
+
 test("a chat that goes on is followed until somebody looks at a step", async () => {
   const chat = recorded(STEPS.slice(0, 5).map((event) => (event.id === 2 || event.id === 5 ? { ...event, end: null, state: "open" } : event)));
   chat.isOpen = true;

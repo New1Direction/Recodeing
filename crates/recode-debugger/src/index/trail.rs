@@ -10,6 +10,7 @@
 //!   started it.
 //! - Files that something else changed between two turns are not among the suspects.
 
+use super::chain::Chains;
 use super::view::stored;
 use super::{Index, Result};
 use crate::event::{Event, Kind, State};
@@ -24,10 +25,18 @@ use std::collections::HashSet;
 const MOST_STEPS: usize = 64;
 const MOST_LATER: u32 = 50;
 /// How often the same call is told before and after.
-const MOST_AGAIN: u32 = 20;
+const MOST_AGAIN: usize = 20;
 const MOST_SUSPECTS: usize = 50;
 /// The shortest file name that counts as named when an answer has it without its folder.
 const SHORT_NAME: usize = 5;
+
+/// The calls that were to do the same as the call ?1, before it and after it, the nearest first.
+pub(super) const SAME_BEFORE: &str = "SELECT c.event, e.state, e.turn FROM calls c JOIN events e ON e.id = c.event \
+    WHERE c.input = (SELECT input FROM calls WHERE event = ?1) AND c.event < ?1 \
+      AND e.name = (SELECT name FROM events WHERE id = ?1) ORDER BY c.event DESC";
+pub(super) const SAME_AFTER: &str = "SELECT c.event, e.state, e.turn FROM calls c JOIN events e ON e.id = c.event \
+    WHERE c.input = (SELECT input FROM calls WHERE event = ?1) AND c.event > ?1 \
+      AND e.name = (SELECT name FROM events WHERE id = ?1) ORDER BY c.event";
 
 /// What led to an event and what came of it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -245,17 +254,18 @@ impl Index {
 
     /// The same call, before and after `call`.
     fn again(&self, call: &Event) -> Result<Vec<Event>> {
-        let Some(about) = self.call(call.id)? else {
-            return Ok(Vec::new());
-        };
-        let same = "e.id IN (SELECT event FROM calls WHERE input = ?1) AND n.name = ?2";
-        let part = params![about.input, call.name, call.id];
-        let before = format!("{same} AND e.id < ?3 ORDER BY e.id DESC LIMIT {MOST_AGAIN}");
-        let after = format!("{same} AND e.id > ?3 ORDER BY e.id LIMIT {MOST_AGAIN}");
-        let mut again = self.those_where(&before, part)?;
-        again.reverse();
-        again.extend(self.those_where(&after, part)?);
-        Ok(again)
+        let mut again: Vec<i64> = Vec::new();
+        for same in [SAME_BEFORE, SAME_AFTER] {
+            let mut read = self.db.prepare_cached(same)?;
+            for id in read
+                .query_map([call.id], |row| row.get(0))?
+                .take(MOST_AGAIN)
+            {
+                again.push(id?);
+            }
+        }
+        again.sort_unstable();
+        self.those(&again)
     }
 
     fn suspects(&self, journal: &Store, call: &Event) -> Result<Option<Suspects>> {
@@ -267,14 +277,18 @@ impl Index {
         if !read.query_row([turn], |row| row.get::<_, bool>(0))? {
             return Ok(None);
         }
-        let passed = "SELECT max(e.id), e.turn FROM calls c JOIN events e ON e.id = c.event JOIN names n ON n.id = e.name \
-                      WHERE c.input = (SELECT input FROM calls WHERE event = ?1) AND n.name = ?2 AND e.id < ?1 \
-                        AND e.state = 1";
-        let mut read = self.db.prepare_cached(passed)?;
-        let passed: Option<(i64, i64)> = read.query_row(params![call.id, call.name], |row| {
-            let passed: (Option<i64>, Option<i64>) = (row.get(0)?, row.get(1)?);
-            Ok(passed.0.zip(passed.1))
+        let mut read = self.db.prepare_cached(SAME_BEFORE)?;
+        let same = read.query_map([call.id], |row| {
+            let state: i64 = row.get(1)?;
+            Ok((row.get(0)?, state == State::Done.number(), row.get(2)?))
         })?;
+        let mut passed: Option<(i64, i64)> = None;
+        for one in same {
+            if let (id, true, turn) = one? {
+                passed = Some(id).zip(turn);
+                break;
+            }
+        }
         let (since, first_turn) = passed.unwrap_or((turn, turn));
         let answer = self.said(journal, call)?.output;
         let answer = answer.map(|answer| answer.text).unwrap_or_default();
@@ -331,17 +345,15 @@ impl Index {
         }
         // Nobody keeps the conversation of a helper, but its next request had both.
         let next = self.request_after(call)?;
-        let sent = next.map_or(Ok(Vec::new()), |id| self.sent(id))?;
-        for sent in sent.iter().rev() {
-            if said.input.is_some() {
-                break;
-            }
+        let last = next.map_or(Ok(None), |id| self.last_sent(id))?;
+        Chains(&self.db).back(last, |sent| {
             let text = self.text(&sent.body);
             let message = text.and_then(|text| serde_json::from_slice::<Message>(&text).ok());
             if let Some(message) = message {
                 said.look_in(&message, id);
             }
-        }
+            said.input.is_some()
+        })?;
         Ok(said)
     }
 }

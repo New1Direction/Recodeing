@@ -3112,11 +3112,13 @@
       "files": [
         "crates/recode-llm/src/openai_chat.rs",
         "crates/recode-llm/src/openai_chat_impl.rs",
+        "crates/recode-llm/src/call_ids.rs",
         "crates/recode-llm/src/connect.rs"
       ],
       "tests": [
         "crates/recode-llm/tests/it/openai_chat.rs",
-        "crates/recode-llm/src/openai_chat_tests.rs"
+        "crates/recode-llm/src/openai_chat_tests.rs",
+        "crates/recode-agent/tests/calls_named_alike.rs"
       ],
       "depends_on": [
         "provider-connect"
@@ -9751,6 +9753,7 @@
         "crates/recode-debugger/src/contents.rs",
         "crates/recode-debugger/src/event.rs",
         "crates/recode-debugger/src/index.rs",
+        "crates/recode-debugger/src/index/chain.rs",
         "crates/recode-debugger/src/index/context.rs",
         "crates/recode-debugger/src/index/detail.rs",
         "crates/recode-debugger/src/index/effects.rs",
@@ -9802,10 +9805,12 @@
         "crates/recode-debugger/src/checkout/tests.rs",
         "crates/recode-debugger/src/index/tests.rs",
         "crates/recode-debugger/src/index/tests/asked.rs",
+        "crates/recode-debugger/src/index/tests/chain.rs",
         "crates/recode-debugger/src/index/tests/context.rs",
         "crates/recode-debugger/src/index/tests/detail.rs",
         "crates/recode-debugger/src/index/tests/effects.rs",
         "crates/recode-debugger/src/index/tests/findings.rs",
+        "crates/recode-debugger/src/index/tests/plans.rs",
         "crates/recode-debugger/src/index/tests/profile.rs",
         "crates/recode-debugger/src/index/tests/trail.rs",
         "crates/recode-debugger/src/trace/tests.rs",

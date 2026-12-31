@@ -31,6 +31,8 @@ use tokio::sync::broadcast;
 
 /// How long the index of a conversation that nobody asks about stays open.
 const IDLE: Duration = Duration::from_secs(60);
+/// How much of all saved chats is kept in memory for one that somebody looks at, in KiB.
+const KEPT_KIB: u32 = 2_048;
 /// What is recorded within this time is told together.
 const TOGETHER: Duration = Duration::from_millis(50);
 /// How long others can have the index in between while much is read.
@@ -231,6 +233,7 @@ impl Viewed {
         whose: impl FnOnce(&Take) -> Option<Whose>,
     ) -> Answer<Option<Self>> {
         let store = Store::open(db_path)?;
+        store.keep_at_most(KEPT_KIB)?;
         let folder = recode_debugger::folder(&store, id);
         let (Some(take), Some(folder)) = (store.find_take(id)?, folder) else {
             return Ok(None);

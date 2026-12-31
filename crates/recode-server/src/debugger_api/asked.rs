@@ -14,7 +14,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use recode_debugger::event::Event;
 use recode_debugger::index::{
-    Carried, Difference, Disk, Finding, Given, Group, Index, Item, Numbers, Profile, Trail,
+    Carried, Difference, Disk, Finding, Given, Group, Index, Item, Numbers, Profile, Sent, Trail,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -69,8 +69,11 @@ pub(super) async fn request(
             None => it.index.request_before(&now.event)?,
         };
         let before = against.map_or(Ok(None), |against| Request::of(it, against))?;
-        let difference = before.as_ref().map(|before| now.against(before));
-        clean(&now.told(before, difference))
+        let difference = before.as_ref().map(|before| {
+            let (before, now) = ((&before.carried, &before.given), (&now.carried, &now.given));
+            it.index.difference(before, now)
+        });
+        clean(&now.told(before, difference.transpose()?))
     };
     answer(&state, &headers, &take, ask).await
 }
@@ -89,17 +92,22 @@ async fn between(
         viewed::open(state, take).await?,
     );
     // Never both at once: two who hold one each would wait for each other.
-    let find = move |it: &mut Looking<'_>| Request::of(it, against)?.ok_or_else(Refusal::no_event);
-    let before = Arc::clone(&other).ask(find).await?;
+    let find = move |it: &mut Looking<'_>| {
+        let before = Request::of(it, against)?.ok_or_else(Refusal::no_event)?;
+        let messages = it.index.messages(&before.carried, 0, u64::MAX)?;
+        Ok((before, messages))
+    };
+    let (before, old) = Arc::clone(&other).ask(find).await?;
     let compare = move |it: &mut Looking<'_>| {
         let now = Request::of(it, id)?.ok_or_else(Refusal::no_event)?;
-        let difference = now.against(&before);
-        let has = now.says(it, &difference.added);
-        Ok((before, now, difference, has))
+        let new = it.index.messages(&now.carried, 0, u64::MAX)?;
+        let difference = Difference::between(0, (&old, &before.given), (&new, &now.given));
+        let has = says(it, &new, &difference.added);
+        Ok((before, old, now, difference, has))
     };
-    let (before, now, mut difference, has) = this.ask(compare).await?;
+    let (before, old, now, mut difference, has) = this.ask(compare).await?;
     let read = move |it: &mut Looking<'_>| {
-        let had = before.says(it, &difference.gone);
+        let had = says(it, &old, &difference.gone);
         difference.pair(&had, &has);
         let told = clean(&now.told(Some(before), Some(difference)))?;
         Ok(serde_json::to_string(&told)?)
@@ -107,7 +115,14 @@ async fn between(
     other.ask(read).await
 }
 
-/// A request to a model with all that it carried.
+/// What the messages at these places say, of the first [`MOST_READ`] of them.
+fn says(it: &Looking<'_>, all: &[Sent], places: &[u64]) -> Vec<Option<String>> {
+    let message = |place: &u64| all.get(usize::try_from(*place).ok()?);
+    let those = places.iter().take(MOST_READ).map(message);
+    those.map(|sent| it.index.says(it.store, sent?)).collect()
+}
+
+/// A request to a model with what it carried.
 struct Request {
     event: Event,
     numbers: Option<Numbers>,
@@ -131,25 +146,12 @@ impl Request {
         }))
     }
 
-    fn against(&self, before: &Self) -> Difference {
-        Difference::between(
-            (&before.carried, &before.given),
-            (&self.carried, &self.given),
-        )
-    }
-
-    fn says(&self, it: &Looking<'_>, places: &[u64]) -> Vec<Option<String>> {
-        let those = &places[..places.len().min(MOST_READ)];
-        it.index.says(it.store, &self.carried, those)
-    }
-
     fn told(self, against: Option<Self>, difference: Option<Difference>) -> Asked {
-        let messages = &self.carried.messages;
         Asked {
-            is_recorded: self.carried.is_recorded,
-            messages: messages.len() as u64,
-            bytes: messages.iter().map(|sent| sent.body.bytes).sum(),
-            groups: self.carried.groups(),
+            is_recorded: self.carried.is_recorded(),
+            messages: self.carried.count(),
+            bytes: self.carried.bytes(),
+            groups: self.carried.groups,
             event: self.event,
             numbers: self.numbers,
             given: self.given,
@@ -197,7 +199,7 @@ pub(super) async fn messages(
             .items(it.store, &carried, which.from, limit, most)?;
         clean(&Messages {
             messages,
-            count: carried.messages.len() as u64,
+            count: carried.count(),
         })
     };
     answer(&state, &headers, &take, ask).await

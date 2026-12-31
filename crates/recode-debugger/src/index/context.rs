@@ -11,6 +11,7 @@
 //! - A connection to another program, such as a Claude plan, adds instructions of its own that are not known here.
 //! - How many tokens a part has is not known. A provider only reports the sum.
 
+use super::chain::{Apart, Chains};
 use super::write::mark;
 use super::{Body, Index, RestOf, Result, Sent};
 use crate::bodies::digest;
@@ -18,7 +19,7 @@ use crate::event::{Event, Kind};
 use crate::sort::Sort;
 use recode_core::{Block, Message, MessageId, Part, ToolSpec};
 use recode_store::Store;
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{OptionalExtension as _, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -27,16 +28,26 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const PAGE: u32 = 1_000;
 /// How much longer a message is once the conversation has given it a time: thirteen digits in the place of a zero.
 const STAMP: u64 = 12;
+/// A call: its event, the name of its tool, and whether what it gave was cut.
+type Called = (i64, String, Option<bool>);
 
-/// What one request carried, without the texts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// What one request carried, but for the messages one by one: those are read with [`Index::messages`], as many as are
+/// wanted.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Carried {
     pub event: i64,
     pub by: u32,
-    /// Whether it was taken down as it was sent.
-    pub is_recorded: bool,
-    pub messages: Vec<Sent>,
+    pub groups: Vec<Group>,
     pub rest: Option<RestOf>,
+    messages: Messages,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Messages {
+    /// Taken down as they were sent. This is the link of the last one.
+    Sent(i64),
+    /// What the conversation had then. Nobody took down what was sent.
+    Saved(Vec<Sent>),
 }
 
 /// The messages of one sort in a request.
@@ -179,32 +190,38 @@ fn start_of(text: &str, most: usize) -> String {
 }
 
 impl Carried {
-    /// How many messages of each sort there are, and how long they are.
-    pub fn groups(&self) -> Vec<Group> {
-        let mut groups: Vec<Group> = Vec::new();
-        for sent in &self.messages {
-            let at = groups.binary_search_by_key(&sent.sort, |group| group.sort);
-            let at = at.unwrap_or_else(|at| {
-                let sort = sent.sort;
-                let group = Group {
-                    sort,
-                    count: 0,
-                    bytes: 0,
-                };
-                groups.insert(at, group);
-                at
-            });
-            groups[at].count += 1;
-            groups[at].bytes += sent.body.bytes;
+    /// Whether it was taken down as it was sent. Otherwise it is put together from the conversation.
+    pub fn is_recorded(&self) -> bool {
+        matches!(self.messages, Messages::Sent(_))
+    }
+
+    /// How many messages it had.
+    pub fn count(&self) -> u64 {
+        self.groups.iter().map(|group| group.count).sum()
+    }
+
+    /// How long they are together.
+    pub fn bytes(&self) -> u64 {
+        self.groups.iter().map(|group| group.bytes).sum()
+    }
+}
+
+/// Counts so many messages of a sort in.
+pub(super) fn count_in(groups: &mut Vec<Group>, sort: Sort, count: u64, bytes: u64) {
+    match groups.binary_search_by_key(&sort, |group| group.sort) {
+        Ok(at) => {
+            groups[at].count += count;
+            groups[at].bytes += bytes;
         }
-        groups
+        Err(at) => groups.insert(at, Group { sort, count, bytes }),
     }
 }
 
 impl Difference {
-    /// How `now` differs from `before`, each with what is known beside its messages.
-    pub fn between(before: (&Carried, &Given), now: (&Carried, &Given)) -> Self {
-        let mut it = Self::of_messages(before.0, now.0);
+    /// How `now` differs from `before`, each with what is known beside its messages. Before these messages, both have
+    /// the `same` ones, so many.
+    pub fn between(same: u64, before: (&[Sent], &Given), now: (&[Sent], &Given)) -> Self {
+        let mut it = Self::of_messages(same, before.0, now.0);
         let (before, now) = (before.1, now.1);
         if let (Some(before), Some(now)) = (&before.instructions, &now.instructions) {
             let part = |part: &Instruction| (part.name.clone(), part.text.clone());
@@ -251,29 +268,28 @@ impl Difference {
         self.added.retain(|place| !now.contains(place));
     }
 
-    fn of_messages(before: &Carried, now: &Carried) -> Self {
-        let places = |carried: &'_ Carried| -> HashMap<String, u64> {
-            let ids = carried.messages.iter().map(|sent| sent.message.clone());
-            ids.zip(0..).collect()
+    fn of_messages(same: u64, before: &[Sent], now: &[Sent]) -> Self {
+        let ids = before.iter().map(|sent| &*sent.message);
+        let known: HashMap<&str, usize> = ids.zip(0..).collect();
+        let mut it = Self {
+            same,
+            ..Self::default()
         };
-        let known = places(before);
-        let mut it = Self::default();
-        let mut is_in_both = vec![false; before.messages.len()];
-        for (sent, place) in now.messages.iter().zip(0u64..) {
-            let Some(at) = known.get(&sent.message) else {
+        let mut is_in_both = vec![false; before.len()];
+        for (sent, place) in now.iter().zip(same..) {
+            let Some(&at) = known.get(&*sent.message) else {
                 it.added.push(place);
                 it.is_summarized |= sent.sort == Sort::Summary;
                 continue;
             };
-            let index = usize::try_from(*at).unwrap_or(usize::MAX);
-            is_in_both[index] = true;
-            if is_as_before(&before.messages[index].body, &sent.body) {
+            is_in_both[at] = true;
+            if is_as_before(&before[at].body, &sent.body) {
                 it.same += 1;
             } else {
-                it.changed.push((*at, place));
+                it.changed.push((same + at as u64, place));
             }
         }
-        let gone = is_in_both.iter().zip(0..).filter(|(is, _)| !**is);
+        let gone = is_in_both.iter().zip(same..).filter(|(is, _)| !**is);
         it.gone = gone.map(|(_, place)| place).collect();
         it
     }
@@ -312,20 +328,59 @@ impl Index {
         let Some(event) = self.event(event)?.filter(|it| it.kind == Kind::Request) else {
             return Ok(None);
         };
-        let recorded = self.sent(event.id)?;
-        let is_recorded = !recorded.is_empty();
-        let messages = if is_recorded {
-            recorded
-        } else {
-            self.saved_until(journal, &event)?
+        let (groups, messages) = match self.last_sent(event.id)? {
+            Some(last) => (Chains(&self.db).groups(last)?, Messages::Sent(last)),
+            None => {
+                let saved = self.saved_until(journal, &event)?;
+                let mut groups = Vec::new();
+                for sent in &saved {
+                    count_in(&mut groups, sent.sort, 1, sent.body.bytes);
+                }
+                (groups, Messages::Saved(saved))
+            }
         };
         Ok(Some(Carried {
             event: event.id,
             by: event.by,
-            is_recorded,
-            messages,
+            groups,
             rest: self.rest(event.id)?,
+            messages,
         }))
+    }
+
+    /// The messages of a request from number `from` on, at most `limit`.
+    pub fn messages(&self, carried: &Carried, from: u64, limit: u64) -> Result<Vec<Sent>> {
+        match &carried.messages {
+            Messages::Sent(last) => Chains(&self.db).page(*last, from, limit),
+            Messages::Saved(all) => {
+                let count = |number: u64| usize::try_from(number).unwrap_or(usize::MAX);
+                let those = all.iter().skip(count(from)).take(count(limit));
+                Ok(those.cloned().collect())
+            }
+        }
+    }
+
+    /// How the request `now` differs from `before`, another one of this conversation, each with what is known beside its
+    /// messages.
+    pub fn difference(
+        &self,
+        before: (&Carried, &Given),
+        now: (&Carried, &Given),
+    ) -> Result<Difference> {
+        let last = |carried: &Carried| match carried.messages {
+            Messages::Sent(last) => Some(last),
+            Messages::Saved(_) => None,
+        };
+        let it = match (last(before.0), last(now.0)) {
+            (Some(old), Some(new)) => Chains(&self.db).apart(old, new)?,
+            _ => Apart {
+                same: 0,
+                gone: self.messages(before.0, 0, u64::MAX)?,
+                added: self.messages(now.0, 0, u64::MAX)?,
+            },
+        };
+        let (before, now) = ((&*it.gone, before.1), (&*it.added, now.1));
+        Ok(Difference::between(it.same, before, now))
     }
 
     /// The request that whoever sent `event` had sent before it.
@@ -437,15 +492,30 @@ impl Index {
         limit: u32,
         most: usize,
     ) -> Result<Vec<Item>> {
-        let first = usize::try_from(from).unwrap_or(usize::MAX);
-        let those = carried.messages.iter().zip(0..).skip(first);
         let mut items = Vec::new();
-        for (sent, place) in those.take(limit as usize) {
-            let (message, source) = self.message_of(journal, sent);
-            let mut pieces = Vec::new();
-            for block in message.iter().flat_map(|message| &message.blocks) {
-                pieces.push(self.piece(carried.by, block, most)?);
+        // The last reply so far. What comes after it can have the results of its calls.
+        let mut reply = None;
+        let those = self.messages(carried, from, limit.into())?;
+        for (sent, place) in those.iter().zip(from..) {
+            if sent.sort == Sort::Reply {
+                reply = Some(sent.message.clone());
             }
+            let (message, source) = self.message_of(journal, sent);
+            let blocks = message.map(|message| message.blocks).unwrap_or_default();
+            let is_call =
+                |block: &Block| matches!(block, Block::ToolCall { .. } | Block::ToolResult { .. });
+            let asked = if blocks.iter().any(is_call) {
+                if reply.is_none() {
+                    reply = self.reply_before(carried, place)?;
+                }
+                self.asked_by(carried.by, reply.as_deref())?
+            } else {
+                None
+            };
+            let pieces = blocks
+                .iter()
+                .map(|block| self.piece(carried.by, asked, block, most));
+            let pieces = pieces.collect::<Result<_>>()?;
             items.push(Item {
                 place,
                 message: sent.message.clone(),
@@ -458,32 +528,28 @@ impl Index {
         Ok(items)
     }
 
-    /// What each of the messages at these `places` of a request says, as a word that two messages share when they say the
-    /// same, whatever their names and whatever the model thought first. `None` when nobody knows what was sent.
-    pub fn says(&self, journal: &Store, carried: &Carried, places: &[u64]) -> Vec<Option<String>> {
-        let says = |place: &u64| {
-            let sent = carried.messages.get(usize::try_from(*place).ok()?)?;
-            let (message, source) = self.message_of(journal, sent);
-            let blocks = message.filter(|_| source != Source::Differs)?.blocks;
-            let own = blocks.into_iter().filter_map(|block| match block {
-                Block::Thinking { .. } => None,
-                Block::ToolCall { name, input, .. } => {
-                    let id = String::new();
-                    Some(Block::ToolCall { id, name, input })
-                }
-                Block::ToolResult {
-                    is_error, parts, ..
-                } => Some(Block::ToolResult {
-                    call_id: String::new(),
-                    is_error,
-                    parts,
-                }),
-                block => Some(block),
-            });
-            let own: Vec<Block> = own.collect();
-            Some(digest(&serde_json::to_vec(&(sent.sort, own)).ok()?))
-        };
-        places.iter().map(says).collect()
+    /// What a message of a request says, as a word that two messages share when they say the same, whatever their names
+    /// and whatever the model thought first. `None` when nobody knows what was sent.
+    pub fn says(&self, journal: &Store, sent: &Sent) -> Option<String> {
+        let (message, source) = self.message_of(journal, sent);
+        let blocks = message.filter(|_| source != Source::Differs)?.blocks;
+        let own = blocks.into_iter().filter_map(|block| match block {
+            Block::Thinking { .. } => None,
+            Block::ToolCall { name, input, .. } => {
+                let id = String::new();
+                Some(Block::ToolCall { id, name, input })
+            }
+            Block::ToolResult {
+                is_error, parts, ..
+            } => Some(Block::ToolResult {
+                call_id: String::new(),
+                is_error,
+                parts,
+            }),
+            block => Some(block),
+        });
+        let own: Vec<Block> = own.collect();
+        Some(digest(&serde_json::to_vec(&(sent.sort, own)).ok()?))
     }
 
     /// The message that `event` is, or the reply to it when it is a request, each text cut off after `most` bytes. `None`
@@ -509,8 +575,9 @@ impl Index {
             self.carried_later(event, id)?
         };
         let pieces = message.map(|message| {
+            let asked = Some(event.id).filter(|_| event.kind == Kind::Request);
             let blocks = message.blocks.iter();
-            let pieces = blocks.map(|block| self.piece(event.by, block, most));
+            let pieces = blocks.map(|block| self.piece(event.by, asked, block, most));
             pieces.collect::<Result<Vec<_>>>()
         });
         pieces.transpose()
@@ -521,9 +588,12 @@ impl Index {
         let Some(next) = self.request_after(event)? else {
             return Ok(None);
         };
-        let sent = self.sent(next)?;
-        let sent = sent.iter().rfind(|sent| sent.message == id);
-        let text = sent.and_then(|sent| self.text(&sent.body));
+        let mut found = None;
+        Chains(&self.db).back(self.last_sent(next)?, |sent| {
+            found = Some(sent.body).filter(|_| sent.message == id);
+            found.is_some()
+        })?;
+        let text = found.and_then(|body| self.text(&body));
         Ok(text.and_then(|text| serde_json::from_slice(&text).ok()))
     }
 
@@ -572,7 +642,41 @@ impl Index {
         (Some(message), source)
     }
 
-    fn piece(&self, by: u32, block: &Block, most: usize) -> Result<Piece> {
+    /// The last reply before the message at this `place`.
+    fn reply_before(&self, carried: &Carried, place: u64) -> Result<Option<String>> {
+        let mut found = None;
+        let mut is_it = |sent: Sent| {
+            found = Some(sent.message).filter(|_| sent.sort == Sort::Reply);
+            found.is_some()
+        };
+        match &carried.messages {
+            Messages::Sent(last) => {
+                let chains = Chains(&self.db);
+                chains.back(chains.at(Some(*last), place)?, is_it)?;
+            }
+            Messages::Saved(all) => {
+                let before = usize::try_from(place).unwrap_or(usize::MAX);
+                let before = all.iter().take(before).rev();
+                before.cloned().any(&mut is_it);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The request that `reply` answers.
+    fn asked_by(&self, by: u32, reply: Option<&str>) -> Result<Option<i64>> {
+        let Some(of) = reply else {
+            return Ok(None);
+        };
+        let mut read = self.db.prepare_cached(
+            "SELECT id FROM events WHERE mark = ?1 AND of = ?2 AND by = ?3 AND kind = 2 LIMIT 1",
+        )?;
+        let found = read.query_row(params![mark(of), of, by], |row| row.get(0));
+        Ok(found.optional()?)
+    }
+
+    /// A piece of a message whose calls the reply to the request `asked` asked for.
+    fn piece(&self, by: u32, asked: Option<i64>, block: &Block, most: usize) -> Result<Piece> {
         Ok(match block {
             Block::Text { text } => Piece::Text {
                 text: start_of(text, most),
@@ -585,7 +689,7 @@ impl Index {
                 let text = input.to_string();
                 Piece::Call {
                     id: id.clone(),
-                    event: self.known_call(by, id)?.map(|(event, ..)| event),
+                    event: self.known_call(by, asked, id)?.map(|(event, ..)| event),
                     tool: name.clone(),
                     text: start_of(&text, most),
                     bytes: text.len() as u64,
@@ -602,7 +706,7 @@ impl Index {
                 });
                 let texts: Vec<&str> = texts.collect();
                 let text = texts.join("\n");
-                let known = self.known_call(by, call_id)?;
+                let known = self.known_call(by, asked, call_id)?;
                 let (event, tool, is_cut) = match known {
                     Some((event, tool, is_cut)) => (Some(event), Some(tool), is_cut),
                     None => (None, None, None),
@@ -624,17 +728,23 @@ impl Index {
         })
     }
 
-    /// The event of a call by its id, with the name of the tool and whether what it gave was cut.
-    fn known_call(&self, by: u32, id: &str) -> Result<Option<(i64, String, Option<bool>)>> {
-        let mut read = self.db.prepare_cached(
-            "SELECT e.id, n.name, c.is_cut FROM events e JOIN names n ON n.id = e.name \
-               LEFT JOIN calls c ON c.event = e.id \
-             WHERE e.mark = ?1 AND e.of = ?2 AND e.by = ?3 AND e.kind = 3 ORDER BY e.id DESC LIMIT 1",
-        )?;
-        let found = read.query_row(params![mark(id), id, by], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        });
-        Ok(found.optional()?)
+    /// The event of a call by its id, with the name of the tool and whether what it gave was cut. In older conversations
+    /// several calls can share an id, so it is one that the reply to the request `asked` asked for. When that is not
+    /// known, it has to be the only one with this id.
+    fn known_call(&self, by: u32, asked: Option<i64>, id: &str) -> Result<Option<Called>> {
+        const CALLS: &str = "SELECT e.id, n.name, c.is_cut FROM events e JOIN names n ON n.id = e.name \
+                               LEFT JOIN calls c ON c.event = e.id WHERE e.kind = 3 AND e.of = ?1 AND ";
+        let called = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        if let Some(request) = asked {
+            let sql = format!("{CALLS} e.parent = ?2 LIMIT 1");
+            let mut read = self.db.prepare_cached(&sql)?;
+            return Ok(read.query_row(params![id, request], called).optional()?);
+        }
+        let sql = format!("{CALLS} e.mark = ?2 AND e.by = ?3 LIMIT 2");
+        let mut read = self.db.prepare_cached(&sql)?;
+        let found = read.query_map(params![id, mark(id), by], called)?;
+        let found: Vec<Called> = found.collect::<rusqlite::Result<_>>()?;
+        Ok(<[Called; 1]>::try_from(found).ok().map(|[only]| only))
     }
 }
 

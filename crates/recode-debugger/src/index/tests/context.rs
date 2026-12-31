@@ -8,7 +8,7 @@ use recode_core::{Effect, MessageKind, SystemPart, ToolSource, ToolSpec};
 use serde_json::json;
 
 /// What a message is known by when it is sent before the conversation has given it a time.
-fn added(message: &Message) -> Added<'static> {
+pub(super) fn added(message: &Message) -> Added<'static> {
     let text = serde_json::to_vec(&serde_json::to_value(message).unwrap()).unwrap();
     let id = message.id.to_string().into();
     let length = text.len() as u64;
@@ -19,7 +19,7 @@ fn note(text: &str) -> Message {
     Message::user(text).with_kind(MessageKind::Harness)
 }
 
-fn calls(tool: &str, id: &str) -> Message {
+pub(super) fn calls(tool: &str, id: &str) -> Message {
     let thought = Block::Thinking {
         text: "a private thought".into(),
     };
@@ -31,7 +31,7 @@ fn calls(tool: &str, id: &str) -> Message {
     Message::assistant(vec![thought, Block::text("I will look."), call])
 }
 
-fn answers(id: &str, text: &str) -> Message {
+pub(super) fn answers(id: &str, text: &str) -> Message {
     let answer = Block::tool_result_text(id, text, false);
     Message::tool_results(vec![answer]).with_kind(MessageKind::ToolResults)
 }
@@ -143,9 +143,9 @@ fn a_request_is_told_message_by_message() {
     let index = chat.index();
     let carried = index.carried(&chat.store, requests(&index)[0]);
     let carried = carried.unwrap().unwrap();
-    assert!(carried.is_recorded);
+    assert!(carried.is_recorded());
     let groups: Vec<_> = carried
-        .groups()
+        .groups
         .iter()
         .map(|it| (it.sort, it.count))
         .collect();
@@ -159,9 +159,8 @@ fn a_request_is_told_message_by_message() {
             (Sort::Note, 1)
         ]
     );
-    let bytes: u64 = carried.groups().iter().map(|group| group.bytes).sum();
     let sent: u64 = all.iter().map(|message| added(message).2).sum();
-    assert_eq!(bytes, sent);
+    assert_eq!((carried.count(), carried.bytes()), (5, sent));
 
     let items = index.items(&chat.store, &carried, 0, 10, 8).unwrap();
     // The conversation has given each a time since, and still it is known to be what was sent.
@@ -219,6 +218,114 @@ fn items_event(index: &Index, call: &str) -> Option<i64> {
     Some(event.id)
 }
 
+/// Two turns with a call each, both with the id `c1`, and then a request that carries it all.
+fn two_calls_with_one_id(chat: &mut Chat) -> [Message; 5] {
+    let messages = [
+        Message::user("Find the bug"),
+        calls("read_file", "c1"),
+        answers("c1", "first"),
+        calls("write_file", "c1"),
+        answers("c1", "second"),
+    ];
+    for message in &messages {
+        chat.store.append_message(&chat.take, message).unwrap();
+    }
+    let trace = Trace::open(&chat.folder, &chat.take, std::path::Path::new("/work")).unwrap();
+    let ends = |run: &'static str| What::TurnEnd {
+        run: run.into(),
+        state: End::Done,
+        code: None,
+    };
+    for (run, said, name) in [
+        ("rn_1", &messages[1], "read_file"),
+        ("rn_2", &messages[3], "write_file"),
+    ] {
+        let (asks, call) = (format!("{run}.1"), format!("{run}/c1"));
+        trace.note(turn(run));
+        trace.note(request(&asks, run, 1, 0, &["ms_1"]));
+        let mut answer = reply(&asks);
+        if let What::Reply { message, .. } = &mut answer {
+            *message = Some(said.id.to_string().into());
+        }
+        trace.note(answer);
+        trace.note(tool(&call, &asks, name));
+        trace.note(ended(&call, End::Done));
+        trace.note(ends(run));
+    }
+    trace.note(turn("rn_3"));
+    let sent = messages.iter().map(added).collect();
+    let last = request("rn_3.1", "rn_3", 1, 0, &[]);
+    trace.note(with_messages(last, 0, sent));
+    messages
+}
+
+#[test]
+fn a_call_is_told_from_an_older_one_with_the_same_id() {
+    let mut chat = chat();
+    two_calls_with_one_id(&mut chat);
+    let index = chat.index();
+    let called = |name: &str| {
+        let tools = all(&index).into_iter().filter(|it| it.kind == Kind::Tool);
+        let mut those = tools.filter(|it| it.name == name).map(|it| it.id);
+        (those.next().unwrap(), name.to_owned())
+    };
+    let last = *requests(&index).last().unwrap();
+    let carried = index.carried(&chat.store, last).unwrap().unwrap();
+    let known = |from: u64, limit: u32| -> Vec<(i64, String)> {
+        let items = index
+            .items(&chat.store, &carried, from, limit, 100)
+            .unwrap();
+        let pieces = items.into_iter().flat_map(|item| item.pieces);
+        let calls = pieces.filter_map(|piece| match piece {
+            Piece::Call { event, tool, .. } => Some((event?, tool)),
+            Piece::Result { event, tool, .. } => Some((event?, tool?)),
+            _ => None,
+        });
+        calls.collect()
+    };
+    let (first, second) = (called("read_file"), called("write_file"));
+    let whole = [first.clone(), first.clone(), second.clone(), second.clone()];
+    assert_eq!(known(0, 10), whole);
+    // Also when the reply that asked for it is not among those that are looked at.
+    assert_eq!(known(2, 1), [first]);
+    assert_eq!(known(4, 1), [second]);
+}
+
+#[test]
+fn a_call_with_a_doubled_id_is_not_guessed_when_nobody_knows_which_reply_asked_for_it() {
+    let mut chat = chat();
+    let messages = [calls("read_file", "c1"), answers("c1", "first")];
+    for message in &messages {
+        chat.store.append_message(&chat.take, message).unwrap();
+    }
+    let sent: Vec<&Message> = messages.iter().collect();
+    recorded(&mut chat, &[(&sent, &[], &[], "low")]);
+    let events = |chat: &Chat| -> Vec<Option<i64>> {
+        let index = chat.index();
+        let carried = index.carried(&chat.store, requests(&index)[0]);
+        let carried = carried.unwrap().unwrap();
+        let items = index.items(&chat.store, &carried, 0, 10, 100).unwrap();
+        let pieces = items.into_iter().flat_map(|item| item.pieces);
+        let calls = pieces.filter_map(|piece| match piece {
+            Piece::Call { event, .. } | Piece::Result { event, .. } => Some(event),
+            _ => None,
+        });
+        calls.collect()
+    };
+    let call = |chat: &Chat, request: &str| {
+        let work = std::path::Path::new("/work");
+        let trace = Trace::open(&chat.folder, &chat.take, work).unwrap();
+        trace.note(tool("rn_1/c1", request, "read_file"));
+        trace.note(ended("rn_1/c1", End::Done));
+    };
+    assert_eq!(events(&chat), [None, None]);
+    call(&chat, "rn_1.1");
+    let only = events(&chat);
+    assert!(only[0].is_some() && only[0] == only[1], "{only:?}");
+    call(&chat, "rn_1.1");
+    assert_eq!(events(&chat), [None, None]);
+}
+
 #[test]
 fn a_message_that_was_sent_in_another_form_is_not_said_to_be_it() {
     let mut chat = chat();
@@ -256,7 +363,7 @@ fn a_request_that_nobody_recorded_is_put_together_from_the_conversation() {
     let requests = requests(&index);
     let sorts = |request: i64| -> Vec<Sort> {
         let carried = index.carried(&chat.store, request).unwrap().unwrap();
-        assert!(!carried.is_recorded && carried.rest.is_none());
+        assert!(!carried.is_recorded() && carried.rest.is_none());
         let items = index.items(&chat.store, &carried, 0, 100, 100).unwrap();
         assert!(items.iter().all(|item| item.source == Source::Saved));
         assert!(items.iter().all(|item| !item.pieces.is_empty()));
@@ -272,6 +379,13 @@ fn a_request_that_nobody_recorded_is_put_together_from_the_conversation() {
         sorts(requests[2]),
         [Sort::Summary, Sort::You, Sort::Reply, Sort::You]
     );
+    let last = index.carried(&chat.store, requests[2]).unwrap().unwrap();
+    let whole = index.messages(&last, 0, u64::MAX).unwrap();
+    for (from, limit) in [(0, 2), (1, 2), (3, 9), (4, 1), (9, u64::MAX)] {
+        let page = index.messages(&last, from, limit).unwrap();
+        let there = whole.iter().skip(from as usize).take(limit as usize);
+        assert_eq!(page, there.cloned().collect::<Vec<_>>(), "from {from}");
+    }
     let turns = all(&index)
         .into_iter()
         .find(|event| event.kind == Kind::Turn);
@@ -479,7 +593,8 @@ fn two_requests_are_compared() {
     };
     let difference = |before: i64, now: i64| {
         let (before, now) = (both(before), both(now));
-        Difference::between((&before.0, &before.1), (&now.0, &now.1))
+        let difference = index.difference((&before.0, &before.1), (&now.0, &now.1));
+        difference.unwrap()
     };
     let next = difference(ids[0], ids[1]);
     assert_eq!((next.same, next.changed.as_slice()), (2, &[(2, 2)][..]));
@@ -545,17 +660,22 @@ fn two_chats_are_compared_by_what_their_messages_say() {
         }
         recorded(chat, &[(messages, &[], &[], "low")]);
         let index = chat.index();
-        let carried = index.carried(&chat.store, requests(&index)[0]);
-        told.push((index, carried.unwrap().unwrap()));
+        let sent = sent(chat, &index, requests(&index)[0]);
+        told.push((index, sent));
     }
     let [(index, before), (other_index, now)] = &told[..] else {
         unreachable!()
     };
     let none = Given::default();
-    let mut it = Difference::between((before, &none), (now, &none));
+    let mut it = Difference::between(0, (before, &none), (now, &none));
     assert_eq!((it.same, it.added.len(), it.gone.len()), (1, 7, 4));
-    let had = index.says(&one.store, before, &it.gone);
-    let has = other_index.says(&two.store, now, &it.added);
+    let says = |index: &Index, chat: &Chat, all: &[Sent], places: &[u64]| {
+        let those = places.iter().map(|place| &all[*place as usize]);
+        let says = those.map(|sent| index.says(&chat.store, sent));
+        says.collect::<Vec<_>>()
+    };
+    let had = says(index, &one, before, &it.gone);
+    let has = says(other_index, &two, now, &it.added);
     it.pair(&had, &has);
     // The call and its answer, and one of the two notes.
     assert_eq!(it.alike, [(1, 2), (2, 3), (3, 5)]);

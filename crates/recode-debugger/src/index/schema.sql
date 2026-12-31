@@ -150,7 +150,8 @@ CREATE TABLE rests (
     settings TEXT
 ) STRICT;
 
--- Messages as they were sent, each with the one before it. Requests share what they have in common.
+-- Messages as they were sent, each with the one before it. Requests share what they have in common. Every 256th message
+-- knows the one that is as many before it, and how much there is up to it, so that a long request is never read whole.
 CREATE TABLE links (
     id      INTEGER PRIMARY KEY,
     up      INTEGER,
@@ -160,7 +161,10 @@ CREATE TABLE links (
     bytes   INTEGER NOT NULL,
     sort    INTEGER NOT NULL,
     -- Where the text begins. NULL when only the conversation has it.
-    at      INTEGER
+    at      INTEGER,
+    far     INTEGER,
+    -- For each sort how many messages there are and how long they are, as JSON.
+    sums    TEXT
 ) STRICT;
 
 CREATE TABLE calls (
