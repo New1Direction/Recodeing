@@ -23,6 +23,7 @@ mod coordinator_api;
 mod corrections_api;
 mod dashboard;
 mod dashboard_config;
+mod debugger_api;
 mod default_model;
 mod field_api;
 mod files_api;

@@ -3,8 +3,8 @@
 use crate::project_switch::RoutingSelectionState;
 use crate::{
     DashboardConfig, automations_api, bots_api, changes_api, chatgpt_api, claude_agent_api,
-    cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api, router_api, sandbox_api,
-    session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
+    cli_api, cloud_auth, debugger_api, field_api, gemini_agent_api, permissions_api, router_api,
+    sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
 };
 use recode_core::home_folder::Wide;
 use recode_ext::own_servers::{self, Record, Server, ServersError};
@@ -35,6 +35,7 @@ pub(crate) struct Shared {
     pub(crate) effort: std::sync::Mutex<String>,
     pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
     pub(crate) files_gate: changes_api::FilesGate,
+    pub(crate) debugger: debugger_api::Debugger,
     pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
     pub(crate) cli_manager: Arc<cli_api::CliManager>,
     pub(crate) field_manager: Arc<field_api::FieldManager>,

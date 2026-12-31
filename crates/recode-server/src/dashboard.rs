@@ -14,9 +14,9 @@ use crate::routes::router;
 use crate::shared::{ThemeSelection, default_agent_run_semaphore, default_http_client};
 use crate::{
     DashboardConfig, DashboardError, Shared, automations_api, bots_api, changes_api, chatgpt_api,
-    claude_agent_api, cli_api, cloud_auth, field_api, gemini_agent_api, labs, permissions_api,
-    provider_detect, sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run,
-    wallpaper_api, worktree_api,
+    claude_agent_api, cli_api, cloud_auth, debugger_api, field_api, gemini_agent_api, labs,
+    permissions_api, provider_detect, sandbox_api, session, swarm_runtime, trace_vault_api,
+    uphill_run, wallpaper_api, worktree_api,
 };
 use recode_gate::end_signals::EndSignals;
 use std::future::IntoFuture as _;
@@ -114,6 +114,7 @@ impl Dashboard {
             effort: std::sync::Mutex::new("default".to_string()),
             last_route: std::sync::Mutex::new(None),
             files_gate: changes_api::FilesGate::default(),
+            debugger: debugger_api::Debugger::default(),
             permission_state: std::sync::Mutex::new(initial_perm),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             field_manager: Arc::new(field_api::FieldManager::default()),

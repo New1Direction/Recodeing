@@ -186,6 +186,19 @@ fn as_text(bytes: &[u8]) -> Option<&str> {
         .filter(|text| !text.contains('\0'))
 }
 
+/// How a file differs from another version of it, each `None` when there is none. It is only shown: nothing of it can be
+/// taken back.
+pub(crate) fn between(path: &str, before: Option<&[u8]>, now: Option<&[u8]>) -> ChangedFileView {
+    let file = ChangedFile {
+        path: path.to_owned(),
+        before: before.map(<[u8]>::to_vec),
+        now: now.map_or(Now::Gone, |now| Now::File(now.to_vec())),
+    };
+    let mut view = shown(&file, MOST_LINES);
+    view.shown = None;
+    view
+}
+
 /// As the page shows it, with the first `lines` of its change.
 fn shown(file: &ChangedFile, lines: usize) -> ChangedFileView {
     let path = &file.path;

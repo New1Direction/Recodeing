@@ -20,8 +20,9 @@ use crate::routes::router;
 use crate::shared::{ThemeSelection, default_agent_run_semaphore, default_http_client};
 use crate::{
     DashboardConfig, SessionIntro, Shared, automations_api, changes_api, chatgpt_api,
-    claude_agent_api, cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api,
-    sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
+    claude_agent_api, cli_api, cloud_auth, debugger_api, field_api, gemini_agent_api,
+    permissions_api, sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run,
+    wallpaper_api, worktree_api,
 };
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -85,6 +86,7 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         }),
         last_route: std::sync::Mutex::new(None),
         files_gate: changes_api::FilesGate::default(),
+        debugger: debugger_api::Debugger::default(),
         permission_state: std::sync::Mutex::new(permissions_api::PermissionState::at_start(
             "ask", "required",
         )),

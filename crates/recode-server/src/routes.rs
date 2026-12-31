@@ -5,11 +5,11 @@ use crate::session_socket::upgrade;
 use crate::{
     Shared, appearance_assets, arena_api, attachment_read, automations_api, bots_cloud_api,
     changes_api, chat_visuals_assets, chatgpt_api, claude_agent_api, cli_api, computer_use_api,
-    coordinator_api, corrections_api, field_api, files_api, gemini_agent_api, history_api, labs,
-    live_ui_css, materials_api, memory_api, model_lists_api, page_files, panels_api,
-    permissions_api, plugins_api, pressings_api, provider_detect, providers_api, push_api, rbac,
-    router_api, sandbox_api, session, store_api, swarm_assets, toolbox_api, trace_vault_api,
-    uphill_api, voice_api, wallpaper_api, workspace_api, worktree_api,
+    coordinator_api, corrections_api, debugger_api, field_api, files_api, gemini_agent_api,
+    history_api, labs, live_ui_css, materials_api, memory_api, model_lists_api, page_files,
+    panels_api, permissions_api, plugins_api, pressings_api, provider_detect, providers_api,
+    push_api, rbac, router_api, sandbox_api, session, store_api, swarm_assets, toolbox_api,
+    trace_vault_api, uphill_api, voice_api, wallpaper_api, workspace_api, worktree_api,
 };
 use axum::Router;
 use axum::routing::{delete, get, post};
@@ -40,6 +40,7 @@ pub(crate) fn router(state: Arc<Shared>) -> Router {
         .merge(voice_api::routes())
         .merge(computer_use_api::routes())
         .merge(corrections_api::routes())
+        .merge(debugger_api::routes())
         .merge(workspaces())
         .merge(permissions())
         .merge(traces_and_memory())

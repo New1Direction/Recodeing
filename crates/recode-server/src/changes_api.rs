@@ -40,7 +40,7 @@ use checkpoints::to_the_end;
 pub(crate) use checkpoints::{FilesGate, create_checkpoint, rewind_checkpoint, tell_refused};
 pub(crate) use commit::commit_changes;
 use git::{current_branch, is_git_repo};
-pub(crate) use plain::{has_repository, keep_changes};
+pub(crate) use plain::{between, has_repository, keep_changes};
 pub(crate) use revert::{revert_file, revert_hunk, revert_line, stage_hunk};
 pub(crate) use view::ChangedFileView;
 use view::{Wanted, collect_changed_files, collect_changes_fast, diff_of, files_in};

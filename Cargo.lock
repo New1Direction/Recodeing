@@ -3173,6 +3173,7 @@ dependencies = [
  "hex",
  "recode-bots",
  "recode-core",
+ "recode-debugger",
  "recode-decider",
  "recode-ext",
  "recode-ffi",

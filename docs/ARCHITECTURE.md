@@ -75,7 +75,7 @@ flowchart TD
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, debugger, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | agent, core, ext, mcp, tape, tools |
-| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, debugger, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |
 | `recode-acp` | Recodeing as an Agent Client Protocol agent, for editors, over stdio | agent, core, ext, gate, tape |
 | `recode` | The binary: argument parsing and wiring | acp (optional), agent, bots (optional), core, ext, ffi, gate, line, llm, mcp, press, server (optional), store, tape, tools, tui |
 | `recode-wasm` | The coding harness inside the in-browser build: files in memory, diffs, checkpoints | nothing |
