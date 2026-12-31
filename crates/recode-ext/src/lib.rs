@@ -53,6 +53,7 @@ pub mod riffs;
 pub mod sandboxes;
 pub mod secrets;
 pub mod settings;
+pub mod spelling;
 pub mod state_file;
 pub mod themes;
 pub mod toolbox;

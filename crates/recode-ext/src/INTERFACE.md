@@ -289,6 +289,16 @@ For a folder that no repository is kept in.
   against how each file was before, from the journal of undo alone.
 - `TurnUndoGuard::of_files`: the state of named files, for who writes them outside a turn.
 
+## `spelling`
+
+For disks that do not tell `Readme.md` and `README.md` apart, nor the two ways to write an accent.
+
+- `Listed::of(root)`: the names in the folders below `root`, each folder read once. `.name_of(path) -> Option<PathBuf>` is how the
+  folders list what `path` leads to, `.has(path)` whether `path` is that name. Two paths are one file when that is the same.
+- `.respell(to) -> io::Result<Option<PathBuf>>` and `respell(root, from, to)`: give a file, and the folders on the way to it,
+  another spelling. When one name cannot be changed all stay as they were.
+- `number(path)`: the disk and the number of a file there, which two hard links have in common as well.
+
 ## Warning codes
 
 | Module | Codes |

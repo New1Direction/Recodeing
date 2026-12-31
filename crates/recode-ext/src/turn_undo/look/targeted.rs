@@ -4,6 +4,7 @@ use super::super::{TurnFileDelta, sha256_hex, write_blob};
 use super::{
     Captured, MAX_SINGLE_FILE_BYTES, MAX_TOTAL_SNAPSHOT_BYTES, Scan, Stat, read_into_scratch,
 };
+use crate::spelling::{Listed, number};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -29,6 +30,10 @@ impl Named {
             || self.uncopied.contains_key(&rel);
         if is_known {
             return;
+        }
+        if let Some(name) = before.other_spelling(&mut Listed::of(root), root, &rel) {
+            self.files.insert(rel, PreEdit::Missing);
+            return self.add(root, name, before);
         }
         let room = MAX_TARGETED_BYTES.saturating_sub(self.bytes);
         let copy = match self.files.len() < MAX_TARGETED_FILES {
@@ -151,6 +156,19 @@ pub(super) fn capture_pre_edit(root: &Path, rel: &str, room: usize) -> Option<(P
 }
 
 impl Scan {
+    /// The name by which the folders list the file `rel`, when that is another one. By `rel` there is none then, although the
+    /// disk finds it.
+    fn other_spelling(&self, listed: &mut Listed<'_>, root: &Path, rel: &str) -> Option<String> {
+        // Without reading a folder: what this look found has the name that it is listed by, and most others are new files.
+        if self.names.contains_key(rel) {
+            return None;
+        }
+        number(&root.join(rel))?;
+        let name = listed.name_of(Path::new(rel))?;
+        let name = name.to_str()?;
+        (name != rel).then(|| name.to_owned())
+    }
+
     /// Captures a single targeted path into this post-turn scan when it was not captured by the
     /// bounded workspace walk (e.g., beyond `MAX_WORKSPACE_FILES`), reusing `scratch`.
     pub(super) fn capture_targeted(&mut self, root: &Path, rel: &str, scratch: &mut Vec<u8>) {
@@ -205,8 +223,11 @@ impl Scan {
     ) -> (Vec<TurnFileDelta>, Vec<String>) {
         let mut scratch = Vec::new();
         let targeted = &named.files;
+        let mut listed = Listed::of(root);
         for rel in targeted.keys() {
-            after.capture_targeted(root, rel, &mut scratch);
+            if after.other_spelling(&mut listed, root, rel).is_none() {
+                after.capture_targeted(root, rel, &mut scratch);
+            }
         }
         let kept = |delta: &TurnFileDelta| {
             let (path, before, now) = (&delta.path, &delta.before_blob, &delta.after_blob);

@@ -4,7 +4,7 @@
 //!
 //! Files that are made come before files that are removed: a crash in between rather leaves two than none.
 //! Only what is in the way goes first, such as the files of a folder where a file is to be. A file that only
-//! got another spelling is renamed ([`super::spelling`]).
+//! got another spelling is renamed ([`crate::spelling`]).
 //!
 //! # Limits
 //!
@@ -12,8 +12,9 @@
 //!   somebody saves in between is lost. [`crate::replace`] can do both at once, but not on every kind of disk,
 //!   and an undo has to work on all of them.
 
-use super::spelling::{others, respell};
+use super::spelling::others;
 use super::{read_blob, safe_project_target, sha256_hex, write_blob};
+use crate::spelling::respell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind, Write};
@@ -284,7 +285,7 @@ fn make(root: &Path, step: &mut Step<'_>) -> io::Result<()> {
     let Some(spelled) = step.spelled else {
         return Ok(());
     };
-    respell(root, spelled, &step.change.path).inspect_err(|_| {
+    respell(root, Path::new(spelled), Path::new(&step.change.path)).inspect_err(|_| {
         // The error says that nothing was done, and the next attempt starts from what is there.
         let _ = put(&step.file, step.now.as_deref(), step.change.expected.mode);
     })
@@ -297,7 +298,7 @@ fn put_back(root: &Path, step: &Step<'_>) -> io::Result<()> {
     }
     put(&step.file, step.now.as_deref(), step.change.expected.mode)?;
     match step.spelled {
-        Some(spelled) => respell(root, &step.change.path, spelled),
+        Some(spelled) => respell(root, Path::new(&step.change.path), Path::new(spelled)),
         None => Ok(()),
     }
 }
