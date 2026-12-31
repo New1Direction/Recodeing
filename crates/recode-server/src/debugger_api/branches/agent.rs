@@ -142,8 +142,7 @@ impl One<'_> {
     }
 
     async fn work(&self) -> Result<Ended, String> {
-        let (folder, take) = self.settle_in().await?;
-        let before = known(&self.spent(&take).await?).ok_or(UNKNOWN_COST)?;
+        let (folder, take, before) = self.settle_in().await?;
         if self.stop.is_stopped() {
             return Ok((State::Stopped, None));
         }
@@ -172,10 +171,11 @@ impl One<'_> {
         Ok(ended)
     }
 
-    /// Its folder and its chat, made or as they were left. Both are written down before anything costs money.
-    async fn settle_in(&self) -> Result<(PathBuf, TakeId), String> {
+    /// Its folder, its chat and what that has cost, made or as they were left. All of it is written down before anything
+    /// costs money.
+    async fn settle_in(&self) -> Result<(PathBuf, TakeId, u64), String> {
         let (group, branch) = self.group()?;
-        let made = match (branch.goes_on, branch.folder, branch.take) {
+        let (folder, take) = match (branch.goes_on, branch.folder, branch.take) {
             (true, Some(folder), Some(take)) if folder.is_dir() => (folder, take),
             (true, ..) => return Err("The folder or the chat to go on with is gone.".to_owned()),
             (false, ..) => {
@@ -194,10 +194,12 @@ impl One<'_> {
                 }
             }
         };
+        let before = known(&self.spent(&take).await?).ok_or(UNKNOWN_COST)?;
         let saved = self.at_work.change(|group| {
             if let Some(branch) = group.branch_mut(self.n) {
                 branch.state = State::Working;
-                (branch.folder, branch.take) = (Some(made.0.clone()), Some(made.1.clone()));
+                (branch.folder, branch.take) = (Some(folder.clone()), Some(take.clone()));
+                branch.before_micro_usd = before;
             }
         });
         saved.map_err(|error| {
@@ -205,7 +207,7 @@ impl One<'_> {
                 "Where this branch works could not be written down, so it was not started: {error}."
             )
         })?;
-        Ok(made)
+        Ok((folder, take, before))
     }
 
     /// What the chat has cost so far, and what a request at work may cost.

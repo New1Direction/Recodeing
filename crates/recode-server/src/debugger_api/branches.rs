@@ -7,7 +7,8 @@
 //! | Part | What it does |
 //! | --- | --- |
 //! | [`plan`] | Finds the decision that a step belongs to, and says what a fork there would be |
-//! | [`begin`] | Begins a group, has some of its branches try again, stops them, and deletes it |
+//! | [`begin`] | Says what a fork at a step would be, and begins a group |
+//! | [`again`] | Stops branches, has some try again, and deletes a group |
 //! | [`group`], [`file`](mod@file) | What a group is, what it may spend, and where that is written down |
 //! | [`queue`] | Starts the branches of a group when there is room, and sees to it that they end |
 //! | [`agent`] | One branch at work: its folder, its chat, its agent and its check |
@@ -26,6 +27,7 @@
 //! - The chats of the branches stay when a group is deleted.
 //! - Another Recodeing on the same data folder shows the group, and cannot stop it.
 
+mod again;
 mod agent;
 mod begin;
 mod compare;
@@ -76,9 +78,9 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
             "/api/debugger/threads/{take}/branches/live",
             get(live::live),
         )
-        .route("/api/debugger/branches/{group}/stop", post(begin::stop))
-        .route("/api/debugger/branches/{group}/again", post(begin::again))
-        .route("/api/debugger/branches/{group}", delete(begin::remove))
+        .route("/api/debugger/branches/{group}/stop", post(again::stop))
+        .route("/api/debugger/branches/{group}/again", post(again::again))
+        .route("/api/debugger/branches/{group}", delete(again::remove))
         .route(
             "/api/debugger/branches/{group}/{n}/changes",
             get(compare::changes),
@@ -257,23 +259,29 @@ fn read(state: &Shared, data: &Path, id: &str) -> Option<Group> {
         return Some(group);
     }
     match file::hold(&folder, Duration::ZERO) {
-        Ok(Some(held)) => Some(left_over(&folder, &held)?),
+        Ok(Some(held)) => Some(left_over(state, &folder, &held)?),
         // It is at work elsewhere.
         Ok(None) => Some(group),
         Err(_) => {
             let mut group = group;
-            group.interrupt();
+            group.interrupt(|take| cost_of(state, take));
             Some(group)
         }
     }
 }
 
+/// What the chat `take` has cost, when that is known. Nothing of it is at work.
+fn cost_of(state: &Shared, take: &TakeId) -> Option<u64> {
+    let database = state.config.db_path.as_deref()?;
+    agent::known(&agent::spent(database, take).ok()?)
+}
+
 /// The group in `folder`, which nobody works on while `_held` is there.
-fn left_over(folder: &Path, _held: &File) -> Option<Group> {
+fn left_over(state: &Shared, folder: &Path, _held: &File) -> Option<Group> {
     // It may have come further since somebody looked.
     let mut group = file::read(folder)?;
     if !group.has_ended() {
-        group.interrupt();
+        group.interrupt(|take| cost_of(state, take));
         if let Err(error) = file::save(folder, &group) {
             tracing::warn!(%error, "the end of a group of branches is not written down");
         }

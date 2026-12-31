@@ -10,11 +10,15 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub(super) async fn of(chat: &Recorded) -> Self {
-        let address = format!("{}/api/debugger/threads/{}/live", chat.origin, chat.take);
+    /// Of the stream with this name.
+    pub(super) async fn of(chat: &Recorded, name: &str) -> Self {
+        Self::at(chat, &format!("/api/debugger/threads/{}/{name}", chat.take)).await
+    }
+
+    pub(super) async fn at(chat: &Recorded, address: &str) -> Self {
         let answer = chat
             .client
-            .get(address)
+            .get(format!("{}{address}", chat.origin))
             .bearer_auth("secret")
             .send()
             .await
@@ -76,7 +80,7 @@ fn has(news: &Value, label: &str, state: u64) -> bool {
 async fn a_page_is_told_what_happens_when_it_happens() {
     let mut chat = worked().await;
     let known = chat.get("").await["summary"]["events"].as_u64().unwrap();
-    let (mut one, mut two) = (Page::of(&chat).await, Page::of(&chat).await);
+    let (mut one, mut two) = (Page::of(&chat, "live").await, Page::of(&chat, "live").await);
     let first = one.next().await;
     assert_eq!(first["events"], known);
     assert_eq!(first["is_behind"], false);
@@ -110,7 +114,7 @@ async fn a_page_can_follow_before_anything_was_recorded() {
     let recording = folder.join(recode_debugger::trace::FILE);
     let kept = fs::read(&recording).unwrap();
     fs::remove_file(&recording).unwrap();
-    let mut page = Page::of(&chat).await;
+    let mut page = Page::of(&chat, "live").await;
     assert_eq!(page.next().await["events"], 0);
     chat.begin("is anybody there?");
     let news = page.until(|news| news["events"] != 0).await;
@@ -121,7 +125,7 @@ async fn a_page_can_follow_before_anything_was_recorded() {
 #[tokio::test]
 async fn nobody_reads_on_when_no_page_is_left() {
     let mut chat = worked().await;
-    let mut page = Page::of(&chat).await;
+    let mut page = Page::of(&chat, "live").await;
     page.next().await;
     assert_eq!(chat.state.debugger.reading(), 1);
     drop(page);

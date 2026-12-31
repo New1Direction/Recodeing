@@ -1,11 +1,17 @@
 //! Branches of a chat. The agent is a shell script: no test starts a real one or asks a model. Other programs say whether
 //! it worked: `cp`, `diff`, `git` and `ps`.
 
+mod again;
 mod begin;
+mod bring;
+mod compare;
 mod queue;
+mod routes;
 
 use super::moment::assert_same;
+use super::stream::Page;
 use super::*;
+use recode_store::SpendClaim;
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
@@ -172,6 +178,39 @@ async fn went() -> Recorded {
     chat.asks(vec![Block::text("One test fails.")]);
     chat.end();
     chat
+}
+
+impl Recorded {
+    /// Writes a request into the chat of `branch`, as its agent does. Without a cost it was cut off.
+    fn spends(&self, branch: &Value, cost: Option<u64>) {
+        let take = TakeId::parse(branch["take"].as_str().unwrap()).unwrap();
+        let run = RunId::new();
+        self.store.start_run(&take, &run).unwrap();
+        // The most that it can cost, held back until the answer is there.
+        let claim = SpendClaim {
+            take,
+            ceiling_micro_usd: 1_000_000,
+            worst_case_micro_usd: 5,
+            journaled: true,
+        };
+        let claim = self.store.claim_spend(&claim).unwrap().unwrap();
+        let start = ModelCallStart {
+            channel: Channel::Main,
+            model: ModelRef::new("mock", "one"),
+            request_hash: "h".into(),
+        };
+        let sent = self.store.model_call_sent(&run, &start).unwrap();
+        if cost.is_some() {
+            let done = ModelCallDone {
+                usage: usage(100, 20),
+                stop: StopReason::ToolUse,
+                cost_micro_usd: cost,
+                served_by: None,
+            };
+            self.store.model_call_completed(sent, &done, None).unwrap();
+            self.store.release_claim(claim).unwrap();
+        }
+    }
 }
 
 fn states(group: &Value) -> Vec<&str> {

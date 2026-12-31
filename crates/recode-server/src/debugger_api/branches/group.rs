@@ -145,6 +145,9 @@ pub(super) struct Branch {
     pub share_micro_usd: Option<u64>,
     /// What this try has cost, when that is known.
     pub cost_micro_usd: Option<u64>,
+    /// What its chat had cost before this try.
+    #[serde(default)]
+    pub before_micro_usd: u64,
     /// What counts for earlier tries, and whether a share stands for a cost among them that nobody knows.
     #[serde(default)]
     pub past_micro_usd: u64,
@@ -180,6 +183,7 @@ impl Branch {
             folder: None,
             share_micro_usd: None,
             cost_micro_usd: None,
+            before_micro_usd: 0,
             past_micro_usd: 0,
             has_past_unknown: false,
             goes_on: false,
@@ -288,12 +292,19 @@ impl Group {
         }
     }
 
-    /// Nobody works on it any more, and nobody saw how it ended.
-    pub fn interrupt(&mut self) {
+    /// Nobody works on it any more, and nobody saw how it ended. `cost` says what a chat has cost, when that is known.
+    pub fn interrupt(&mut self, cost: impl Fn(&TakeId) -> Option<u64>) {
         for branch in &mut self.branches {
-            if branch.state == State::Preparing {
+            match (branch.state, &branch.take) {
                 // Its agent had not begun.
-                branch.cost_micro_usd = Some(0);
+                (State::Preparing, _) => branch.cost_micro_usd = Some(0),
+                // What was written down is how far it was then.
+                (State::Working, take) => {
+                    let cost = take.as_ref().and_then(&cost);
+                    let before = branch.before_micro_usd;
+                    branch.cost_micro_usd = cost.map(|cost| cost.saturating_sub(before));
+                }
+                _ => {}
             }
             if !branch.state.has_ended() {
                 branch.state = State::Interrupted;
@@ -456,6 +467,40 @@ mod tests {
         group.branches[0].wait_again(true);
         assert_eq!(group.next_share(), 0);
         assert_eq!(group.shown()["has_unknown_cost"], true);
+    }
+
+    #[test]
+    fn of_an_interrupted_branch_counts_what_its_chat_says() {
+        let mut group = group(1_000, 4);
+        for (n, state) in [
+            (1, State::Working),
+            (2, State::Working),
+            (3, State::Preparing),
+        ] {
+            start(&mut group);
+            let branch = group.branch_mut(n).unwrap();
+            branch.take = Some(TakeId::new());
+            branch.state = state;
+            // What was seen of it last, while a request was on its way.
+            branch.cost_micro_usd = Some(1);
+            branch.before_micro_usd = 100;
+        }
+        let first = group.branches[0].take.clone();
+        group.interrupt(|take| (Some(take) == first.as_ref()).then_some(130));
+        let costs = group.branches.iter().map(|branch| branch.cost_micro_usd);
+        assert_eq!(costs.collect::<Vec<_>>(), [Some(30), None, Some(0), None]);
+        assert_eq!(
+            group.spent(),
+            30 + 250,
+            "the share stands for what nobody knows"
+        );
+        assert!(
+            group
+                .branches
+                .iter()
+                .all(|it| it.state == State::Interrupted)
+        );
+        assert_eq!(group.state, GroupState::Interrupted);
     }
 
     #[test]

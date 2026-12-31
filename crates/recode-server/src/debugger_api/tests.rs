@@ -100,6 +100,22 @@ fn call(id: &str, name: &str, input: Value) -> Block {
     }
 }
 
+/// A dashboard of the project with the data in `root`. The agents that it starts are the program `agent` there.
+async fn dashboard(
+    root: &Path,
+    project: &Path,
+) -> (Arc<Shared>, String, tokio::task::JoinHandle<()>) {
+    let state = test_state("live", Some(root.join("data/recode.db")));
+    let mut state = Arc::try_unwrap(state).ok().unwrap();
+    state.project_dir = std::sync::RwLock::new(project.to_path_buf());
+    state.config.project = project.to_path_buf();
+    state.config.executable = root.join("agent");
+    state.dirs_override = Some(temp_dirs(root));
+    // Whatever this computer is short of.
+    state.debugger.branches.is_short_of(None);
+    serve_test_state(state).await
+}
+
 impl Recorded {
     async fn new() -> Self {
         let make = |project: &Path| {
@@ -128,15 +144,7 @@ impl Recorded {
         let take = new_take(&store, &project);
         let folder = recode_debugger::folder(&store, &take).unwrap();
 
-        let state = test_state("live", Some(database));
-        let mut state = Arc::try_unwrap(state).ok().unwrap();
-        state.project_dir = std::sync::RwLock::new(project.clone());
-        state.config.project = project.clone();
-        state.config.executable = dir.path().join("agent");
-        state.dirs_override = Some(temp_dirs(dir.path()));
-        // Whatever this computer is short of.
-        state.debugger.branches.is_short_of(None);
-        let (state, origin, server) = serve_test_state(state).await;
+        let (state, origin, server) = dashboard(dir.path(), &project).await;
         Self {
             trace: Trace::open(&folder, &take, &project).unwrap(),
             workspace: Workspace::of(&folder),
