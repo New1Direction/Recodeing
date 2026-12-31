@@ -74,6 +74,17 @@ async fn answer(mut stream: TcpStream, requests: Requests) {
         let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
         let input = json!({"command": format!("touch {path}")});
         ("Leaving.", vec![("execute_command", input)])
+    } else if let Some((_, rest)) = last.split_once("please leave ") {
+        // A program that puts itself in the background, as a database does. Its name is for the list of processes.
+        let name = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
+        let program = "exit 0 if fork; POSIX::setsid(); exit 0 if fork; \
+            close STDIN; close STDOUT; close STDERR; sleep 60";
+        let stays = match last.contains("and stay") {
+            true => "; sleep 20",
+            false => "",
+        };
+        let input = json!({"command": format!("perl -MPOSIX -e '{program}' {name}{stays}")});
+        ("Leaving one.", vec![("execute_command", input)])
     } else if let Some((_, rest)) = last.split_once("please add to ") {
         let path = rest.split(['"', '\\', ' ', '\n']).next().unwrap();
         let input = json!({"command": format!("echo more >> {path}")});

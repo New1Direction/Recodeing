@@ -9758,6 +9758,7 @@
         "crates/recode-server/src/debugger_api/branches/price.rs",
         "crates/recode-server/src/debugger_api/branches/queue.rs",
         "crates/recode-server/src/debugger_api/branches/said.rs",
+        "crates/recode-server/src/debugger_api/branches/strays.rs",
         "crates/recode-server/src/changes_api/branch.rs",
         "crates/recode-server/src/changes_api/branch/bring.rs",
         "crates/recode-server/src/changes_api/branch/compare.rs",
@@ -9781,6 +9782,7 @@
         "crates/recode-server/src/debugger_api/tests/branches/limit.rs",
         "crates/recode-server/src/debugger_api/tests/branches/queue.rs",
         "crates/recode-server/src/debugger_api/tests/branches/routes.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/strays.rs",
         "crates/recode-store/tests/suite/branch.rs",
         "crates/recode/tests/branch_copy.rs",
         "crates/recode/tests/branches_dashboard.rs"

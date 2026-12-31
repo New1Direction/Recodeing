@@ -14,6 +14,7 @@
 //! | [`queue`] | Starts the branches of a group when there is room, and sees to it that they end |
 //! | [`agent`], [`said`] | One branch at work: its folder, its chat, its agent and what that says |
 //! | [`check`] | The project's check on what a branch made |
+//! | [`strays`] | Ends what the commands of a branch left running |
 //! | [`numbers`] | What a branch does and has used, from the index of its chat |
 //! | [`live`] | Tells the page what is new |
 //! | [`compare`] | How the branches differ, and bringing one into the project |
@@ -43,6 +44,7 @@ mod plan;
 mod price;
 mod queue;
 mod said;
+mod strays;
 
 use super::back::Said;
 use super::viewed::lock;
@@ -292,6 +294,10 @@ fn left_over(state: &Shared, folder: &Path, _held: &File) -> Option<Group> {
     // It may have come further since somebody looked.
     let mut group = file::read(folder)?;
     if !group.has_ended() {
+        // Who worked on it was killed, and what its agents and checks had started can still be there.
+        file::copies(folder)
+            .iter()
+            .for_each(|copy| strays::end_now(copy));
         group.interrupt(|take| cost_of(state, take));
         if let Err(error) = file::save(folder, &group) {
             tracing::warn!(%error, "the end of a group of branches is not written down");

@@ -1,8 +1,8 @@
 //! What is left when a dashboard ends or its files are damaged, and how branches go on then.
 
 use super::*;
-use std::io::{BufRead as _, BufReader};
-use std::process::{Child, Stdio};
+use std::io::{BufRead as _, BufReader, Lines};
+use std::process::{Child, ChildStdout, Stdio};
 
 /// Where the process below finds its project and says that it is a test's.
 const OF_A_TEST: &str = "RECODE_TEST_DASHBOARD";
@@ -22,9 +22,11 @@ async fn a_dashboard_for_another_test() {
 }
 
 /// A dashboard on the same data in another process.
-struct Other {
-    process: Child,
-    origin: String,
+pub(super) struct Other {
+    pub(super) process: Child,
+    pub(super) origin: String,
+    /// Stays open: what it starts says something too, and fails when nobody can hear it.
+    _said: Lines<BufReader<ChildStdout>>,
 }
 
 impl Drop for Other {
@@ -35,7 +37,7 @@ impl Drop for Other {
 }
 
 impl Other {
-    fn of(chat: &Recorded) -> Self {
+    pub(super) fn of(chat: &Recorded) -> Self {
         let own = std::env::current_exe().unwrap();
         let name = "debugger_api::tests::branches::again::a_dashboard_for_another_test";
         let mut process = Command::new(own)
@@ -52,6 +54,7 @@ impl Other {
         Self {
             origin: origin.expect("it says where it is"),
             process,
+            _said: lines,
         }
     }
 }

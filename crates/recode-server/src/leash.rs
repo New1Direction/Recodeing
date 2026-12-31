@@ -19,7 +19,8 @@
 //! # Limits
 //!
 //! - A process that left its group and whose parent has ended is not found, such as a server that a
-//!   command started in the background in a session of its own.
+//!   command started in the background in a session of its own. The branches of the debugger find it by
+//!   its sandbox.
 //! - If the program ends in the moment in which it is to be stopped, a command that it had started in a
 //!   session of its own is not found either. Nor is it when the dashboard is gone and there is no room for
 //!   another process.

@@ -67,15 +67,19 @@ async fn message(dash: &Dashboard, take: &str, words: &str) -> i64 {
         .unwrap()
 }
 
-#[tokio::test]
-async fn the_real_agent_goes_on_from_a_step_in_a_copy_and_what_it_made_is_brought_in() {
-    let mut dash = Dashboard::with(|top, _| {
+async fn with_git() -> Dashboard {
+    Dashboard::with(|top, _| {
         let project = top.join("project");
         git(&project, &["init", "-q", "-b", "main"]);
         git(&project, &["add", "-A"]);
         git(&project, &["commit", "-qm", "one"]);
     })
-    .await;
+    .await
+}
+
+#[tokio::test]
+async fn the_real_agent_goes_on_from_a_step_in_a_copy_and_what_it_made_is_brought_in() {
+    let mut dash = with_git().await;
     let project = dash.top.path().join("project");
     dash.turn("say something first").await;
     dash.turn("read a.txt").await;
@@ -93,9 +97,10 @@ async fn the_real_agent_goes_on_from_a_step_in_a_copy_and_what_it_made_is_brough
         (&fork["kind"], &fork["instruction"]),
         (&json!("message"), &json!("third"))
     );
-    // `test-model` has no price, and the branches have another model.
-    assert!(
-        fork["why_not"].as_str().unwrap().contains("test-model"),
+    // `test-model` has no price, which matters only for a branch that has it as well.
+    assert_eq!(
+        (&fork["has_price"], &fork["why_not"]),
+        (&json!(false), &json!(null)),
         "{fork}"
     );
     let asked = dash.asked().len();
@@ -186,4 +191,61 @@ async fn the_real_agent_goes_on_from_a_step_in_a_copy_and_what_it_made_is_brough
     let undo = json!({ "checkpoint_id": brought["checkpoint"]["id"] });
     assert_eq!(dash.call("changes/rewind", undo).await.0, 200);
     assert_eq!(git(&project, &["status", "--porcelain"]), "");
+}
+
+/// The programs in the background that have `name`, and not the shells that started them.
+fn in_the_background(name: &str) -> Vec<String> {
+    let list = Command::new("ps")
+        .args(["-A", "-o", "pid=,stat=,command="])
+        .output()
+        .unwrap();
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    let own = list.lines().filter(|line| line.contains(name));
+    own.filter(|line| !line.contains(" -c "))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn what_a_command_of_the_real_agent_leaves_running_ends_with_its_branch() {
+    let mut dash = with_git().await;
+    dash.turn("say something first").await;
+    dash.turn("second").await;
+    let take = dash.history().await[0].1.clone();
+    let event = message(&dash, &take, "second").await;
+    let name = format!("left-by-{}", std::process::id());
+    let wanted = json!({
+        "event": event, "files": "then", "ceiling_micro_usd": 2_000_000, "is_agreed": true,
+        "branches": [
+            { "name": "Ends by itself", "instruction": format!("please leave {name}-one"), "model": MODEL },
+            { "name": "Is stopped", "instruction": format!("please leave {name}-two and stay"), "model": MODEL },
+        ],
+    });
+    let (status, group) = dash
+        .call(&format!("debugger/threads/{take}/branches"), wanted)
+        .await;
+    assert_eq!(status, 201, "{group}");
+    let begun = Instant::now();
+    while in_the_background(&format!("{name}-two")).is_empty() {
+        if begun.elapsed() > PATIENCE {
+            let list = dash.get(&format!("debugger/threads/{take}/branches")).await;
+            assert_eq!(list["groups"][0]["waits"], "memory", "{list}");
+            eprintln!("skipped: this computer is short of memory");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let id = group["id"].as_str().unwrap();
+    let (status, said) = dash
+        .call(
+            &format!("debugger/branches/{id}/stop"),
+            json!({ "branch": 2 }),
+        )
+        .await;
+    assert_eq!(status, 200, "{said}");
+    let group = ended(&dash, &take).await.expect("both have begun");
+    let states = [0, 1].map(|n| group["branches"][n]["state"].as_str().unwrap());
+    assert_eq!(states, ["done", "stopped"], "{group}");
+    let left = in_the_background(&name);
+    assert!(left.is_empty(), "{left:#?}");
 }

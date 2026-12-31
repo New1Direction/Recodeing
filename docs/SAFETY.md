@@ -120,6 +120,13 @@ commands with your ordinary permissions. The CLI refuses to combine a booth you 
 confine MCP servers. Under the default booth, the selected servers start with a notice that they
 are not confined; commands the agent runs stay confined.
 
+A command can start a program that puts itself in the background, in a session of its own, as a database
+does. It is no longer part of the command, so it goes on when the command ends, still in the sandbox and
+without anything that the sandbox refuses. In a chat it stays until it ends or you end it. The branches of a
+chat in the debugger end it with the agent or the check that started it; when their dashboard was killed,
+they do so once somebody looks at them again. Limits: a program that never was in the sandbox, such as an MCP
+server in the background, is not found, and on Linux neither is one that lowers its own limit on file locks.
+
 Swarm role agents have file tools but no shell. An explicit `--swarm-check` is separate: it runs
 in a check copy with the required OS sandbox or a configured VM. A VM adds a different boundary,
 but its QEMU, kernel, and other components are trusted; it is not independently audited and has no

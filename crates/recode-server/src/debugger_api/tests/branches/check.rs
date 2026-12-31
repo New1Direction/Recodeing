@@ -3,7 +3,7 @@
 use super::*;
 
 /// Whether this host has a sandbox. No check runs without one.
-fn has_a_sandbox() -> bool {
+pub(super) fn has_a_sandbox() -> bool {
     let has = recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny);
     if !has {
         eprintln!("skipped: this host cannot confine commands");
@@ -24,7 +24,7 @@ async fn with_dependencies() -> Recorded {
     Recorded::of("project", make).await
 }
 
-fn verdicts(group: &Value) -> Vec<&str> {
+pub(super) fn verdicts(group: &Value) -> Vec<&str> {
     let branches = group["branches"].as_array().unwrap().iter();
     branches
         .map(|branch| branch["verdict"]["state"].as_str().unwrap_or("none"))

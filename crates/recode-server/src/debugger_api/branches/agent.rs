@@ -7,8 +7,8 @@
 //!
 //! # Limits
 //!
-//! - A process that the agent left behind when it ended by itself is ended with it only when it is in the agent's group
-//!   and keeps the agent's output open.
+//! - What the agent left behind when it ended by itself ends with it when it is in the sandbox of a command, or when it is
+//!   in the agent's group and keeps the agent's output open. Anything else goes on.
 //! - An agent that was killed in the middle of a request leaves a cost that nobody knows.
 
 use super::check::{check, not_run};
@@ -17,7 +17,7 @@ use super::numbers::{next_tokens, numbers};
 use super::price::Price;
 use super::queue::AtWork;
 use super::said::{Ended, Heard, Why, ended, listen};
-use super::{canonical, file, sentence};
+use super::{canonical, file, sentence, strays};
 use crate::Shared;
 use crate::changes_api::branch::{End, Of, end, make};
 use crate::debugger_api::viewed::now;
@@ -158,6 +158,7 @@ impl One<'_> {
     async fn have_made(&self, folder: &Path, take: &TakeId, before: u64) -> Result<Ended, String> {
         let (leash, child) = self.start(folder, take, before).await?;
         let (heard, why, status) = self.follow(leash, child, take, before).await;
+        strays::end(folder).await;
         let ended = ended(
             &heard,
             why,
@@ -431,7 +432,11 @@ impl One<'_> {
         });
         let place = self.at_work.place_to_check(self.n);
         let (verdict, is_stopped) = match self.lay_out(&group, &place).await {
-            Ok(folder) => check(self.state, command, &folder, self.stop).await,
+            Ok(folder) => {
+                let checked = check(self.state, command, &folder, self.stop).await;
+                strays::end(&folder).await;
+                checked
+            }
             Err(why) => (not_run(&command, &why), self.stop.is_stopped()),
         };
         if let Some(own) = place.parent() {

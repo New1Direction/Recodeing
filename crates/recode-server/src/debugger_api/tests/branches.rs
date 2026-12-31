@@ -10,6 +10,7 @@ mod limit;
 mod queue;
 mod routes;
 mod shapes;
+mod strays;
 
 use super::moment::assert_same;
 use super::stream::Page;

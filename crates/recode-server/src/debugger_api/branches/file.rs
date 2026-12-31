@@ -171,6 +171,21 @@ impl<'de> Visitor<'de> for Fields<'_> {
     }
 }
 
+/// Every copy of the project in the folder of a group: what its branches begin with, work in and are checked in.
+pub(super) fn copies(folder: &Path) -> Vec<PathBuf> {
+    let folders = |of: &Path| -> Vec<PathBuf> {
+        let entries = fs::read_dir(of).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    folders(folder)
+        .iter()
+        .flat_map(|own| folders(own))
+        .collect()
+}
+
 /// Takes a folder away without anybody waiting for it: it gets another name at once and is gone a little later.
 pub(super) fn discard(folder: PathBuf) {
     let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
