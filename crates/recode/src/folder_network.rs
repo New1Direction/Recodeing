@@ -116,10 +116,22 @@ pub(crate) fn shown(dirs: &Dirs, folder: &Path) -> Result<String> {
     ))
 }
 
-/// Keeps the person's answer for `folder`. Says what holds now, which may be something stricter.
+/// Keeps the person's answer for `folder`. Says what holds now, which may be something stricter. An error means that it was
+/// not kept.
 pub(crate) fn switch(dirs: &Dirs, folder: &Path, to: Switch) -> Result<String> {
     folder_network::set(&dirs.sandbox_network_file(), folder, to == Switch::On)?;
-    let (rule, _) = rule_in(dirs, folder)?;
+    let (rule, _) = match rule_in(dirs, folder) {
+        Ok(rule) => rule,
+        Err(error) => {
+            let kept = match to {
+                Switch::On => "kept",
+                Switch::Off => "taken back",
+            };
+            return Ok(format!(
+                "Your answer for this folder is {kept}. What else holds here is not known: {error:#}"
+            ));
+        }
+    };
     Ok(match (to, rule.from, rule.commands) {
         (Switch::On, NetworkFrom::Folder, _) => {
             "Commands in this folder may use the network now. They stay in the sandbox.".into()
@@ -136,4 +148,32 @@ pub(crate) fn switch(dirs: &Dirs, folder: &Path, to: Switch) -> Result<String> {
             state(&rule)
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_is_kept_is_not_called_lost_when_the_settings_cannot_be_read() {
+        let top = tempfile::tempdir().unwrap();
+        let top = top.path().canonicalize().unwrap();
+        let dirs = Dirs {
+            home: top.clone(),
+            config: top.join("config"),
+            data: top.join("data"),
+            cache: top.join("cache"),
+        };
+        let folder = top.join("project");
+        let settings = folder.join(".recode/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        for (to, kept) in [(Switch::On, "is kept"), (Switch::Off, "is taken back")] {
+            std::fs::write(&settings, "{").unwrap();
+            let said = switch(&dirs, &folder, to).unwrap();
+            assert!(said.contains(kept), "{said}");
+            assert!(said.contains(settings.to_str().unwrap()), "{said}");
+            let is_on = folder_network::is_allowed(&dirs.sandbox_network_file(), &folder);
+            assert_eq!(is_on.unwrap(), to == Switch::On);
+        }
+    }
 }
