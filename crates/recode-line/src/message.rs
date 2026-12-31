@@ -5,11 +5,8 @@
 //! that format has no word for are `system` messages with their own `subtype`; a reader that only
 //! knows the common format skips them.
 //!
-//! Two rules decide how a missing value looks on the wire:
-//!
-//! - A field typed `Option<T>` *without* `skip_serializing_if` is always written. `null` means the
-//!   value is unknown. Token counts and costs follow this rule: unknown is `null`, never `0`.
-//! - A field *with* `skip_serializing_if` is left out when it does not apply to the message.
+//! Unknown counts and costs are `null`, never zero. Fields marked `skip_serializing_if` are
+//! omitted when unavailable, including a cache breakdown without complete lifetime counts.
 //!
 //! Every type also implements `Deserialize`, so a client can read the stream with the same types.
 //! Use [`parse_out_line`] for that: it keeps messages of an unknown `type` or `subtype` instead of
@@ -531,8 +528,7 @@ pub enum MediaSource {
     },
 }
 
-/// Token counts in the common format's names. Every field is always written; `null` means the
-/// provider did not report it.
+/// Common token counts and the optional breakdown of cache writes by lifetime.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireUsage {
     /// Input tokens billed at the normal rate (not read from or written to the cache).
@@ -540,7 +536,9 @@ pub struct WireUsage {
     pub output_tokens: Option<u64>,
     pub cache_read_input_tokens: Option<u64>,
     pub cache_creation_input_tokens: Option<u64>,
-    /// Extension. Reasoning tokens, where the provider reports them apart from output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation: Option<recode_core::model::CacheCreation>,
+    /// Reasoning tokens when reported separately.
     pub reasoning_tokens: Option<u64>,
 }
 
@@ -551,6 +549,7 @@ impl From<&Usage> for WireUsage {
             output_tokens: usage.output,
             cache_read_input_tokens: usage.cache_read,
             cache_creation_input_tokens: usage.cache_write,
+            cache_creation: usage.cache_creation,
             reasoning_tokens: usage.reasoning,
         }
     }

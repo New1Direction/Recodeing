@@ -514,6 +514,7 @@ impl Index {
                     cache_write: row.get(5)?,
                     reasoning: row.get(6)?,
                     web_searches: row.get(7)?,
+                    ..Usage::default()
                 },
                 cost: row.get(8)?,
                 hash: row.get(9)?,

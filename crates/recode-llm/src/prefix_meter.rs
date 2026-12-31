@@ -161,6 +161,11 @@ impl PrefixMeter {
             output: Some(output_tokens),
             cache_read: Some(cache_read),
             cache_write,
+            // This offline simulation models five-minute writes.
+            cache_creation: cache_write.map(|tokens| recode_core::model::CacheCreation {
+                ephemeral_5m_input_tokens: tokens,
+                ephemeral_1h_input_tokens: 0,
+            }),
             reasoning: None,
             web_searches: None,
         };

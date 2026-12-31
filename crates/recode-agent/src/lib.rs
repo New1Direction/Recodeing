@@ -344,6 +344,8 @@ const ROUND_TRIPS_GUIDANCE: &str = "Each tool call you wait for costs a model tu
 - Put related commands in one execute_command call (for example `cargo check && cargo test -p one_crate one_test`) instead of one per turn.\n\
 - While iterating, run the narrowest check that covers the change; run the wider checks once, at the end.";
 
+const CONCISE_COMPLETION: &str = "After completing and verifying an edit, finish in one short line naming the changed files and the check result. Skip recaps and suggestions. Still run appropriate checks. Explain failures, blockers or missing verification clearly. Follow any user request for more detail or a specific format.";
+
 const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-trip count, token overhead, and build/test latency. Keep prose terse, with no narration between tool calls.";
 
 /// Set to `1` by the dashboard for the agent it runs, whose chat draws the blocks
@@ -455,6 +457,7 @@ pub struct Agent {
     model_stop: Option<StopReason>,
     bounce: recode_core::config::BounceSettings,
     ultraspeed: bool,
+    concise_completion: bool,
     /// Send [`CHAT_VISUALS_GUIDANCE`]: the front end draws those blocks.
     chat_visuals: bool,
     max_parallel_tools: usize,

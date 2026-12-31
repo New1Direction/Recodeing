@@ -72,6 +72,7 @@ impl Approved {
         let ctx = Ctx {
             home: self.top.path().to_path_buf(),
             epoch: self.db.query_row(epoch, [], |row| row.get(0)).unwrap(),
+            loops: Default::default(),
             verifying: Mutex::default(),
             pilots: Mutex::default(),
         };

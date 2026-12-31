@@ -623,7 +623,7 @@ fn a_known_zero_is_written_as_zero() {
         cache_read: Some(0),
         cache_write: None,
         reasoning: None,
-        web_searches: None,
+        ..Usage::default()
     };
     let events = vec![
         opened(Gain::Clean),

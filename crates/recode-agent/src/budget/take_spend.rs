@@ -72,7 +72,7 @@ pub(crate) fn uncounted_spend(
         cache_write: since(overdubs.usage.cache_write, counted.usage.cache_write),
         reasoning: since(overdubs.usage.reasoning, counted.usage.reasoning),
         // A take keeps what searches cost, not how many there were.
-        web_searches: None,
+        ..Usage::default()
     };
     // A request of unknown cost may have failed or been lost, so its tokens are unknown too.
     let known = overdubs.unpriced_calls <= counted.unpriced_calls;

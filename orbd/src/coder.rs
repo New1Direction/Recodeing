@@ -84,6 +84,7 @@ const LONG_POLL_MS: i64 = 15_000;
 pub struct Ctx {
     pub home: PathBuf,
     pub epoch: i64,
+    loops: agentd::Loops,
     verifying: Mutex<HashSet<String>>,
     pilots: Mutex<HashSet<String>>,
 }

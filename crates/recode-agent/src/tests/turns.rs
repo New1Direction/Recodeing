@@ -188,6 +188,35 @@ async fn ultraspeed_prefix_is_cache_stable_and_appends_directive() {
 }
 
 #[tokio::test]
+async fn concise_completion_is_stable_even_when_a_check_fails() {
+    use recode_llm::{MockProvider, MockStep};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", serde_json::json!({"path":"missing.txt"})),
+            MockStep::text("Blocked. The file is missing.\nVerification could not run."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+    agent.set_concise_completion(true);
+    agent.turn("Check missing.txt", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].system, requests[1].system);
+    let guidance = requests[0]
+        .system
+        .iter()
+        .find(|p| p.text.contains("one short line"))
+        .unwrap();
+    assert!(guidance.cache && guidance.text.contains("missing verification"));
+    assert!(guidance.text.contains("specific format"));
+}
+
+#[tokio::test]
 async fn every_normal_run_is_told_to_batch_and_the_advice_names_only_offered_tools() {
     use recode_llm::{MockProvider, MockStep};
 

@@ -54,6 +54,9 @@ pub struct FakeScenario {
     pub thinking_text: Option<String>,
     /// Model id reported inside `message_start` / `assistant` messages.
     pub reported_model: String,
+    /// Extra usage counters on each message_start, usually cache reads and writes.
+    #[serde(default)]
+    pub start_usage: Option<Value>,
     /// Optional tool sequence for the first assistant reply before answering with `reply_text`.
     /// Each item is `(wire_tool_name, tool_call_id, input_json)`.
     pub tool_calls: Vec<(String, String, Value)>,
@@ -145,6 +148,7 @@ impl Default for FakeScenario {
             pause_secs: 0.0,
             thinking_text: None,
             reported_model: "claude-sonnet-5-5".to_string(),
+            start_usage: None,
             tool_calls: Vec::new(),
             unoffered_tool: None,
             error_mode: None,
@@ -206,6 +210,9 @@ def save_record():
     os.replace(tmp, record_file)
 
 def emit(obj):
+    event = obj.get("event", {{}})
+    if event.get("type") == "message_start" and cfg.get("start_usage"):
+        event["message"]["usage"].update(cfg["start_usage"])
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 

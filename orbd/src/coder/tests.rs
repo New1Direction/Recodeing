@@ -25,6 +25,7 @@ fn operator_steering_waits_for_all_tools_and_review_binds_evidence() {
     let ctx = Ctx {
         home: dir.clone(),
         epoch: 0,
+        loops: Default::default(),
         verifying: Mutex::default(),
         pilots: Mutex::default(),
     };

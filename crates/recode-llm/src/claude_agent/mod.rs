@@ -11,7 +11,7 @@
 //!
 //! - Requires a local `claude` binary (`>= 2.1.248`) already signed in via `claude auth login`.
 //! - Never works in hosted/remote environments without a local `claude` binary.
-//! - Cost is shown as unknown (`None`) because usage is billed under the user's Claude plan.
+//! - Costs use model list prices when the counts are complete. Plan charges are unknown.
 //! - `temperature`, `top_p`, `top_k`, and stop sequences are not forwarded.
 
 pub mod probe;

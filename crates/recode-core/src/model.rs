@@ -61,6 +61,39 @@ impl From<ModelRef> for String {
     }
 }
 
+/// Breakdown of cache writes, already included in [`Usage::cache_write`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheCreation {
+    pub ephemeral_5m_input_tokens: u64,
+    pub ephemeral_1h_input_tokens: u64,
+}
+
+impl CacheCreation {
+    pub fn total(self) -> Option<u64> {
+        self.ephemeral_5m_input_tokens
+            .checked_add(self.ephemeral_1h_input_tokens)
+    }
+
+    /// Add the reported splits. Check against the aggregate before reporting a total.
+    pub fn combine(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(Self {
+                ephemeral_5m_input_tokens: x
+                    .ephemeral_5m_input_tokens
+                    .checked_add(y.ephemeral_5m_input_tokens)?,
+                ephemeral_1h_input_tokens: x
+                    .ephemeral_1h_input_tokens
+                    .checked_add(y.ephemeral_1h_input_tokens)?,
+            }),
+            _ => a.or(b),
+        }
+    }
+
+    pub fn matches(self, total: Option<u64>) -> bool {
+        total.is_some() && self.total() == total
+    }
+}
+
 /// Token counts and searches for one request. Counts the provider did not report are `None`,
 /// never zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +107,9 @@ pub struct Usage {
     pub cache_read: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write: Option<u64>,
+    /// Absent on providers or earlier records that do not distinguish cache lifetimes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation: Option<CacheCreation>,
     /// How many of `output` the model used for reasoning, where the provider says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
@@ -105,6 +141,8 @@ impl Usage {
         self.output = sum(self.output, other.output);
         self.cache_read = sum(self.cache_read, other.cache_read);
         self.cache_write = sum(self.cache_write, other.cache_write);
+        self.cache_creation = CacheCreation::combine(self.cache_creation, other.cache_creation)
+            .filter(|split| split.matches(self.cache_write));
         self.reasoning = sum(self.reasoning, other.reasoning);
         self.web_searches = sum(self.web_searches, other.web_searches);
     }
@@ -340,12 +378,30 @@ impl Price {
     /// Cost of one request in micro-dollars. `None` if the usage lacks an input or output count,
     /// because an unknown cost must never be shown as zero.
     pub fn cost_micro_usd(&self, usage: &Usage) -> Option<u64> {
-        let input = usage.input?;
-        let output = usage.output?;
-        let total = input as u128 * self.input as u128
-            + output as u128 * self.output as u128
-            + usage.cache_read.unwrap_or(0) as u128 * self.cache_read as u128
-            + usage.cache_write.unwrap_or(0) as u128 * self.cache_write as u128;
+        self.cost_with_hourly_rate(usage, self.cache_write)
+    }
+
+    /// Apply the provider's one-hour rate to that part of the writes only. Round once per request.
+    pub fn cost_with_hourly_rate(&self, usage: &Usage, hourly: u64) -> Option<u64> {
+        let (short, long) = match usage.cache_creation {
+            Some(split) if split.total()? == usage.cache_write? => (
+                split.ephemeral_5m_input_tokens,
+                split.ephemeral_1h_input_tokens,
+            ),
+            Some(_) => return None,
+            None => (usage.cache_write.unwrap_or(0), 0),
+        };
+        let total = [
+            (usage.input?, self.input),
+            (usage.output?, self.output),
+            (usage.cache_read.unwrap_or(0), self.cache_read),
+            (short, self.cache_write),
+            (long, hourly),
+        ]
+        .into_iter()
+        .try_fold(0u128, |sum, (count, rate)| {
+            sum.checked_add(u128::from(count) * u128::from(rate))
+        })?;
         u64::try_from(total / 1_000_000).ok()
     }
 }
@@ -496,6 +552,44 @@ impl LlmError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_writes_are_counted_once_and_partial_breakdowns_are_unknown() {
+        let old: Usage = serde_json::from_str(r#"{"cache_write":5}"#).unwrap();
+        let single = Usage {
+            input: Some(2),
+            output: Some(1),
+            cache_read: Some(4),
+            cache_write: Some(5),
+            cache_creation: Some(CacheCreation {
+                ephemeral_5m_input_tokens: 2,
+                ephemeral_1h_input_tokens: 3,
+            }),
+            ..Usage::default()
+        };
+        let mut total = Usage::default();
+        total.add(&single);
+        total.add(&single);
+        assert_eq!(total.context_tokens(), Some(22));
+        assert_eq!(total.cache_creation.unwrap().ephemeral_1h_input_tokens, 6);
+        let price = Price {
+            input: 8000000,
+            output: 40000000,
+            cache_read: 200000,
+            cache_write: 10000000,
+        };
+        assert_eq!(price.cost_with_hourly_rate(&total, 16000000), Some(249));
+        total.add(&old);
+        assert_eq!((total.cache_write, total.cache_creation), (Some(15), None));
+        assert_eq!(
+            CacheCreation {
+                ephemeral_5m_input_tokens: u64::MAX,
+                ephemeral_1h_input_tokens: 1
+            }
+            .total(),
+            None
+        );
+    }
 
     #[test]
     fn caps_saved_before_the_output_cap_flag_read_as_sending_the_cap() {

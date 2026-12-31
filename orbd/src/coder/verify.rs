@@ -40,7 +40,7 @@ pub(super) fn h_finish(ctx: &Arc<Ctx>, b: &Value) -> Result<Value> {
                 if run.verifications >= run.max_verifications {
                     set_state(
                         &conn,
-                        ctx.epoch,
+                        ctx,
                         &run,
                         "Failed",
                         Some("verification attempts exhausted"),

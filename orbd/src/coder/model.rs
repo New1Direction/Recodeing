@@ -187,7 +187,7 @@ pub(super) fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result
         conn.commit()?;
         set_state(
             &db,
-            ctx.epoch,
+            ctx,
             &run,
             "Failed",
             Some(&format!("budget exceeded: {why}")),
@@ -256,7 +256,7 @@ pub(super) fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result
                 conn.commit()?;
                 set_state(
                     &db,
-                    ctx.epoch,
+                    ctx,
                     &run,
                     "Failed",
                     Some(&format!("budget exceeded: {why}")),
@@ -271,7 +271,7 @@ pub(super) fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result
             conn.commit()?;
             set_state(
                 &db,
-                ctx.epoch,
+                ctx,
                 &run,
                 "Failed",
                 Some("Anthropic model prices are not configured; no request dispatched"),

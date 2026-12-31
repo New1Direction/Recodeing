@@ -169,15 +169,19 @@ A `source` is one of:
 
 ### Usage
 
-All five fields are always written.
+The five original fields are always written. The optional breakdown appears only when complete.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `input_tokens` | integer or null | Input tokens billed at the normal rate: not read from the cache, not written to it. |
 | `output_tokens` | integer or null | |
 | `cache_read_input_tokens` | integer or null | |
-| `cache_creation_input_tokens` | integer or null | |
+| `cache_creation_input_tokens` | integer or null | Total writes at all lifetimes. |
+| `cache_creation` | optional object | **ext** `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` are integer parts of that total. Count them only once. |
 | `reasoning_tokens` | integer or null | **ext** Where the provider reports them apart from output. |
+
+**Limits.** Earlier records can lack the breakdown. It cannot be reconstructed from the total.
+Claude's list-price estimate is unknown for positive writes without a complete split.
 
 ### `stream_event`
 

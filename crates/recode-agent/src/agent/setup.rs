@@ -74,6 +74,7 @@ impl Agent {
                 mode: recode_core::config::BounceMode::Deterministic,
             },
             ultraspeed: false,
+            concise_completion: false,
             chat_visuals: std::env::var_os(CHAT_VISUALS_ENV).is_some_and(|value| value == "1"),
             max_parallel_tools: 8,
             server_tools: Vec::new(),
@@ -382,6 +383,11 @@ impl Agent {
     /// none that is made later.
     pub fn set_checklist_path(&mut self, path: Option<PathBuf>) {
         self.checklist_path = path.map(|path| path.canonicalize().unwrap_or(path));
+    }
+
+    /// Ask for a short reply on verified edits. Set once before the first model request.
+    pub fn set_concise_completion(&mut self, enabled: bool) {
+        self.concise_completion = enabled;
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
