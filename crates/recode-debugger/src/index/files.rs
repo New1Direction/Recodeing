@@ -64,6 +64,9 @@ pub struct Later {
     pub path: String,
     /// At the moment.
     pub then: Part,
+    /// As the first of those calls found it. When nobody else changed it until then, this is the same version, and can say
+    /// more of it.
+    pub found: Part,
     /// After the last call that changed it.
     pub last: Part,
     /// Something else changed it too, between two of those calls.
@@ -346,10 +349,11 @@ impl Index {
                     continue;
                 }
                 // The moment knows it better when it has a copy.
-                let then = moment.files.get(&path).cloned().unwrap_or(before);
+                let known = moment.files.get(&path);
                 let new = Later {
                     path: path.clone(),
-                    then,
+                    then: known.unwrap_or(&before).clone(),
+                    found: before,
                     last: now,
                     is_mixed: false,
                 };

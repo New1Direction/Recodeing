@@ -626,6 +626,7 @@ fn a_turn_tells_which_files_it_changed_and_how_often() {
 #[test]
 fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
     let mut chat = Chat::new(filled(), "");
+    chat.write("mine.txt", "mine\n");
     let mut turn = chat.turn();
     chat.call(&mut turn, |chat| chat.write("a.txt", "one\n"));
     chat.call(&mut turn, |chat| {
@@ -636,8 +637,12 @@ fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
     chat.call(&mut turn, |chat| chat.write("b.txt", "this is b.txt\n"));
     chat.end(turn);
     chat.write("a.txt", "by hand\n");
+    chat.write("mine.txt", "and more\n");
     let mut turn = chat.turn();
-    chat.call(&mut turn, |chat| chat.write("a.txt", "three\n"));
+    chat.call(&mut turn, |chat| {
+        chat.write("a.txt", "three\n");
+        chat.write("mine.txt", "not mine\n");
+    });
     chat.end(turn);
     let index = chat.index();
     let since = |id: &str| {
@@ -648,8 +653,12 @@ fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
         };
         let line = |file: &crate::index::Later| {
             let mixed = if file.is_mixed { " mixed" } else { "" };
+            let found = match text(&file.found) {
+                found if found == text(&file.then) => String::new(),
+                found => format!(" found {found:?}"),
+            };
             format!(
-                "{}: {:?} {:?}{mixed}",
+                "{}: {:?} {:?}{mixed}{found}",
                 file.path,
                 text(&file.then),
                 text(&file.last)
@@ -661,6 +670,7 @@ fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
         since("rn_1.1"),
         [
             r#"a.txt: "this is a.txt\n" "three\n" mixed"#,
+            r#"mine.txt: "mine\n" "not mine\n" found "and more\n""#,
             r#"new.txt: "-" "new\n""#
         ]
     );
@@ -668,9 +678,16 @@ fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
         since("rn_1.2"),
         [
             r#"a.txt: "one\n" "three\n" mixed"#,
+            r#"mine.txt: "mine\n" "not mine\n" found "and more\n""#,
             r#"new.txt: "-" "new\n""#
         ]
     );
-    assert_eq!(since("rn_2.1"), [r#"a.txt: "by hand\n" "three\n""#]);
+    assert_eq!(
+        since("rn_2.1"),
+        [
+            r#"a.txt: "by hand\n" "three\n""#,
+            r#"mine.txt: "and more\n" "not mine\n""#
+        ]
+    );
     assert_eq!(since("rn_2.2"), Vec::<String>::new());
 }
