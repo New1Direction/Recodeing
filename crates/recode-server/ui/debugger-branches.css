@@ -15,11 +15,6 @@
   align-items: start;
 }
 
-.dbg-fork .orch-field > .button {
-  justify-content: flex-start;
-  overflow: hidden;
-}
-
 .dbg-fork .rebot-mode-seg {
   justify-self: start;
 }
@@ -46,17 +41,13 @@
 
 .dbg-way {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 172px 150px 128px 28px;
+  grid-template-columns: 20px minmax(0, 1fr) 166px 144px 140px 28px;
   gap: 6px;
   align-items: center;
 }
 
 .dbg-way > .dbg-number {
   text-align: right;
-}
-
-.dbg-way > .button {
-  overflow: hidden;
 }
 
 /* ---- all of them (debugger-branches.js) ---- */

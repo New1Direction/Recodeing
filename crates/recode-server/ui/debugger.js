@@ -32,7 +32,7 @@
   function seatOf(take) {
     let mine = seats.get(take);
     if (!mine) {
-      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, against: null, filter: {}, list: null, group: null, tab: "step", isReady: false, isFollowing: false, isPlaying: false, error: null };
+      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, against: null, filter: {}, list: null, group: null, tab: "step", isReady: false, isFollowing: false, isUntouched: true, isPlaying: false, error: null };
       mine.thread = Data.threadOf(take, { changed: (what) => heard(mine, what), failed: (error) => wrong(mine, error) });
     }
     seats.delete(take);
@@ -105,7 +105,9 @@
     if (!last || mine !== seat) return;
     const turn = last.kind === "turn" ? last : await thread.event(last.turn ?? 0);
     const found = Time.isBad(turn?.state) ? await failure(mine, -1, thread.count + 1) : null;
-    if (mine === seat) look(found?.turn === (turn?.id ?? null) ? found : last, { isQuiet: true });
+    if (mine !== seat) return;
+    look(found?.turn === (turn?.id ?? null) ? found : last, { isQuiet: true });
+    mine.isUntouched = true;
   }
 
   /** There is something new in a chat. */
@@ -114,6 +116,8 @@
     mine.error = null;
     if (isAll) dock.list.take(null);
     for (const event of events ?? []) dock.list.take(event);
+    // As long as nobody looked at a step of their own choice, what begins now is looked at.
+    if (mine.isUntouched && mine.thread.isOpen) mine.isFollowing = true;
     if (mine.isFollowing) {
       followNewest(mine);
     } else if (mine.picked) {
@@ -146,7 +150,7 @@
     const { clock } = seat.thread;
     seat.picked = event;
     if (!isSame) {
-      seat.isFollowing = false;
+      Object.assign(seat, { isFollowing: false, isUntouched: false });
       seat.against = null;
       seat.head = clock.place(event.start);
       intoView(event);
@@ -213,7 +217,7 @@
   async function scrub(place, { isPlaying = false } = {}) {
     const mine = seat;
     if (!mine) return;
-    Object.assign(mine, { head: place, isFollowing: false, isPlaying });
+    Object.assign(mine, { head: place, isFollowing: false, isUntouched: false, isPlaying });
     redraw();
     const time = Math.round(mine.thread.clock.time(place));
     const sheet = mine.thread.best(mine.view ?? whole());

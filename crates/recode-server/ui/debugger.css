@@ -390,6 +390,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 0 12px;
+  min-width: 0;
   margin: 0 0 10px;
   padding: 0;
   border: 0;
@@ -402,7 +403,14 @@
 }
 
 .dbg-filter-group .tick {
+  min-width: 0;
   min-height: 24px;
+}
+
+/* One who has a long name. */
+.dbg-filter-group .is-wide {
+  grid-column: 1 / -1;
+  max-width: 100%;
 }
 
 .dbg-tick-name {

@@ -24,10 +24,16 @@ async fn the_copy_of_one_that_did_not_end_by_itself_goes_after_a_week() {
         says 'done' 1"#,
     );
     let event = chat.event_of("c3").await;
-    let id = chat.begins(event, json!({ "branches": many(3) })).await;
+    let id = chat.begins(event, json!({ "branches": many(4) })).await;
     let group = chat.ended(&id).await;
-    assert_eq!(states(&group), ["failed", "failed", "done"], "{group}");
-    let [one, other] = [0, 1].map(|n| PathBuf::from(folders(&group)[n].unwrap()));
+    assert_eq!(
+        states(&group),
+        ["failed", "failed", "done", "failed"],
+        "{group}"
+    );
+    let [one, other, gone] = [0, 1, 3].map(|n| PathBuf::from(folders(&group)[n].unwrap()));
+    // Somebody deletes one of the copies.
+    fs::remove_dir_all(gone.parent().unwrap()).unwrap();
     // Somebody works on in one of the copies.
     tokio::time::sleep(Duration::from_millis(20)).await;
     fs::write(other.join("half-2"), "whole\n").unwrap();
@@ -38,12 +44,17 @@ async fn the_copy_of_one_that_did_not_end_by_itself_goes_after_a_week() {
 
     tidy(&chat.state, now() + 8 * DAY);
     let after = chat.group(&id).await;
-    assert_eq!(folders(&after), [None, other.to_str(), None], "{after}");
+    assert_eq!(
+        folders(&after),
+        [None, other.to_str(), None, None],
+        "{after}"
+    );
     assert!(!one.parent().unwrap().exists());
     assert_eq!(fs::read_to_string(other.join("half-2")).unwrap(), "whole\n");
     // What it changed is still known.
     let without_folder = |mut group: Value| {
         group["branches"][0]["folder"] = Value::Null;
+        group["branches"][3]["folder"] = Value::Null;
         group
     };
     assert_eq!(after, without_folder(group));
@@ -59,7 +70,11 @@ async fn the_copy_of_one_that_did_not_end_by_itself_goes_after_a_week() {
     let (status, said) = chat.asks_of(&id, "again", again("afresh")).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     let after = chat.ended(&id).await;
-    assert_eq!(states(&after), ["done", "failed", "done"], "{after}");
+    assert_eq!(
+        states(&after),
+        ["done", "failed", "done", "failed"],
+        "{after}"
+    );
     assert_eq!(after["branches"][0]["files"]["paths"], json!(["half-1"]));
 }
 

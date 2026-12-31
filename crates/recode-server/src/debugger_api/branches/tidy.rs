@@ -48,7 +48,7 @@ pub(in crate::debugger_api) fn tidy(state: &Shared, now_ms: u64) {
             return;
         }
         // Reading one that a killed dashboard left also ends what still runs of it.
-        let group = read(state, &data, &id).filter(Group::has_ended);
+        let group = read(state, &data, &id);
         if let (Some(folder), Some(group), None) =
             (file::folder(&data, &id), group, branches.at_work(&id))
         {

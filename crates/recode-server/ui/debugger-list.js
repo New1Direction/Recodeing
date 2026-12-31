@@ -247,10 +247,16 @@
       const kinds = Object.entries(Words.KINDS).filter(([kind]) => summary.names.some((one) => one.kind === kind));
       const tools = summary.names.filter((one) => one.kind === "tool").sort((a, b) => b.count - a.count).slice(0, 24);
       const models = summary.names.filter((one) => one.kind === "request");
+      // The last ones come first.
+      const helpers = summary.agents.slice(0, 30).sort((a, b) => a.by - b.by);
+      const helper = (one) => {
+        const name = `${Words.named({ ...one, name: one.kind, kind: "helper" }).title}: ${Words.plain(one.label)}`;
+        return Object.assign(tick(name, null, "by", one.by), { title: name, className: "tick is-wide" });
+      };
       menu.replaceChildren(
         ...group("What happened", ...kinds.map(([kind, name]) => tick(name, sum((one) => one.kind === kind), "kinds", kind))),
         ...group("How it went", ...RESULTS.map((state) => tick(Words.stateOf(state)[0], null, "states", state))),
-        ...group("Who", ...(summary.agents.length ? [tick("Agent", null, "by", 0), ...summary.agents.slice(0, 30).map((one) => tick(`${Words.named({ ...one, name: one.kind, kind: "helper" }).title}: ${Words.plain(one.label)}`, null, "by", one.by))] : [])),
+        ...group("Who", ...(helpers.length ? [tick("Agent", null, "by", 0), ...helpers.map(helper)] : [])),
         ...group("Tools", ...tools.map((one) => tick(Words.verbOf(one.name, false), one.count, "names", one.name))),
         ...(models.length > 1 ? group("Models", ...models.map((one) => tick(Words.modelOf(one.name), one.count, "names", one.name))) : []),
         press("Show all steps", "button btn-xs", () => {

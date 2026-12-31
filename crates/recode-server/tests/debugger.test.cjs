@@ -144,6 +144,38 @@ test("a chat that goes on is followed until somebody looks at a step", async () 
   assert.match(page.find(".dbg-step.is-picked").textContent, /so far|ms|s$/);
 });
 
+test("a chat that begins while the debugger is open is followed, and leaves its room to the chat before that", async () => {
+  const chat = recorded([]);
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  assert.match(page.find(".dbg-state").textContent, /Nothing has happened yet/);
+  assert.equal(page.dock().style.height, "", "only as high as what it says");
+  chat.isOpen = true;
+  chat.goesOn(STEPS[0], { ...STEPS[1], end: null, state: "open" });
+  await page.pass(200);
+  assert.match(page.dock().style.height, /^\d+px$/);
+  assert.equal(page.find(".dbg-live").textContent, "Live");
+  chat.goesOn({ ...STEPS[2], end: null, state: "open" });
+  await page.pass(200);
+  assert.equal(page.step(), "Claude Sonnet 5.6");
+});
+
+test("the next turn is followed as long as nobody looked at a step of their own choice", async () => {
+  const next = step(9, "turn", "agent", [2000, null], { state: "open", parent: null, turn: 9 });
+  for (const isChosen of [false, true]) {
+    const chat = recorded();
+    const page = await withChat({ threads: { tk_a: chat } });
+    await page.toggle();
+    if (isChosen) await page.press("Step back");
+    const before = page.step();
+    chat.isOpen = true;
+    chat.goesOn(next);
+    await page.pass(200);
+    assert.equal(page.find(".dbg-live").textContent, isChosen ? "Go live" : "Live");
+    assert.equal(page.step() === before, isChosen);
+  }
+});
+
 test("a chat that is not saved says so, and one that could not be read can be asked for again", async () => {
   const unsaved = await withChat({ take: null });
   await unsaved.toggle();
@@ -231,6 +263,17 @@ test("search and filter narrow the list, and say how many are left", async () =>
   failed.querySelector("input").dispatchEvent(new Event("change", { bubbles: true }));
   await page.pass(300);
   assert.deepEqual(page.steps(), ["Ran node --test Failed, 190 ms", "Ran in the sandbox Failed, 170 ms"]);
+});
+
+test("the filter names the helpers in the order in which they began, each with all that it was told", async () => {
+  const chat = recorded();
+  // The server gives the last ones first.
+  chat.helpers = [2, 1].map((by) => ({ by, event: by + 3, kind: "code", label: `Read src/cart.mjs and say ${"very ".repeat(20)}much about it, ${by}`, state: "done" }));
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  await page.press("Filter");
+  const names = page.dock().querySelectorAll(".dbg-filter-menu label").map((one) => one.title).filter(Boolean);
+  assert.deepEqual(names, [1, 2].map((by) => `Helper ${by}: Read src/cart.mjs and say ${"very ".repeat(20)}much about it, ${by}`));
 });
 
 test("a list that was hidden shows the step at hand once it is seen again", async () => {

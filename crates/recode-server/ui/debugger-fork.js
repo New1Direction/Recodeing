@@ -95,17 +95,18 @@
       list.append(node);
       return box;
     });
-    const button = press("button", () => {
+    const chosen = make("span", "dd-label");
+    const button = press("dd-btn", () => {
       list.hidden = !list.hidden;
       button.setAttribute("aria-expanded", String(!list.hidden));
       say();
-    });
+    }, chosen, make("span", "dd-chev"));
     button.setAttribute("aria-expanded", "false");
 
     function say() {
       const gone = taken();
       for (const [at, box] of ticks.entries()) box.checked = !gone.includes(names[at]);
-      button.textContent = without === null && same ? same
+      chosen.textContent = without === null && same ? same
         : gone.length === 0 ? `All ${Words.many(names.length, "tool")}` : gone.length === 1 ? `Without ${gone[0]}` : `Without ${Words.many(gone.length, "tool")}`;
     }
     say();

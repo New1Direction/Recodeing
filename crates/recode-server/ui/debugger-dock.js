@@ -210,11 +210,15 @@
       return error ? ["This could not be read", error.message] : ["Reading this chat", ""];
     }
 
+    /** Whether there is nothing to look at, and not only nothing yet. */
+    const isBare = () => !seat || (seat.isReady ? seat.thread.count === 0 : ["not_saved", "take_not_found"].includes(seat.error?.code));
+
     /** True when there is something to show. */
     function drawState() {
       const said = whyEmpty();
       state.hidden = !said;
       body.hidden = Boolean(said);
+      if (node.classList.contains("is-bare") !== isBare()) sizeUp();
       if (!said) return true;
       putText(stateTitle, said[0]);
       putText(stateText, said[1]);
@@ -339,7 +343,9 @@
       const column = Math.min(node.parentElement?.clientHeight || 0, globalThis.innerHeight || Infinity);
       const most = Math.max(LEAST_HEIGHT, column - LEAST_CHAT);
       const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column * 0.62)));
-      node.style.height = settings.isFolded ? "" : `${Math.round(height)}px`;
+      // Without a step it is only as high as what it says.
+      node.classList.toggle("is-bare", isBare());
+      node.style.height = settings.isFolded || isBare() ? "" : `${Math.round(height)}px`;
       const usual = Math.min(0.46, 1 - LEAST_BELOW / (height - BAR));
       node.style.setProperty("--dbg-lanes", `${(shareOf(settings.lanes || usual) * 100).toFixed(1)}%`);
       below.style.setProperty("--dbg-split", `${(settings.split * 100).toFixed(1)}%`);
