@@ -188,6 +188,9 @@ pub enum What<'a> {
         stop: Text<'a>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<Text<'a>>,
+        /// How its text begins: mostly what the model has decided to do next.
+        #[serde(default, skip_serializing_if = "str::is_empty")]
+        label: Text<'a>,
     },
     RequestFailed {
         id: Text<'a>,

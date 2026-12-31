@@ -233,6 +233,7 @@ impl Recorded {
             cost: Some(7),
             stop: "tool_use".into(),
             message: message.map(Into::into),
+            label: "".into(),
         });
     }
 

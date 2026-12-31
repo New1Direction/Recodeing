@@ -9,7 +9,7 @@ pub const MOST_CHARS: usize = 160;
 const MOST_READ: usize = 4 * 1024;
 
 /// The arguments that say best what a call is about, the best first.
-const TELLING: [&str; 14] = [
+const TELLING: [&str; 16] = [
     "command",
     "cmd",
     "pattern",
@@ -17,6 +17,8 @@ const TELLING: [&str; 14] = [
     "file_path",
     "query",
     "url",
+    "glob",
+    "from",
     "task",
     "prompt",
     "question",
@@ -25,6 +27,13 @@ const TELLING: [&str; 14] = [
     "description",
     "text",
 ];
+
+/// Lists whose entries say it, when a call works on several things.
+const LISTS: [&str; 5] = ["edits", "paths", "files", "tasks", "calls"];
+/// What an entry of such a list is about, the best first.
+const TOLD_BY: [&str; 6] = ["path", "file_path", "id", "name", "title", "task"];
+/// How many of them are named.
+const MOST_NAMED: usize = 3;
 
 /// The beginning of `text` in one line, without what looks like a credential.
 pub fn of_text(text: &str) -> String {
@@ -59,12 +68,42 @@ pub fn of_call(input: &Value) -> String {
         return input.as_str().map(of_text).unwrap_or_default();
     };
     let told = TELLING.iter().find_map(|name| input.get(*name)?.as_str());
-    let any = || input.values().find_map(Value::as_str);
-    let label = told.or_else(any).map(of_text).unwrap_or_default();
-    match (input.get("pattern"), input.get("path")) {
-        (Some(_), Some(Value::String(path))) => of_text(&format!("{label} in {path}")),
-        _ => label,
+    let Some(told) = told else {
+        let list = LISTS.iter().find_map(|name| input.get(*name)?.as_array());
+        if let Some(list) = list {
+            return of_list(list);
+        }
+        let any = input.values().find_map(Value::as_str);
+        return any.map(of_text).unwrap_or_default();
+    };
+    let text = |name| input.get(name).and_then(Value::as_str);
+    match (text("pattern"), text("path"), text("from"), text("to")) {
+        (Some(pattern), Some(path), ..) => of_text(&format!("{pattern} in {path}")),
+        (_, _, Some(from), Some(to)) if told == from => of_text(&format!("{from} to {to}")),
+        _ => of_text(told),
     }
+}
+
+/// The first things that a call works on, and how many more there are.
+fn of_list(list: &[Value]) -> String {
+    let mut named: Vec<&str> = Vec::new();
+    let mut more = 0;
+    for entry in list {
+        let by_name = || TOLD_BY.iter().find_map(|name| entry.get(*name)?.as_str());
+        match entry.as_str().or_else(by_name) {
+            Some(name) if named.contains(&name) => {}
+            Some(name) if named.len() < MOST_NAMED => named.push(name),
+            _ => more += 1,
+        }
+    }
+    if named.is_empty() {
+        return String::new();
+    }
+    let named = named.join(", ");
+    of_text(&match more {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    })
 }
 
 #[cfg(test)]
@@ -84,6 +123,31 @@ mod tests {
         assert_eq!(label(json!({"odd": "thing"})), "thing");
         assert_eq!(label(json!({"n": 1})), "");
         assert_eq!(label(json!(null)), "");
+    }
+
+    #[test]
+    fn a_call_that_works_on_several_things_names_the_first_ones() {
+        let label = |input| of_call(&input);
+        let edit = |path| json!({"path": path, "old_text": "a", "new_text": "b"});
+        assert_eq!(
+            label(json!({"dry_run": false, "edits": [edit("a.rs"), edit("a.rs")]})),
+            "a.rs"
+        );
+        assert_eq!(
+            label(
+                json!({"edits": [edit("a.rs"), edit("b.rs"), edit("c.rs"), edit("d.rs"), edit("e.rs")]})
+            ),
+            "a.rs, b.rs, c.rs and 2 more"
+        );
+        let task = |id| json!({"id": id, "kind": "code", "task": "Look at it."});
+        assert_eq!(
+            label(json!({"tasks": [task("tax"), task("orders")]})),
+            "tax, orders"
+        );
+        assert_eq!(label(json!({"paths": ["a", "b"]})), "a, b");
+        assert_eq!(label(json!({"edits": []})), "");
+        assert_eq!(label(json!({"from": "a.rs", "to": "b.rs"})), "a.rs to b.rs");
+        assert_eq!(label(json!({"glob": "*.rs"})), "*.rs");
     }
 
     #[test]

@@ -163,9 +163,13 @@ impl Writer<'_> {
                 cost,
                 stop,
                 message,
+                label,
             } => {
                 if let Some(event) = self.end(&id, at, State::Done)? {
                     self.replied(event, &usage, cost, Some(&stop), message.as_deref())?;
+                    if !label.is_empty() {
+                        self.named(event, &label)?;
+                    }
                 }
             }
             What::RequestFailed { id, code, cost } => {
@@ -537,9 +541,14 @@ impl Writer<'_> {
         self.db
             .prepare_cached("UPDATE requests SET code = ?2, cost = ?3 WHERE event = ?1")?
             .execute(params![event, code, cost])?;
+        self.named(event, said.unwrap_or(code))
+    }
+
+    /// Say what an event is about, which only its end told.
+    fn named(&self, event: i64, label: &str) -> Result<()> {
         self.db
             .prepare_cached("UPDATE events SET label = ?2 WHERE id = ?1")?
-            .execute(params![event, said.unwrap_or(code)])?;
+            .execute(params![event, label])?;
         Ok(())
     }
 

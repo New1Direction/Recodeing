@@ -179,6 +179,7 @@ fn what_nobody_reported_stays_unknown_and_a_part_has_its_own_sums() {
         cost: None,
         stop: "end_turn".into(),
         message: None,
+        label: "".into(),
     };
     let first = What::FirstToken {
         id: "rn_1.1".into(),

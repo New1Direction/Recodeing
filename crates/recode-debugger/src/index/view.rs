@@ -274,31 +274,62 @@ impl Index {
     /// Events after the one with the id `after`, at most `limit`. A search that takes long ends early and says where to
     /// go on.
     pub fn list(&self, filter: &Filter, after: i64, limit: u32) -> Result<List> {
-        let last = self.last_id()?;
+        self.among(
+            filter,
+            (after.saturating_add(1), self.last_id()?),
+            limit,
+            false,
+        )
+    }
+
+    /// As [`Index::list`], but the last events before the one with the id `before`, and where to go on before.
+    pub fn list_before(&self, filter: &Filter, before: i64, limit: u32) -> Result<List> {
+        let last = self.last_id()?.min(before.saturating_sub(1));
+        self.among(filter, (1, last), limit, true)
+    }
+
+    /// Events with an id from `first` to `last`, from the end when `is_back`.
+    fn among(
+        &self,
+        filter: &Filter,
+        (mut first, mut last): (i64, i64),
+        limit: u32,
+        is_back: bool,
+    ) -> Result<List> {
         let (conditions, values) = filter.conditions();
+        let order = if is_back { "DESC" } else { "ASC" };
         let sql = format!(
-            "SELECT {COLUMNS} WHERE e.id > ? AND e.id <= ?{conditions} ORDER BY e.id LIMIT ?"
+            "SELECT {COLUMNS} WHERE e.id BETWEEN ? AND ?{conditions} ORDER BY e.id {order} LIMIT ?"
         );
         let begun = Instant::now();
-        let (mut events, mut from) = (Vec::new(), after);
-        while from < last {
-            let until = from.saturating_add(SEARCHED_AT_ONCE).min(last);
+        let mut events: Vec<Event> = Vec::new();
+        while first <= last {
+            let (from, until) = if is_back {
+                (first.max(last - SEARCHED_AT_ONCE + 1), last)
+            } else {
+                (first, last.min(first + SEARCHED_AT_ONCE - 1))
+            };
             let left = i64::from(limit) - events.len() as i64;
             let mut all = vec![Value::Integer(from), Value::Integer(until)];
             all.extend(values.iter().cloned());
             all.push(Value::Integer(left));
             let found = self.events(&sql, all)?;
             let is_full = found.len() as i64 == left;
+            let reached = found.last().filter(|_| is_full).map(|event| event.id);
             events.extend(found);
-            from = match events.last() {
-                Some(event) if is_full => event.id,
-                _ => until,
-            };
+            if is_back {
+                last = reached.unwrap_or(from) - 1;
+            } else {
+                first = reached.unwrap_or(until) + 1;
+            }
             if is_full || begun.elapsed() > SEARCH_TIME {
                 break;
             }
         }
-        let next = (from < last).then_some(from);
+        let next = (first <= last).then_some(if is_back { last + 1 } else { first - 1 });
+        if is_back {
+            events.reverse();
+        }
         Ok(List { events, next })
     }
 

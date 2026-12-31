@@ -52,6 +52,18 @@ fn a_saved_message_says_when_it_was_written() {
     assert_eq!(time_of(3, never), None, "an unknown time is not a time");
 }
 
+/// A page that shows the message can say which one it is, live and saved.
+#[test]
+fn a_saved_message_of_the_person_has_its_id() {
+    let message = recode_core::Message::user("the real prompt");
+    let id = message.id.clone();
+    let stored = recode_store::StoredMessage { seq: 1, message };
+    let mut names = std::collections::HashMap::new();
+    let (view, lines) = super::message_to_replay_lines_and_view(&stored, "tk_1", &mut names);
+    assert_eq!(view.unwrap()["message"]["id"], id.as_str());
+    assert_eq!(lines[0]["message"]["id"], id.as_str());
+}
+
 #[test]
 fn the_conversation_preview_skips_a_helper_report() {
     let prompt = recode_store::StoredMessage {

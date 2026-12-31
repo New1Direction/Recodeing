@@ -40,7 +40,7 @@ impl Row {
 #[derive(Default)]
 struct Asked {
     by: i64,
-    /// Its reply, which is only read when a call is not known yet.
+    /// Its reply, which is only read when one of its calls is not known yet.
     reply: Option<MessageId>,
     labels: Option<HashMap<String, String>>,
 }
@@ -277,11 +277,7 @@ impl Writer<'_> {
                     self.message(&mark, Some(turn), Some(turn))?;
                 }
                 Row::Request(call) => {
-                    asked = Asked {
-                        by: self.settle_request(turn, &call)?,
-                        reply: call.message.clone(),
-                        labels: None,
-                    };
+                    asked = self.settle_request(turn, &call)?;
                     last = last.max(us(call.ended_ms.unwrap_or(call.sent_ms)));
                 }
                 Row::Tool(call) => {
@@ -355,7 +351,7 @@ impl Writer<'_> {
         Ok(known.optional()?)
     }
 
-    fn settle_request(&mut self, turn: i64, call: &ModelCallRecord) -> Result<i64> {
+    fn settle_request(&mut self, turn: i64, call: &ModelCallRecord) -> Result<Asked> {
         let known = self.known(
             "id = (SELECT event FROM requests JOIN events ON id = event \
                    WHERE event > ?1 AND step = ?2 AND turn = ?1 AND by = 0)",
@@ -369,7 +365,7 @@ impl Writer<'_> {
         };
         // When a request was lost was only seen at the next start.
         let ended = call.ended_ms.filter(|_| state != State::Unknown).map(us);
-        let event = match known {
+        let asked = match known {
             Some(known) => {
                 if known.is_uncertain()
                     && let Some(ended) = ended
@@ -378,14 +374,24 @@ impl Writer<'_> {
                 } else if known.state != state && state != State::Open {
                     self.change_end(known.id, known.until.unwrap_or(known.start), state)?;
                 }
-                known.id
+                Asked {
+                    by: known.id,
+                    reply: call.message.clone(),
+                    labels: None,
+                }
             }
             None => {
                 let model = call.model.to_string();
+                let reply = match &call.message {
+                    Some(message) => self.stored(message)?,
+                    None => None,
+                };
+                let label = label::of_text(&words(&reply));
                 let new = New {
                     turn: Some(turn),
                     parent: Some(turn),
                     name: &model,
+                    label: &label,
                     ..New::at(Kind::Request, us(call.sent_ms))
                 };
                 let until = ended.or((state == State::Unknown).then_some(new.start));
@@ -395,9 +401,14 @@ impl Writer<'_> {
                         "INSERT INTO requests (event, step, start, hash) VALUES (?1, ?2, ?3, ?4)",
                     )?
                     .execute(params![event, call.step, new.start, call.request_hash])?;
-                event
+                Asked {
+                    by: event,
+                    reply: None,
+                    labels: Some(calls_in(reply)),
+                }
             }
         };
+        let event = asked.by;
         if let Some(usage) = &call.usage {
             let stop = call.stop.as_ref().and_then(|stop| {
                 let name = serde_json::to_value(stop).ok()?;
@@ -410,7 +421,7 @@ impl Writer<'_> {
             let said = Some(error.message.as_str());
             self.request_failed(event, &error.code, said, call.cost_micro_usd)?;
         }
-        Ok(event)
+        Ok(asked)
     }
 
     fn settle_tool(&mut self, turn: i64, asked: &mut Asked, call: &ToolCallRecord) -> Result<()> {
@@ -439,7 +450,7 @@ impl Writer<'_> {
             }
             (None, end) => {
                 if let Some(reply) = asked.reply.take() {
-                    asked.labels = Some(self.labels_in(&reply)?);
+                    asked.labels = Some(calls_in(self.stored(&reply)?));
                 }
                 let labels = asked.labels.as_ref();
                 let label = labels.and_then(|labels| labels.get(&call.call_id));
@@ -469,19 +480,16 @@ impl Writer<'_> {
         }
         Ok(())
     }
+}
 
-    /// What each call in a stored reply is about, by its id.
-    fn labels_in(&self, message: &MessageId) -> Result<HashMap<String, String>> {
-        let blocks = self.stored(message)?.map(|message| message.blocks);
-        let calls = blocks
-            .into_iter()
-            .flatten()
-            .filter_map(|block| match block {
-                Block::ToolCall { id, input, .. } => Some((id, label::of_call(&input))),
-                _ => None,
-            });
-        Ok(calls.collect())
-    }
+/// What each call in a reply is about, by its id.
+fn calls_in(reply: Option<Message>) -> HashMap<String, String> {
+    let blocks = reply.into_iter().flat_map(|message| message.blocks);
+    let calls = blocks.filter_map(|block| match block {
+        Block::ToolCall { id, input, .. } => Some((id, label::of_call(&input))),
+        _ => None,
+    });
+    calls.collect()
 }
 
 /// The words of a message.

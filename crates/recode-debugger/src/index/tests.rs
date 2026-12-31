@@ -107,12 +107,13 @@ impl Chat {
         };
         let call = self.store.model_call_sent(&run, &start).unwrap();
         clock(begins + 600);
-        let blocks = tools.iter().map(|tool| Block::ToolCall {
+        let calls = tools.iter().map(|tool| Block::ToolCall {
             id: format!("{tool}-{begins}"),
             name: (*tool).into(),
             input: serde_json::json!({"path": "src/lib.rs"}),
         });
-        let reply = Message::assistant(blocks.collect());
+        let says = Block::text("The library first.");
+        let reply = Message::assistant(std::iter::once(says).chain(calls).collect());
         let done = ModelCallDone {
             usage: usage(100, 20),
             stop: StopReason::ToolUse,
@@ -206,6 +207,7 @@ fn reply(id: &str) -> What<'_> {
         cost: Some(3),
         stop: "tool_use".into(),
         message: Some("ms_reply".into()),
+        label: "I look at both files.".into(),
     }
 }
 
@@ -366,6 +368,7 @@ fn a_turn_becomes_spans_with_their_parents() {
     assert_eq!(parent(&events[8]), "Request mock/one");
     assert_eq!(events[8].parent, Some(events[7].id));
     assert_eq!(parent(&events[11]), "Turn ");
+    assert_eq!(events[2].label, "I look at both files.");
     assert!(events.iter().all(|event| event.turn == Some(events[1].id)));
 }
 
@@ -473,6 +476,7 @@ fn a_conversation_without_a_recording_is_read_from_the_journal() {
     assert_eq!(events[0].label, "please look");
     assert_eq!(events[1].of.as_deref(), Some(run.as_str()));
     assert_eq!(events[1].parent, Some(events[0].id));
+    assert_eq!(events[2].label, "The library first.");
     assert_eq!(events[3].label, "src/lib.rs");
     assert_eq!(events[3].parent, Some(events[2].id));
     assert_eq!(events[4].of.as_deref(), Some("glob-5000"));

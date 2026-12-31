@@ -336,12 +336,19 @@ impl Recorder {
         } else {
             "details_withheld".to_owned()
         };
+        let says = completion.message.blocks.iter();
+        let says = says.filter(|_| is_clean).find_map(|block| match block {
+            Block::Text { text } => Some(label::of_text(text)).filter(|text| !text.is_empty()),
+            _ => None,
+        });
+        let label = says.unwrap_or_default();
         self.trace.note(What::Reply {
             id: (&self.request).into(),
             usage: completion.usage,
             cost,
             stop: stop.into(),
             message: is_kept.then(|| completion.message.id.as_str().into()),
+            label: label.into(),
         });
     }
 

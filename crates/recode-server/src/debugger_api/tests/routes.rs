@@ -117,7 +117,9 @@ async fn the_timeline_has_every_event_in_few_words() {
         json!([kind, state, name, label]),
         json!([3, 1, "execute_command", "sh change.sh"])
     );
-    assert_eq!(slim.as_array().unwrap().len(), 13);
+    // The page finds the call's row in the chat by its id.
+    assert_eq!(slim[13], "c2");
+    assert_eq!(slim.as_array().unwrap().len(), 14);
 
     // With one event for each row, the others are summed up.
     let window = chat
@@ -158,6 +160,13 @@ async fn events_are_listed_and_found_by_what_they_are() {
     let after = format!("&limit=9&after={}", first["next"]);
     let rest = list(json!({"kinds": ["tool"]}), &after).await;
     assert_eq!(names(&rest), ["sh change.sh", "npm test"]);
+    let before = format!("&limit=1&before={}", chat.event_of("c3").await);
+    let last = list(json!({"kinds": ["tool"]}), &before).await;
+    assert_eq!(names(&last), ["sh change.sh"]);
+    let before = format!("&limit=9&before={}", last["next"]);
+    let rest = list(json!({"kinds": ["tool"]}), &before).await;
+    assert_eq!(names(&rest), ["a.txt"]);
+    assert_eq!(rest["next"], Value::Null);
 
     let failed = chat
         .get("/jump?to=previous&filter=%7B%22states%22:[%22failed%22]%7D")

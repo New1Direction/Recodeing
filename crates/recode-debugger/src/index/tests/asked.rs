@@ -139,6 +139,32 @@ fn a_list_is_filtered_and_comes_in_pages() {
 }
 
 #[test]
+fn a_list_is_read_backwards_too() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let ids = |events: &[Event]| -> Vec<i64> { events.iter().map(|event| event.id).collect() };
+    let whole = ids(&index.list(&Filter::default(), 0, 100).unwrap().events);
+    let last = index.list_before(&Filter::default(), i64::MAX, 5).unwrap();
+    assert_eq!(ids(&last.events), whole[whole.len() - 5..]);
+    let rest = index
+        .list_before(&Filter::default(), last.next.unwrap(), 100)
+        .unwrap();
+    assert_eq!(ids(&rest.events), whole[..whole.len() - 5]);
+    assert_eq!(rest.next, None);
+    let tools = Filter {
+        kinds: vec![Kind::Tool],
+        ..Filter::default()
+    };
+    let forwards = ids(&index.list(&tools, 0, 100).unwrap().events);
+    let one = index.list_before(&tools, i64::MAX, 1).unwrap();
+    assert_eq!(ids(&one.events), forwards[forwards.len() - 1..]);
+    let before = index.list_before(&tools, one.events[0].id, 100).unwrap();
+    assert_eq!(ids(&before.events), forwards[..forwards.len() - 1]);
+}
+
+#[test]
 fn a_call_and_a_message_are_found_by_the_names_the_conversation_has_for_them() {
     let mut chat = chat();
     a_turn(&mut chat);

@@ -40,7 +40,8 @@ const MOST_PARTS: u32 = 200;
 const MOST_FILES: u32 = 200;
 
 /// An event for the timeline in as few bytes as possible: `[id, kind, lane, row, by, state, start, end, mid, name, label,
-/// parent, turn]`. Kind, lane and state are the numbers they have in [`recode_debugger::event`].
+/// parent, turn, of]`. Kind, lane and state are the numbers they have in [`recode_debugger::event`], and `of` is the id of
+/// the call or message in the chat.
 pub(super) struct Slim<'a>(pub &'a Event);
 
 impl Serialize for Slim<'_> {
@@ -51,9 +52,9 @@ impl Serialize for Slim<'_> {
         let numbers = (it.kind as u8, it.lane as u8, it.state as u8);
         let (kind, lane, state) = numbers;
         let (start, end, mid) = (it.start, it.end, it.mid);
-        let (name, parent, turn) = (&it.name, it.parent, it.turn);
+        let (name, parent, turn, of) = (&it.name, it.parent, it.turn, &it.of);
         let all = (
-            it.id, kind, lane, it.row, it.by, state, start, end, mid, name, label, parent, turn,
+            it.id, kind, lane, it.row, it.by, state, start, end, mid, name, label, parent, turn, of,
         );
         all.serialize(to)
     }
@@ -166,6 +167,9 @@ pub(super) struct WhichEvents {
     /// The id of the last event of the page before.
     #[serde(default)]
     after: i64,
+    /// The last events before the one with this id, instead of those after one.
+    #[serde(default)]
+    before: Option<i64>,
     #[serde(default)]
     limit: Option<u32>,
 }
@@ -187,7 +191,10 @@ pub(super) async fn events(
     let ask = move |it: &mut Looking<'_>| {
         let filter = filter_in(which.filter.as_deref())?;
         let limit = which.limit.unwrap_or(100).clamp(1, 500);
-        let list = it.index.list(&filter, which.after, limit)?;
+        let list = match which.before {
+            Some(before) => it.index.list_before(&filter, before, limit)?,
+            None => it.index.list(&filter, which.after, limit)?,
+        };
         Ok(Events {
             events: list.events,
             next: list.next,

@@ -265,6 +265,7 @@ fn a_request_that_costs_far_more_than_the_others_is_told() {
             cost: Some(cost),
             stop: "tool_use".into(),
             message: None,
+            label: "".into(),
         };
         let at = f64::from(n);
         chat.at(at, 0, request(id, "rn_1", n, n.min(2) - 1, &["ms_1"]))

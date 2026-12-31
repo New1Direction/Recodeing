@@ -235,7 +235,7 @@ fn saved_message(
                     };
                     let mut event = json!({
                         "type": "user",
-                        "message": { "role": "user", "content": blocks },
+                        "message": { "id": msg.id, "role": "user", "content": blocks },
                         "parent_tool_use_id": null,
                         "session_id": take_id,
                     });

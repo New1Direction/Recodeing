@@ -95,6 +95,7 @@ fn recorded(chat: &mut Chat, requests: &[Asked<'_>]) {
             cost: None,
             stop: "tool_use".into(),
             message: None,
+            label: "".into(),
         });
     }
 }
@@ -296,15 +297,23 @@ fn the_reply_to_a_request_can_be_read() {
         text: r#"{"path":"src/lib.rs"}"#.into(),
         bytes: 21,
     };
-    assert_eq!(pieces(request), Some(vec![call]));
-    let words = |text: &str| Piece::Text {
+    let first = |text: &str, bytes| Piece::Text {
         text: text.into(),
-        bytes: 11,
+        bytes,
     };
+    let words = |text: &str| first(text, text.len() as u64);
+    assert_eq!(
+        pieces(request),
+        Some(vec![words("The library first."), call])
+    );
     let asked = one(&events, Kind::Message, "normal");
     assert_eq!(pieces(asked), Some(vec![words("please look")]));
     let cut = index.message(&chat.store, asked, 6).unwrap();
-    assert_eq!(cut, Some(vec![words("please")]), "no more than was asked");
+    assert_eq!(
+        cut,
+        Some(vec![first("please", 11)]),
+        "no more than was asked"
+    );
     let turn = one(&events, Kind::Turn, "");
     assert_eq!(turn.of.as_deref(), Some(run.as_str()));
     assert_eq!(pieces(turn), None, "a turn is no message");
@@ -352,6 +361,7 @@ fn a_helper_with_two_requests(chat: &mut Chat, reply: &Message) {
             } else {
                 "ms_the_last_one".into()
             }),
+            label: "".into(),
         });
     }
 }

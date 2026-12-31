@@ -183,6 +183,7 @@ fn a_file_that_the_answer_names_comes_first() {
         cost: None,
         stop: "tool_use".into(),
         message: Some(asked.message.id.as_str().to_owned().into()),
+        label: "".into(),
     };
     let turn = What::Turn {
         run: id.clone().into(),

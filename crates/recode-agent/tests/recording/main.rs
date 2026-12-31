@@ -149,7 +149,7 @@ async fn a_turn_is_there_with_its_requests_and_calls() {
             "Tool read_file Done b.txt",
             "Request mock/mock Done",
             "Tool read_file Failed missing.txt",
-            "Request mock/mock Done",
+            "Request mock/mock Done There is no such file.",
         ]
     );
     // Each request has exactly the messages that the model got, and the texts of what came with them.
@@ -307,8 +307,8 @@ async fn a_helpers_steps_are_there_and_what_it_was_told() {
             "Helper code Done Find out what a.txt says",
             "Request mock/mock Done",
             "Tool read_file Done a.txt",
-            "Request mock/mock Done",
-            "Request mock/mock Done",
+            "Request mock/mock Done It says one (a.txt:1).",
+            "Request mock/mock Done The helper says it says one.",
         ]
     );
     let helper = of(&events, Kind::Helper)[0];
