@@ -370,7 +370,7 @@ pub(crate) fn read_take_row(row: &Row<'_>) -> rusqlite::Result<TakeRow> {
             cache_write: row.get(21)?,
             reasoning: row.get(22)?,
             // Not stored: the cost already holds what searches cost.
-            web_searches: None,
+            ..Usage::default()
         },
         known_cost_micro_usd: row.get(23)?,
         unpriced_calls: row.get(24)?,
@@ -794,7 +794,7 @@ impl Store {
                             cache_read: row.get(2)?,
                             cache_write: row.get(3)?,
                             reasoning: row.get(4)?,
-                            web_searches: None,
+                            ..Usage::default()
                         },
                         known_cost_micro_usd: row.get(5)?,
                         unpriced_calls: row.get(6)?,

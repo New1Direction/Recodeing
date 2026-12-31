@@ -67,6 +67,7 @@ pub(crate) fn set_compaction(agent: &mut Agent, args: &Args, run_settings: &RunS
 }
 
 pub(crate) fn set_modes(agent: &mut Agent, args: &Args, run_settings: &RunSettings) {
+    agent.set_concise_completion(args.full_auto);
     if args.ultraspeed {
         agent.set_ultraspeed(true);
     }

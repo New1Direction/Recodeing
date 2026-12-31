@@ -21,12 +21,12 @@
 1979 crates/recode-gate/tests/pipeline.rs
 951 crates/recode-gate/tests/review.rs
 1881 crates/recode-line/src/encode.rs
-959 crates/recode-line/src/message.rs
+958 crates/recode-line/src/message.rs
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
 2485 crates/recode-llm/src/anthropic.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
-1015 crates/recode-llm/src/claude_agent/provider.rs
+988 crates/recode-llm/src/claude_agent/provider.rs
 1630 crates/recode-llm/src/mock.rs
 960 crates/recode-llm/src/openai_chat_impl.rs
 1182 crates/recode-llm/src/openai_responses_impl.rs

@@ -94,6 +94,7 @@ struct Worker {
     /// Bytes kept from the start and the end of a command's output, and where the whole of it goes.
     output: (Option<usize>, Option<usize>, Option<PathBuf>),
     ultraspeed: bool,
+    full_auto: bool,
     effort: Option<Effort>,
     compact_at: Option<u8>,
     fast_model: Option<String>,
@@ -132,6 +133,7 @@ impl Worker {
             launcher: std::env::current_exe().ok(),
             output: resolve_output_options(&settings.tools, args.max_output_bytes),
             ultraspeed: args.ultraspeed,
+            full_auto: args.full_auto,
             effort: args.effort,
             compact_at: args.compact_at,
             fast_model: args.fast_model.clone(),
@@ -156,6 +158,7 @@ impl Worker {
             .set_gate_settings(self.gate.clone())
             .map_err(|e| e.to_string())?;
         agent.set_execution_options(self.execution(path));
+        agent.set_concise_completion(self.full_auto);
         if self.ultraspeed {
             agent.set_ultraspeed(true);
         }

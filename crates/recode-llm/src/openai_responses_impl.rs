@@ -565,11 +565,11 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
             .pointer("/usage/output_tokens")
             .and_then(Value::as_u64),
         cache_read: cached,
-        cache_write: None,
         reasoning: value
             .pointer("/usage/output_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),
         web_searches: Some(web_search_calls(output)),
+        ..Usage::default()
     };
     let mut message = Message::assistant(blocks);
     message.origin = Some(Origin {

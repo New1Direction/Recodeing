@@ -60,6 +60,10 @@ impl Agent {
                 request
                     .system
                     .push(SystemPart::stable(ROUND_TRIPS_GUIDANCE));
+                // Changing the prefix after a tool result would restart the provider session.
+                if self.concise_completion {
+                    request.system.push(SystemPart::stable(CONCISE_COMPLETION));
+                }
             }
             if self.ultraspeed {
                 request
