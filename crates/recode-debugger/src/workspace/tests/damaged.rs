@@ -59,6 +59,36 @@ fn with_late_looks(lines: &[&str]) -> Vec<String> {
     late
 }
 
+/// The same lines in another order in which the threads can tell them: the start behind the line `start` of the turn, and
+/// each look `late` lines after the end of its call, but before the turn ends.
+fn told_late(lines: &[&str], start: usize, late: usize) -> Vec<String> {
+    let is_start = |line: &str| line.contains("{\"start\":");
+    let (looks, others): (Vec<&str>, Vec<&str>) = lines
+        .iter()
+        .filter(|line| !is_start(line))
+        .partition(|line| is_look(line));
+    let turn = |line: &&str| line.contains("{\"turn\":");
+    let start = others.iter().position(turn).unwrap() + start;
+    let mut looks = looks.into_iter();
+    let (mut told, mut ended) = (Vec::new(), Vec::new());
+    for (nth, line) in others.iter().enumerate() {
+        if line.contains("{\"turn_end\":") {
+            told.extend(looks.by_ref());
+        }
+        told.push(*line);
+        if nth == start {
+            told.extend(lines.iter().filter(|line| is_start(line)));
+        }
+        if line.contains("{\"tool_end\":") {
+            ended.push(nth);
+        }
+        if ended.iter().any(|end| end + late == nth) {
+            told.extend(looks.next());
+        }
+    }
+    told.into_iter().map(str::to_owned).collect()
+}
+
 /// The recording with something else in place of the lines in `hole`.
 fn with_hole(lines: &[&str], hole: Range<usize>, instead: &str) -> String {
     let mut text = String::new();
@@ -111,7 +141,35 @@ fn a_step_whose_looks_were_told_late_is_only_called_exact_when_it_is() {
     is_never_called_exact_wrongly(&chat, &late);
 }
 
+/// Without its first lines nobody knows that a turn has begun, and its start can be told behind its first call.
+#[test]
+fn a_turn_without_its_first_lines_is_only_called_exact_when_it_is() {
+    let chat = worked();
+    let place = chat.folder.join(crate::trace::FILE);
+    let text = fs::read_to_string(&place).unwrap();
+    for (start, late) in (0..3).flat_map(|start| (0..3).map(move |late| (start, late))) {
+        let told = told_late(&text.lines().collect::<Vec<_>>(), start, late);
+        let told: Vec<&str> = told.iter().map(String::as_str).collect();
+        assert_eq!(told.len(), text.lines().count());
+        fs::write(&place, told.join("\n") + "\n").unwrap();
+        // Until the second call has ended.
+        with_these_holes(&chat, &told, (2..12).map(|end| 1..end));
+    }
+}
+
 fn is_never_called_exact_wrongly(chat: &Chat, lines: &[&str]) {
+    let holes =
+        (1..lines.len()).flat_map(|start| (start + 1..=lines.len()).map(move |end| start..end));
+    let (exact, said) = with_these_holes(chat, lines, holes);
+    assert!(exact > 100 && said > 100, "{exact} exact, {said} not");
+}
+
+/// How many steps were called exact, and how many not.
+fn with_these_holes(
+    chat: &Chat,
+    lines: &[&str],
+    holes: impl Iterator<Item = Range<usize>>,
+) -> (usize, usize) {
     let place = chat.folder.join(crate::trace::FILE);
     let whole: Vec<Moment> = {
         let index = chat.index();
@@ -122,64 +180,59 @@ fn is_never_called_exact_wrongly(chat: &Chat, lines: &[&str]) {
             .collect()
     };
     let (mut exact, mut said, mut made) = (0, 0, 0);
-    for start in 1..lines.len() {
-        for end in start + 1..=lines.len() {
-            let damaged = "#".repeat(200) + "\n";
-            let lost = format!(
-                "[{},0,{{\"lost\":{{\"count\":{}}}}}]\n",
-                u64::MAX / 2,
-                end - start
+    for Range { start, end } in holes {
+        let damaged = "#".repeat(200) + "\n";
+        let lost = format!(
+            "[{},0,{{\"lost\":{{\"count\":{}}}}}]\n",
+            u64::MAX / 2,
+            end - start
+        );
+        let later = "[2000000,0,{\"teleported\":{}}]\n".to_owned();
+        // One of the three each time. All of them for each hole take too long.
+        let instead = [damaged, lost, later][(start + end) % 3].clone();
+        fs::write(&place, with_hole(lines, start..end, &instead)).unwrap();
+        let index = chat.index();
+        for (step, id) in requests(&index) {
+            let moment = index.moment(id).unwrap().unwrap();
+            let (what, copy) = (
+                format!("{step} without {start}..{end}"),
+                &chat.copies[step - 1].1,
             );
-            let later = "[2000000,0,{\"teleported\":{}}]\n".to_owned();
-            // One of the three each time. All of them for each hole take too long.
-            let instead = [damaged, lost, later][(start + end) % 3].clone();
-            fs::write(&place, with_hole(lines, start..end, &instead)).unwrap();
-            let index = chat.index();
-            for (step, id) in requests(&index) {
-                let moment = index.moment(id).unwrap().unwrap();
-                let (what, copy) = (
-                    format!("{step} without {start}..{end}"),
-                    &chat.copies[step - 1].1,
-                );
-                // What came before the hole is as well known as it ever was.
-                let own = lines
-                    .iter()
-                    .position(|line| line.contains(&format!("\"id\":\"rn_1.{step}\"")))
-                    .unwrap();
-                let looks = lines[..start].iter().filter(|line| is_look(line)).count();
-                let has_start = lines[..start]
-                    .iter()
-                    .any(|line| line.contains("{\"start\":"));
-                if own < start && looks >= step - 1 && has_start {
-                    assert_eq!(moment.gaps, [], "{what}");
-                }
-                if !moment.gaps.is_empty() {
-                    said += 1;
-                    continue;
-                }
-                exact += 1;
-                let of_whole = &whole[step - 1];
-                if (&moment.commit, &moment.trees, &moment.files)
-                    == (&of_whole.commit, &of_whole.trees, &of_whole.files)
-                {
-                    continue;
-                }
-                made += 1;
-                let unknown = moment.files.iter().filter(|(_, part)| is_unknown(part));
-                let left_out: String = unknown.map(|(path, _)| format!(" -x '{path}'")).collect();
-                let folder = chat.put_together(&index, &moment, &format!("made-{made}"));
-                let differ = format!(
-                    "diff -r --no-dereference -x .git{left_out} '{}' '{}'",
-                    copy.display(),
-                    folder.display()
-                );
-                sh(&chat.folder, &differ);
-                fs::remove_dir_all(&folder).unwrap();
+            // What came before the hole is as well known as it ever was.
+            let own = lines
+                .iter()
+                .position(|line| line.contains(&format!("\"id\":\"rn_1.{step}\"")))
+                .unwrap();
+            let looks = lines[..start].iter().filter(|line| is_look(line)).count();
+            let has_start = lines[..start]
+                .iter()
+                .any(|line| line.contains("{\"start\":"));
+            if own < start && looks >= step - 1 && has_start {
+                assert_eq!(moment.gaps, [], "{what}");
             }
+            if !moment.gaps.is_empty() {
+                said += 1;
+                continue;
+            }
+            exact += 1;
+            let of_whole = &whole[step - 1];
+            if (&moment.commit, &moment.trees, &moment.files)
+                == (&of_whole.commit, &of_whole.trees, &of_whole.files)
+            {
+                continue;
+            }
+            made += 1;
+            let unknown = moment.files.iter().filter(|(_, part)| is_unknown(part));
+            let left_out: String = unknown.map(|(path, _)| format!(" -x '{path}'")).collect();
+            let folder = chat.put_together(&index, &moment, &format!("made-{made}"));
+            let differ = format!(
+                "diff -r --no-dereference -x .git{left_out} '{}' '{}'",
+                copy.display(),
+                folder.display()
+            );
+            sh(&chat.folder, &differ);
+            fs::remove_dir_all(&folder).unwrap();
         }
     }
-    assert!(
-        exact > 100 && said > 100,
-        "{exact} exact, {said} not, {made} put together"
-    );
+    (exact, said)
 }

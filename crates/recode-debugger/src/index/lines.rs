@@ -536,8 +536,19 @@ impl Writer<'_> {
         {
             return Ok(*turn);
         }
+        let has_begun = self.live.open.contains_key(&turn_key(run));
         self.turn_begins(at, run, None, "")?;
-        Ok(self.turn().unwrap_or_default())
+        let turn = self.turn().unwrap_or_default();
+        if !has_begun {
+            // What is missing was noted before anybody knew of this turn. Calls of it can be among that.
+            self.db
+                .prepare_cached(
+                    "INSERT INTO looks (turn, after, event, doubt) \
+                     SELECT ?1, id, id, '[]' FROM events WHERE kind = ?2 ORDER BY id DESC LIMIT 1",
+                )?
+                .execute(params![turn, Kind::Gap as i64])?;
+        }
+        Ok(turn)
     }
 
     fn actor(&self, by: u32) -> Actor {
