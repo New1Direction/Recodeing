@@ -211,8 +211,11 @@ static void test_a_few_descriptors_are_enough(void) {
   struct rlimit before, few;
   CHECK_EQ_INT(getrlimit(RLIMIT_NOFILE, &before), 0);
   int from = make_chain("from", 60), open_before = open_descriptors();
+  /* Five more, whatever is open already: this program may have been given some by the one that started it. */
+  int limit = 0;
+  for (int unused = 0; unused < 5; limit++) unused += fcntl(limit, F_GETFD) == -1;
   few = before;
-  few.rlim_cur = (rlim_t)from + 6;
+  few.rlim_cur = (rlim_t)limit;
   CHECK_EQ_INT(setrlimit(RLIMIT_NOFILE, &few), 0);
   for (int32_t way = 0; way < WAYS; way++) {
     const char *name = way == 0 ? "copy0" : way == 1 ? "copy1" : "copy2";
