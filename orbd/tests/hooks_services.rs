@@ -240,7 +240,7 @@ fn service_restart_policy_health_and_single_instance() {
     unsafe { libc_kill(pid1 as i32, 9) };
     orb.wait_for("restart after crash", 30, || {
         let w = orb.service("web");
-        w["state"] == "Running" && w["pid"].as_i64() != Some(pid1)
+        w["state"] == "Running" && w["pid"].as_i64().is_some_and(|p| p != pid1)
     });
     assert_eq!(orb.service("web")["restarts"], 1);
     assert_eq!(orb.lines(".state/web-starts.log").len(), 2);
@@ -266,14 +266,16 @@ fn service_restart_policy_health_and_single_instance() {
     assert!(events.contains(&"unhealthy".to_string()), "{events:?}");
 
     // Exhaust max_restarts (3): Failed, and required-service failure blocks dispatch.
+    // State and pid come from one look. A service that has just ended has no pid any more and is
+    // still called Running for a moment.
     for _ in 0..4 {
+        let mut up = None;
         orb.wait_for("service up", 30, || {
-            orb.service("web")["state"] == "Running" || orb.service("web")["state"] == "Failed"
+            let w = orb.service("web");
+            up = w["pid"].as_i64().filter(|_| w["state"] == "Running");
+            up.is_some() || w["state"] == "Failed"
         });
-        if orb.service("web")["state"] == "Failed" {
-            break;
-        }
-        let p = orb.service("web")["pid"].as_i64().unwrap();
+        let Some(p) = up else { break };
         unsafe { libc_kill(p as i32, 9) };
         orb.wait_for("exit noticed", 30, || {
             orb.service("web")["pid"].as_i64() != Some(p)
