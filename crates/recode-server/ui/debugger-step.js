@@ -4,109 +4,18 @@
 (() => {
   const Time = globalThis.RecodeDebuggerTime;
   const Words = globalThis.RecodeDebuggerWords;
+  const { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces } = globalThis.RecodeDebuggerParts;
 
   const EFFECTS = {
     read_only: "Only reads",
     idempotent_effect: "Changes things, safe to repeat",
     non_idempotent_effect: "Can change things, not safe to repeat",
   };
-  const ENDS = { end_turn: "Finished", tool_use: "Asked for tools", max_tokens: "Reached its limit", refusal: "Declined", stop_sequence: "Finished", pause: "Paused" };
+  const ENDS = {
+    end_turn: "Finished", tool_use: "Asked for tools", max_tokens: "Reached its limit", refusal: "Declined", pause_turn: "Paused",
+    cancelled: "Stopped", different_model: "Another model answered", details_withheld: "Finished",
+  };
   const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
-  /** What only this computer and this chat are about can be long. The rest of a text comes when it is asked for. */
-  const SHORT = 80;
-
-  const make = (tag, className, ...content) => {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    node.append(...content.filter((one) => one !== null && one !== undefined && one !== false));
-    return node;
-  };
-  const press = (className, run, ...content) => {
-    const button = make("button", className, ...content);
-    button.type = "button";
-    button.addEventListener("click", run);
-    return button;
-  };
-
-  /** A part of the details with a name. What the person folds stays folded in the next step, too. */
-  const folded = new Set();
-  function section(name, ...content) {
-    const fold = make("details", "dbg-part", make("summary", "", name), ...content);
-    fold.open = !folded.has(name);
-    fold.addEventListener("toggle", () => {
-      if (fold.open) folded.delete(name);
-      else folded.add(name);
-    });
-    return fold;
-  }
-
-  /** A step as a line that leads to it. */
-  function line(event, now, pick, note = "") {
-    const { title, about, isCode } = Words.named(event);
-    const state = event.state === "done" ? "" : Words.stateOf(event.state)[0];
-    const took = event.end === event.start ? "" : Time.duration((event.end ?? now) - event.start);
-    const row = press(
-      `dbg-row lane-${event.lane} is-${event.state}`, () => pick(event), make("span", "dbg-dot"), make("span", "dbg-row-title", title),
-      make(isCode ? "code" : "span", "dbg-row-about", about), make("span", "dbg-row-facts", [note, state, took].filter(Boolean).join(", ")),
-    );
-    row.title = about;
-    return row;
-  }
-
-  const lines = (events, now, pick) => make("div", "dbg-rows-of", ...events.map((event) => line(event, now, pick)));
-
-  /** `[name, value, note]` for each of them, as far as they are known. */
-  function facts(list) {
-    const known = list.filter((one) => one && one[1] !== "" && one[1] !== null && one[1] !== undefined);
-    return make("dl", "dbg-facts", ...known.map(([name, value, note]) => {
-      const fact = make("div", "", make("dt", "", name), make("dd", "", value));
-      if (note) fact.title = note;
-      return fact;
-    }));
-  }
-
-  function code(text) {
-    const box = make("pre", "dbg-text", text);
-    box.tabIndex = 0;
-    return box;
-  }
-
-  /** A text, and a way to all of it when only its beginning came. */
-  function longText(text, bytes, whole) {
-    const isCut = new TextEncoder().encode(text).length < bytes;
-    return make("div", "dbg-long", code(text), isCut && press("button tiny", whole, `Show all ${Words.bytes(bytes)}`));
-  }
-
-  /** What a call was asked, field by field. */
-  function fields(value) {
-    const short = (one) => (typeof one === "string" ? one : JSON.stringify(one));
-    const box = make("dl", "dbg-fields");
-    for (const [name, one] of Object.entries(value)) {
-      if (one === null || one === undefined || one === "") continue;
-      const isList = Array.isArray(one) && one.every((item) => typeof item === "string");
-      const text = isList ? one.join("\n") : typeof one === "object" ? JSON.stringify(one, null, 2) : short(one);
-      const isShort = text.length <= SHORT && !text.includes("\n");
-      box.append(make("div", isShort ? "is-short" : "", make("dt", "", name.replaceAll("_", " ")), make("dd", "", isShort ? make("code", "", text) : code(text))));
-    }
-    return box;
-  }
-
-  /** The words of a message, and what else it had. */
-  function pieces(message, pick, seat) {
-    const box = make("div", "dbg-said");
-    for (const one of message) {
-      if (one.piece === "text") box.append(make("p", "", one.text));
-      else if (one.piece === "thought") box.append(make("p", "dbg-aside", `It thought first (${Words.bytes(one.bytes)}). What a model thinks is not shown here.`));
-      else if (one.piece === "call") {
-        const event = one.event && seat.thread.known(one.event);
-        box.append(event ? line(event, seat.thread.now, pick) : make("p", "dbg-aside", `Asked for ${Words.verbOf(one.tool, true)}: ${one.text}`));
-      } else if (one.piece === "picture") box.append(make("p", "dbg-aside", "A picture"));
-      else if (one.piece === "document") box.append(make("p", "dbg-aside", one.name ? `A document, ${one.name}` : "A document"));
-      else if (one.piece === "result") box.append(code(one.text));
-      else box.append(make("p", "dbg-aside", "Something that only the provider can read"));
-    }
-    return box;
-  }
 
   /** The lines that a call wanted to change, when it says so itself. */
   function wish(input) {
@@ -119,6 +28,16 @@
   }
 
   function tab(hands) {
+    /** Asks what going back to just before a step would do, for all files or for `only` one. */
+    async function goBack(seat, event, only = null) {
+      try {
+        await loadPart("debugger-moment");
+        await globalThis.RecodeDebuggerMoment.open(seat, event, { only, pick: hands.pick });
+      } catch (error) {
+        hands.say(error.message);
+      }
+    }
+
     const head = make("header", "dbg-head");
     const rest = make("div", "dbg-rest");
     const node = make("div", "dbg-step-view", head, rest);
@@ -139,7 +58,10 @@
       head.replaceChildren(
         make("div", "dbg-head-line",
           make("h3", "", title), event.state === "done" ? null : make("span", `bots-pill tone-${tone}`, state),
-          make("span", "dbg-room"), press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat")),
+          make("span", "dbg-room"),
+          /^(?:turn|helper)$/.test(event.kind) && press("button tiny", () => { void hands.totals(event); }, "Its totals"),
+          press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat"),
+          press("button tiny", () => { void goBack(seat, event); }, "Go back…")),
         ...(about ? [make(isCode ? "code" : "p", "dbg-about", about)] : []),
         ...(led.length ? [chain] : []),
       );
@@ -166,7 +88,6 @@
       const isKnown = Object.values(usage).some((one) => one !== null && one !== undefined);
       const carried = isKnown ? (usage.input ?? 0) + (usage.cache_read ?? 0) + (usage.cache_write ?? 0) : null;
       const share = carried !== null && context ? `${Words.tokens(carried)}, ${Math.max(0.1, (carried / context) * 100).toFixed(carried / context < 0.1 ? 1 : 0)} % of its window` : "";
-      const reason = typeof stop === "string" ? stop : stop?.reason;
       return [
         ["Request", `Number ${request.step} of its turn`],
         ["Read", isKnown ? `${Words.tokens(carried)} tokens` : "Tokens not known", share],
@@ -176,7 +97,7 @@
         usage.reasoning ? ["Of that, thinking", `${Words.tokens(usage.reasoning)} tokens`] : null,
         ["Cost", cost === null ? "Not known" : Words.money(cost), "By the price list and the tokens that the provider reported. The provider does not report a cost."],
         ["Window in use", share.split(", ")[1] ?? ""],
-        ["Ended", ENDS[reason] ?? (reason ? reason.replaceAll("_", " ") : "")],
+        ["Ended", ENDS[stop] ?? (stop ?? "").replaceAll("_", " ")],
       ];
     }
 
@@ -192,8 +113,6 @@
       ];
     }
 
-    const text = (one) => make("p", "dbg-aside", one);
-
     function why({ event, reason, call, request }) {
       const code = reason ?? call?.code ?? request?.code;
       // What a request failed with stands in its line.
@@ -205,9 +124,9 @@
     function change(seat, file) {
       const what = CHANGES[file.what] ?? (file.times > 1 ? `Changed ${file.times} times` : "");
       const body = make("div", "dbg-change-body");
-      const fold = make("details", "dbg-change", make("summary", "", make("code", "", file.path), make("span", "dbg-row-facts", what)), body);
-      fold.addEventListener("toggle", async () => {
-        if (!fold.open || body.childNodes.length) return;
+      const it = make("details", "dbg-change", make("summary", "", make("code", "", file.path), make("span", "dbg-row-facts", what)), body);
+      it.addEventListener("toggle", async () => {
+        if (!it.open || body.childNodes.length) return;
         body.append(text("Reading"));
         try {
           const [said] = await Promise.all([
@@ -215,16 +134,17 @@
           ]);
           const modes = said.modes?.[0] !== said.modes?.[1] && said.file?.status === "M" ? `Permissions ${said.modes.join(" to ")}` : "";
           body.replaceChildren(
-            ...(said.unknown ? [text(`What changed is not known: ${said.unknown}`)] : []),
+            ...(said.unknown ? [text(`What changed cannot be shown. ${said.why}`)] : []),
             ...(said.file ? [globalThis.RecodeDiff.draw(said.file, {})] : []),
             ...(said.file && !said.is_whole ? [text("Recodeing kept only a part of this file, so the lines can be incomplete.")] : []),
             ...(modes ? [text(modes)] : []),
+            make("div", "dbg-change-actions", press("button tiny", () => { void goBack(seat, seat.picked, file.path); }, "Put it back…")),
           );
         } catch (error) {
           body.replaceChildren(text(`This could not be read. ${error.message}`));
         }
       });
-      return fold;
+      return it;
     }
 
     function input(said, whole) {
@@ -233,9 +153,8 @@
       const edits = wish(value);
       if (!edits) return section("Input", typeof value === "object" && !Array.isArray(value) ? fields(value) : code(JSON.stringify(value, null, 2)));
       const box = make("div", "dbg-wish");
-      const part = section(said.files_count > 0 ? "What it wanted to change" : "Input", box);
       // The lines that did change are shown below, so the wish is only opened by a press.
-      if (said.files_count > 0) part.open = false;
+      const part = said.files_count > 0 ? fold("What it wanted to change", { isFolded: true }, box) : section("Input", box);
       void loadPart("diff-view", { hasStyle: true }).then(() => box.append(...edits.flatMap((file) => [make("code", "dbg-path", file.path), globalThis.RecodeDiff.draw(file, {})])));
       return part;
     }
@@ -263,6 +182,15 @@
       return box.childNodes.length ? section("What it came from", box) : null;
     }
 
+    /** What a step answered, and a copy of it. */
+    function answer({ text: said, bytes, pictures }, whole) {
+      const isCut = new TextEncoder().encode(said).length < bytes;
+      return section(
+        "Output", said ? longText(said, bytes, whole) : text("Nothing."), pictures ? text(Words.many(pictures, "picture")) : null,
+        said && make("div", "dbg-change-actions", copyButton(isCut ? "Copy the beginning" : "Copy", said, "button tiny")),
+      );
+    }
+
     function drawRest(seat, said, whole) {
       const { event, parts, files, output, message } = said;
       const { now } = seat.thread;
@@ -270,10 +198,10 @@
       rest.replaceChildren(...[
         why(said),
         facts([...timing(seat, event), ...ofRequest(said), ...ofCommand(said)]),
-        message?.length ? section(names[event.kind] ?? "Message", pieces(message, hands.pick, seat)) : null,
+        message?.length ? section(names[event.kind] ?? "Message", pieces(message, hands.pick, seat, whole)) : null,
         said.input ? input(said, whole) : null,
-        output ? section("Output", output.text ? longText(output.text, output.bytes, whole) : text("Nothing."), output.pictures ? text(Words.many(output.pictures, "picture")) : null) : null,
-        files.length ? section(Words.many(said.files_count, "changed file"), make("div", "dbg-changes", ...files.map((file) => change(seat, file))), said.files_count > files.length ? text(`The first ${files.length} of them.`) : null) : null,
+        output ? answer(output, whole) : null,
+        files.length ? fold(Words.many(said.files_count, "changed file"), { key: "Changed files" }, make("div", "dbg-changes", ...files.map((file) => change(seat, file))), said.files_count > files.length ? text(`The first ${files.length} of them.`) : null) : null,
         parts.length ? section(event.kind === "turn" ? "What happened in it" : "What it started", lines(parts, now, hands.pick), said.has_more_parts ? text(`The first ${parts.length} of them. The list on the left has all.`) : null) : null,
       ].filter(Boolean));
       const first = files.length === 1 ? rest.querySelector(".dbg-change") : null;
@@ -321,5 +249,5 @@
     return { node, show };
   }
 
-  globalThis.RecodeDebuggerStep = { tab, line, facts, section };
+  globalThis.RecodeDebuggerStep = { tab };
 })();

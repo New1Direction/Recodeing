@@ -111,11 +111,31 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             get(page_file!("debugger-lanes.js", JS)),
         )
         .route("/debugger-list.js", get(page_file!("debugger-list.js", JS)))
+        .route(
+            "/debugger-parts.js",
+            get(page_file!("debugger-parts.js", JS)),
+        )
         .route("/debugger-step.js", get(page_file!("debugger-step.js", JS)))
+        .route(
+            "/debugger-context.js",
+            get(page_file!("debugger-context.js", JS)),
+        )
+        .route(
+            "/debugger-profile.js",
+            get(page_file!("debugger-profile.js", JS)),
+        )
+        .route(
+            "/debugger-problems.js",
+            get(page_file!("debugger-problems.js", JS)),
+        )
+        .route(
+            "/debugger-moment.js",
+            get(page_file!("debugger-moment.js", JS)),
+        )
         .route("/debugger.css", get(page_file!("debugger.css", CSS)))
         .route(
-            "/debugger-step.css",
-            get(page_file!("debugger-step.css", CSS)),
+            "/debugger-parts.css",
+            get(page_file!("debugger-parts.css", CSS)),
         )
         // The page loads these four in every build. They do nothing until the labs features are on.
         .route("/walkaway.js", get(page_file!("walkaway.js", JS)))

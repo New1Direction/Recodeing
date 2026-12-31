@@ -17,6 +17,9 @@
   /** The tabs, and the file and the name of what fills them. */
   const TABS = {
     step: ["Step", "debugger-step", "RecodeDebuggerStep"],
+    context: ["Context", "debugger-context", "RecodeDebuggerContext"],
+    profile: ["Profile", "debugger-profile", "RecodeDebuggerProfile"],
+    problems: ["Problems", "debugger-problems", "RecodeDebuggerProblems"],
   };
 
   /** Drawings of 16 by 16. The ones with `true` are filled. */
@@ -178,6 +181,12 @@
       const said = seat?.isReady ? (seat.error ? `Not up to date: ${seat.error.message}` : thread.isBehind ? "Still reading" : "") : "";
       putText(note, said);
       note.hidden = !said;
+      const isBad = isThere && thread.failures > 0;
+      const { problems } = tabs;
+      if (problems.classList.contains("is-bad") === isBad) return;
+      problems.classList.toggle("is-bad", isBad);
+      if (isBad) problems.setAttribute("aria-label", "Problems, something failed");
+      else problems.removeAttribute("aria-label");
     }
 
     // ---- what is said when there is nothing to show ----
@@ -209,6 +218,7 @@
     // ---- the tabs ----
 
     const parts = {};
+    const tabs = {};
     const row = make("div", "wa-tabs dbg-tabs");
     row.setAttribute("role", "tablist");
     row.setAttribute("aria-label", "Details");
@@ -216,6 +226,7 @@
       const button = press("wa-tab-btn", () => { void openTab(name); }, title);
       button.dataset.tab = name;
       button.setAttribute("role", "tab");
+      tabs[name] = button;
       row.append(button);
     }
     row.addEventListener("keydown", (event) => {
@@ -311,9 +322,9 @@
       // On a phone the column is as long as the chat.
       const column = Math.min(node.parentElement?.clientHeight || 0, globalThis.innerHeight || Infinity);
       const most = Math.max(LEAST_HEIGHT, column - LEAST_CHAT);
-      const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(640, column * 0.6)));
+      const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column * 0.62)));
       node.style.height = settings.isFolded ? "" : `${Math.round(height)}px`;
-      node.style.setProperty("--dbg-lanes", `${((settings.lanes || 0.56) * 100).toFixed(1)}%`);
+      node.style.setProperty("--dbg-lanes", `${((settings.lanes || 0.46) * 100).toFixed(1)}%`);
       below.style.setProperty("--dbg-split", `${(settings.split * 100).toFixed(1)}%`);
       node.classList.toggle("is-folded", settings.isFolded);
       fold.replaceChildren(picture(settings.isFolded ? "unfold" : "fold"));

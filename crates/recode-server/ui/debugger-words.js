@@ -48,7 +48,8 @@
     outside: "outside the sandbox",
   };
 
-  const HELPERS = { code: "Helper", tests: "Helper for tests", review: "Helper for a review", edit: "Helper that edits" };
+  /** What a helper does, after its number. */
+  const HELPERS = { code: "", tests: " for tests", review: " for a review", edit: " that edits" };
 
   const GUIDANCE = [["[Recodeing guidance snapshot]", "Rules of the project"], ["[Recodeing nested guidance]", "Rules of a folder"]];
 
@@ -92,7 +93,7 @@
       case "command":
         return { title: `${event.state === "open" ? "Runs" : "Ran"} ${PLACES[event.name] ?? "somewhere"}`, about };
       case "helper":
-        return { title: HELPERS[event.name] ?? `Helper: ${sentence(event.name)}`, about };
+        return { title: `Helper ${event.by}${HELPERS[event.name] ?? `, ${event.name.replaceAll("_", " ")}`}`, about };
       case "files":
         return { title: "Changed files", about, isCode: Boolean(about) };
       case "cut":
@@ -105,6 +106,9 @@
         return { title: "Not recorded", about };
     }
   }
+
+  /** The helper that took a step, or "" for the agent of the chat. */
+  const whose = ({ by, kind }) => (by && kind !== "helper" ? `Helper ${by}` : "");
 
   const stateOf = (state) => STATES[state] ?? STATES.unknown;
 
@@ -130,5 +134,5 @@
   /** `3 steps`, `1 step`. */
   const many = (count, one, more = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : more}`;
 
-  return { KINDS, STATES, plain, modelOf, verbOf, named, stateOf, money, tokens, bytes, many };
+  return { KINDS, STATES, plain, modelOf, verbOf, named, whose, stateOf, money, tokens, bytes, many };
 });

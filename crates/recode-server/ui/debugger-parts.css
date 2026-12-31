@@ -1,5 +1,5 @@
-/* What one step of a chat was, in the debugger, and the parts that its other tabs have as well: facts, sections, long texts
-   and lines that lead to a step. */
+/* What the tabs of the debugger are made of: facts, parts that can be folded, long texts, lines that lead to a step, bars that
+   show how something is made up, and tables. */
 
 .dbg-head-line {
   display: flex;
@@ -153,8 +153,28 @@
   color: var(--muted);
 }
 
+.dbg-facts + .dbg-aside {
+  margin-top: 10px;
+}
+
 .dbg-rows-of {
   margin: 0 -8px;
+}
+
+.dbg-problem h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.dbg-problem + .dbg-problem {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.dbg-problem .dbg-aside {
+  margin: 2px 0 0;
 }
 
 .dbg-change > summary {
@@ -163,6 +183,18 @@
   gap: 8px;
   min-height: 26px;
   cursor: pointer;
+}
+
+/* As a flexible line the summary has no mark of its own. */
+.dbg-change > summary::before {
+  flex: none;
+  color: var(--dim);
+  font-size: 9px;
+  content: "▶";
+}
+
+.dbg-change[open] > summary::before {
+  rotate: 90deg;
 }
 
 .dbg-change > summary code {
@@ -177,8 +209,233 @@
   margin: 2px 0 10px;
 }
 
+.dbg-change-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+/* Going back to a step (debugger-moment.js). The sheet is as wide as a difference needs. */
+.dbg-back,
+.dbg-back-files {
+  display: grid;
+  min-width: 0;
+}
+
+.dbg-back {
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+.dbg-back code {
+  font-size: 12px;
+}
+
+.dbg-back-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.dbg-back-list code {
+  color: var(--text);
+}
+
+.dbg-back-file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.dbg-back-file > input {
+  margin: 5px 0 0;
+}
+
 .dbg-path {
   display: block;
   margin: 6px 0 4px;
   color: var(--muted);
+}
+
+/* How something is made up. The colours are those of the lanes, and what always goes along is grey. Beside each colour stands
+   its name, so no colour says anything alone. */
+
+.look-you { --look: var(--text); }
+.look-models { --look: var(--violet); }
+.look-models-less { --look: color-mix(in srgb, var(--violet) 52%, var(--panel)); }
+.look-tools { --look: var(--mint); }
+.look-approvals { --look: var(--amber); }
+.look-approvals-less { --look: color-mix(in srgb, var(--amber) 52%, var(--panel)); }
+.look-bad { --look: var(--coral); }
+.look-grey { --look: color-mix(in srgb, var(--text) 64%, var(--panel)); }
+.look-grey-less { --look: color-mix(in srgb, var(--text) 42%, var(--panel)); }
+.look-grey-least { --look: color-mix(in srgb, var(--text) 24%, var(--panel)); }
+
+.dbg-shares {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.dbg-shares > span {
+  flex: 1 1 0;
+  min-width: 2px;
+  background: var(--look);
+}
+
+.dbg-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0 24px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dbg-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.dbg-legend li > :nth-child(2) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-key {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--look);
+}
+
+.dbg-number {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-number.is-share {
+  width: 38px;
+  color: var(--dim);
+  text-align: right;
+}
+
+.dbg-meter {
+  height: 4px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--fill-on);
+}
+
+.dbg-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--look);
+}
+
+.dbg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-table :is(th, td) {
+  padding: 4px 0 4px 14px;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.dbg-table :is(th, td):first-child {
+  width: 100%;
+  padding-left: 0;
+  font-weight: 500;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dbg-table thead th {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.dbg-table tbody th .dbg-row-facts {
+  margin-left: 8px;
+}
+
+.dbg-length {
+  display: block;
+  min-width: 2px;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--look);
+}
+
+/* What a model was given: its messages, each of which opens to its words */
+
+.dbg-messages {
+  margin: 0 -8px 8px;
+}
+
+.dbg-message > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--r-1);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dbg-message > summary:hover {
+  background: var(--surface-hover);
+}
+
+.dbg-message.is-gone > summary {
+  opacity: 0.7;
+}
+
+.dbg-message > :not(summary) {
+  margin: 4px 8px 12px;
+}
+
+.dbg-against {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
+
+.dbg-choice {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 440px;
+}
+
+.dbg-sentence {
+  margin: 0 0 4px;
+}
+
+.dbg-sentence + :not(.dbg-sentence) {
+  margin-top: 8px;
 }

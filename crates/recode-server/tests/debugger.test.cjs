@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { system } = require("./whole_page.cjs");
 const { Event } = require("./small_dom.cjs");
-const { STEPS, at, recorded, step, withChat } = require("./debugger_page.cjs");
+const { MODEL, STEPS, at, recorded, step, withChat } = require("./debugger_page.cjs");
 
 test("nothing of the debugger is loaded, asked for or drawn before somebody opens it", async () => {
   const page = await withChat();
@@ -198,6 +198,19 @@ test("each chat has its own place in the debugger", async () => {
   assert.equal(page.steps().length, 8);
 });
 
+test("the steps of a helper stand below it and say whose they are", async () => {
+  const mine = { by: 1, turn: 2 };
+  const events = [
+    ...STEPS.slice(0, 6), step(7, "helper", "helpers", [420, 590], { ...mine, name: "code", label: "Check the tax", parent: 6 }),
+    step(8, "request", "models", [430, 500], { ...mine, name: MODEL, label: "I read it.", parent: 7 }), step(9, "tool", "tools", [510, 520], { ...mine, name: "read_file", label: "src/tax.mjs", parent: 8 }),
+  ];
+  const page = await withChat({ threads: { tk_a: recorded(events) } });
+  await page.toggle();
+  assert.deepEqual(page.steps().slice(6), ["Helper 1 Check the tax 170 ms", "Claude Sonnet 5.6 I read it. Helper 1, 70 ms", "Read src/tax.mjs Helper 1, 10 ms"]);
+  const depths = page.dock().querySelectorAll(".dbg-step").slice(5, 9).map((row) => Number(/depth-(\d)/.exec(row.className)[1]));
+  assert.deepEqual(depths, [2, 3, 4, 5]);
+});
+
 test("search and filter narrow the list, and say how many are left", async () => {
   const page = await withChat();
   await page.toggle();
@@ -217,4 +230,23 @@ test("search and filter narrow the list, and say how many are left", async () =>
   failed.querySelector("input").dispatchEvent(new Event("change", { bubbles: true }));
   await page.pass(300);
   assert.deepEqual(page.steps(), ["Ran node --test Failed, 190 ms", "Ran in the sandbox Failed, 170 ms"]);
+});
+
+test("a list that was hidden shows the step at hand once it is seen again", async () => {
+  const many = Array.from({ length: 60 }, (_, at) => step(at + 1, "tool", "tools", [at * 10, at * 10 + 5], { name: "read_file", label: `src/${at + 1}.mjs`, parent: null, of: `call_${at + 1}` }));
+  const page = await withChat({ threads: { tk_a: recorded(many) } });
+  await page.toggle();
+  const box = page.find(".dbg-rows");
+  const isInSight = () => box.scrollTop <= 59 * 26 && box.scrollTop + 260 >= 60 * 26;
+  assert.ok(isInSight(), "it opens at the last step");
+  // A browser forgets where something was that has no room.
+  page.sized(box, 0);
+  box.scrollTop = 0;
+  page.sized(box, 260);
+  assert.ok(isInSight());
+  assert.ok(page.steps().some((one) => one.includes("src/60.mjs")), "its rows are drawn");
+  // More room alone does not move it.
+  box.scrollTop = 0;
+  page.sized(box, 300);
+  assert.equal(box.scrollTop, 0);
 });

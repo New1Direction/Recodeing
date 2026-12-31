@@ -11,7 +11,7 @@
   const MOST_FOUND = 5_000;
   /** How far a step stands in, by what it belongs to. */
   const DEPTH = { turn: 0, message: 1, request: 1, cut: 1, pause: 1, begin: 0, gap: 0, tool: 2, ask: 3, command: 3, files: 1, helper: 3 };
-  const depthOf = ({ kind, lane, by }) => Math.min(6, (lane === "you" ? 0 : DEPTH[kind]) + (by ? 3 : 0));
+  const depthOf = ({ kind, lane, by }) => Math.min(6, (lane === "you" ? 0 : DEPTH[kind]) + (by && kind !== "helper" ? 3 : 0));
   const RESULTS = ["failed", "unknown", "refused", "stopped", "open"];
 
   const make = (tag, className, ...content) => {
@@ -73,12 +73,13 @@
     // ---- rows ----
 
     function newRow() {
-      const [title, about, took] = ["", "", ""].map((text) => document.createTextNode(text));
-      const row = make("div", "dbg-step", make("span", "dbg-dot"), make("span", "dbg-step-title", title), make("span", "dbg-step-about", about), make("span", "dbg-step-took", took));
+      const [title, about, whose, took] = ["", "", "", ""].map((text) => document.createTextNode(text));
+      const row = make("div", "dbg-step", make("span", "dbg-dot"), make("span", "dbg-step-title", title), make("span", "dbg-step-about", about),
+        make("span", "dbg-step-took", make("span", "dbg-step-whose", whose), took));
       row.setAttribute("role", "option");
       row.addEventListener("click", () => { if (row.event) pick(row.event); });
       // The text of a node is changed, not the node: the page looks through itself when nodes come and go.
-      Object.assign(row, { parts: { title, about, took }, event: null });
+      Object.assign(row, { parts: { title, about, whose, took }, event: null });
       return row;
     }
 
@@ -92,6 +93,7 @@
         row.removeAttribute("id");
         put(row.parts.title, "…");
         put(row.parts.about, "");
+        put(row.parts.whose, "");
         put(row.parts.took, "");
         return;
       }
@@ -107,7 +109,10 @@
       put(row.parts.about, about);
       const state = event.state === "done" || event.state === "open" ? "" : Words.stateOf(event.state)[0];
       const long = event.end === event.start ? "" : Time.duration((event.end ?? seat.thread.now) - event.start);
-      put(row.parts.took, [state, long].filter(Boolean).join(", "));
+      const said = [state, long].filter(Boolean).join(", ");
+      const whose = Words.whose(event);
+      put(row.parts.whose, whose && said ? `${whose}, ` : whose);
+      put(row.parts.took, said);
     }
 
     function draw() {
@@ -290,6 +295,16 @@
     });
 
     box.addEventListener("scroll", () => draw());
+    if (typeof ResizeObserver === "function") {
+      let high = 0;
+      new ResizeObserver(([{ target, contentRect: { height } }]) => {
+        if (target !== box) return;
+        // What is hidden cannot be moved, so the step at hand is looked for when there is room again.
+        if (high === 0 && height > 0 && seat?.picked) reveal(seat.picked.id);
+        high = height;
+        draw();
+      }).observe(box);
+    }
     box.addEventListener("keydown", (event) => {
       const all = length();
       if (!seat || all === 0 || event.metaKey || event.ctrlKey || event.altKey) return;

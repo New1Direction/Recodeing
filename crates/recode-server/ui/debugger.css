@@ -6,19 +6,28 @@
   position: relative;
   z-index: 2;
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-direction: column;
   width: 100%;
   max-width: none;
   min-height: 0;
   margin: -12px 0 0;
-  container-type: inline-size;
+  container: dbg / inline-size;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 12px;
   line-height: 1.45;
+}
+
+/* When there is too little room it is the debugger that gets less: the message box stays whole, and the chat keeps a strip. */
+.conversation > .dbg.dbg:not(.is-folded) {
+  min-height: 220px;
+}
+
+.conversation > .dbg ~ .timeline-frame {
+  min-height: 96px;
 }
 
 .dbg-spoken {
@@ -136,7 +145,7 @@
   flex: 0 1 auto;
   flex-direction: column;
   min-height: 92px;
-  max-height: var(--dbg-lanes, 56%);
+  max-height: var(--dbg-lanes, 46%);
   padding: 8px 4px 0 0;
 }
 
@@ -323,6 +332,17 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.dbg-list {
+  container: dbg-list / inline-size;
+}
+
+/* How a step ended and how long it took matters more than whose it was. */
+@container dbg-list (max-width: 330px) {
+  .dbg-step-whose {
+    display: none;
+  }
 }
 
 .dbg-list-head {
@@ -536,6 +556,16 @@
   scrollbar-width: none;
 }
 
+.dbg-tabs .is-bad::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 2px 6px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+
 .dbg:not(.is-narrow) .dbg-tabs [data-tab="steps"] {
   display: none;
 }
@@ -592,7 +622,7 @@
   padding: 0 4px;
 }
 
-@container (max-width: 470px) {
+@container dbg (max-width: 470px) {
   .dbg-bar > .dbg-time,
   .dbg-tools > .dbg-speed,
   .dbg-tools > .is-zoom {

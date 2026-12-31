@@ -484,7 +484,7 @@
           const took = event.end === event.start ? "" : event.end ? Time.duration(event.end - event.start) : `${Time.duration(seat.now - event.start)} so far`;
           const waited = event.kind === "request" && event.mid ? `first word after ${Time.duration(event.mid - event.start)}` : event.kind === "tool" && event.mid ? `waited ${Time.duration(event.mid - event.start)}` : "";
           const state = event.state === "done" ? "" : Words.stateOf(event.state)[0];
-          lines.push(make("span", "dbg-tip-facts", [state, took, waited, Time.timeOfDay(event.start, 1000)].filter(Boolean).join(", ")));
+          lines.push(make("span", "dbg-tip-facts", [Words.whose(event), state, took, waited, Time.timeOfDay(event.start, 1000)].filter(Boolean).join(", ")));
         } else {
           const { count, failed } = found.crowd;
           lines.push(make("strong", "", Words.many(count, "step")), make("span", "dbg-tip-facts", `${failed ? `${failed} failed. ` : ""}Zoom in to see them.`));

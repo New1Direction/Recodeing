@@ -25,7 +25,7 @@
   function seatOf(take) {
     let mine = seats.get(take);
     if (!mine) {
-      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, filter: {}, list: null, tab: "step", isReady: false, isFollowing: false, isPlaying: false, error: null };
+      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, against: null, filter: {}, list: null, tab: "step", isReady: false, isFollowing: false, isPlaying: false, error: null };
       mine.thread = Data.threadOf(take, { changed: (what) => heard(mine, what), failed: (error) => wrong(mine, error) });
     }
     seats.delete(take);
@@ -139,6 +139,7 @@
     seat.picked = event;
     if (!isSame) {
       seat.isFollowing = false;
+      seat.against = null;
       seat.head = clock.place(event.start);
       intoView(event);
       dock.list.mark(event);
@@ -328,6 +329,17 @@
     redraw();
   }
 
+  /** Marks the time of a step. What is marked already grows to it, so two steps mark all that is between them. */
+  function markStep(event) {
+    if (!seat?.isReady || !event) return;
+    const { clock, now } = seat.thread;
+    const from = clock.place(event.start);
+    // What took no time is still a place to begin at.
+    const until = Math.max(clock.place(event.end ?? now), from + 1);
+    const { range } = seat;
+    mark(range ? { from: Math.min(range.from, from), until: Math.max(range.until, until) } : { from, until });
+  }
+
   // ---- the chat below ---------------------------------------------------------------------------
 
   let markedRow = null;
@@ -438,8 +450,21 @@
     look,
     see,
     mark,
+    markStep,
     redraw,
     openTab: (name) => dock.openTab(name),
+    /** Shows what a model was given for a step. With `earlier` it is compared with what one was given for that step. */
+    compare(event, earlier = null) {
+      pick(event);
+      seat.against = earlier;
+      return dock.openTab("context");
+    },
+    /** Marks just the time that a step took, and shows what it adds up to. */
+    totals(event) {
+      mark(null);
+      markStep(event);
+      return dock.openTab("profile");
+    },
     toChat: (event) => toRow(event),
     inSight: (from, until) => {
       const { clock } = seat.thread;
@@ -473,6 +498,7 @@
       "-": () => zoom(1.6),
       0: () => see(whole()),
       l: goLive,
+      r: () => markStep(seat?.picked),
       "/": () => dock.list.search.focus(),
     }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (!run) return;
@@ -486,7 +512,11 @@
   /** Loads the files of the debugger, which nothing else on the page needs, and makes its parts. */
   async function build() {
     await Promise.all(["debugger-time", "debugger-words"].map((name) => loadPart(name)));
-    await Promise.all([...["debugger-data", "debugger-lanes", "debugger-list", "debugger-dock"].map((name) => loadPart(name)), loadPart("debugger-step", { hasStyle: true })]);
+    await Promise.all([
+      ...["debugger-data", "debugger-lanes", "debugger-list", "debugger-dock"].map((name) => loadPart(name)),
+      // The tabs are made of these parts. The first one is seen at once, the others load when they are opened.
+      loadPart("debugger-parts", { hasStyle: true }).then(() => loadPart("debugger-step")),
+    ]);
     ({ RecodeDebuggerTime: Time, RecodeDebuggerData: Data } = globalThis);
     const does = {
       play, step, toFailure, goLive, zoom, close, pick, see, mark, redraw,

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 globalThis.RecodeChatActivity = require("../ui/chat-activity.js");
 globalThis.RecodeDollars = require("../ui/dollars.js");
 globalThis.friendlyModelName = (id) => (id === "claude-sonnet-5-5" ? "Claude Sonnet 5.5" : id);
-const { named, stateOf, money, tokens, bytes, many, KINDS } = require("../ui/debugger-words.js");
+const { named, whose, stateOf, money, tokens, bytes, many, KINDS } = require("../ui/debugger-words.js");
 
 const event = (kind, name = "", label = "", state = "done") => ({ kind, name, label, state });
 const said = (...one) => {
@@ -26,7 +26,16 @@ test("an event is called as the chat calls it", () => {
   assert.equal(said("ask", "", "Go on?", "open"), "Waits for you: Go on?");
   assert.equal(said("command", "outside"), "Ran outside the sandbox");
   assert.equal(said("command", "sandbox", "", "open"), "Runs in the sandbox");
-  assert.equal(said("helper", "code", "Read it"), "Helper: Read it");
+});
+
+test("helpers have numbers, and their steps say whose they are", () => {
+  const helper = (name, by) => { const { title, about } = named({ ...event("helper", name, "Read it"), by }); return `${title}: ${about}`; };
+  assert.equal(helper("code", 1), "Helper 1: Read it");
+  assert.equal(helper("tests", 2), "Helper 2 for tests: Read it");
+  assert.equal(helper("planner", 3), "Helper 3, planner: Read it");
+  assert.equal(whose({ ...event("tool", "read_file"), by: 3 }), "Helper 3");
+  assert.equal(whose({ ...event("tool", "read_file"), by: 0 }), "", "the main agent is not named");
+  assert.equal(whose({ ...event("helper", "code"), by: 3 }), "", "it has its own name");
 });
 
 test("the rules of a project are not shown as a message of a person", () => {
