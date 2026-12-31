@@ -74,7 +74,7 @@ pub struct Usage {
     pub cache_read: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write: Option<u64>,
-    /// Reasoning tokens, where the provider reports them apart from `output`.
+    /// How many of `output` the model used for reasoning, where the provider says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
     /// Searches the provider's own web search tool ran for this request. Each is billed on top

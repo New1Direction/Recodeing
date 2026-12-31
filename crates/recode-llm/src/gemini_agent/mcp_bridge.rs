@@ -36,7 +36,6 @@ struct PendingHttpCall {
 
 #[derive(Default)]
 struct ToolBridgeState {
-    next_id: u64,
     pending: VecDeque<PendingHttpCall>,
     queued_results: VecDeque<(String, Value)>,
 }
@@ -325,8 +324,8 @@ async fn await_tool_execution(
         let Ok(mut guard) = state.lock() else {
             return mcp_error("Tool bridge unavailable");
         };
-        guard.next_id += 1;
-        let call_id = format!("gcall_{}", guard.next_id);
+        // A conversation can have several programs one after the other, each with a bridge of its own.
+        let call_id = crate::call_ids::new("gcall");
         if let Some((_, immediate)) = guard.queued_results.pop_front() {
             (Some(immediate), None, call_id)
         } else {

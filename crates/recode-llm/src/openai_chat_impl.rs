@@ -1,5 +1,6 @@
 //! Live SSE streaming and buffered JSON fallback for OpenAI-compatible Chat Completions.
 
+use crate::call_ids::{Taken, WithOwnIds};
 use crate::conn::ConnectionSpec;
 use crate::counts;
 use crate::http::{Flow, FrameDecoder, Transport, classify_generic, decode_sse};
@@ -862,12 +863,10 @@ pub(crate) async fn stream(
     let sent_tokens = is_on_this_machine(&spec.base_url).then(|| estimate_text_tokens(&request));
     let body = serde_json::to_vec(&request_body(&request, openrouter_anthropic)?)
         .map_err(|_| LlmError::Routing("could not encode OpenAI-compatible chat request".into()))?;
+    let taken = Taken::by(&request);
     let base = spec.base_url.trim_end_matches('/');
-    let url = if base.ends_with("/v1") {
-        format!("{base}/chat/completions")
-    } else {
-        format!("{base}/v1/chat/completions")
-    };
+    let version = if base.ends_with("/v1") { "" } else { "/v1" };
+    let url = format!("{base}{version}/chat/completions");
     let response_body = transport
         .post_json(
             &url,
@@ -884,16 +883,15 @@ pub(crate) async fn stream(
         .and_then(|value| value.to_str().ok())
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
     if is_sse {
-        return Ok(decode_sse(
-            response_body,
-            OpenAiChatDecoder::new(request.model, sent_tokens),
-            cancel,
-        ));
+        let decoder = OpenAiChatDecoder::new(request.model, sent_tokens);
+        let decoder = WithOwnIds { decoder, taken };
+        return Ok(decode_sse(response_body, decoder, cancel));
     }
 
     let raw = response_body.collect(MAX_RESPONSE, &cancel).await?;
-    let value: Value =
+    let mut value: Value =
         serde_json::from_slice(&raw).map_err(|_| invalid_reply("was not valid JSON"))?;
+    taken.see_to(&mut value);
     let completion = response(value, &request.model)?;
     check_whole_request_read(sent_tokens, &completion.usage)?;
     let mut events = vec![Ok(StreamEvent::Start {

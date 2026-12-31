@@ -33,6 +33,7 @@
 //! - All async functions must run inside a tokio runtime.
 
 pub mod anthropic;
+mod call_ids;
 pub mod caps;
 mod caps_claude;
 mod caps_deepseek;

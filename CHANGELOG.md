@@ -13,6 +13,8 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Fixed
 
+- **Gemini with an API key can use tools more than once in a turn.** A saved conversation ended at the second round of calls with "tool call `gem_call_1` is already recorded". The same happened with services that speak like OpenAI and number their calls from one again in every reply.
+- **What Gemini thinks counts as output**, as Google bills it: in the cost of a turn, and for `--max-cost`. Before, only what it wrote was counted.
 - **Undo of a file that got another spelling.** When a turn wrote `readme.md` where `README.md` was, on a disk that does not tell the two apart, **Undo** refused with a message about a later change. Now the file gets its content and its name back. The same goes for the two ways to write an accent.
 - Going back to a checkpoint gives a file the spelling back that it had then.
 - The line about the last answer has a green tick only when that answer finished. A failed one has a red cross.

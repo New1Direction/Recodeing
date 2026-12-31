@@ -27,7 +27,7 @@
 897 crates/recode-llm/src/chatgpt/oauth.rs
 1014 crates/recode-llm/src/claude_agent/provider.rs
 1630 crates/recode-llm/src/mock.rs
-946 crates/recode-llm/src/openai_chat_impl.rs
+944 crates/recode-llm/src/openai_chat_impl.rs
 1182 crates/recode-llm/src/openai_responses_impl.rs
 1613 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs

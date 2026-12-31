@@ -44,7 +44,8 @@ pub fn ulid_from_parts(unix_ms: u64, random: [u8; 10]) -> String {
     String::from_utf8(out.to_vec()).unwrap_or_default()
 }
 
-fn fresh_ulid() -> String {
+/// A ULID body that nobody has yet, for ids whose form somebody else decides.
+pub fn fresh_ulid() -> String {
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
