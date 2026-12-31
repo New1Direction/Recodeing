@@ -221,6 +221,60 @@ test("comments stand under their lines, and one whose line is gone stands at the
   assert.deepEqual(removed, ["Why?"]);
 });
 
+/** The two halves of each row, where a file stands beside what it was. */
+const pairs = (view) => view.querySelectorAll(".diff-pair").map((pair) => pair.children.map((half) => {
+  const text = half.querySelector(".diff-text");
+  return text ? `${words(half.querySelector(".diff-number"))}${words(half.querySelector(".diff-sign"))} ${text.textContent}` : words(half);
+}));
+
+test("side by side, each line stands beside what it was, with the number that it has there", () => {
+  const { view } = drawn(file(hunk("@@ -3,4 +5,4 @@ fn main", " a", "-b", "-c", "+B", " d", "+e")), { isBeside: true });
+  assert.deepEqual(pairs(view), [["3 a", "5 a"], ["4− b", "6+ B"], ["5− c", ""], ["6 d", "7 d"], ["", "8+ e"]]);
+  assert.deepEqual(view.querySelectorAll(".diff-head").map(words), ["Lines 6 to 8fn main"]);
+  assert.equal(view.querySelectorAll(".diff-row").length, 0);
+});
+
+test("side by side, the words that differ are marked on both sides", () => {
+  const { view } = drawn(file(hunk("@@ -1,1 +1,1 @@", "-return Math.ceil(x);", "+return Math.floor(x);")), { isBeside: true });
+  assert.deepEqual(view.querySelectorAll(".diff-pair mark").map((one) => one.textContent), ["ceil", "floor"]);
+});
+
+test("side by side, the sides can have names", () => {
+  const { view } = drawn(file(hunk("@@ -1,1 +1,1 @@", "-a", "+b")), { isBeside: true, sides: ["Branch 2", "Branch 7"] });
+  assert.deepEqual(view.querySelector(".diff-sides").children.map(words), ["Branch 2", "Branch 7"]);
+  const { view: plain } = drawn(file(hunk("@@ -1,1 +1,1 @@", "-a", "+b")), { isBeside: true });
+  assert.equal(plain.querySelector(".diff-sides"), null);
+});
+
+test("side by side, a new file has nothing beside it, and Git's own words stand on the side that they are about", () => {
+  const NO_END = "\\ No newline at end of file";
+  const says = "No line break at the end of the file";
+  const { view } = drawn({ ...file(hunk("@@ -0,0 +1,1 @@", "+a", NO_END)), untracked: true }, { isBeside: true });
+  assert.deepEqual(pairs(view), [["", "1+ a"], ["", says]]);
+  const { view: other } = drawn(file(hunk("@@ -1,1 +1,1 @@", "-a", NO_END, "+b", NO_END)), { isBeside: true });
+  assert.deepEqual(pairs(other), [["1− a", "1+ b"], [says, says]]);
+  const { view: same } = drawn(file(hunk("@@ -1,2 +1,1 @@", "-a", " b", NO_END)), { isBeside: true });
+  assert.deepEqual(pairs(same), [["1− a", ""], ["2 b", "1 b"], [says, says]]);
+});
+
+test("side by side, what is copied comes from the side where the selection began", () => {
+  const { view } = drawn(file(hunk("@@ -1,1 +1,1 @@", "-a", "+b")), { isBeside: true });
+  const [before, now] = view.querySelector(".diff-pair").children;
+  now.querySelector(".diff-text").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  assert.equal(view.dataset.side, "now");
+  before.querySelector(".diff-text").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  assert.equal(view.dataset.side, "before");
+});
+
+test("side by side, a long change is drawn in parts too", async () => {
+  const lines = Array.from({ length: 1200 }, (_, at) => ` line ${at}`);
+  const { view, press } = drawn(file(hunk("@@ -1,1200 +1,1200 @@", ...lines)), { isBeside: true });
+  assert.equal(pairs(view).length, 1000);
+  await press("Show 200 more lines");
+  assert.equal(pairs(view).length, 1200);
+  assert.deepEqual(pairs(view).at(-1), ["1200 line 1199", "1200 line 1199"]);
+});
+
 test("all of it is written like the rest of the page", async () => {
   const { view, rows, press } = drawn({ ...file(hunk("@@ -1,2 +1,2 @@ fn a()", "-a", "+b")), truncated: true }, {
     onComment: async () => {}, whole: async () => {}, comments: [{ line: 1, text: "Why?", remove() {} }],

@@ -9,7 +9,7 @@
 
 /* ---- one line: its number, its sign and its text ---- */
 
-.diff-row {
+:is(.diff-row, .diff-half) {
   position: relative;
   display: grid;
   grid-template-columns: 46px 16px minmax(0, 1fr);
@@ -20,11 +20,11 @@
   margin-top: 10px;
 }
 
-.diff-row.is-add {
+:is(.diff-row, .diff-half).is-add {
   background: var(--line-added);
 }
 
-.diff-row.is-del {
+:is(.diff-row, .diff-half).is-del {
   background: var(--line-removed);
 }
 
@@ -90,6 +90,41 @@ button.diff-number:hover {
 .diff-rest {
   grid-column: 3;
   color: var(--dim);
+}
+
+/* ---- what was there beside what is there now ---- */
+
+:is(.diff-pair, .diff-sides) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.diff-half + .diff-half {
+  border-left: 1px solid var(--border-soft);
+}
+
+.diff-half.is-empty {
+  background: var(--fill);
+}
+
+.diff-half.is-note {
+  display: block;
+}
+
+.diff-sides {
+  padding: 8px 0 0;
+  font-family: var(--font-ui);
+}
+
+.diff-sides strong {
+  padding: 0 8px;
+  font-weight: 500;
+}
+
+/* A selection takes the side on which it began. */
+.diff[data-side="before"] .diff-half + .diff-half,
+.diff[data-side="now"] .diff-half:first-child {
+  user-select: none;
 }
 
 /* ---- what can be done with a line ---- */

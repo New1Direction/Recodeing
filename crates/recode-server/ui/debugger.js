@@ -19,13 +19,20 @@
   const seats = new Map();
   /** The saved id of the chat on the screen. While another chat gets news, the variables of the page hold that one's. */
   const onScreen = () => stateOf(shown).takeId ?? null;
+  /** The branch that is looked at in place of the chat `of`, which stays on the screen: `{ take, name, of }`. */
+  let visit = null;
+  /** Whose steps are to be seen. */
+  function lookedAt() {
+    if (visit && visit.of !== onScreen()) visit = null;
+    return visit?.take ?? onScreen();
+  }
 
   // ---- what is looked at ------------------------------------------------------------------------
 
   function seatOf(take) {
     let mine = seats.get(take);
     if (!mine) {
-      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, against: null, filter: {}, list: null, tab: "step", isReady: false, isFollowing: false, isPlaying: false, error: null };
+      mine = { take, thread: null, view: null, mode: "all", head: null, picked: null, range: null, against: null, filter: {}, list: null, group: null, tab: "step", isReady: false, isFollowing: false, isPlaying: false, error: null };
       mine.thread = Data.threadOf(take, { changed: (what) => heard(mine, what), failed: (error) => wrong(mine, error) });
     }
     seats.delete(take);
@@ -62,6 +69,7 @@
     }
     seat = take ? seatOf(take) : null;
     const mine = seat;
+    dock.visit(visit?.name ?? "");
     letGoOfRow();
     dock.take(mine);
     draw();
@@ -465,6 +473,25 @@
       markStep(event);
       return dock.openTab("profile");
     },
+    /** Asks how to go on from a step in other ways, and then shows the branches. */
+    async fork(event, how = {}) {
+      const mine = seat;
+      const begun = (group) => {
+        mine.group = group.id;
+        if (mine === seat) void dock.openTab("branches");
+      };
+      try {
+        await loadPart("debugger-fork", { hasStyle: true });
+        await globalThis.RecodeDebuggerFork.open(mine, event, { ...how, pick, begun });
+      } catch (error) {
+        dock.say(error.message);
+      }
+    },
+    /** Looks at the steps of a branch. The chat on the screen stays there. */
+    visit(take, name) {
+      visit = { take, name, of: onScreen() };
+      void show(take);
+    },
     toChat: (event) => toRow(event),
     inSight: (from, until) => {
       const { clock } = seat.thread;
@@ -520,6 +547,10 @@
     ({ RecodeDebuggerTime: Time, RecodeDebuggerData: Data } = globalThis);
     const does = {
       play, step, toFailure, goLive, zoom, close, pick, see, mark, redraw,
+      endVisit() {
+        visit = null;
+        void show(onScreen());
+      },
       showAll: () => see(whole()),
       scrub: (place) => { void scrub(place); },
       retry: () => { void show(seat?.take ?? null); },
@@ -544,7 +575,7 @@
     isOpen = true;
     ui["session-view"].prepend(dock.node);
     dock.sizeUp();
-    await show(onScreen(), of);
+    await show(lookedAt(), of);
     if (isOpen) (dock.play.disabled ? dock.node : dock.play).focus({ preventScroll: true });
   }
 
@@ -557,6 +588,7 @@
       seat.thread.close();
     }
     letGoOfRow();
+    dock.leave();
     const hadFocus = dock.node.contains(document.activeElement);
     dock.node.remove();
     if (hadFocus) ui.prompt.focus();
@@ -571,7 +603,7 @@
     },
     /** Another chat may be on the screen, or this one has been saved for the first time. */
     changeChat() {
-      if (isOpen && (seat?.take ?? null) !== onScreen()) void show(onScreen());
+      if (isOpen && (seat?.take ?? null) !== lookedAt()) void show(lookedAt());
     },
     get isOpen() { return isOpen; },
   };

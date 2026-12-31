@@ -1,0 +1,302 @@
+"use strict";
+// The branches of a chat in the debugger: what each is doing or has done, which of them a check has passed, and what can be
+// done with them. What an agent says of its own work never counts as a check.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { STEPS, recorded } = require("./debugger_page.cjs");
+const { branch, files, group, opened, totals, verdict, waiting, working } = require("./debugger_branches.cjs");
+const { isInSight, words } = require("./at_the_page.cjs");
+const { Event } = require("./small_dom.cjs");
+
+test("without a branch it says what they are, and leads to the first one", async () => {
+  const page = await opened([]);
+  assert.match(page.said(), /No branches yet.*Go on from an earlier step in other ways/);
+  await page.press("Fork from this step…");
+  assert.match(words(page.sheet()), /Fork from here/);
+});
+
+test("all of them stand below each other, those that passed their check first and the cheapest of these on top", async () => {
+  const page = await opened([group([
+    branch(1, { verdict: verdict("failed") }), branch(2, { totals: totals({ cost_micro_usd: 30_000 }) }), branch(3, { totals: totals({ cost_micro_usd: 9_000 }) }),
+    branch(4, { state: "failed", error: "The model refused the request.", verdict: null }), branch(5, { verdict: null }),
+  ])]);
+  assert.deepEqual(page.names(), ["3 Way 3", "2 Way 2", "5 Way 5", "1 Way 1", "4 Way 4"]);
+  assert.deepEqual(page.cells()[0], ["3 Way 3", "Passed", "+2 −1", "$0.0090", "3 s", "60 MB"]);
+  assert.deepEqual(page.cells().map(([, check]) => check), ["Passed", "Passed", "Not checked", "Failed", "Ended with an error"]);
+  assert.match(page.said(), /2 of 5 passed the check\. \$0\.10 of \$0\.50 spent\./);
+});
+
+test("one that changed the tests itself stands after those that did not", async () => {
+  const page = await opened([group([branch(1, { files: files({ tests: ["test/cart.test.mjs"] }), totals: totals({ cost_micro_usd: 1 }) }), branch(2)])]);
+  assert.deepEqual(page.names(), ["2 Way 2", "1 Way 1"]);
+  assert.match(page.cells()[1][1], /Passed, changed tests/);
+});
+
+test("any column puts them in order, and what is not known stands last both ways", async () => {
+  const costs = [20_000, null, 5_000];
+  const page = await opened([group(costs.map((cost, at) => branch(at + 1, { totals: totals({ cost_micro_usd: cost, peak_bytes: (at + 1) * 1e7 }) })))]);
+  assert.equal(await page.column("Cost"), "ascending");
+  assert.deepEqual(page.names(), ["3 Way 3", "1 Way 1", "2 Way 2"]);
+  assert.equal(await page.column("Cost"), "descending");
+  assert.deepEqual(page.names(), ["1 Way 1", "3 Way 3", "2 Way 2"]);
+  assert.equal(page.cells()[2][3], "not known");
+  await page.column("Memory");
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2", "3 Way 3"]);
+  await page.column("Time");
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2", "3 Way 3"]);
+  await page.column("Lines");
+  assert.equal(page.dock().querySelectorAll(".dbg-crew [aria-sort]").length, 1, "only one of them is the order");
+});
+
+test("only those that passed can be shown, or only those that did not", async () => {
+  const page = await opened([group([branch(1, { verdict: verdict("failed") }), branch(2), working(3)], { state: "working" })]);
+  await page.press("Passed 1");
+  assert.deepEqual(page.names(), ["2 Way 2"]);
+  await page.press("Failed 1");
+  assert.deepEqual(page.names(), ["1 Way 1"]);
+  await page.press("Not done 1");
+  assert.deepEqual(page.names(), ["3 Way 3"]);
+  await page.press("All 3");
+  assert.equal(page.names().length, 3);
+});
+
+test("while they work each says what it does, and what is new changes only that", async () => {
+  const start = group([working(1), waiting(2), branch(3)], { state: "working" });
+  const page = await opened([start]);
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2", "3 Way 3"], "by number, so that nothing jumps");
+  assert.deepEqual(page.cells().map(([, now]) => now), ["Running node --test", "Waits", "Passed"]);
+  assert.match(page.said(), /1 at work, 1 waiting, 1 done\. \$0\.04 of \$0\.50 spent\./);
+  const [first] = page.rows();
+  const button = first.querySelector("button");
+  button.focus();
+  page.made.goesOn(group([working(1, { state: "checking", doing: null }), working(2, { doing: { kind: "request", name: "anthropic/claude-sonnet-5-6", label: "" } })], { state: "working" }));
+  await page.pass(50);
+  assert.deepEqual(page.cells().map(([, now]) => now), ["Running the check", "Claude Sonnet 5.6"]);
+  assert.equal(page.rows()[0], first, "the row is still the same one");
+  assert.equal(page.document.activeElement, button);
+});
+
+test("a line to the server is only open while some of them work", async () => {
+  const idle = await opened([group([branch(1)])]);
+  assert.deepEqual(idle.made.lines, []);
+  const page = await opened([group([working(1)], { state: "working" })]);
+  assert.equal(page.made.lines.length, 1);
+  page.made.goesOn(group([branch(1)]));
+  await page.pass(50);
+  assert.equal(page.made.lines[0].isClosed, true);
+  assert.deepEqual(page.cells()[0].slice(0, 2), ["1 Way 1", "Passed"]);
+});
+
+test("the line closes with the debugger", async () => {
+  const page = await opened([group([working(1)], { state: "working" })]);
+  await page.toggle();
+  assert.equal(page.made.lines[0].isClosed, true);
+});
+
+test("the end is said, also to who looks at something else", async () => {
+  const page = await opened([group([working(1), working(2)], { state: "working" })]);
+  await page.press("Step");
+  page.made.goesOn(group([branch(1), branch(2, { verdict: verdict("failed") })]));
+  await page.pass(50);
+  assert.match(words(page.find(".dbg-spoken")), /The 2 branches have ended\. 1 passed the check\./);
+});
+
+test("why the next one waits is said", async () => {
+  const waits = { memory: /waits until this computer has more memory free/, disk: /waits until there is more room on the disk/, room: /waits until another agent has ended/ };
+  for (const [why, said] of Object.entries(waits)) {
+    const page = await opened([group([working(1), waiting(2)], { state: "working", waits: why })]);
+    assert.match(page.said(), said);
+  }
+});
+
+test("all of them can be stopped, or one", async () => {
+  const page = await opened([group([working(1), waiting(2)], { state: "working" })]);
+  await page.press("Stop all");
+  assert.deepEqual(page.made.sent, [["POST /stop", "br_1", { branch: null }]]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  await page.press("Stop");
+  assert.deepEqual(page.made.sent.at(-1), ["POST /stop", "br_1", { branch: 1 }]);
+});
+
+test("a branch opens to what it was told, its check, its own words and its files", async () => {
+  const page = await opened([group([branch(1, { model: "gemini/gemini-4-neon", effort: "low", without: ["patch"], verdict: verdict("failed", { text: "1 of 4 fails: the total is 11.89" }) }), branch(2)])]);
+  await page.rows()[1].querySelector("button").click();
+  await page.pass(200);
+  assert.equal(page.step(), "1 Way 1");
+  const said = page.said();
+  assert.match(said, /What it was told.*Fix it\. Way 1/);
+  assert.match(said, /The check failed.*node --test.*exit code 1.*1 of 4 fails: the total is 11\.89/);
+  assert.match(said, /What it says itself.*I did it in way 1\./);
+  assert.match(said, /Gemini 4 Neon.*Low.*Without patch/);
+  assert.match(said, /1 changed file.*src\/cart\.mjs/);
+  assert.ok(page.asks.includes("GET /branches/br_1/1/changes"));
+  const change = page.find(".dbg-change");
+  change.open = true;
+  change.dispatchEvent(new Event("toggle"));
+  await page.pass(200);
+  assert.ok(page.asks.includes("GET /branches/br_1/1/change?path=src%2Fcart.mjs"));
+  assert.match(words(change), /before.*after/);
+  assert.equal(page.dock().querySelectorAll("button").find((one) => words(one) === "Go on…"), undefined, "it has ended by itself");
+  await page.press("All branches");
+  assert.equal(page.rows().length, 2);
+  assert.equal(words(page.document.activeElement), "Way 1", "the keys are where they were");
+});
+
+test("the page of a branch follows it, and reads what it changed when it has ended", async () => {
+  const page = await opened([group([working(1, { files: files() })], { state: "working" })]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /Running node --test/);
+  assert.equal(page.asks.some((one) => one.endsWith("/changes")), false, "its files are still changing");
+  page.made.goesOn(group([branch(1, { state: "failed", error: "The model refused the request.", verdict: null })]));
+  await page.pass(100);
+  assert.match(page.said(), /Ended with an error.*The model refused the request\..*1 changed file/);
+  assert.ok(page.asks.includes("GET /branches/br_1/1/changes"));
+});
+
+test("what was not checked is not called right", async () => {
+  const page = await opened([group([branch(1, { verdict: null })], { check: null })]);
+  assert.match(page.said(), /Nothing checked them/);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /Nothing has checked what it made\. What it says itself is not a proof\./);
+  const unknown = await opened([group([branch(1, { verdict: verdict("unknown", { why: "The check was stopped after 10 minutes." }) })])]);
+  assert.equal(unknown.cells()[0][1], "Not checked");
+  unknown.rows()[0].querySelector("button").click();
+  await unknown.pass(200);
+  assert.match(unknown.said(), /The check was stopped after 10 minutes\./);
+});
+
+test("a branch that changed the tests says so, and what nobody has a copy of", async () => {
+  const page = await opened([group([branch(1, { files: files({ tests: ["test/cart.test.mjs"], missing: ["big.bin"] }) })])]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /It changed test\/cart\.test\.mjs itself, so a check that passes says less\./);
+  assert.match(page.said(), /Of big\.bin there is no copy\./);
+});
+
+test("a stopped branch goes on or begins afresh, and only when what it may cost is agreed to", async () => {
+  const stopped = branch(2, { state: "stopped", verdict: null, files: files() });
+  const page = await opened([group([branch(1), stopped], { state: "stopped" })]);
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /1 branch has not ended by itself.*\$0\.04 of \$0\.50 are spent/);
+  await page.inSheet("Go on");
+  assert.match(words(page.sheet()), /Agree first to what this may cost\./);
+  assert.deepEqual(page.made.sent, []);
+  await page.tick(page.sheet());
+  await page.inSheet("Go on");
+  assert.deepEqual(page.made.sent, [["POST /again", "br_1", { branch: null, how: "go_on", ceiling_micro_usd: 500_000, is_agreed: true }]]);
+  assert.equal(page.sheet(), null);
+  page.rows().at(-1).querySelector("button").click();
+  await page.pass(200);
+  await page.press("Go on…");
+  const how = page.sheet().querySelector("select");
+  how.value = "afresh";
+  how.dispatchEvent(new Event("change", { bubbles: true }));
+  await page.tick(page.sheet());
+  await page.inSheet("Begin afresh");
+  assert.deepEqual(page.made.sent.at(-1), ["POST /again", "br_1", { branch: 2, how: "afresh", ceiling_micro_usd: 500_000, is_agreed: true }]);
+});
+
+test("of several groups the newest is shown, and another one can be chosen", async () => {
+  const page = await opened([group([branch(1), branch(2)], { id: "br_2", event: 8 }), group([branch(1)])]);
+  assert.equal(page.rows().length, 2);
+  const choice = page.find(".dbg-branches select");
+  assert.deepEqual(choice.querySelectorAll("option").map(words).map((one) => one.replace(/, .*/, "")), ["2 branches from step 8", "1 branch from step 5"]);
+  choice.value = "br_1";
+  choice.dispatchEvent(new Event("change", { bubbles: true }));
+  await page.pass(50);
+  assert.equal(page.rows().length, 1);
+});
+
+test("the step where they begin can be looked at", async () => {
+  const page = await opened([group([branch(1)])]);
+  await page.press("Step 5");
+  assert.equal(page.step(), "Claude Sonnet 5.6");
+  assert.match(page.said(), /Now the tests\./);
+});
+
+test("deleting asks first, and says what stays", async () => {
+  const page = await opened([group([branch(1), branch(2)])]);
+  await page.press("Delete…");
+  assert.match(words(page.sheet()), /Their copies of the project and what they changed are gone then\. What you brought into the folder stays\./);
+  assert.deepEqual(page.made.sent, []);
+  page.made.groups = [];
+  await page.inSheet("Delete 2 branches");
+  assert.deepEqual(page.made.sent, [["DELETE ", "br_1"]]);
+  assert.match(page.said(), /No branches yet/);
+});
+
+test("nothing is deleted while they work", async () => {
+  const page = await opened([group([working(1)], { state: "working" })]);
+  assert.equal(page.dock().querySelectorAll("button").find((one) => words(one) === "Delete…"), undefined);
+});
+
+test("what cannot be read or done is said, and can be tried again", async () => {
+  let isDown = true;
+  const page = await opened([group([working(1)], { state: "working" })], { "POST /stop": () => ({ code_: 409, said_: { error: "not_yours", message: "Another window of Recodeing runs them." } }) },
+    { routes: { "/branches": () => (isDown ? { code_: 500, said_: { error: "store", message: "The disk is full." } } : { groups: [group([branch(1)])] }) } });
+  assert.match(page.said(), /The disk is full\./);
+  isDown = false;
+  await page.press("Try again");
+  assert.equal(page.rows().length, 1);
+  const other = await opened([group([working(1)], { state: "working" })], { "POST /stop": () => ({ code_: 409, said_: { error: "not_yours", message: "Another window of Recodeing runs them." } }) });
+  await other.press("Stop all");
+  assert.match(other.said(), /Another window of Recodeing runs them\./);
+});
+
+test("a group that could not be made says why", async () => {
+  const page = await opened([group([waiting(1)], { state: "failed", error: "The files of that step could not be written: the disk is full." })]);
+  assert.match(page.said(), /The files of that step could not be written: the disk is full\./);
+});
+
+/** Starts one branch from the step that is picked, as a person does it. */
+async function startOne(page) {
+  await page.press("Step");
+  await page.press("Fork from here…");
+  page.sheet().querySelector("textarea").value = "Another way";
+  for (const box of page.sheet().querySelectorAll("label.tick input").filter(isInSight)) box.checked = true;
+  page.sheet().querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  await page.pass(300);
+  assert.equal(page.sheet(), null);
+}
+
+test("branches that have just been started are what is shown next, also when others were shown before", async () => {
+  const groups = [group([branch(1), branch(2)])];
+  const page = await opened(groups, {}, { routes: { "/branches": (query, rest, { method }) => {
+    if (method !== "POST") return { groups };
+    groups.unshift(group([waiting(1)], { id: "br_9", event: 8, state: "preparing" }));
+    return { code_: 201, said_: groups[0] };
+  } } });
+  assert.equal(page.rows().length, 2);
+  await startOne(page);
+  assert.equal(words(page.dock().querySelectorAll("[role=tab]").find((tab) => tab.getAttribute("aria-selected") === "true")), "Branches");
+  assert.equal(page.rows().length, 1);
+  assert.match(page.said(), /Getting the files ready/);
+  const choice = page.find(".dbg-branches select");
+  choice.value = "br_1";
+  choice.dispatchEvent(new Event("change", { bubbles: true }));
+  await page.pass(50);
+  assert.equal(page.rows().length, 2, "the ones from before can still be looked at");
+  choice.isConnected || assert.equal(page.find(".dbg-branches select").value, "br_1");
+  page.find(".dbg-branches select").value = "br_9";
+  page.find(".dbg-branches select").dispatchEvent(new Event("change", { bubbles: true }));
+  await page.pass(50);
+  await page.press("Step");
+  await page.press("Branches");
+  assert.equal(page.rows().length, 1, "and they stay the ones that are shown");
+});
+
+test("the steps of a branch are looked at in the same debugger, and the chat is one press away", async () => {
+  const own = recorded(STEPS.map((event) => ({ ...event, label: `${event.label} in a branch` })));
+  const page = await opened([group([branch(1)])], {}, { threads: { tk_b1: own } });
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  await page.press("Look at its steps");
+  assert.match(words(page.dock()), /Branch 1, Way 1/);
+  assert.ok(page.steps().every((one) => /in a branch/.test(one)), page.steps().join("\n"));
+  await page.press("Back to the chat");
+  assert.ok(page.steps().every((one) => !/in a branch/.test(one)));
+  assert.equal(page.step(), "1 Way 1", "the branch is still open");
+});

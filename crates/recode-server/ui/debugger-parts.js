@@ -118,6 +118,91 @@
     return box;
   }
 
+  /** What is not known about the files of a moment, so that nobody takes them for exact. */
+  function unknowns(gaps) {
+    if (!gaps.length) return [];
+    const said = ({ text: what, paths, count }) => make("li", "", count > 1 && !paths.length ? `${what} (${count})` : what,
+      ...paths.flatMap((path, at) => [at ? ", " : " ", make("code", "", path)]), count > paths.length && paths.length ? ` and ${count - paths.length} more` : "");
+    return [make("h3", "", "Not everything is known"), make("ul", "dbg-back-list", ...gaps.map(said))];
+  }
+
+  /** A file with what changed in it, which is read when it is opened. `read()` gives `{ file, unknown, why }`, and `after(said)`
+   *  is what else stands below. `look()` says how the lines are drawn. */
+  function fileChange(path, note, read, { after = () => [], look = () => ({}) } = {}) {
+    const body = make("div", "dbg-change-body");
+    const it = make("details", "dbg-change", make("summary", "", make("code", "", path), make("span", "dbg-row-facts", note)), body);
+    it.addEventListener("toggle", async () => {
+      if (!it.open || body.childNodes.length) return;
+      body.append(text("Reading"));
+      try {
+        const [said] = await Promise.all([read(), loadPart("diff-view", { hasStyle: true })]);
+        body.replaceChildren(...(said.unknown ? [text(`What changed cannot be shown. ${said.why ?? ""}`)] : []), ...(said.file ? [globalThis.RecodeDiff.draw(said.file, look())] : []), ...after(said));
+      } catch (error) {
+        body.replaceChildren(text(`This could not be read. ${error.message}`));
+        // Opened anew, it is read again.
+        it.addEventListener("toggle", () => body.replaceChildren(), { once: true });
+      }
+    });
+    return it;
+  }
+
+  /** A tick with what it says. */
+  function tick(says) {
+    const box = make("input", "");
+    box.type = "checkbox";
+    const said = make("span", "", says);
+    return { box, said, node: make("label", "tick", box, said) };
+  }
+
+  /** A file that a tick takes along or leaves out, with what changes in it. `label` says what the tick does. */
+  function fileTick({ path, label, isOn, note }, read, changed, after) {
+    const box = make("input", "");
+    box.type = "checkbox";
+    box.checked = isOn;
+    box.setAttribute("aria-label", label);
+    box.addEventListener("change", changed);
+    return { path, box, node: make("div", "dbg-back-file", box, fileChange(path, note, read, { after })) };
+  }
+
+  /** What came of replacing files, in place of what asked for it: `says`, what stayed as it was, `more`, and the way back. */
+  function outcome(content, says, { left, checkpoint }, ...more) {
+    const said = make("p", "", says);
+    said.setAttribute("role", "status");
+    const undo = press("button", () => {
+      undo.disabled = true;
+      const say = (what, tone) => {
+        said.textContent = what;
+        if (tone === "ok") undo.remove();
+        else undo.disabled = !tone;
+      };
+      void rewindToCheckpoint(checkpoint.id, { summary: undoneSummary, say });
+    }, "Undo");
+    const close = press("button primary", closeSheet, "Done");
+    const stays = left.map(({ path, why }) => make("li", "", make("code", "", path), " ", why));
+    content.replaceChildren(
+      said, ...(stays.length ? [make("h3", "", "Left as they are"), make("ul", "dbg-back-list", ...stays)] : []), ...more,
+      make("div", "sheet-actions", ...(checkpoint ? [undo] : []), close),
+    );
+    close.focus();
+    void loadChanges();
+  }
+
+  /** A field for an amount of dollars. `micro` is what stands in it, in micro-dollars, or null when that is no amount. */
+  function amount(first = null) {
+    const field = textField({ inputMode: "decimal", autocomplete: "off" });
+    const it = {
+      field,
+      get micro() {
+        const value = field.value.trim();
+        const micro = /^\d+(?:\.\d+)?$/.test(value) ? globalThis.RecodeDollars.micro(Number(value)) : null;
+        return micro > 0 ? micro : null;
+      },
+      put(micro) { field.value = (micro / 1e6).toFixed(2); },
+    };
+    if (first !== null) it.put(first);
+    return it;
+  }
+
   const percent = (part) => (part > 0 && part < 0.01 ? "< 1 %" : `${Math.round(part * 100)} %`);
 
   /** How something is made up: one bar, and below it each part with its number. `list`: `{ name, value, shown, look, pick }`. */
@@ -200,5 +285,5 @@
     return show;
   }
 
-  globalThis.RecodeDebuggerParts = { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, percent, shares, table, following };
+  globalThis.RecodeDebuggerParts = { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, unknowns, fileChange, fileTick, outcome, tick, amount, percent, shares, table, following };
 })();

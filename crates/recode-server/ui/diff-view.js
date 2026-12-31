@@ -34,16 +34,41 @@
 
   // ---- what the lines are ----
 
-  /** The lines of a group. `number` is the one in the file as it is now: for a line that was removed, that of the next. */
+  /** The lines of a group. `number` is the one in the file as it is now, and `was` the one in the file before: for a line
+   *  that is not there, that of the next. */
   function linesOf(hunk) {
-    const [, first = 1, count = 1] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(hunk.header || "") ?? [];
-    // Without a line there now, Git names the one before.
-    let number = Number(first) + (Number(count) === 0 ? 1 : 0);
+    const [, before = 1, countBefore = 1, first = 1, count = 1] = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(hunk.header || "") ?? [];
+    // Without a line there, Git names the one before.
+    const start = (line, many) => Number(line) + (Number(many) === 0 ? 1 : 0);
+    let was = start(before, countBefore);
+    let number = start(first, count);
     return (hunk.lines || []).map((raw, at) => {
-      const line = { hunk, at, number, sort: SORTS[raw[0]] ?? "note", text: raw.slice(1) };
+      const line = { hunk, at, number, was, sort: SORTS[raw[0]] ?? "note", text: raw.slice(1) };
       if (line.sort === "add" || line.sort === "ctx") number += 1;
+      if (line.sort === "del" || line.sort === "ctx") was += 1;
       return line;
     });
+  }
+
+  /** The lines of a group in pairs, as [before, now]: a removed line stands beside the added one that took its place. */
+  function pairsOf(lines) {
+    const pairs = [];
+    /** Pairs that have nothing on the side of now yet. */
+    let open = [];
+    let side = "ctx";
+    for (const line of lines) {
+      // Git's own words are about the line above them.
+      if (line.sort !== "note") side = line.sort;
+      if (side === "add" && open.length > 0) {
+        open.shift()[1] = line;
+        continue;
+      }
+      const pair = [side === "add" ? null : line, side === "del" ? null : line];
+      pairs.push(pair);
+      if (side === "del") open.push(pair);
+      if (side === "ctx") open = [];
+    }
+    return pairs;
   }
 
   /** Where a group is, as a person says it. */
@@ -140,8 +165,10 @@
    * - `lineTools(line)` and `hunkTools(hunk)`: what can be done there, each as `[name, title, run]`.
    * - `whole()`: brings the rest of a change that was cut.
    * - `atLeast`: how many lines were in sight before, when a change is drawn again.
+   * - `isBeside`: what was there stands beside what is there now, and `sides` are names for the two. This is for looking:
+   *   its lines have no comments and no tools of their own.
    */
-  function draw(file, { comments = [], onComment = null, onClose = null, lineTools = null, hunkTools = null, whole = null, atLeast = 0 } = {}) {
+  function draw(file, { comments = [], onComment = null, onClose = null, lineTools = null, hunkTools = null, whole = null, atLeast = 0, isBeside = false, sides = null } = {}) {
     const view = make("div", "diff");
     const hunks = file.hunks || [];
     function drawComment(comment, isElsewhere) {
@@ -222,15 +249,30 @@
       field.focus();
     }
 
-    function drawLine(line, mark) {
-      if (line.sort === "note") return [make("p", "diff-note", /No newline/i.test(line.text) ? "No line break at the end of the file" : line.text.trim())];
-      const name = line.sort === "del" ? "" : String(line.number);
-      const number = onComment ? press(name, "diff-number", () => write(row, line), `Comment on line ${line.number}`) : make("span", "diff-number", name);
+    const drawNote = ({ text }) => make("p", "diff-note", /No newline/i.test(text) ? "No line break at the end of the file" : text.trim());
+
+    /** The number of a line, its sign, its text, and how much there is of it beyond that. */
+    function cells(line, number, mark) {
       const text = make("code", "diff-text");
       fill(text, line.text.slice(0, LETTERS_OF_A_LINE), file.path, mark);
-      const row = make("div", `diff-row is-${line.sort}`, number, make("span", "diff-sign", SIGNS[line.sort]), text);
       const rest = line.text.length - LETTERS_OF_A_LINE;
-      if (rest > 0) row.append(make("span", "diff-rest", `and ${many(rest, "more letter")}`));
+      return [number, make("span", "diff-sign", SIGNS[line.sort]), text, ...(rest > 0 ? [make("span", "diff-rest", `and ${many(rest, "more letter")}`)] : [])];
+    }
+
+    function drawPair([before, now], marks) {
+      const half = (line, number) => {
+        if (!line) return make("div", "diff-half is-empty");
+        if (line.sort === "note") return make("div", "diff-half is-note", drawNote(line));
+        return make("div", `diff-half is-${line.sort}`, ...cells(line, make("span", "diff-number", String(number)), marks.get(line)));
+      };
+      return make("div", "diff-pair", half(before, before?.was), half(now, now?.number));
+    }
+
+    function drawLine(line, mark) {
+      if (line.sort === "note") return [drawNote(line)];
+      const name = line.sort === "del" ? "" : String(line.number);
+      const number = onComment ? press(name, "diff-number", () => write(row, line), `Comment on line ${line.number}`) : make("span", "diff-number", name);
+      const row = make("div", `diff-row is-${line.sort}`, ...cells(line, number, mark));
       lineAt.set(row, line);
       const here = line.sort === "del" ? [] : waiting.filter((comment) => comment.line === line.number);
       for (const comment of here) waiting.splice(waiting.indexOf(comment), 1);
@@ -247,15 +289,15 @@
     }
 
     const isNew = hunks.length === 1 && /^@@ -0,0 /.test(hunks[0].header || "");
-    const all = hunks.reduce((sum, hunk) => sum + (hunk.lines || []).length, 0);
+    const all = hunks.reduce((sum, hunk) => sum + (isBeside ? pairsOf(linesOf(hunk)) : hunk.lines || []).length, 0);
     /** What is to be drawn, one line after the other, each with what belongs to it. */
     function* parts() {
       for (const hunk of hunks) {
         const lines = linesOf(hunk);
         const marks = marksOf(lines);
         let before = isNew ? [] : [drawHead(hunk)];
-        for (const line of lines) {
-          yield [...before, ...drawLine(line, marks.get(line))];
+        for (const one of isBeside ? pairsOf(lines) : lines) {
+          yield [...before, ...(isBeside ? [drawPair(one, marks)] : drawLine(one, marks.get(one)))];
           before = [];
         }
       }
@@ -300,9 +342,17 @@
       return make("div", "diff-more", says, ask);
     }
 
+    if (isBeside) {
+      if (sides) view.append(make("div", "diff-sides", ...sides.map((name) => make("strong", "", name))));
+      // What is copied is one of the two files, not a line of the one and a line of the other in turn.
+      view.addEventListener("pointerdown", (event) => {
+        const half = event.target.closest?.(".diff-half");
+        if (half) view.dataset.side = half === half.parentNode.firstElementChild ? "before" : "now";
+      });
+    }
     drawMore(Math.max(LINES_AT_ONCE, atLeast));
 
-    if (lineTools || onComment) {
+    if (!isBeside && (lineTools || onComment)) {
       // One group of buttons for all lines: it goes to the line that is pointed at, or that has the focus.
       const tools = make("span", "diff-tools");
       const show = (event) => {

@@ -1,0 +1,489 @@
+"use strict";
+// The branches of a chat in the debugger: what each of them does or has done, and what can be done with them. They stand in
+// one table, those that a check has passed first. What an agent says of its own work is shown as that, and counts for
+// nothing in the order.
+(() => {
+  const Time = globalThis.RecodeDebuggerTime;
+  const Words = globalThis.RecodeDebuggerWords;
+  const Data = globalThis.RecodeDebuggerData;
+  const { make, press, text, tick, amount } = globalThis.RecodeDebuggerParts;
+
+  const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
+
+  const AT_WORK = ["preparing", "working", "checking"];
+  const HALTED = ["stopped", "interrupted"];
+  /** Why the next one does not start yet. */
+  const WAITS = {
+    memory: "The next one waits until this computer has more memory free.",
+    disk: "The next one waits until there is more room on the disk.",
+    room: "The next one waits until another agent has ended.",
+  };
+  /** What a branch came to: its sort, the words for it, the tone of its tag, and its place among the others. */
+  const RESULTS = {
+    passed: ["passed", "Passed", "ok", 0],
+    doubtful: ["passed", "Passed, changed tests", "wait", 1],
+    unchecked: ["unchecked", "Not checked", "", 2],
+    failed: ["failed", "Failed", "bad", 3],
+    error: ["failed", "Ended with an error", "bad", 4],
+    stopped: ["not_done", "Stopped", "wait", 5],
+    interrupted: ["not_done", "Interrupted", "wait", 5],
+    at_work: ["not_done", "", "", 6],
+    waiting: ["not_done", "Waits", "", 7],
+  };
+  const SORTS = { all: "All", passed: "Passed", failed: "Failed", unchecked: "Not checked", not_done: "Not done" };
+
+  const isAtWork = (group) => group.state === "preparing" || group.state === "working";
+  const hasEnded = ({ state }) => state !== "waiting" && !AT_WORK.includes(state);
+  const branches = (count) => Words.many(count, "branch", "branches");
+  const dollars = (micro) => globalThis.RecodeDollars.text(micro, "exact");
+  /** What was spent of what may be. */
+  const spentOf = ({ spent_micro_usd: spent, ceiling_micro_usd: most }) => `${globalThis.RecodeDollars.text(spent, "cents")} of ${dollars(most)}`;
+
+  function resultOf({ state, verdict, files }) {
+    if (state === "waiting") return RESULTS.waiting;
+    if (AT_WORK.includes(state)) return RESULTS.at_work;
+    if (state !== "done") return RESULTS[state === "failed" ? "error" : state];
+    if (verdict?.state === "passed") return files?.tests.length ? RESULTS.doubtful : RESULTS.passed;
+    return verdict?.state === "failed" ? RESULTS.failed : RESULTS.unchecked;
+  }
+
+  /** What a branch is doing just now. */
+  function nowOf({ state, doing }) {
+    if (state === "preparing") return "Getting its copy";
+    if (state === "checking") return "Running the check";
+    if (!doing) return "Beginning";
+    const { title, about } = Words.named({ ...doing, state: "open", by: 0 });
+    return `${title} ${about}`.trim();
+  }
+
+  /** What a branch came to as a tag, or what it is doing. */
+  function tagOf(branch) {
+    const [, says, tone] = resultOf(branch);
+    return tone ? make("span", `bots-pill tone-${tone}`, says) : make("span", "dbg-now", says || nowOf(branch));
+  }
+
+  /** What can make a check that passed worth less, and what is missing. */
+  function doubtsOf({ files }) {
+    const names = (list) => list.flatMap((path, at) => [at ? ", " : "", make("code", "", path)]);
+    return [
+      ...(files?.tests.length ? [make("p", "dbg-aside", "It changed ", ...names(files.tests), " itself, so a check that passes says less.")] : []),
+      ...(files?.missing.length ? [make("p", "dbg-aside", "Of ", ...names(files.missing), " there is no copy.")] : []),
+    ];
+  }
+
+  /** What happened to a file of a branch, in a few words. */
+  const noteOf = ({ what, added, removed, is_test: isTest }) => [CHANGES[what], added === null ? "" : `+${added} −${removed}`, isTest ? "a test" : ""].filter(Boolean).join(", ");
+
+  /** How long it has worked, in microseconds, or null when it has not begun. */
+  const timeOf = ({ started_ms: from, ended_ms: until }) => (from === null ? null : ((until ?? Date.now()) - from) * 1000);
+  const costOf = ({ totals }) => totals?.cost_micro_usd ?? null;
+  const linesOf = ({ files }) => (files ? files.added + files.removed : null);
+
+  /** The facts of a branch as `[name, value, isNothing, note]`: one that is as in the chat, or none at all, need not be said.
+   *  Its cost is counted from the price list, as everywhere. */
+  function factsOf(branch) {
+    const { totals, model, effort, without, files } = branch;
+    const time = timeOf(branch);
+    const asInChat = (value) => (value ? [value, false] : ["As in the chat", true]);
+    const count = (value) => [value.toLocaleString("en-US"), value === 0];
+    const tokens = (value) => (value === null ? ["Not known", false] : [`${Words.tokens(value)} tokens`, false]);
+    const known = (value, say) => (value === null || value === undefined ? ["Not known", true] : [say(value), false]);
+    const none = ["", true];
+    const of = (say) => (totals ? say(totals) : none);
+    return [
+      ["Model", ...asInChat(model && Words.modelOf(model))],
+      ["Effort", ...asInChat(effort && (EFFORTS[effort] ?? effort))],
+      ["Tools", ...asInChat(without.length ? `Without ${without.join(", ")}` : null)],
+      ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
+      ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],
+      ["Cost", ...of((it) => [Words.money(it.cost_micro_usd), false]), "By the price list and the tokens that the provider reported. The provider does not report a cost."],
+      ["Read", ...of((it) => tokens(it.input))],
+      ["From the cache", ...of((it) => (it.cache_read === 0 ? ["0", true] : known(it.cache_read, (value) => `${Words.tokens(value)} tokens`)))],
+      ["Wrote", ...of((it) => tokens(it.output))],
+      ["Requests", ...of((it) => [it.requests.toLocaleString("en-US"), false])],
+      ["Calls", ...of((it) => [it.calls.toLocaleString("en-US"), false])],
+      ["Failed calls", ...of((it) => count(it.failures))],
+      ["Repeated calls", ...of((it) => count(it.repeated))],
+      ["Most memory", ...of((it) => known(it.peak_bytes, Words.bytes))],
+      ["Processor", ...of((it) => known(it.cpu_ms, (value) => Time.duration(value * 1000)))],
+    ];
+  }
+  const nothing = "";
+  /** The columns: what a branch is put in order by, and what stands in its cell. What is not known says so once it has ended. */
+  const COLUMNS = [
+    ["Branch", ({ n }) => n],
+    ["Check", (one) => resultOf(one)[3]],
+    ["Lines", linesOf, ({ files }) => (files ? `+${files.added} −${files.removed}` : nothing)],
+    ["Cost", costOf, (one) => (one.totals ? Words.money(costOf(one)) : nothing)],
+    ["Time", timeOf, (one) => (one.started_ms === null ? nothing : Time.duration(timeOf(one)))],
+    ["Memory", ({ totals }) => totals?.peak_bytes ?? null, ({ totals }) => (totals ? Words.bytes(totals.peak_bytes) : nothing)],
+  ];
+
+  /** In order by a number, with what has none at the end both ways. */
+  const byNumber = (of, isDown) => (a, b) => {
+    const [one, other] = [of(a), of(b)];
+    if (one === null || other === null) return (one === null) - (other === null) || a.n - b.n;
+    return (isDown ? other - one : one - other) || a.n - b.n;
+  };
+  /** Those that passed their check first, and of these the ones that cost least. */
+  function byBest(a, b) {
+    const rank = (one) => resultOf(one)[3];
+    return rank(a) - rank(b) || byNumber(costOf, false)(a, b);
+  }
+
+  /** How far a group is, in a sentence. */
+  function progressOf(group) {
+    const { branches: all } = group;
+    const count = (test) => all.filter(test).length;
+    const spent = `${spentOf(group)} spent${group.has_unknown_cost ? ", with the whole share of those whose cost nobody knows" : ""}.`;
+    if (group.state === "preparing") return `Getting the files ready. ${spent}`;
+    if (isAtWork(group)) {
+      const parts = [[count(({ state }) => AT_WORK.includes(state)), "at work"], [count(({ state }) => state === "waiting"), "waiting"], [count(hasEnded), "done"]];
+      return `${parts.filter(([many]) => many).map(([many, what]) => `${many} ${what}`).join(", ")}. ${spent}`;
+    }
+    return `${group.check ? `${passedOf(all)} of ${all.length} passed the check` : "Nothing checked them"}. ${spent}`;
+  }
+  const passedOf = (all) => all.filter((one) => resultOf(one)[0] === "passed").length;
+
+  // ---- what asks first --------------------------------------------------------------------------
+
+  /** Asks how to go on, and for the money again: what was agreed to before was for what has ended. */
+  function askToGoOn(group, branch, send) {
+    const which = branch ? [branch] : group.branches.filter(({ state }) => HALTED.includes(state));
+    const canGoOn = which.every(({ state }) => HALTED.includes(state));
+    const how = choiceField([...(canGoOn ? [["go_on", "Where it stopped"]] : []), ["afresh", "From the beginning, in a new copy"]]);
+    const limit = amount(group.ceiling_micro_usd);
+    const agreed = tick("");
+    const say = () => {
+      agreed.said.textContent = limit.micro === null ? "All of them may spend that" : `All ${branches(group.branches.length)} may spend up to ${dollars(limit.micro)} together`;
+    };
+    limit.field.addEventListener("input", () => { agreed.box.checked = false; say(); });
+    const form = sheetForm([
+      text(`${branch ? `Branch ${branch.n}` : branches(which.length)} ${which.length === 1 ? "has" : "have"} not ended by itself. ${spentOf(group)} are spent.`.replace("branches have not ended by itself", "branches have not ended by themselves")),
+      ...(canGoOn ? [sheetField("Go on", how)] : []), sheetField("Spend at most, in dollars, with what is spent already", limit.field), agreed.node,
+    ], "Go on", async () => {
+      if (limit.micro === null) throw new Error("Say in dollars how much they may spend.");
+      if (!agreed.box.checked) throw new Error("Agree first to what this may cost.");
+      await send({ branch: branch?.n ?? null, how: how.value, ceiling_micro_usd: limit.micro, is_agreed: true });
+      closeSheet();
+    });
+    const name = () => { form.querySelector("button[type=submit]").textContent = how.value === "afresh" ? "Begin afresh" : "Go on"; };
+    how.addEventListener("change", name);
+    name();
+    say();
+    openSheet("Go on with what was stopped", form);
+  }
+
+  function askToDelete(group, send) {
+    const count = branches(group.branches.length);
+    openSheet(`Delete ${count}?`, sheetForm([
+      text("Their copies of the project and what they changed are gone then. What you brought into the folder stays."),
+    ], `Delete ${count}`, async () => { await send(); closeSheet(); }));
+  }
+
+  // ---- the tab ----------------------------------------------------------------------------------
+
+  function tab(hands) {
+    const node = make("div", "dbg-branches");
+    /** What is known of the branches of each chat, by its saved id. */
+    const chats = new Map();
+    let shown = null;
+    /** The rows of the table, by the number of the branch. */
+    let rows = new Map();
+    let table = null;
+
+    const chatOf = (seat) => {
+      if (!chats.has(seat.take)) chats.set(seat.take, { seat, groups: null, chosen: null, filter: "all", order: null, isDown: false, open: null, line: null, error: null, refused: "" });
+      return chats.get(seat.take);
+    };
+    const current = (chat) => chat.groups?.find(({ id }) => id === (chat.seat.group ?? chat.chosen)) ?? chat.groups?.[0] ?? null;
+    const isShown = (chat) => chat === shown && node.isConnected;
+
+    // ---- what the server knows ----
+
+    /** Takes in what is new of some groups. */
+    function take(chat, groups) {
+      for (const group of groups) {
+        const place = chat.groups.findIndex(({ id }) => id === group.id);
+        const before = chat.groups[place];
+        if (place < 0) chat.groups.unshift(group);
+        else chat.groups[place] = group;
+        if (before && isAtWork(before) && !isAtWork(group)) {
+          const all = group.branches;
+          const passed = group.check ? ` ${passedOf(all)} passed the check.` : "";
+          hands.say(all.length === 1 ? `The branch has ended.${passed}` : `The ${all.length} branches have ended.${passed}`);
+        }
+        globalThis.RecodeDebuggerCompare?.update(group);
+      }
+      listen(chat);
+      if (isShown(chat)) draw();
+    }
+
+    /** Hears what is new for as long as something works. */
+    function listen(chat) {
+      const isNeeded = chat.groups.some(isAtWork);
+      if (isNeeded === Boolean(chat.line)) return;
+      if (!isNeeded) return leaveLine(chat);
+      chat.line = new AbortController();
+      void Data.follow(`${Data.placeOf(chat.seat.take)}/branches/live`, ({ groups }) => take(chat, groups), chat.line.signal);
+    }
+    function leaveLine(chat) {
+      chat.line?.abort();
+      chat.line = null;
+    }
+
+    async function read(chat) {
+      chat.error = null;
+      try {
+        const { groups } = await Data.call(`${Data.placeOf(chat.seat.take)}/branches`);
+        chat.groups = groups;
+        if (chat === shown) listen(chat);
+      } catch (error) {
+        chat.error = error;
+      }
+      if (isShown(chat)) draw();
+    }
+
+    /** Has something done with a group, and says it when that is refused. */
+    async function change(chat, address, body, method = "POST") {
+      const said = await Data.call(`/branches/${encodeURIComponent(address)}`.replaceAll("%2F", "/"), { method, body });
+      chat.refused = "";
+      return said;
+    }
+    async function stop(chat, group, n = null) {
+      try {
+        take(chat, [await change(chat, `${group.id}/stop`, { branch: n })]);
+      } catch (error) {
+        chat.refused = error.message;
+        draw();
+      }
+    }
+    const goOn = (chat, group, branch = null) => askToGoOn(group, branch, async (asked) => take(chat, [await change(chat, `${group.id}/again`, asked)]));
+    const forget = (chat, group) => askToDelete(group, async () => {
+      await change(chat, group.id, undefined, "DELETE");
+      Object.assign(chat, { open: null, chosen: null });
+      chat.seat.group = null;
+      await read(chat);
+    });
+
+    // ---- what opens a sheet of its own ----
+
+    const toStart = (chat, group) => {
+      closeSheet();
+      void chat.seat.thread.event(group.event).then((event) => {
+        if (!event) return;
+        hands.pick(event);
+        void hands.openTab("step");
+      });
+    };
+    async function bring(chat, group, branch) {
+      if (!globalThis.RecodeDebuggerBring) await loadPart("debugger-bring");
+      await globalThis.RecodeDebuggerBring.open(group, branch, { changed: () => { void read(chat); } });
+    }
+    /** The branch that this one is compared with first: the best of the others. */
+    const rivalOf = (group, branch) => group.branches.filter((one) => one.take && one.n !== branch.n).sort(byBest)[0];
+    /** Whether there is something to compare: two that have begun, and one of them has come to an end. */
+    const canCompare = (group) => group.branches.filter(({ take }) => take).length > 1 && group.branches.some(hasEnded);
+    async function compare(chat, group, branch) {
+      if (!globalThis.RecodeDebuggerCompare) await loadPart("debugger-compare");
+      globalThis.RecodeDebuggerCompare.open(group, [branch, rivalOf(group, branch)], { bring: (one) => { void bring(chat, group, one); }, step: () => toStart(chat, group) });
+    }
+
+    // ---- drawing ----
+
+    const wrong = (what) => {
+      const said = make("p", "dbg-why is-failed", what);
+      said.setAttribute("role", "alert");
+      return said;
+    };
+
+    function empty(chat) {
+      return make("div", "dbg-empty", make("strong", "", "No branches yet"),
+        make("p", "", "Go on from an earlier step in other ways. Each branch works in a copy of the project of its own, and you keep the one that turns out best."),
+        press("button btn-xs", () => { if (chat.seat.picked) void hands.fork(chat.seat.picked); }, "Fork from this step…"));
+    }
+
+    function head(chat, group) {
+      const { groups } = chat;
+      const nameOf = (one) => `${branches(one.branches.length)} from step ${one.event}, ${Time.timeOfDay(one.made_ms * 1000, 60_000_000)}`;
+      const step = press("dbg-link", () => toStart(chat, group), `Step ${group.event}`);
+      let name = make("h3", "", branches(group.branches.length), " from ", step);
+      if (groups.length > 1) {
+        const choice = choiceField(groups.map((one) => [one.id, nameOf(one)]), group.id);
+        choice.classList.add("dbg-choice");
+        choice.setAttribute("aria-label", "Which branches");
+        choice.addEventListener("change", () => {
+          chat.seat.group = null;
+          Object.assign(chat, { chosen: choice.value, open: null, filter: "all", order: null });
+          draw();
+        });
+        name = make("div", "dbg-which", choice, step);
+      }
+      const isBusy = isAtWork(group);
+      return make("div", "dbg-head-line",
+        name, make("span", "dbg-room"),
+        canCompare(group) && press("button tiny", () => { void compare(chat, group, group.branches.filter(({ take }) => take).sort(byBest)[0]); }, "Compare…"),
+        isBusy && press("button tiny", () => { void stop(chat, group); }, "Stop all"),
+        !isBusy && group.branches.some(({ state }) => HALTED.includes(state)) && press("button tiny", () => goOn(chat, group), "Go on…"),
+        !isBusy && press("button quiet tiny", () => forget(chat, group), "Delete…"));
+    }
+
+    /** What of the group is shown: all, or one sort of result. */
+    function filters(chat, group) {
+      const counts = Object.keys(SORTS).map((sort) => [sort, group.branches.filter((one) => sort === "all" || resultOf(one)[0] === sort).length]);
+      const box = make("div", "rebot-mode-seg", ...counts.filter(([sort, count]) => sort === "all" || count).map(([sort, count]) => {
+        const button = press("rebot-mode-opt", () => { chat.filter = sort; draw(); }, `${SORTS[sort]} ${count}`);
+        button.classList.toggle("is-active", chat.filter === sort);
+        button.setAttribute("aria-pressed", String(chat.filter === sort));
+        return button;
+      }));
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "Which of them");
+      return box;
+    }
+
+    /** What stands in the cell for the check: a tag when it has ended, and else what it is doing. */
+    function sayResult(cell, one) {
+      const tag = tagOf(one);
+      const says = tag.textContent;
+      if (cell.dataset.says === says) return;
+      cell.dataset.says = says;
+      cell.title = one.error ?? one.verdict?.why ?? says;
+      cell.replaceChildren(tag);
+    }
+
+    function newRow(chat, one) {
+      const name = press("dbg-link", () => {}, one.name);
+      const kept = make("span", "dbg-kept");
+      const first = make("th", "", make("span", "dbg-number", String(one.n)), " ", name, " ", kept);
+      first.scope = "row";
+      const cells = COLUMNS.slice(1).map(() => make("td", ""));
+      const row = make("tr", "", first, ...cells);
+      row.addEventListener("click", () => {
+        chat.open = one.n;
+        draw();
+        node.querySelector("button")?.focus();
+      });
+      return { row, cells, name, kept };
+    }
+
+    /** Draws the table. Rows that are there already stay, so that nothing is lost of what the person does with them. */
+    function drawTable(chat, group) {
+      if (!table || table.of !== group.id) {
+        rows = new Map();
+        const columns = COLUMNS.map(([name], at) => {
+          const cell = make("th", "", press("dbg-link", () => {
+            chat.isDown = chat.order === at && !chat.isDown;
+            chat.order = at;
+            draw();
+          }, name));
+          cell.scope = "col";
+          return cell;
+        });
+        const body = make("tbody", "");
+        table = { of: group.id, columns, body, node: make("table", "dbg-table dbg-crew", make("thead", "", make("tr", "", ...columns)), body) };
+      }
+      const { order, isDown } = chat;
+      for (const [at, cell] of table.columns.entries()) {
+        if (at === order) cell.setAttribute("aria-sort", isDown ? "descending" : "ascending");
+        else cell.removeAttribute("aria-sort");
+      }
+      // While they work they stand by number, so that no row moves away from under the pointer.
+      const inOrder = order !== null ? byNumber(COLUMNS[order][1], isDown) : isAtWork(group) ? (a, b) => a.n - b.n : byBest;
+      const wanted = group.branches.filter((one) => chat.filter === "all" || resultOf(one)[0] === chat.filter).sort(inOrder);
+      const nodes = wanted.map((one) => {
+        if (!rows.has(one.n)) rows.set(one.n, newRow(chat, one));
+        const { row, cells, kept } = rows.get(one.n);
+        const isKept = one.kept ? "Brought in" : "";
+        if (kept.textContent !== isKept) kept.textContent = isKept;
+        sayResult(cells[0], one);
+        for (const [at, [, , say]] of COLUMNS.slice(2).entries()) {
+          const said = say(one);
+          if (cells[at + 1].textContent !== said) cells[at + 1].textContent = said;
+        }
+        return row;
+      });
+      const { body } = table;
+      if (nodes.length !== body.children.length || nodes.some((row, at) => body.children[at] !== row)) body.replaceChildren(...nodes);
+      return table.node;
+    }
+
+    function meter({ spent_micro_usd: spent, ceiling_micro_usd: most }) {
+      const part = make("span", "look-models");
+      part.style.width = `${(Math.min(1, spent / Math.max(1, most)) * 100).toFixed(1)}%`;
+      return make("div", "dbg-meter", part);
+    }
+
+    let page = null;
+
+    /** One branch, in place of the table. */
+    async function drawBranch(chat, group, branch) {
+      if (!globalThis.RecodeDebuggerBranch) await loadPart("debugger-branch");
+      if (!isShown(chat) || chat.open !== branch.n || current(chat)?.id !== group.id) return;
+      const does = {
+        back() {
+          chat.open = null;
+          draw();
+          rows.get(branch.n)?.name.focus();
+        },
+        stop: () => stop(chat, group, branch.n),
+        goOn: () => goOn(chat, group, branch),
+        look: () => hands.visit(branch.take, `Branch ${branch.n}, ${branch.name}`),
+        bring: () => { void bring(chat, group, branch); },
+        compare: branch.take && canCompare(group) ? () => { void compare(chat, group, branch); } : null,
+      };
+      const key = `${group.id} ${branch.n}`;
+      if (page?.key !== key) page = { key, ...globalThis.RecodeDebuggerBranch.page(hands) };
+      page.show(chat.seat, group, branch, does, chat.refused);
+      if (node.firstElementChild !== page.node) node.replaceChildren(page.node);
+    }
+
+    function draw() {
+      const chat = shown;
+      const { error, groups } = chat;
+      if (error) return node.replaceChildren(wrong(`The branches could not be read. ${error.message}`), press("button btn-xs", () => { void read(chat); }, "Try again"));
+      if (!groups) return node.replaceChildren(text("Reading"));
+      const group = current(chat);
+      if (!group) return node.replaceChildren(empty(chat));
+      const open = group.branches.find(({ n }) => n === chat.open);
+      if (open) return void drawBranch(chat, group, open).catch((failure) => node.replaceChildren(wrong(`This could not be opened. ${failure.message}`)));
+      page = null;
+      const parts = [
+        head(chat, group), chat.refused && wrong(chat.refused), group.error && wrong(group.error),
+        make("p", "dbg-aside", [progressOf(group), isAtWork(group) && WAITS[group.waits]].filter(Boolean).join(" ")), meter(group), filters(chat, group),
+      ].filter(Boolean);
+      // The table stays where it is: a row that has the keys would lose them if it were put in anew.
+      const list = drawTable(chat, group);
+      if (list.parentNode === node) {
+        while (node.firstChild !== list) node.firstChild.remove();
+        list.before(...parts);
+      } else node.replaceChildren(...parts, list);
+      return undefined;
+    }
+
+    return {
+      node,
+      show(seat) {
+        const chat = chatOf(seat);
+        const isOther = shown !== chat;
+        if (isOther && shown) leaveLine(shown);
+        shown = chat;
+        // A group that was started just now is not in what was read before.
+        const isUnread = !chat.groups || (seat.group && !chat.groups.some(({ id }) => id === seat.group));
+        if (isUnread && !chat.isReading) {
+          chat.isReading = true;
+          void read(chat).finally(() => { chat.isReading = false; });
+        } else if (isOther && chat.groups) listen(chat);
+        if (isOther || isUnread || !node.childNodes.length) draw();
+      },
+      /** Nobody looks at the chat any more. */
+      leave() {
+        if (shown) leaveLine(shown);
+        shown = null;
+      },
+    };
+  }
+
+  globalThis.RecodeDebuggerBranches = { tab, resultOf, tagOf, timeOf, hasEnded, factsOf, noteOf, doubtsOf, AT_WORK, HALTED };
+})();

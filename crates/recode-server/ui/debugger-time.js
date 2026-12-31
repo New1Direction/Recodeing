@@ -224,6 +224,6 @@
 
   return {
     KINDS, LANES, STATES, PAUSE_ROOM, SHORT_PAUSE, NEAREST, MARK_ROOM,
-    isBad, clockOf, marks, timeOfDay, duration, eventOf, sheetOf, within, zoomed, moved,
+    isBad, clockOf, marks, timeOfDay, duration, eventOf, crowdOf, sheetOf, within, zoomed, moved,
   };
 });

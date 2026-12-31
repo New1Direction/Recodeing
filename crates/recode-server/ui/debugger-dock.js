@@ -20,6 +20,7 @@
     context: ["Context", "debugger-context", "RecodeDebuggerContext"],
     profile: ["Profile", "debugger-profile", "RecodeDebuggerProfile"],
     problems: ["Problems", "debugger-problems", "RecodeDebuggerProblems"],
+    branches: ["Branches", "debugger-branches", "RecodeDebuggerBranches"],
   };
 
   /** Drawings of 16 by 16. The ones with `true` are filled. */
@@ -289,6 +290,15 @@
       parts[name].show(seat);
     }
 
+    // ---- the branch that is looked at in place of the chat ----
+
+    const visited = make("strong", "");
+    const visiting = make("div", "dbg-visit", visited, press("button tiny", does.endVisit, "Back to the chat"));
+    visiting.hidden = true;
+
+    /** Nobody looks at the chat any more, so the parts need not hear of it. */
+    const leave = () => { for (const part of Object.values(parts)) part.leave?.(); };
+
     // ---- all of it, and how much room it has ----
 
     const lanes = globalThis.RecodeDebuggerLanes.timeline(does, does.redraw);
@@ -313,7 +323,7 @@
     });
     const spoken = make("p", "dbg-spoken");
     spoken.setAttribute("role", "status");
-    const node = make("section", "dbg", bar, state, body, grip, spoken);
+    const node = make("section", "dbg", bar, visiting, state, body, grip, spoken);
     node.id = "debugger";
     node.tabIndex = -1;
     node.setAttribute("aria-label", "Debugger");
@@ -349,12 +359,18 @@
     addEventListener("resize", () => { if (isSeen()) sizeUp(); });
 
     return {
-      node, lanes, list, details, openTab, sizeUp,
+      node, lanes, list, details, openTab, sizeUp, leave,
+      /** Says whose steps are seen when these are not those of the chat below. */
+      visit(name) {
+        putText(visited, name);
+        visiting.hidden = !name;
+      },
       get speed() { return settings.speed; },
       get isFolded() { return settings.isFolded; },
       play: playing,
       /** What is shown from now on, or that there is nothing. */
       take(next) {
+        if (next !== seat) leave();
         seat = next;
         list.show(seat?.isReady ? seat : null);
       },

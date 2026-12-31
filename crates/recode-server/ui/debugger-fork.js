@@ -1,0 +1,294 @@
+"use strict";
+// Going on from an earlier step of a chat in other ways: one to thirty branches, each with an instruction of its own, in a
+// copy of the project of its own. The sheet says where they begin, what is not known and what they may cost. Nothing starts
+// before the person has agreed to that.
+(() => {
+  const Words = globalThis.RecodeDebuggerWords;
+  const { make, press, text, line, unknowns, tick, amount } = globalThis.RecodeDebuggerParts;
+
+  const COUNTS = [1, 5, 10, 30];
+  const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  /** What a branch may spend when nobody knows what the chat itself cost from there, and the steps that a limit is set in. */
+  const UNKNOWN_COST = 500_000;
+  const STEP = 50_000;
+  /** So many times what the chat cost: another way can be the longer one. */
+  const ROOM = 3;
+
+  /** Ways to do something that are different from each other, for branches that nobody wrote anything else for. */
+  const WAYS = [
+    ["Cause first", "Find the cause first. Change nothing until you can say it in one sentence."],
+    ["Smallest change", "Make the smallest change that is enough."],
+    ["Test first", "Write a test first that fails for this reason. Then make it pass."],
+    ["At the source", "Change the place where the wrong thing comes from, not the place where it shows."],
+    ["Start over", "Take back what was changed for this so far, and begin again without it."],
+    ["As the project does", "Do it the way the rest of this project does such things."],
+    ["Written anew", "Write the part that is at fault anew, with the same inputs and results."],
+    ["Callers first", "Read everything that uses this code before you change it."],
+    ["Edges first", "Look at the edge cases first: nothing, one, very many, less than zero, and halves."],
+    ["By hand", "Go through one example by hand, step by step, and compare it with what the code does."],
+    ["What works", "Compare a case that works with one that does not, and follow the difference."],
+    ["In the history", "Look in the history of these files for the change that broke it."],
+    ["One place", "Put the rule into one place and use it from everywhere."],
+    ["Only once", "Work it out once and pass the result on, so that it cannot be done twice."],
+    ["Late rounding", "Keep exact values for as long as you can, and round or shorten only at the end."],
+    ["Less code", "Take code away rather than adding some."],
+    ["Easy to read", "Make it easy to read, even when that takes more lines."],
+    ["Cannot go wrong", "Make the wrong state impossible instead of checking for it."],
+    ["Check at the edge", "Check what comes in at the place where it comes in, and trust it inside."],
+    ["Something new", "Leave what others use as it is, and add something new beside it."],
+    ["No new parts", "Use only what the language and its standard library have."],
+    ["The tests are right", "Take the tests as the truth, and change only the code."],
+    ["Doubt the tests", "Find out first whether the tests ask for the right thing."],
+    ["Small steps", "Run the tests after each single change, and take back what did not help."],
+    ["First failure only", "Look only at the first failure. Make that right, then look again."],
+    ["Two plans", "Write down two ways to do it, say which one is better and why, then do that one."],
+    ["Everywhere", "Look for the same mistake in the rest of the project, and correct it there too."],
+    ["Doubt the data", "Look at the data first. Perhaps that is wrong, and not the code."],
+    ["Show the steps", "Print what happens in between, run it, and take the printing out again at the end."],
+    ["Somewhere else", "Take what was tried so far as wrong, and look for the cause somewhere else."],
+  ];
+
+  const branches = (count) => Words.many(count, "branch", "branches");
+  const dollars = (micro) => globalThis.RecodeDollars.text(micro, "exact");
+  const listen = (node, name, run) => { node.addEventListener(name, run); return node; };
+
+  /** A select with the models that are connected. The first choice is the one that changes nothing. */
+  function modelField(first) {
+    const field = choiceField([]);
+    populateRoutingSelect(field, providersState?.models, "", "", first);
+    return field;
+  }
+  const effortField = (first) => choiceField([["", first], ...Object.entries(EFFORTS)]);
+
+  /** The tools of an agent: a button that says which ones it has, and a tick for each. As long as nothing was chosen here,
+   *  `above()` counts, and the button says `same`. */
+  function toolsField(names, same = "", above = () => []) {
+    let without = null;
+    const list = make("div", "dbg-fork-tools");
+    list.hidden = true;
+    const taken = () => without ?? above();
+    const ticks = names.map((name) => {
+      const { box, node } = tick(make("code", "", name));
+      listen(box, "change", () => {
+        without = names.filter((other, at) => !ticks[at].checked);
+        say();
+      });
+      list.append(node);
+      return box;
+    });
+    const button = press("button tiny", () => {
+      list.hidden = !list.hidden;
+      button.setAttribute("aria-expanded", String(!list.hidden));
+      say();
+    });
+    button.setAttribute("aria-expanded", "false");
+
+    function say() {
+      const gone = taken();
+      for (const [at, box] of ticks.entries()) box.checked = !gone.includes(names[at]);
+      button.textContent = without === null && same ? same
+        : gone.length === 0 ? `All ${Words.many(names.length, "tool")}` : gone.length === 1 ? `Without ${gone[0]}` : `Without ${Words.many(gone.length, "tool")}`;
+    }
+    say();
+    return { button, list, say, get without() { return taken(); } };
+  }
+
+  /** What the chat itself went on to cost from there to the end of that turn, or null when that is not known. */
+  async function costFrom(thread, plan) {
+    const [step, turn] = await Promise.all([thread.event(plan.event), plan.turn ? thread.event(plan.turn) : null]);
+    if (!step || !turn?.end) return null;
+    const { totals } = (await thread.ask(`/profile?from=${step.start}&until=${turn.end}`)).profile;
+    return totals.requests > 0 && !totals.without_cost ? totals.cost : null;
+  }
+
+  /** What stands above the form: where the branches begin, and what they begin with. */
+  function placeOf(thread, plan, first, picked, toStep) {
+    const goes = plan.kind === "message"
+      ? "What you write takes the place of this message. Nothing after it goes along."
+      : `The agent goes on with the ${Words.many(plan.messages, "message")} that it had then.`;
+    return [
+      text("Each branch goes on from before this step in a copy of the project of its own. This chat and your files stay as they are."),
+      ...(first ? [make("div", "dbg-rows-of", line(first, thread.now, toStep))] : []),
+      text(picked.id === plan.event ? goes : `This is where the agent decided on the step that you picked. ${goes}`),
+    ];
+  }
+
+  function filesOf({ left_out: left, left_out_count: count, along }) {
+    const names = (list) => list.flatMap((name, at) => [at ? ", " : " ", make("code", "", name)]);
+    return [
+      ...(count ? [make("p", "dbg-aside", "Not taken along:", ...names(left), count > left.length ? ` and ${count - left.length} more` : "")] : []),
+      ...(along.length ? [make("p", "dbg-aside", "Taken along from the project as it is now:", ...names(along))] : []),
+    ];
+  }
+
+  /** The form. `start(asked)` sends it. */
+  function formOf(plan, cost, instruction, start, above) {
+    const { files } = plan;
+    let count = 1;
+    /** What the person was asked to agree to last. */
+    let asked = "";
+
+    // ---- what all of them get ----
+
+    const what = textField({ rows: 3, value: instruction ?? plan.instruction, placeholder: "Try it another way" });
+    const whatField = sheetField("What should it do?", what);
+    const chat = (name) => (name ? `${name}, as in this chat` : "As in this chat");
+    const model = modelField(chat(plan.model && Words.modelOf(plan.model)));
+    const effort = effortField(chat(EFFORTS[plan.effort]));
+    const tools = toolsField(plan.tools);
+
+    // ---- how they differ ----
+
+    const rows = [];
+    const list = make("div", "dbg-ways");
+
+    function newRow() {
+      const [, way] = WAYS.find(([, said]) => rows.every((row) => row.way.value !== said)) ?? ["", ""];
+      const row = { way: textField({ value: way, maxLength: 2000 }), model: modelField("The same model"), effort: effortField("The same effort"), tools: toolsField(plan.tools, "The same tools", () => tools.without) };
+      row.number = make("span", "dbg-number");
+      row.remove = press("button icon-btn", () => {
+        rows.splice(rows.indexOf(row), 1);
+        take(count - 1);
+      }, "✕");
+      row.node = make("div", "dbg-way", row.number, row.way, row.model, row.effort, row.tools.button, row.remove);
+      return row;
+    }
+
+    /** From now on there are `next` branches. What was written for more of them is kept. */
+    function take(next) {
+      count = next;
+      while (rows.length < count) rows.push(newRow());
+      const isSeveral = count > 1;
+      whatField.querySelector("span").textContent = isSeveral ? "What should all of them do?" : "What should it do?";
+      for (const [at, row] of rows.slice(0, count).entries()) {
+        row.number.textContent = String(at + 1);
+        row.way.setAttribute("aria-label", `What only branch ${at + 1} should do`);
+        row.model.setAttribute("aria-label", `Model of branch ${at + 1}`);
+        row.effort.setAttribute("aria-label", `Effort of branch ${at + 1}`);
+        row.remove.setAttribute("aria-label", `Take branch ${at + 1} away`);
+        row.remove.title = "Take this one away";
+      }
+      list.replaceChildren(...(isSeveral ? rows.slice(0, count).flatMap((row) => [row.node, row.tools.list]) : []));
+      differ.hidden = !isSeveral;
+      atOnce.hidden = !isSeveral;
+      for (const button of counts.children) {
+        const isIt = Number(button.textContent) === count;
+        button.classList.toggle("is-active", isIt);
+        button.setAttribute("aria-pressed", String(isIt));
+      }
+      sayMoney();
+    }
+
+    const counts = make("div", "rebot-mode-seg", ...COUNTS.filter((one) => one <= plan.most).map((one) => press("rebot-mode-opt", () => take(one), String(one))));
+    counts.setAttribute("role", "group");
+    counts.setAttribute("aria-label", "How many branches");
+    const differ = make("div", "dbg-fork-part", make("h3", "", "How they differ"), text("Each gets this on top of what all of them do. Write something else wherever you like."), list);
+
+    // ---- files, check and money ----
+
+    const from = choiceField([["then", "As they were then"], ["now", "As they are now"]]);
+    const known = tick("Go on with what is known");
+    const gaps = make("div", "dbg-fork-part", ...unknowns(files.gaps), known.node);
+    const isUnknown = () => from.value === "then" && !gaps.hidden;
+    gaps.hidden = files.is_exact;
+    listen(from, "change", () => { gaps.hidden = files.is_exact || from.value === "now"; });
+    const check = textField({ value: plan.check?.command ?? "", placeholder: "npm test" });
+    const most = choiceField(Array.from({ length: Math.max(1, plan.at_once) }, (one, at) => [String(at + 1), String(at + 1)]), String(plan.at_once));
+    const atOnce = sheetField("How many work at once", most);
+    const limit = amount();
+    const each = make("small", "");
+    const limitField = sheetField("Spend at most, in dollars", limit.field);
+    limitField.append(each);
+    const agreed = tick("");
+    let isOwnLimit = false;
+    const forEach = cost === null ? UNKNOWN_COST : Math.max(STEP, Math.ceil((cost * ROOM) / STEP) * STEP);
+
+    /** Says what the branches may spend. Whoever agreed to something else has not agreed to that. */
+    function sayMoney() {
+      if (!isOwnLimit) limit.put(forEach * count);
+      const { micro } = limit;
+      const share = micro === null || count === 1 ? "" : `${dollars(Math.floor(micro / count / 100) * 100)} for each branch.`;
+      const before = cost === null ? "" : `This chat itself cost ${Words.money(cost)} from here on, by the price list.`;
+      each.textContent = [share, before].filter(Boolean).join(" ");
+      agreed.said.textContent = micro === null ? "These may spend that" : `These may spend up to ${dollars(micro)} ${count === 1 ? "in all" : "together"}`;
+      const now = `${count} ${micro}`;
+      if (now !== asked) agreed.box.checked = false;
+      asked = now;
+      form.querySelector("button[type=submit]").textContent = `Start ${branches(count)}`;
+    }
+    listen(limit.field, "input", () => { isOwnLimit = true; sayMoney(); });
+
+    // ---- all of it ----
+
+    const valueOf = (select, value) => value || select.value.replace("::", "/") || null;
+    /** What the server is asked for, or an error that says what is missing. */
+    function wanted() {
+      const all = what.value.trim();
+      const list = rows.slice(0, count).map((row, at) => {
+        const way = count > 1 ? row.way.value.trim() : "";
+        if (!all && !way) throw new Error(count > 1 ? `Say what branch ${at + 1} should do.` : "Say what it should do.");
+        const own = way || (count > 1 ? `Branch ${at + 1}` : all);
+        return {
+          name: WAYS.find(([, said]) => said === own)?.[0] ?? own.split("\n", 1)[0].slice(0, 60), instruction: [all, way].filter(Boolean).join("\n\n"),
+          model: valueOf(row.model) ?? valueOf(model), effort: valueOf(row.effort) ?? valueOf(effort), without: row.tools.without,
+        };
+      });
+      const { micro } = limit;
+      if (micro === null) throw new Error("Say in dollars how much they may spend.");
+      if (isUnknown() && !known.box.checked) throw new Error("Some of the files are not known as they were then. Tick that they may go on with what is known, or begin with the files as they are now.");
+      if (!agreed.box.checked) throw new Error("Agree first to what this may cost.");
+      return {
+        event: plan.event, files: from.value, with_gaps: isUnknown() && known.box.checked, branches: list, ceiling_micro_usd: micro, at_once: Number(most.value),
+        check: check.value.trim() || null, is_agreed: true,
+      };
+    }
+
+    const form = sheetForm([
+      ...above, whatField, counts,
+      make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), tools.list,
+      differ,
+      make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "Recodeing runs this in each branch at its end, so nobody has to take the agent's word."), atOnce, limitField),
+      gaps, ...filesOf(files), agreed.node,
+    ], "Start", async () => {
+      try {
+        await start(wanted());
+      } catch (error) {
+        // The files have changed since this was opened, so that not all of them are known any more.
+        if (error.code === "not_exact") gaps.hidden = false;
+        throw error;
+      }
+    });
+    form.classList.add("dbg-fork");
+    // What all of them may use counts for each that has nothing of its own.
+    listen(tools.list, "change", () => { for (const row of rows) row.tools.say(); });
+    take(1);
+    return form;
+  }
+
+  /** Asks how to go on from just before `event`. `instruction` stands there already, `pick(event)` looks at a step, and
+   *  `begun(group)` hears of the branches that have started. */
+  async function open({ thread }, event, { title = "Fork from here", instruction = null, pick = () => {}, begun = () => {} } = {}) {
+    const content = make("div", "dbg-back", text("Reading"));
+    openSheet(title, content, { wide: true });
+    const toStep = (one) => { closeSheet(); pick(one); };
+    try {
+      const [plan] = await Promise.all([thread.ask(`/fork/${event.id}`), providersState ? null : loadProviders()]);
+      const [first, cost] = await Promise.all([thread.event(plan.event), plan.why_not ? null : costFrom(thread, plan)]);
+      if (plan.why_not) {
+        content.replaceChildren(...(first ? [make("div", "dbg-rows-of", line(first, thread.now, toStep))] : []), text(plan.why_not));
+        return;
+      }
+      const start = async (asked) => {
+        const group = await thread.ask("/branches", { method: "POST", body: asked });
+        closeSheet();
+        begun(group);
+      };
+      content.replaceChildren(formOf(plan, cost, instruction, start, placeOf(thread, plan, first, event, toStep)));
+      startInSheet();
+    } catch (error) {
+      content.replaceChildren(text(`This could not be read. ${error.message}`));
+    }
+  }
+
+  globalThis.RecodeDebuggerFork = { open, WAYS };
+})();

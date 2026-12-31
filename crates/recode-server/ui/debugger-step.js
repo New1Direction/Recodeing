@@ -4,7 +4,7 @@
 (() => {
   const Time = globalThis.RecodeDebuggerTime;
   const Words = globalThis.RecodeDebuggerWords;
-  const { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, fileChange } = globalThis.RecodeDebuggerParts;
 
   const EFFECTS = {
     read_only: "Only reads",
@@ -61,7 +61,8 @@
           make("span", "dbg-room"),
           /^(?:turn|helper)$/.test(event.kind) && press("button tiny", () => { void hands.totals(event); }, "Its totals"),
           press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat"),
-          press("button tiny", () => { void goBack(seat, event); }, "Go back…")),
+          press("button tiny", () => { void goBack(seat, event); }, "Go back…"),
+          press("button tiny", () => { void hands.fork(event); }, "Fork from here…")),
         ...(about ? [make(isCode ? "code" : "p", "dbg-about", about)] : []),
         ...(led.length ? [chain] : []),
       );
@@ -123,28 +124,14 @@
 
     function change(seat, file) {
       const what = CHANGES[file.what] ?? (file.times > 1 ? `Changed ${file.times} times` : "");
-      const body = make("div", "dbg-change-body");
-      const it = make("details", "dbg-change", make("summary", "", make("code", "", file.path), make("span", "dbg-row-facts", what)), body);
-      it.addEventListener("toggle", async () => {
-        if (!it.open || body.childNodes.length) return;
-        body.append(text("Reading"));
-        try {
-          const [said] = await Promise.all([
-            seat.thread.ask(`/events/${file.event}/change?path=${encodeURIComponent(file.path)}`), loadPart("diff-view", { hasStyle: true }),
-          ]);
-          const modes = said.modes?.[0] !== said.modes?.[1] && said.file?.status === "M" ? `Permissions ${said.modes.join(" to ")}` : "";
-          body.replaceChildren(
-            ...(said.unknown ? [text(`What changed cannot be shown. ${said.why}`)] : []),
-            ...(said.file ? [globalThis.RecodeDiff.draw(said.file, {})] : []),
-            ...(said.file && !said.is_whole ? [text("Recodeing kept only a part of this file, so the lines can be incomplete.")] : []),
-            ...(modes ? [text(modes)] : []),
-            make("div", "dbg-change-actions", press("button tiny", () => { void goBack(seat, seat.picked, file.path); }, "Put it back…")),
-          );
-        } catch (error) {
-          body.replaceChildren(text(`This could not be read. ${error.message}`));
-        }
-      });
-      return it;
+      return fileChange(file.path, what, () => seat.thread.ask(`/events/${file.event}/change?path=${encodeURIComponent(file.path)}`), { after: (said) => {
+        const modes = said.modes?.[0] !== said.modes?.[1] && said.file?.status === "M" ? `Permissions ${said.modes.join(" to ")}` : "";
+        return [
+          ...(said.file && !said.is_whole ? [text("Recodeing kept only a part of this file, so the lines can be incomplete.")] : []),
+          ...(modes ? [text(modes)] : []),
+          make("div", "dbg-change-actions", press("button tiny", () => { void goBack(seat, seat.picked, file.path); }, "Put it back…")),
+        ];
+      } });
     }
 
     function input(said, whole) {

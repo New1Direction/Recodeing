@@ -17,9 +17,9 @@
   /** How long to wait before a line that dropped is opened again, in milliseconds. */
   const WAITS = [1_000, 2_000, 5_000];
 
-  /** What the server says about a chat, or an error with its own words. */
-  async function ask(take, rest, { signal, method = "GET", body } = {}) {
-    const response = await fetch(`/api/debugger/threads/${encodeURIComponent(take)}${rest}`, {
+  /** What the server says at an address, or an error with its own words. */
+  async function call(address, { signal, method = "GET", body } = {}) {
+    const response = await fetch(`/api/debugger${address}`, {
       method, signal, credentials: "same-origin", headers: apiHeaders(Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}),
     });
     let said;
@@ -31,6 +31,10 @@
     if (response.ok && said !== undefined) return said;
     throw Object.assign(new Error(said?.message || `Recodeing answered with ${response.status}.`), { code: said?.error, status: response.status, said });
   }
+
+  const placeOf = (take) => `/threads/${encodeURIComponent(take)}`;
+  /** What the server says about a chat. */
+  const ask = (take, rest, more) => call(`${placeOf(take)}${rest}`, more);
 
   /** Reads the messages of a stream as they come, until it ends. */
   async function listen(response, hear) {
@@ -47,6 +51,22 @@
         const data = message.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n");
         if (data.trim()) hear(JSON.parse(data));
       }
+    }
+  }
+
+  /** Hears what is said at an address until `signal` ends it. A line that dropped is opened again. */
+  async function follow(address, hear, signal, waits = WAITS) {
+    for (let tries = 0; !signal.aborted; tries += 1) {
+      try {
+        const response = await fetch(`/api/debugger${address}`, { credentials: "same-origin", headers: apiHeaders(), signal });
+        // This does not get better by asking again.
+        if (response.status === 403 || response.status === 404) return;
+        if (response.ok) await listen(response, (said) => { tries = 0; hear(said); });
+      } catch {
+        // The line dropped. What was missed comes with the next one.
+      }
+      if (signal.aborted) return;
+      await new Promise((done) => setTimeout(done, waits[Math.min(tries, waits.length - 1)]));
     }
   }
 
@@ -237,22 +257,10 @@
       },
 
       /** Hears what is new until `close()`. */
-      async follow({ waits = WAITS } = {}) {
+      async follow({ waits } = {}) {
         line?.abort();
-        const mine = new AbortController();
-        line = mine;
-        for (let tries = 0; !mine.signal.aborted; tries += 1) {
-          try {
-            const response = await fetch(`/api/debugger/threads/${encodeURIComponent(take)}/live`, { credentials: "same-origin", headers: apiHeaders(), signal: mine.signal });
-            // This does not get better by asking again.
-            if (response.status === 403 || response.status === 404) return;
-            if (response.ok) await listen(response, (said) => { tries = 0; hear(said); });
-          } catch {
-            // The line dropped. What was missed comes with the next one.
-          }
-          if (mine.signal.aborted) return;
-          await new Promise((done) => setTimeout(done, waits[Math.min(tries, waits.length - 1)]));
-        }
+        line = new AbortController();
+        await follow(`${placeOf(take)}/live`, hear, line.signal, waits);
       },
       close() {
         line?.abort();
@@ -262,5 +270,5 @@
     return thread;
   }
 
-  globalThis.RecodeDebuggerData = { threadOf, ask, PAGE };
+  globalThis.RecodeDebuggerData = { threadOf, ask, call, follow, placeOf, PAGE };
 })();

@@ -14,7 +14,7 @@ const T = 1_798_000_000_000_000;
 const at = (ms) => T + ms * 1000;
 const PARTS = [
   "debugger", "debugger-time", "debugger-words", "debugger-data", "debugger-dock", "debugger-lanes", "debugger-list", "debugger-parts", "debugger-step",
-  "debugger-context", "debugger-profile", "debugger-problems", "debugger-moment", "diff-view",
+  "debugger-context", "debugger-profile", "debugger-problems", "debugger-moment", "debugger-fork", "debugger-branches", "debugger-branch", "debugger-compare", "debugger-bring", "diff-view",
 ];
 
 /** A step as the server tells it in full. The times are milliseconds after the chat began. */
@@ -84,7 +84,11 @@ const slim = (event) => [
 const madeUp = new Set();
 after(() => assert.deepEqual([...madeUp], [], "the made-up server says what the real one never says"));
 
+/** The routes of branches, which the server of this branch of the work does not have yet. TODO: the real answers. */
+const PLANNED = /^\/(?:fork|branches)\b/;
+
 function check(route, said, place = "") {
+  if (PLANNED.test(route.replace(/^[A-Z]+ /, ""))) return;
   const known = ANSWERS[route]?.[place]?.split("|") ?? [];
   if (known.includes("any") || said === null) return;
   const word = Array.isArray(said) ? "array" : typeof said;
@@ -92,6 +96,25 @@ function check(route, said, place = "") {
   if (!isEvent && !known.includes(word)) madeUp.add(`${route} ${place || "itself"}: ${word}, and not ${known.join(" or ") || "known at all"}`);
   else if (word === "array") for (const one of said) check(route, one, `${place}[]`);
   else if (word === "object") for (const [name, one] of Object.entries(said)) if (one !== undefined) check(isEvent ? "event" : route, one, `${isEvent ? "" : place}.${name}`);
+}
+
+/** A line that stays open, on which the server says something now and then. It is kept in `lines`. */
+function openLine(lines, signal) {
+  let put;
+  const stream = new ReadableStream({ start: (controller) => { put = controller; } });
+  const line = { isClosed: false, say: (said) => put.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(said)}\n\n`)) };
+  signal.addEventListener("abort", () => { line.isClosed = true; put.error(new Error("aborted")); });
+  lines.push(line);
+  return { ok: true, status: 200, body: stream };
+}
+
+/** An answer as `fetch` gives it. `said` is what a test made up, and `{ code_, said_ }` one that is not a plain 200. */
+function answered(method, route, said) {
+  const code = said?.code_ ?? 200;
+  const kept = method === "GET" || !ANSWERS[`${method} ${route}`] ? route : `${method} ${route}`;
+  if (code < 300) check(kept, said?.said_ ?? said);
+  else if (ANSWERS[`${kept} ${code}`]) check(`${kept} ${code}`, said.said_);
+  return { ok: code < 400, status: code, json: async () => structuredClone(said?.said_ ?? said) };
 }
 
 /** What the server knows of a chat. `more` answers what comes after the chat's own address, by the beginning of that. */
@@ -139,23 +162,13 @@ function recorded(events = STEPS, more = {}) {
   it.answer = async (rest, { method = "GET", signal, body } = {}) => {
     const { pathname, searchParams } = new URL(rest, "http://localhost/");
     if (it.refuses) return { ok: false, status: it.refuses.status, json: async () => it.refuses.said };
-    if (rest === "/live") {
-      let put;
-      const stream = new ReadableStream({ start: (controller) => { put = controller; } });
-      const line = { isClosed: false, say: (said) => put.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(said)}\n\n`)) };
-      signal.addEventListener("abort", () => { line.isClosed = true; put.error(new Error("aborted")); });
-      it.streams.push(line);
-      return { ok: true, status: 200, body: stream };
-    }
+    if (rest === "/live") return openLine(it.streams, signal);
     const [, part, id = ""] = pathname.match(/^\/?((?:[a-z]+\/)?)(.*)$/);
     const name = part ? `/${part}` : `/${id}`.replace(/^\/$/, "");
     const how = Object.keys(it.answers).filter((one) => pathname === (one || "/") || (one.endsWith("/") && pathname.startsWith(one))).sort((a, b) => b.length - a.length)[0] ?? name;
-    const said = await it.answers[how]?.(Object.fromEntries(searchParams), decodeURIComponent(pathname.slice(how.length)), { method, body: body ? JSON.parse(body) : undefined });
-    const code = said?.code_ ?? 200;
-    const route = pathname.replace(/^\/$/, "").replace(/\/\d+/, "/*");
-    if (code === 200) check(route, said);
-    else if (ANSWERS[`${route} ${code}`]) check(`${route} ${code}`, said.said_);
-    return { ok: code < 400, status: code, json: async () => structuredClone(said?.said_ ?? said) };
+    const said = await it.answers[how]?.(Object.fromEntries(searchParams), decodeURIComponent(pathname.slice(how.length)), { method, signal, body: body ? JSON.parse(body) : undefined });
+    if (said?.body instanceof ReadableStream) return said;
+    return answered(method, pathname.replace(/^\/$/, "").replace(/\/\d+/, "/*"), said);
   };
   /** Something happens in the chat, and the server tells it. */
   it.goesOn = (...news) => {
@@ -188,13 +201,18 @@ const SAID = [
 ];
 
 /** The page with that chat. `threads` is what is recorded, by the saved id of the chat: `tk_a` is on the screen. */
-async function withChat({ threads = { tk_a: recorded() }, said = SAID, take = "tk_a", answers } = {}) {
+async function withChat({ threads = { tk_a: recorded() }, said = SAID, take = "tk_a", answers, branches = null } = {}) {
   const page = openPage({ answers });
   const asked = [];
   const loaded = [];
   const { fetch } = page.page;
   page.page.fetch = async (where, more = {}) => {
     const [, id, rest] = String(where).match(/^\/api\/debugger\/threads\/([^/?]+)(.*)$/) ?? [];
+    const [, ofBranches] = String(where).match(/^\/api\/debugger(\/branches\/.*)$/) ?? [];
+    if (ofBranches) {
+      asked.push(`${more.method ?? "GET"} ${ofBranches}`);
+      return branches.answer(ofBranches, more);
+    }
     if (!id) return fetch(where, more);
     asked.push(`${more.method ?? "GET"} ${rest}`);
     const thread = threads[id];
@@ -256,4 +274,4 @@ async function withChat({ threads = { tk_a: recorded() }, said = SAID, take = "t
   };
 }
 
-module.exports = { MODEL, SAID, STEPS, T, at, difference, line, message, profile, recorded, request, saying, share, step, withChat };
+module.exports = { MODEL, SAID, STEPS, T, answered, at, difference, line, message, openLine, profile, recorded, request, saying, share, step, withChat };
