@@ -144,6 +144,9 @@ async fn launch_walkaway(
             );
         }
     };
+    if let Err(why) = state.labs.walkaway().check_store() {
+        return json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": why }));
+    }
     let project = state.current_project();
     let named = req.project_root.as_deref().map(str::trim);
     let folder = named.filter(|name| !name.is_empty()).map(PathBuf::from);
