@@ -15,6 +15,7 @@
 use crate::checked_history::{CheckedHistory, Digest, Seen};
 use crate::turn_undo::TurnUndoGuard;
 use crate::*;
+use recode_debugger::sort::Sort;
 use recode_debugger::trace::{Added, Cause, End, Kept, Rest, Trace, What};
 use recode_debugger::workspace::Workspace;
 use recode_debugger::{bodies, label};
@@ -86,6 +87,8 @@ impl Caller {
 pub(crate) struct Ended {
     state: End,
     code: Option<String>,
+    /// Whether the tool gave only a part of what it had.
+    is_cut: bool,
     /// When it began to run, for one that waited for others.
     since: Option<u64>,
     at: u64,
@@ -265,15 +268,17 @@ impl Recorder {
     /// A message that this request has and the last one had not.
     fn added(&self, message: &Message, seen: &Seen) -> Added<'static> {
         let id = message.id.to_string().into();
+        let sort = Sort::of(message);
         // The conversation has those of the main agent.
         if self.helper.is_some()
             && let Ok(text) = serde_json::to_vec(&without_thoughts(message))
         {
             let digest = bodies::digest(&text);
             let at = self.trace.keep(&digest, &text);
-            return Added(digest.into(), id, text.len() as u64, at);
+            return Added(digest.into(), id, text.len() as u64, sort, at);
         }
-        Added(hex::encode(seen.digest).into(), id, seen.bytes, None)
+        let digest = hex::encode(seen.digest).into();
+        Added(digest, id, seen.bytes, sort, None)
     }
 
     /// What a request carries beside its messages, in full when it is not what the last one carried.
@@ -281,6 +286,7 @@ impl Recorder {
         let mut rest = Rest {
             digest: digest.map(hex::encode).unwrap_or_default().into(),
             system: None,
+            parts: Vec::new(),
             tools: None,
             settings: None,
         };
@@ -292,6 +298,7 @@ impl Recorder {
                 Some(Kept(digest.into(), text.len() as u64, at))
             };
             rest.system = kept(serde_json::to_vec(&request.system));
+            rest.parts = crate::agent::parts_of(request);
             rest.tools = kept(serde_json::to_vec(&request.tools));
             rest.settings = Some(settings(request));
         }
@@ -388,6 +395,7 @@ impl Recorder {
         Ended {
             state,
             code,
+            is_cut: is_cut(output),
             since: times.map(|times| times.0),
             at: times.map_or_else(|| self.trace.now(), |times| times.1),
         }
@@ -405,6 +413,7 @@ impl Recorder {
             state: ended.state,
             code: ended.code.map(Into::into),
             bytes,
+            cut: ended.is_cut,
             since: ended.since,
             at: is_late.then_some(ended.at),
         });
@@ -420,6 +429,7 @@ impl Recorder {
         let ended = Ended {
             state,
             code: Some(error.code().to_owned()),
+            is_cut: false,
             since: None,
             at: self.trace.now(),
         };
@@ -494,6 +504,27 @@ fn name_of(stop: &StopReason) -> String {
     let stop = serde_json::to_value(stop).unwrap_or_default();
     let name = stop["reason"].as_str().unwrap_or_default();
     name.to_owned()
+}
+
+/// Whether a tool says that it gave only a part of what it had: beside its answer, or in the last line of it.
+fn is_cut(output: &ToolOutput) -> bool {
+    let data = output.data.as_object();
+    let is_said = data.into_iter().flatten().any(|(name, value)| {
+        let is_about_it = name == "truncated" || name.ends_with("_truncated");
+        is_about_it && value.as_bool() == Some(true)
+    });
+    let last = |text: &str| {
+        let line = text.trim_end().rsplit('\n').next().unwrap_or_default();
+        line.starts_with('[')
+            && ["Continue with offset=", "truncated", "omitted"]
+                .iter()
+                .any(|mark| line.contains(mark))
+    };
+    is_said
+        || output
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Text { text } if last(text)))
 }
 
 /// How a call ended, by what its answer says, and why when it did not end well.

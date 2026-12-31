@@ -246,6 +246,8 @@ fn git_is_asked_when_it_forgot_its_trees_and_too_many_files_would_be_named() {
     place.write("src/deep/y", "other");
     place.write("new", "x");
     fs::remove_file(place.top().join("web/z")).unwrap();
+    // Git may remember the tree of a folder in which nothing changed. It forgets one that was taken out of its list.
+    place.git(&["rm", "-rq", "--cached", "many"]);
     place.git(&["add", "-A"]);
     // The project's settings are not read. No Git would work with these.
     let settings = place.top().join(".git/config");

@@ -28,6 +28,8 @@ pub struct Call {
     pub since: Option<u64>,
     /// Why, for one that did not end well.
     pub code: Option<String>,
+    /// Whether the model was shown only a part of what came back.
+    pub is_cut: Option<bool>,
 }
 
 /// A process that a call started, beside its event. What nobody measured is `None`.
@@ -46,6 +48,8 @@ pub struct RestOf {
     /// The same in two requests with the same instructions, tools and settings.
     pub digest: String,
     pub system: Option<Body>,
+    /// What each part of the instructions is about, in a word.
+    pub parts: Vec<String>,
     pub tools: Option<Body>,
     /// The model, the limits and the settings, as JSON.
     pub settings: Option<String>,
@@ -63,10 +67,16 @@ fn body(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<Body>> {
     }))
 }
 
+/// The words of a list as it is stored.
+fn names(list: Option<String>) -> Vec<String> {
+    let list = list.as_deref().map(serde_json::from_str);
+    list.and_then(std::result::Result::ok).unwrap_or_default()
+}
+
 impl Index {
     /// What is known about a call.
     pub fn call(&self, event: i64) -> Result<Option<Call>> {
-        let sql = "SELECT effect, input, bytes, since, code FROM calls WHERE event = ?1";
+        let sql = "SELECT effect, input, bytes, since, code, is_cut FROM calls WHERE event = ?1";
         let mut read = self.db.prepare_cached(sql)?;
         let found = read.query_row([event], |row| {
             Ok(Call {
@@ -79,6 +89,7 @@ impl Index {
                 bytes: row.get(2)?,
                 since: row.get(3)?,
                 code: row.get(4)?,
+                is_cut: row.get(5)?,
             })
         });
         Ok(found.optional()?)
@@ -101,7 +112,7 @@ impl Index {
     /// What a request carried beside its messages. `None` when nobody recorded it.
     pub fn rest(&self, event: i64) -> Result<Option<RestOf>> {
         let sql = "SELECT o.digest, o.system, o.system_bytes, o.system_at, o.tools, o.tools_bytes, o.tools_at, \
-                     o.settings FROM requests AS r JOIN rests AS o ON o.id = r.rest WHERE r.event = ?1";
+                     o.settings, o.parts FROM requests AS r JOIN rests AS o ON o.id = r.rest WHERE r.event = ?1";
         let mut read = self.db.prepare_cached(sql)?;
         let found = read.query_row([event], |row| {
             Ok(RestOf {
@@ -109,6 +120,7 @@ impl Index {
                 system: body(row, 1)?,
                 tools: body(row, 4)?,
                 settings: row.get(7)?,
+                parts: names(row.get(8)?),
             })
         });
         Ok(found.optional()?)

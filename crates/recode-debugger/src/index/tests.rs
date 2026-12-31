@@ -1,8 +1,10 @@
 mod asked;
+mod context;
 mod detail;
 
 use super::*;
 use crate::event::{Crowd, Event, Kind, Lane, State};
+use crate::sort::Sort;
 use crate::trace::{Added, Cause, Change, End, Held, Rest, VERSION, What};
 use recode_core::{Block, Channel, Effect, Message, ModelRef, RunId, StopReason, Usage};
 use recode_store::{
@@ -142,13 +144,22 @@ fn request<'a>(id: &'a str, run: &'a str, step: u32, same: u32, added: &[&'a str
         rest: Rest {
             digest: "rest".into(),
             system: None,
+            parts: Vec::new(),
             tools: None,
             settings: None,
         },
         same,
         added: added
             .iter()
-            .map(|id| Added(format!("digest of {id}").into(), (*id).into(), 10, None))
+            .map(|id| {
+                Added(
+                    format!("digest of {id}").into(),
+                    (*id).into(),
+                    10,
+                    Sort::You,
+                    None,
+                )
+            })
             .collect(),
         window: Some(1000),
     }
@@ -171,6 +182,7 @@ fn ended(id: &str, state: End) -> What<'_> {
         state,
         code: None,
         bytes: None,
+        cut: false,
         since: None,
         at: None,
     }

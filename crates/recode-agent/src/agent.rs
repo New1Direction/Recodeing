@@ -18,6 +18,7 @@ mod refusal;
 pub(crate) use refusal::DIFFERENT_MODEL;
 mod reply;
 mod request;
+pub(crate) use request::parts_of;
 mod results;
 mod run_turn;
 mod search_room;

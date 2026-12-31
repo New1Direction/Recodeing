@@ -113,6 +113,7 @@ impl Chat {
             rest: crate::trace::Rest {
                 digest: "r".into(),
                 system: None,
+                parts: Vec::new(),
                 tools: None,
                 settings: None,
             },
@@ -150,6 +151,7 @@ impl Chat {
             state: End::Done,
             code: None,
             bytes: None,
+            cut: false,
             since: None,
             at: None,
         });

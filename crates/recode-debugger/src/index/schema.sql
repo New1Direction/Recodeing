@@ -116,6 +116,8 @@ CREATE TABLE rests (
     system   TEXT,
     system_bytes INTEGER,
     system_at INTEGER,
+    -- What each part of the instructions is about, as a list in JSON.
+    parts    TEXT,
     tools    TEXT,
     tools_bytes INTEGER,
     tools_at INTEGER,
@@ -130,6 +132,7 @@ CREATE TABLE links (
     digest  TEXT NOT NULL,
     message TEXT NOT NULL,
     bytes   INTEGER NOT NULL,
+    sort    INTEGER NOT NULL,
     -- Where the text begins. NULL when only the conversation has it.
     at      INTEGER
 ) STRICT;
@@ -143,7 +146,9 @@ CREATE TABLE calls (
     bytes  INTEGER,
     -- When it began to run, for one that waited until others were done.
     since  INTEGER,
-    code   TEXT
+    code   TEXT,
+    -- Whether the model was shown only a part of what came back. NULL when nobody recorded that.
+    is_cut INTEGER
 ) STRICT;
 
 CREATE TABLE commands (

@@ -6,7 +6,8 @@ use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
 use recode_core::{Answer, CancellationToken, Message, ModelRequest, TakeId, Usage};
 use recode_debugger::event::{Event, Kind, State};
-use recode_debugger::index::{Filter, Index};
+use recode_debugger::index::{Filter, Index, Piece, Source};
+use recode_debugger::sort::{GUIDANCE_MARKERS, Sort};
 use recode_debugger::{bodies, folder};
 use recode_llm::{MockError, MockProvider, MockRule, MockScript, MockStep};
 use recode_store::Store;
@@ -649,4 +650,65 @@ async fn nothing_that_looks_like_a_credential_is_recorded() {
         looked_at += 1;
     }
     assert!(looked_at >= 3, "the recording, its texts and the index");
+}
+
+#[tokio::test]
+async fn what_the_model_was_given_is_named_and_proved() {
+    let long = "word ".repeat(40);
+    let bench = bench(vec![
+        MockStep::tool("read_file", json!({"path": "a.txt", "limit": 1}))
+            .tool_call("read_file", json!({"path": "long.txt", "limit": 2})),
+        MockStep::text("Done."),
+    ]);
+    fs::write(bench.root.join("long.txt"), format!("{long}\n").repeat(9)).unwrap();
+    fs::write(bench.root.join("AGENTS.md"), "Use tabs.\n").unwrap();
+    let (mut agent, take) = bench.agent(None).await;
+    let dirs = Dirs {
+        home: bench.home.clone(),
+        config: bench.home.join("config"),
+        data: bench.home.join("data"),
+        cache: bench.home.join("cache"),
+    };
+    agent.load_guidance_book(dirs).await.unwrap();
+    agent.turn("Read the files", |_| {}).await.unwrap();
+    let index = bench.index(&take);
+    let events = events(&index);
+    let requests = of(&events, Kind::Request);
+    let carried = index
+        .carried(&bench.store, requests[1].id)
+        .unwrap()
+        .unwrap();
+    let sorts: Vec<Sort> = carried.messages.iter().map(|sent| sent.sort).collect();
+    assert_eq!(
+        sorts,
+        [Sort::You, Sort::Guidance, Sort::Reply, Sort::Results]
+    );
+    let items = index.items(&bench.store, &carried, 0, 10, 10_000).unwrap();
+    assert!(items.iter().all(|item| item.source == Source::Sent));
+    let Piece::Text { text, .. } = &items[1].pieces[0] else {
+        panic!("{:?}", items[1])
+    };
+    assert!(text.starts_with(GUIDANCE_MARKERS[0]) && text.contains("Use tabs."));
+    let cut = |piece: &Piece| match piece {
+        Piece::Result { tool, is_cut, .. } => (tool.clone().unwrap(), *is_cut),
+        _ => panic!("{piece:?}"),
+    };
+    let cut: Vec<_> = items[3].pieces.iter().map(cut).collect();
+    assert_eq!(
+        cut,
+        [
+            ("read_file".to_owned(), Some(false)),
+            ("read_file".to_owned(), Some(true))
+        ]
+    );
+    let given = index.given(carried.rest.as_ref().unwrap());
+    let sent = &bench.provider.requests()[1];
+    let parts = given.instructions.unwrap();
+    let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+    let told: Vec<&str> = sent.system.iter().map(|part| part.text.as_str()).collect();
+    assert_eq!(texts, told);
+    let names: Vec<&str> = parts.iter().map(|part| part.name.as_str()).collect();
+    assert_eq!(names, ["core", "project_root", "round_trips"]);
+    let tools = given.tools.unwrap();
+    assert_eq!(tools.len(), sent.tools.len());
 }

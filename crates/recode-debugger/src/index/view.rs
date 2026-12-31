@@ -3,6 +3,7 @@
 use super::write::{CROWD, LEVELS, ROWS, mark};
 use super::{Body, Index, Result};
 use crate::event::{Crowd, Event, Kind, Lane, State};
+use crate::sort::Sort;
 use recode_core::Usage;
 use rusqlite::types::{ToSql, Value};
 use rusqlite::{OptionalExtension as _, Row, params, params_from_iter};
@@ -72,6 +73,7 @@ pub struct Sent {
     /// The same in two requests when it is the same message in the same place.
     pub link: i64,
     pub message: String,
+    pub sort: Sort,
     pub body: Body,
 }
 
@@ -423,15 +425,16 @@ impl Index {
             .prepare_cached(sql)?
             .query_row([event], |row| row.get(0))
             .optional()?;
-        let mut read = self
-            .db
-            .prepare_cached("SELECT up, message, digest, bytes, at FROM links WHERE id = ?1")?;
+        let mut read = self.db.prepare_cached(
+            "SELECT up, message, digest, bytes, at, sort FROM links WHERE id = ?1",
+        )?;
         let (mut sent, mut at) = (Vec::new(), tip.flatten());
         while let Some(link) = at {
             let (up, message) = read.query_row([link], |row| {
                 let message = Sent {
                     link,
                     message: row.get(1)?,
+                    sort: Sort::from_number(row.get(5)?).unwrap_or(Sort::Note),
                     body: Body {
                         digest: row.get(2)?,
                         bytes: row.get(3)?,

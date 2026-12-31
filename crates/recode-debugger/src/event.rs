@@ -25,6 +25,8 @@ macro_rules! numbered {
     };
 }
 
+pub(crate) use numbered;
+
 numbered! {
     /// What an event is.
     Kind {

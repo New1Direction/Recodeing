@@ -12,6 +12,7 @@ fn a_call_that_waited_and_ended_early_has_its_true_times() {
         state,
         code: (state == End::Failed).then(|| "not_found".into()),
         bytes: Some(7),
+        cut: true,
         since,
         at,
     };
@@ -167,6 +168,7 @@ fn the_texts_of_a_request_can_be_read_back() {
         let rest = Rest {
             digest: "all of it".into(),
             system: Some(kept(&system, texts[0])),
+            parts: vec!["core".into()],
             tools: Some(kept(&tools, texts[1])),
             settings: Some(serde_json::json!({"model": "mock/one"})),
         };
@@ -175,12 +177,14 @@ fn the_texts_of_a_request_can_be_read_back() {
             told.clone().into(),
             "ms_1".into(),
             texts[2].len() as u64,
+            Sort::You,
             at,
         )];
         trace.note(with("rn_1.1", 0, added, rest));
         let same = Rest {
             digest: "all of it".into(),
             system: None,
+            parts: Vec::new(),
             tools: None,
             settings: None,
         };
@@ -195,6 +199,7 @@ fn the_texts_of_a_request_can_be_read_back() {
     for request in requests {
         let rest = index.rest(request.id).unwrap().unwrap();
         assert_eq!(rest.digest, "all of it");
+        assert_eq!(rest.parts, ["core"]);
         assert_eq!(rest.settings.as_deref(), Some(r#"{"model":"mock/one"}"#));
         assert_eq!(index.text(&rest.system.unwrap()).unwrap(), texts[0]);
         assert_eq!(index.text(&rest.tools.unwrap()).unwrap(), texts[1]);

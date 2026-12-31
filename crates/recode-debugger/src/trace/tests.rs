@@ -59,6 +59,7 @@ fn what_is_noted_is_there_at_once_and_in_order() {
         state: End::Failed,
         code: None,
         bytes: Some(12),
+        cut: true,
         since: None,
         at: None,
     });
@@ -75,6 +76,7 @@ fn what_is_noted_is_there_at_once_and_in_order() {
             state: End::Failed,
             code: None,
             bytes: Some(12),
+            cut: true,
             since: None,
             at: None,
         }

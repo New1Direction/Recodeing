@@ -249,6 +249,7 @@ impl Writer<'_> {
                 state,
                 code,
                 bytes,
+                cut,
                 since,
                 at: before,
             } => {
@@ -256,9 +257,9 @@ impl Writer<'_> {
                 if let Some(event) = self.end(&id, at, state_of(state))? {
                     self.db
                         .prepare_cached(
-                            "UPDATE calls SET bytes = ?2, since = ?3, code = ?4 WHERE event = ?1",
+                            "UPDATE calls SET bytes = ?2, since = ?3, code = ?4, is_cut = ?5 WHERE event = ?1",
                         )?
-                        .execute(params![event, bytes, since, code])?;
+                        .execute(params![event, bytes, since, code, cut])?;
                 }
             }
             What::Helper {
@@ -535,14 +536,15 @@ impl Writer<'_> {
         let (system, tools) = (rest.system.as_ref(), rest.tools.as_ref());
         self.db
             .prepare_cached(
-                "INSERT INTO rests (digest, system, system_bytes, system_at, tools, tools_bytes, tools_at, settings) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO rests (digest, system, system_bytes, system_at, parts, tools, tools_bytes, tools_at, \
+                   settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?
             .execute(params![
                 rest.digest,
                 system.map(|kept| &kept.0),
                 system.map(|kept| kept.1),
                 system.and_then(|kept| kept.2),
+                system.map(|_| serde_json::json!(rest.parts).to_string()),
                 tools.map(|kept| &kept.0),
                 tools.map(|kept| kept.1),
                 tools.and_then(|kept| kept.2),
@@ -574,14 +576,22 @@ impl Writer<'_> {
             None => 0,
             Some(tip) => self.depth(tip)?,
         };
-        for Added(digest, message, bytes, at) in added {
+        for Added(digest, message, bytes, sort, at) in added {
             depth += 1;
             self.db
                 .prepare_cached(
-                    "INSERT INTO links (up, depth, digest, message, bytes, at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO links (up, depth, digest, message, bytes, sort, at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 )?
-                .execute(params![tip, depth, digest, message, bytes, at])?;
+                .execute(params![
+                    tip,
+                    depth,
+                    digest,
+                    message,
+                    bytes,
+                    sort.number(),
+                    at
+                ])?;
             tip = Some(self.db.last_insert_rowid());
         }
         Ok(tip)

@@ -11,6 +11,7 @@
 //! | [`checkout`] | What a Git checkout says about itself, without running Git |
 //! | [`workspace`] | The project's files as a turn begins, and what each call changes |
 //! | [`event`] | One event as the timeline has it |
+//! | [`sort`] | What a message in a request is |
 //! | [`index`] | All events of a conversation, from its recording and its journal, ready to be looked at |
 //!
 //! Nothing here runs a tool, sends a request or writes into a project.
@@ -26,6 +27,7 @@ pub mod contents;
 pub mod event;
 pub mod index;
 pub mod label;
+pub mod sort;
 pub mod trace;
 pub mod workspace;
 

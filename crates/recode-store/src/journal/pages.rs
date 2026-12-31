@@ -26,6 +26,8 @@ pub struct MessageMark {
     pub kind: String,
     /// When it was stored, in milliseconds since the Unix epoch.
     pub created_ms: u64,
+    /// How long its JSON is.
+    pub bytes: u64,
 }
 
 impl Store {
@@ -75,7 +77,7 @@ impl Store {
     ) -> Result<Vec<MessageMark>> {
         self.read(|conn| {
             let mut statement = conn.prepare_cached(
-                "SELECT seq, id, role = 'user', kind, created_ms FROM messages \
+                "SELECT seq, id, role = 'user', kind, created_ms, octet_length(body) FROM messages \
                  WHERE take_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
             )?;
             let mut rows = statement.query(params![take.as_str(), after_seq, limit])?;
@@ -87,6 +89,7 @@ impl Store {
                     is_user: row.get(2)?,
                     kind: row.get(3)?,
                     created_ms: row.get(4)?,
+                    bytes: row.get(5)?,
                 });
             }
             Ok(marks)

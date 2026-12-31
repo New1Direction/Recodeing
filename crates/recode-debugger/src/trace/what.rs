@@ -1,5 +1,6 @@
 //! The kinds of events, and what each says.
 
+use crate::sort::Sort;
 use recode_core::Usage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,13 +32,15 @@ pub enum Cause {
     Person,
 }
 
-/// A message that a request carries and the one before it did not: its digest, its id, how long its JSON is, and where
-/// that begins among the [`crate::bodies`]. The last is left out for a message that the conversation itself has.
+/// A message that a request carries and the one before it did not: its digest, its id, how long its JSON is, what it is,
+/// and where its text begins among the [`crate::bodies`]. The last is left out for a message that the conversation
+/// itself has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Added<'a>(
     pub Text<'a>,
     pub Text<'a>,
     pub u64,
+    pub Sort,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub Option<u64>,
 );
 
@@ -57,6 +60,9 @@ pub struct Rest<'a> {
     /// The instructions and the tool list. All three are left out when this actor's last request had the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<Kept<'a>>,
+    /// What each part of the instructions is about, in a word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Text<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Kept<'a>>,
     /// What is left of it: the model, the limits and the other settings, by the names that a request has for them.
@@ -235,6 +241,9 @@ pub enum What<'a> {
         /// How much the model is shown of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bytes: Option<u64>,
+        /// Whether that is only a part, because the whole was too long.
+        #[serde(default, skip_serializing_if = "is_false")]
+        cut: bool,
         /// When it began to run, for one that waited until others were done.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
@@ -313,4 +322,8 @@ pub enum What<'a> {
 
 fn is_zero(number: &u64) -> bool {
     *number == 0
+}
+
+fn is_false(it: &bool) -> bool {
+    !it
 }
