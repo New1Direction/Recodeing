@@ -115,6 +115,7 @@ impl Chat {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.history = history.in_place_of(&guard.history);
+        guard.is_wide = false;
         guard.end_turn();
         guard.told.clear();
         guard.active_take_id = take_id.clone();

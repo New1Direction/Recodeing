@@ -91,6 +91,9 @@ pub(super) async fn export_web_bundle(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    if let Some(refused) = super::super::refuse_home(&state) {
+        return refused;
+    }
     let project = state.current_project();
     let rep = super::super::ship_preflight::compute_preflight(&project).await;
     let is_overridden = query.allow_secret_override.unwrap_or(false);

@@ -89,6 +89,8 @@ struct LiveChildState {
     no_push: bool,
     unplugged: bool,
     active_take_id: Option<String>,
+    /// Something in this conversation is of the person's home folder, or of one that holds it. No guest gets it.
+    is_wide: bool,
     history: History,
     stream_thinking: String,
     stream_text: String,
@@ -249,8 +251,12 @@ impl Chat {
             guard.unplugged,
         );
         guard.choices.add_to(&mut args);
-        let agent = shared.agent_in(&shared.current_project());
-        let (mut cmd, _held) = agent.map_err(|_| {
+        let project = shared.current_project();
+        if shared.wide_at(&project).is_some() {
+            guard.is_wide = true;
+            guard.bus.drop_guests();
+        }
+        let (mut cmd, _held) = shared.agent_in(&project).map_err(|_| {
             "Could not start Recode: the project is gone, or a link took its place. Open it again."
         })?;
         guard.output = tool_stream_api::folder_of(shared, &self.id);

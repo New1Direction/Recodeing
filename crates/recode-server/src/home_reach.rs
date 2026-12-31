@@ -5,10 +5,13 @@
 //! Limits: for the routes that list, search, read, write, move and delete files. The places are those of
 //! [`recode_core::home_folder`] and of the gate's list of guarded files. In any other project nothing is refused here.
 
-use crate::Shared;
+use crate::{Shared, json_response};
+use axum::http::StatusCode;
+use axum::response::Response;
 use recode_core::home_folder::is_kept;
 use recode_gate::home_folder::{closed_files, forms};
 use recode_gate::{GateError, GuardedSet};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// What a route is about to do with a file.
@@ -62,6 +65,14 @@ impl HomeReach {
             "Programs on this computer run this file or read it as their settings, so it is not changed from your home folder. Open the folder it is in to change it.",
         )
     }
+}
+
+/// The answer to a request that would hand something of the open folder to others, when that is the person's home folder or
+/// holds it.
+pub(crate) fn refuse_to_share(state: &Shared, message: &str) -> Option<Response> {
+    state.wide()?;
+    let answer = json!({ "error": "home_folder", "message": message });
+    Some(json_response(state, StatusCode::CONFLICT, answer))
 }
 
 #[cfg(all(test, unix))]

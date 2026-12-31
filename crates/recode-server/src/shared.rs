@@ -97,7 +97,12 @@ impl Shared {
     /// Set when the open project is the person's home folder, or holds it. Nothing looks through such a folder: it takes
     /// long, and macOS asks the person about Photos, Contacts and other folders in it.
     pub(crate) fn wide(&self) -> Option<Wide> {
-        recode_ext::home_folder::wide(&self.current_project(), self.home_folder().as_deref())
+        self.wide_at(&self.current_project())
+    }
+
+    /// The same for `folder`.
+    pub(crate) fn wide_at(&self, folder: &Path) -> Option<Wide> {
+        recode_ext::home_folder::wide(folder, self.home_folder().as_deref())
     }
 
     /// Notes that a server of this dashboard listens on `port`, for as long as the record is kept: commands in

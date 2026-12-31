@@ -6,6 +6,7 @@ mod climb;
 mod commands;
 mod field;
 mod files;
+mod home_folder;
 mod models;
 mod page_files;
 mod parity;

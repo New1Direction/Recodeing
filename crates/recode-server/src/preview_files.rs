@@ -10,7 +10,6 @@
 use crate::Shared;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use recode_ext::home_folder;
 use recode_tools::{NoFile, PageFiles};
 use std::path::{Component, Path};
 
@@ -38,7 +37,7 @@ impl Refused {
                     (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
                     crate::preview_origin::who_may_frame_a_preview(state),
                 ],
-                "There is no preview while your home folder is open, because a previewed page could read everything in it. Open the folder of the app.",
+                "There is no preview of your home folder, because a previewed page could read everything in it. Open the folder of the app.",
             )
                 .into_response(),
             Self::Status(code) => crate::status_response(state, code),
@@ -48,7 +47,7 @@ impl Refused {
 
 /// The file that a page asked for by its path in `folder`, or why the page does not get it.
 pub(crate) fn read(state: &Shared, folder: &Path, asked: &Path) -> Result<Vec<u8>, Refused> {
-    match home_folder::wide(folder, state.home_folder().as_deref()) {
+    match state.wide_at(folder) {
         Some(_) => Err(Refused::HomeFolder),
         None => read_for_the_person(folder, asked),
     }

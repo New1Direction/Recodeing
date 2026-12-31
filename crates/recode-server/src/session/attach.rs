@@ -8,7 +8,8 @@
 //! with, and names the connection it had: what that one still brings is refused.
 //!
 //! A guest, who has a share link, is let into the chat that is open, whichever project that is in. When it is the person's
-//! home folder, or holds it, the link gives nothing: an agent there reads whatever is in it.
+//! home folder, or holds it, the link gives nothing: an agent there reads whatever is in it. A chat that was at work there
+//! lets no guest in either while the person leaves that folder, and nothing of it ever waits for one.
 //!
 //! # Limits
 //!
@@ -58,7 +59,10 @@ pub(super) const NOT_OPEN: Refused = (
 );
 
 /// It does not say which folder that is.
-const NOT_SHARED: &str = "This link does not work in the folder that is open now.";
+const NOT_SHARED: Refused = (
+    "closed",
+    "This link does not work in the folder that is open now.",
+);
 
 pub(super) const REPLACED: Refused = (
     "input_rejected",
@@ -107,12 +111,19 @@ impl Chat {
             let started = self.spawn_child_locked(&mut guard, shared, resume_id.as_deref());
             started.map_err(|message| ("error", message))?;
         }
+        let is_guest = role != crate::rbac::ShareRole::Owner;
+        if is_guest && guard.is_wide {
+            return Err(NOT_SHARED);
+        }
         let Some((sub_id, rx)) = guard.bus.subscribe() else {
             let message = "Too many concurrent subscribers attached to this session.";
             return Err(("error", message));
         };
         if wanted.rejoins {
             guard.bus.expect_anew(sub_id);
+        }
+        if is_guest {
+            guard.bus.is_for_guest(sub_id);
         }
         let (lines, resumed) = guard.history.for_page(wanted.seen);
         let mut ready = ready_now(
@@ -210,7 +221,7 @@ pub(super) async fn run_live_session(
         });
     }
     if !is_open_to(&state, role) {
-        return end_link(&mut socket, NOT_SHARED).await;
+        return end_link(&mut socket, NOT_SHARED.1).await;
     }
     let revocations = crate::rbac::subscribe_revocations();
     let chat = match &wanted.chat {
@@ -222,6 +233,9 @@ pub(super) async fn run_live_session(
     };
     let joined = match chat.join(&state, role, &wanted).await {
         Ok(joined) => joined,
+        // The person is leaving their home folder. The page tries again by itself, and gets the chat that comes next.
+        Err(NOT_SHARED) if is_open_to(&state, role) => return,
+        Err(NOT_SHARED) => return end_link(&mut socket, NOT_SHARED.1).await,
         Err((subtype, message)) => {
             // A page that asked for no chat by its name has to know which one it can try again.
             let told = event(subtype, json!({"message": message, "chat": chat.id}));
@@ -279,7 +293,7 @@ async fn pass_on(
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
                     if !is_open_to(state, role) {
-                        end_link(socket, NOT_SHARED).await;
+                        end_link(socket, NOT_SHARED.1).await;
                         break;
                     }
                     if !bus::share_is_active(state, share_id).await {
@@ -312,14 +326,20 @@ async fn pass_on(
             outgoing = rx.recv() => match outgoing {
                 Some(line) => {
                     if !is_open_to(state, role) {
-                        end_link(socket, NOT_SHARED).await;
+                        end_link(socket, NOT_SHARED.1).await;
                         break;
                     }
                     if is_for_page(&line) && !send(socket, line).await {
                         break;
                     }
                 }
-                None => break,
+                None => {
+                    // So it is for a guest when the home folder is opened.
+                    if !is_open_to(state, role) {
+                        end_link(socket, NOT_SHARED.1).await;
+                    }
+                    break;
+                }
             }
         }
     }

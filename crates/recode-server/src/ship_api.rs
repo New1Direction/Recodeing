@@ -10,6 +10,7 @@
 //! nothing is published or served until it is put right.
 
 use crate::chat_visuals_assets::app_db_api::{is_another_project, marked_slug};
+use crate::home_reach::refuse_to_share;
 use crate::state_reply::{Refusal, error_view};
 use crate::worktree_api::push;
 use crate::{Shared, api_authenticated, host_matches, json_response, secret_eq, status_response};
@@ -181,9 +182,19 @@ fn own_slug(published: &[PublishedAppRecord], suggested: &str, project: &Path) -
     }
 }
 
+/// A home folder has far more in it than an app, and a look through it takes long.
+fn refuse_home(state: &Shared) -> Option<Response> {
+    let why =
+        "Ship works on one project. Your home folder holds too much for it: open a folder in it.";
+    refuse_to_share(state, why)
+}
+
 async fn get_preflight(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if let Some(refused) = refuse_home(&state) {
+        return refused;
     }
     let project = state.current_project();
     let rep = compute_preflight(&project).await;
@@ -279,6 +290,9 @@ async fn publish_app(
         );
     };
 
+    if let Some(refused) = refuse_home(&state) {
+        return refused;
+    }
     let project = state.current_project();
     let rep = compute_preflight(&project).await;
     let is_overridden = req.allow_secret_override.unwrap_or(false);
@@ -627,6 +641,9 @@ async fn ship_git_pr(
         );
     }
 
+    if let Some(refused) = refuse_home(&state) {
+        return refused;
+    }
     let project = state.current_project();
     let work = match state.work_dir() {
         Ok(work) => work,

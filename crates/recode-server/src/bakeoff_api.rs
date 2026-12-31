@@ -749,6 +749,10 @@ fn serve_bakeoff_preview(
         "b" => &rec.variant_b.worktree_dir,
         _ => return status_response(state, StatusCode::BAD_REQUEST),
     };
+    // Its copies are elsewhere, and have the same files.
+    if state.wide_at(Path::new(&rec.project_path)).is_some() {
+        return crate::preview_files::Refused::HomeFolder.answer(state);
+    }
     serve_worktree_file(state, headers, id, side, wt_str, raw_rel)
 }
 

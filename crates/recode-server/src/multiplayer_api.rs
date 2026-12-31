@@ -7,6 +7,7 @@
 //! token or administrative endpoints.
 
 use crate::chat_visuals_assets::file_tour_api::{self, FileTourPayload};
+use crate::home_reach::refuse_to_share;
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -277,6 +278,8 @@ struct HostEntryInput {
     text: String,
 }
 
+const OF_HOME: &str = "Nothing is shared while your home folder is open, because an agent there can read everything in it. Open the folder of the project.";
+
 async fn create_room(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -291,6 +294,9 @@ async fn create_room(
     let Ok(req) = serde_json::from_slice::<CreateRoomReq>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
+    if let Some(refused) = refuse_to_share(&state, OF_HOME) {
+        return refused;
+    }
     let perm = match req.permission.as_deref() {
         Some("co_steer") => "co_steer",
         _ => "comment",
@@ -402,6 +408,9 @@ async fn sync_host_thread(
     let Ok(req) = serde_json::from_slice::<SyncThreadReq>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
+    if let Some(refused) = refuse_to_share(&state, OF_HOME) {
+        return refused;
+    }
     let range_opt = hub()
         .rooms
         .lock()
