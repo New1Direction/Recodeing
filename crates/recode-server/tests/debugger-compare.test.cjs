@@ -158,6 +158,38 @@ test("one that ends while it is compared is followed", async () => {
   assert.ok(page.asks.includes("GET /branches/br_1/4/changes?against=1"));
 });
 
+test("what is new of a branch takes nothing away from who compares it", async () => {
+  const at = (label, cost) => working(4, { doing: { kind: "tool", name: "execute_command", label }, totals: totals({ cost_micro_usd: cost }) });
+  const page = await compared([...TWO(), at("npm test", 1000)], {}, { state: "working" });
+  await page.choose(page.sides()[1], "4");
+  const parts = () => [...page.sides(), page.button("Bring 1 into the folder…"), page.sheet().querySelectorAll(".dbg-part").at(-1)];
+  const before = parts();
+  before[2].focus();
+  const asked = page.asks.length;
+  page.made.goesOn(group([...TWO(), at("npm run lint", 2000)], { state: "working" }));
+  await page.pass(200);
+  assert.deepEqual(page.table().Check, ["Passed", "Running npm run lint"]);
+  assert.deepEqual(page.table().Cost, ["$0.0300", "$0.0020"]);
+  assert.deepEqual(parts().map((one, which) => one === before[which]), [true, true, true, true]);
+  assert.ok(page.document.activeElement === before[2]);
+  assert.deepEqual(page.asks.slice(asked).filter((one) => one.includes("changes")), [], "their files are not read anew for that");
+});
+
+test("their files stay as they are while another branch works, and a line that says nothing of either is not there", async () => {
+  const plain = (n) => branch(n, { instruction: "Fix it.", said: "", verdict: null });
+  const page = await compared([plain(1), plain(2), working(3)], {}, { state: "working", check: null });
+  const file = () => page.sheet().querySelector(".dbg-change");
+  const before = file();
+  assert.ok(before);
+  const asked = page.asks.length;
+  page.made.goesOn(group([plain(1), plain(2), branch(3)], { check: null }));
+  await page.pass(200);
+  assert.ok(file() === before);
+  assert.deepEqual(page.asks.slice(asked).filter((one) => one.includes("changes")), []);
+  const lines = Object.keys(page.table());
+  for (const name of ["Told", "What the check said", "What they say themselves"]) assert.ok(!lines.includes(name), name);
+});
+
 test("with less than two there is nothing to compare", async () => {
   const page = await opened([group([branch(1)])]);
   assert.equal(page.button("Compare…", page.dock()), undefined);

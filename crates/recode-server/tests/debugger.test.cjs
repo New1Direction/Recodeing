@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const { system } = require("./whole_page.cjs");
 const { Event } = require("./small_dom.cjs");
 const { MODEL, STEPS, at, recorded, step, withChat } = require("./debugger_page.cjs");
+const { words } = require("./at_the_page.cjs");
 
 test("nothing of the debugger is loaded, asked for or drawn before somebody opens it", async () => {
   const page = await withChat();
@@ -266,4 +267,44 @@ test("in a low window the timeline leaves enough of the details to be read", asy
   };
   assert.equal(await share(800), "46.0%");
   assert.equal(await share(460), "32.4%", "165 of 244 pixels are for what is below it");
+});
+
+test("the keys of the debugger go on after something in the details was pressed that is not there any more", async () => {
+  const page = await withChat();
+  await page.toggle();
+  const button = page.dock().querySelectorAll(".dbg-chain button").at(-1);
+  const name = words(button);
+  button.focus();
+  button.click();
+  await page.pass(200);
+  assert.ok(!button.isConnected, "another step has other details");
+  page.changed(page.dock());
+  assert.ok(page.dock().contains(page.document.activeElement));
+  const before = page.step();
+  assert.ok(before.startsWith(name));
+  await page.key(page.document.activeElement, "ArrowRight");
+  assert.notEqual(page.step(), before);
+});
+
+test("what is drawn anew has the keys again, and nobody is given them who has them elsewhere", async () => {
+  const page = await withChat();
+  await page.toggle();
+  const button = () => page.dock().querySelectorAll("button").find((one) => words(one) === "Go back…");
+  const first = button();
+  first.focus();
+  const again = first.cloneNode(true);
+  first.replaceWith(again);
+  page.changed(page.dock());
+  assert.ok(page.document.activeElement === again);
+  again.replaceWith(first);
+  page.$("prompt").focus();
+  page.changed(page.dock());
+  assert.ok(page.document.activeElement === page.$("prompt"));
+  // Somebody pressed a place of the page that takes no keys. They did not mean the debugger any more.
+  first.focus();
+  first.blur();
+  await page.settle();
+  first.replaceWith(again);
+  page.changed(page.dock());
+  assert.ok(page.document.activeElement === page.document.body);
 });

@@ -471,8 +471,7 @@
         }
         return row;
       });
-      const { body } = table;
-      if (nodes.length !== body.children.length || nodes.some((row, at) => body.children[at] !== row)) body.replaceChildren(...nodes);
+      place(table.body, nodes);
       return table.node;
     }
 
@@ -510,10 +509,11 @@
     function draw() {
       const chat = shown;
       const { error, groups } = chat;
-      if (error) return node.replaceChildren(wrong(`The branches could not be read. ${error.message}`), press("button btn-xs", () => { void read(chat); }, "Try again"));
-      if (!groups) return node.replaceChildren(text("Reading"));
+      const only = (name, shows, anew) => place(node, [part(name, [chat.seat.take, shows], anew)]);
+      if (error) return only("error", error.message, () => make("div", "", wrong(`The branches could not be read. ${error.message}`), press("button btn-xs", () => { void read(chat); }, "Try again")));
+      if (!groups) return only("reading", 0, () => text("Reading"));
       const group = current(chat);
-      if (!group) return node.replaceChildren(empty(chat));
+      if (!group) return only("empty", 0, () => empty(chat));
       const open = group.branches.find(({ n }) => n === chat.open);
       if (open) return void drawBranch(chat, group, open).catch((failure) => node.replaceChildren(wrong(`This could not be opened. ${failure.message}`)));
       page = null;
@@ -547,7 +547,8 @@
           chat.isReading = true;
           void read(chat).finally(() => { chat.isReading = false; });
         } else if (isOther && chat.groups) listen(chat);
-        if (isOther || isUnread || !node.childNodes.length) draw();
+        // What came while another tab was open is not drawn yet.
+        draw();
       },
       /** Nobody looks at the chat any more. */
       leave() {

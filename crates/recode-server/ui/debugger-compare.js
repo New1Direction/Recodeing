@@ -6,7 +6,7 @@
   const Words = globalThis.RecodeDebuggerWords;
   const Data = globalThis.RecodeDebuggerData;
   const { tagOf, timeOf, hasEnded, factsOf, noteOf } = globalThis.RecodeDebuggerBranches;
-  const { make, press, text, fold, code, fileChange, percent } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, place, steady, fold, code, fileChange, percent } = globalThis.RecodeDebuggerParts;
 
   /** How many steps of each are drawn at most, one by one. What is closer together than that is drawn as one. */
   const MOST_STEPS = 150;
@@ -28,22 +28,19 @@
 
   const nameOf = ({ n, name }) => `${n} ${name}`;
 
-  /** A line of a table, with what is said of the one and of the other. */
+  /** A piece of a table. A narrow page lays its lines out anew, and a browser then no longer says by itself what they are. */
+  function piece(tag, role, ...content) {
+    const it = make(tag, tag === "table" ? "dbg-beside" : "", ...content);
+    it.setAttribute("role", role);
+    return it;
+  }
+  /** A line, with what is said of the one and of the other. */
   function row(name, cells) {
-    const head = make("th", "", name);
+    const head = piece("th", "rowheader", name);
     head.scope = "row";
-    return make("tr", "", head, ...cells.map((cell) => make("td", "", ...[cell].flat())));
+    return piece("tr", "row", head, ...cells.map((cell) => piece("td", "cell", ...[cell].flat())));
   }
-
-  function table(heads, rows) {
-    const all = make("table", "dbg-beside", make("thead", "", make("tr", "", make("td", ""), ...heads.map((head) => make("th", "", head)))), make("tbody", "", ...rows));
-    // A narrow page lays its lines out anew, and a browser then no longer says by itself that this is a table.
-    all.setAttribute("role", "table");
-    for (const [which, role] of [["tr", "row"], ["td", "cell"], ["thead th", "columnheader"], ["tbody th", "rowheader"]]) {
-      for (const one of all.querySelectorAll(which)) one.setAttribute("role", role);
-    }
-    return all;
-  }
+  const heads = (names) => piece("tr", "row", piece("td", "cell"), ...names.map((name) => piece("th", "columnheader", name)));
 
   /** The steps of a branch on a line. Its length is its part of the longest time, so that two can be compared. */
   async function drawSteps(cell, branch, longest) {
@@ -136,11 +133,11 @@
       : `${Words.tokens(tokens)} tokens${share === null ? "" : `, ${percent(share)} of ${Words.tokens(context)}`}`));
     return [
       ...sentences.map((one) => make("p", "dbg-sentence", one)),
-      make("div", "dbg-beside-box", table(pair.map(nameOf), [
-        row("Read", sizes), row("Messages", said.map(({ messages }) => messages.toLocaleString("en-US"))),
+      make("div", "dbg-beside-box", piece("table", "table", make("thead", "", heads(pair.map(nameOf))), make(
+        "tbody", "", row("Read", sizes), row("Messages", said.map(({ messages }) => messages.toLocaleString("en-US"))),
         ...it.settings.map(([name, was, is]) => row(SETTINGS[name] ?? name, [was, is].map((value) => settingOf(value, name)))),
         ...(also.some(Boolean) ? [row("Tools", also)] : []), row("Only it had", lists),
-      ])),
+      ))),
     ];
   }
 
@@ -148,12 +145,14 @@
    *  `look(branch, event)` to a step of one of them. */
   function open(group, pair, { bring, step, look }) {
     const node = make("div", "dbg-compare");
+    const [thead, tbody] = [make("thead", ""), make("tbody", "")];
+    const outcomes = make("div", "dbg-beside-box", piece("table", "table", thead, tbody));
+    const part = steady();
     let [one, other] = pair.map(({ n }) => n);
     /** Which change of the files is shown: that from the one to the other, or what one of them did, by its number. */
     let what = "between";
     /** Which request of each is compared: their first ones, or their last. */
     let isFirst = false;
-    let drawn = "";
     isBeside ??= !globalThis.matchMedia("(max-width: 780px)").matches;
 
     const byNumber = (n) => group.branches.find((it) => it.n === n);
@@ -174,22 +173,32 @@
       return select;
     }
 
-    /** The table: a line for each thing that is known of one of them and says something. */
-    function outcomes(a, b, own) {
-      const [left, right] = [a, b].map((it) => new Map(factsOf(it).map((fact) => [fact[0], fact])));
-      const facts = [...left.keys()].filter((name) => ![left, right].every((side) => side.get(name)[2])).map((name) => row(name, [left, right].map((side) => side.get(name)[1])));
-      const said = (of, draw) => (of(a) || of(b) ? [[a, b].map((it) => (of(it) ? draw(of(it)) : ""))] : []);
-      const steps = [a, b].map(() => make("div", ""));
-      const longest = Math.max(1, timeOf(a) ?? 0, timeOf(b) ?? 0);
-      void drawSteps(steps[0], a, longest);
-      void drawSteps(steps[1], b, longest);
-      return table([0, 1].map(choice), [
-        ...(own.some(Boolean) ? [row("Told", own.map((words) => words || "Nothing more"))] : []),
-        row("Check", [tagOf(a), tagOf(b)]), ...facts, row("Steps", steps),
-        ...said(({ verdict }) => verdict?.text, code).map((cells) => row("What the check said", cells)),
-        ...said((it) => it.said, (words) => words).map((cells) => row("What they say themselves", cells)),
-        row("", [a, b].map((it) => (hasEnded(it) && it.files?.changed ? press("button tiny", () => bring(it), `Bring ${it.n} into the folder…`) : ""))),
-      ]);
+    /** What they did, one below the other. */
+    function stepsOf(pair_) {
+      const longest = Math.max(1, ...pair_.map((it) => timeOf(it) ?? 0));
+      return pair_.map((it) => {
+        const cell = make("div", "");
+        void drawSteps(cell, it, longest);
+        return cell;
+      });
+    }
+
+    /** The lines of the table, one for each thing that is known of one of them: its name, what it shows, and how that is
+     *  drawn. A line is only drawn anew when it shows something else. */
+    function linesOf(a, b, own) {
+      const both = [a, b];
+      const [left, right] = both.map((it) => new Map(factsOf(it).map((fact) => [fact[0], fact])));
+      const facts = [...left.keys()].filter((name) => ![left, right].every((side) => side.get(name)[2])).map((name) => [name, [left, right].map((side) => side.get(name)[1])]);
+      const said = (name, words, draw) => [name, words, () => words.map((one) => (one ? draw(one) : ""))];
+      const canBring = both.map((it) => hasEnded(it) && Boolean(it.files?.changed) && it.n);
+      return [
+        ["Told", own, () => own.map((words) => words || "Nothing more")],
+        ["Check", both.map(tagOf).map((tag) => [tag.className, tag.textContent]), () => both.map(tagOf)],
+        ...facts, ["Steps", both.map((it) => [it.n, it.started_ms, it.ended_ms, it.doing, it.totals]), () => stepsOf(both)],
+        said("What the check said", both.map(({ verdict }) => verdict?.text ?? ""), code),
+        said("What they say themselves", both.map((it) => it.said ?? ""), (words) => words),
+        ["", canBring, () => canBring.map((n) => (n ? press("button tiny", () => bring(byNumber(n)), `Bring ${n} into the folder…`) : ""))],
+      ].filter(([name, shows]) => name === "Check" || shows.some(Boolean));
     }
 
     // ---- their files ----
@@ -278,19 +287,21 @@
 
     function draw() {
       const [a, b] = [byNumber(one), byNumber(other)];
-      drawn = JSON.stringify([a, b]);
       const [both, ...own] = apart(a.instruction, b.instruction);
-      node.replaceChildren(
-        make("p", "", "Both begin at ", press("dbg-link", step, `step ${group.event}`), both ? " and were told: " : ".", both ? make("span", "dbg-both", both) : ""),
-        make("div", "dbg-beside-box", outcomes(a, b, own)), files(a, b), given(a, b),
-      );
+      const choices = group.branches.filter(({ take }) => take).map(({ n }) => n);
+      place(thead, [part("heads", [choices, one, other], () => heads([0, 1].map(choice)))]);
+      place(tbody, linesOf(a, b, own).map(([name, shows, cells = () => shows]) => part(`line ${name}`, shows, () => row(name, cells()))));
+      place(node, [
+        part("both", both, () => make("p", "", "Both begin at ", press("dbg-link", step, `step ${group.event}`), both ? " and were told: " : ".", both ? make("span", "dbg-both", both) : "")),
+        outcomes, part("files", [a, b].map((it) => [it.n, hasEnded(it), it.files]), () => files(a, b)), part("given", [a, b].map((it) => [it.n, hasEnded(it), it.ended_ms]), () => given(a, b)),
+      ]);
     }
 
     const mine = {
       id: group.id,
       update(next) {
         group = next;
-        if (JSON.stringify([byNumber(one), byNumber(other)]) !== drawn) draw();
+        draw();
       },
     };
     opened = mine;

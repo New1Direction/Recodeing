@@ -349,6 +349,23 @@
       fold.setAttribute("aria-expanded", String(!settings.isFolded));
     }
 
+    // What had the keys may be gone once something is drawn anew. Then they go to what stands there now under the same name,
+    // or stay with the debugger, so that the next key still steps.
+    let held = null;
+    const called = (one) => one.getAttribute("aria-label") || (one.closest("label") ?? one).textContent;
+    node.addEventListener("focusin", ({ target }) => { held = target; });
+    node.addEventListener("focusout", ({ target }) => {
+      queueMicrotask(() => { if (held === target && target.isConnected && !node.contains(document.activeElement)) held = null; });
+    });
+    new MutationObserver(() => {
+      if (!held || held.isConnected || !node.isConnected) return;
+      const gone = held;
+      held = null;
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const alike = [...node.querySelectorAll(gone.localName)].find((one) => one.className === gone.className && called(one) === called(gone));
+      (alike ?? node).focus({ preventScroll: true });
+    }).observe(node, { childList: true, subtree: true });
+
     const isSeen = () => node.isConnected;
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(([{ contentRect }]) => {

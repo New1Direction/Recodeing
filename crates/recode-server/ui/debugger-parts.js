@@ -9,6 +9,8 @@
   const SHORT = 80;
   /** While the agent works, what is told of the whole chat is read again after this time at the soonest, in milliseconds. */
   const CALM = 2000;
+  /** When somebody is just doing something with it, it is looked at again after this time. */
+  const SOON = 300;
 
   const make = (tag, className, ...content) => {
     const node = document.createElement(tag);
@@ -24,11 +26,16 @@
   };
   const text = (one) => make("p", "dbg-aside", one);
 
-  /** Has `box` hold these parts, in this order. One that is there already stays where it is, with its keys, with what is
-   *  selected in it, and with a press on it that has only just begun. */
+  /** Has `box` hold these parts, in this order. One that is there already stays, with what is selected in it and with a press
+   *  on it that has only just begun. The one that has the keys never moves: the others go around it. */
   function place(box, wanted) {
     for (const one of [...box.childNodes]) if (!wanted.includes(one)) one.remove();
-    for (const [at, one] of wanted.entries()) if (box.childNodes[at] !== one) box.insertBefore(one, box.childNodes[at] ?? null);
+    if (!wanted.length) return;
+    const there = wanted.filter((one) => one.parentNode === box);
+    const still = wanted.indexOf(there.find((one) => one.contains(document.activeElement)) ?? there[0] ?? wanted[0]);
+    if (!there.length) box.append(wanted[still]);
+    for (let at = still - 1; at >= 0; at -= 1) if (wanted[at].nextSibling !== wanted[at + 1]) box.insertBefore(wanted[at], wanted[at + 1]);
+    for (let at = still + 1; at < wanted.length; at += 1) if (wanted[at].previousSibling !== wanted[at - 1]) box.insertBefore(wanted[at], wanted[at - 1].nextSibling);
   }
   /** Keeps the parts of something that is drawn again and again: `(name, shows, make)` makes one anew only when what it
    *  `shows` is something else. So what is pressed in it has to look up what it is about. */
@@ -263,6 +270,11 @@
    *  and again when the chat has gone on. `address(seat)` is where, and `draw(seat, said)` shows it. True from `draw` means that
    *  there is more to come soon. */
   function following(hands, node, address, draw) {
+    /** Whether the person is just pressing something in it, or has selected a part of it. That is not taken away. */
+    const isInUse = () => {
+      const marked = getSelection();
+      return node.matches(":active") || Boolean(marked && !marked.isCollapsed && node.contains(marked.anchorNode));
+    };
     let part = null;
     let state = "";
     let askedAt = 0;
@@ -274,16 +286,18 @@
       later = setTimeout(() => { if (hands.seat === seat && node.isConnected) show(seat); }, ms);
     };
 
-    async function read(seat, where) {
+    async function read(seat, where, isAgain) {
       asking?.abort();
       const mine = new AbortController();
       asking = mine;
       askedAt = performance.now();
       try {
         const said = await seat.thread.ask(where, { signal: mine.signal });
-        if (mine.signal.aborted || !draw(seat, said)) return;
+        if (mine.signal.aborted) return;
+        const isLater = isAgain && isInUse();
+        if (!isLater && !draw(seat, said)) return;
         state = "";
-        wait(seat, CALM);
+        wait(seat, isLater ? SOON : CALM);
       } catch (error) {
         if (mine.signal.aborted) return;
         // It is read again when somebody comes back to it.
@@ -298,11 +312,12 @@
       const nextPart = `${seat.take} ${where}`;
       const nextState = [thread.count, thread.last, thread.isOpen].join();
       if (nextPart === part && nextState === state) return;
-      const left = askedAt + CALM - performance.now();
-      if (nextPart === part && left > 0) return wait(seat, left);
+      const isAgain = nextPart === part;
+      const left = Math.max(askedAt + CALM - performance.now(), isInUse() ? SOON : 0);
+      if (isAgain && left > 0) return wait(seat, left);
       clearTimeout(later);
       [part, state] = [nextPart, nextState];
-      void read(seat, where);
+      void read(seat, where, isAgain);
     }
     return show;
   }

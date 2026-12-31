@@ -72,8 +72,30 @@ test("while they work each says what it does, and what is new changes only that"
   page.made.goesOn(group([working(1, { state: "checking", doing: null }), working(2, { doing: { kind: "request", name: "anthropic/claude-sonnet-5-6", label: "" } })], { state: "working" }));
   await page.pass(50);
   assert.deepEqual(page.cells().map(([, now]) => now), ["Running the check", "Claude Sonnet 5.6"]);
-  assert.equal(page.rows()[0], first, "the row is still the same one");
-  assert.equal(page.document.activeElement, button);
+  assert.ok(page.rows()[0] === first, "the row is still the same one");
+  assert.ok(page.document.activeElement === button);
+});
+
+test("a row keeps the keys when others come, go or change places", async () => {
+  const page = await opened([group([working(1), working(2), working(3)], { state: "working" })]);
+  const button = page.rows()[1].querySelector("button");
+  button.focus();
+  const body = page.dock().querySelector(".dbg-crew tbody");
+  const { insertBefore } = body;
+  let moved = 0;
+  body.insertBefore = (...how) => (moved += 1, insertBefore.apply(body, how));
+  // The first is done and the cheapest of all, so that the order is another one when the last has ended.
+  page.made.goesOn(group([working(1), working(2), working(3), waiting(4)], { state: "working" }));
+  await page.pass(50);
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2", "3 Way 3", "4 Way 4"]);
+  assert.ok(page.document.activeElement === button);
+  assert.equal(moved, 1, "only the new one is put in");
+  page.made.goesOn(group([branch(1, { verdict: verdict("failed") }), branch(2), branch(3, { totals: totals({ cost_micro_usd: 1 }) }), branch(4, { verdict: verdict("failed") })]));
+  await page.pass(50);
+  assert.deepEqual(page.names().map((name) => name[0]).slice(0, 2), ["3", "2"]);
+  assert.ok(page.document.activeElement === button, "it is another row further down now");
+  await page.press("Passed 2");
+  assert.deepEqual(page.names().map((name) => name[0]), ["3", "2"]);
 });
 
 test("a line to the server is only open while some of them work", async () => {
@@ -260,7 +282,7 @@ test("news take nothing away that somebody is about to press or reads", async ()
     page.made.goesOn(news);
     await page.pass(200);
     assert.deepEqual(find().map((one, at) => one === before[at]), before.map(() => true));
-    assert.equal(page.document.activeElement, before[0]);
+    assert.ok(page.document.activeElement === before[0]);
   };
   await stays(() => [button("Stop all"), button("All 2")], all(20_000));
   assert.match(page.said(), /\$0\.02 of \$0\.50 spent/);
@@ -286,16 +308,34 @@ test("the time of a branch at work goes on without news, and only while somebody
   clock.now = () => (drawn.push(1), begun + 65_000);
   await page.pass(1100);
   assert.equal(page.cells()[0].at(-2), "1 min 5 s");
+  /** Nothing is drawn while another tab is open, and the time is right at once when somebody comes back. */
+  const isQuiet = async (seconds) => {
+    await page.press("Step");
+    clock.now = () => (drawn.push(1), begun + seconds * 1000);
+    drawn.length = 0;
+    await page.pass(5000);
+    assert.deepEqual(drawn, []);
+    await page.press("Branches");
+  };
+  await isQuiet(70);
+  assert.equal(page.cells()[0].at(-2), "1 min 10 s");
   page.rows()[0].querySelector("button").click();
   await page.pass(200);
   clock.now = () => begun + 80_000;
   await page.pass(1100);
   assert.match(page.said(), /Time\s*1 min 20 s so far/);
+  await isQuiet(90);
+  assert.match(page.said(), /Time\s*1 min 30 s so far/);
+});
+
+test("what became of the branches while another tab was open is there when somebody comes back", async () => {
+  const page = await opened([group([working(1), waiting(2)], { state: "working" })]);
   await page.press("Step");
-  clock.now = () => (drawn.push(1), begun + 90_000);
-  drawn.length = 0;
-  await page.pass(5000);
-  assert.deepEqual(drawn, [], "another tab is open");
+  page.made.goesOn(group([branch(1), branch(2, { state: "failed", error: "The model gave up." })]));
+  await page.pass(300);
+  await page.press("Branches");
+  assert.deepEqual(page.cells().map((row) => row[1]), ["Passed", "Ended with an error"]);
+  assert.equal(page.button("Stop all", page.dock()), undefined);
 });
 
 test("a branch whose agent is between two steps is not said to begin", async () => {

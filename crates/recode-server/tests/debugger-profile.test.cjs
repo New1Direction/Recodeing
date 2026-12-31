@@ -132,6 +132,56 @@ test("while the agent works the sums follow it, and not at every step", async ()
   assert.equal(asked(page).length, 2, "nothing new, nothing to ask for");
 });
 
+test("while the agent works nothing is taken from under a press, and nothing that is selected", async () => {
+  const thread = recorded(STEPS.slice(0, 5), { "/profile": () => profile() });
+  thread.isOpen = true;
+  const page = await withChat({ threads: { tk_a: thread } });
+  await page.toggle();
+  await page.press("Profile");
+  const tab = page.find(".dbg-profile");
+  /** Something new happens while the person does something with the tab, and it is shown when they are done. */
+  const goesOn = async (event, begin, end) => {
+    await page.pass(3000);
+    const button = tab.querySelector("button");
+    const before = asked(page).length;
+    begin(button);
+    thread.goesOn(event);
+    await page.pass(3000);
+    assert.equal(asked(page).length, before);
+    assert.ok(tab.querySelector("button") === button);
+    end(button);
+    await page.pass(500);
+    assert.equal(asked(page).length, before + 1);
+    assert.ok(tab.querySelector("button") !== button);
+  };
+  const select = (marked) => { page.page.getSelection = () => marked; };
+  await goesOn(STEPS[5], (button) => { button.isPressed = true; }, (button) => { button.isPressed = false; });
+  await goesOn(STEPS[6], () => select({ isCollapsed: false, anchorNode: tab.querySelector("dd").firstChild }), () => select({ isCollapsed: true, anchorNode: null }));
+});
+
+test("what somebody presses while the sums are on their way is not taken away either", async () => {
+  let answer = Promise.resolve();
+  const thread = recorded(STEPS.slice(0, 5), { "/profile": async () => (await answer, profile()) });
+  thread.isOpen = true;
+  const page = await withChat({ threads: { tk_a: thread } });
+  await page.toggle();
+  await page.press("Profile");
+  await page.pass(3000);
+  const button = page.find(".dbg-profile").querySelector("button");
+  let arrive;
+  answer = new Promise((resolve) => { arrive = resolve; });
+  thread.goesOn(STEPS[5]);
+  await page.pass(100);
+  assert.equal(asked(page).length, 2);
+  button.isPressed = true;
+  arrive();
+  await page.pass(100);
+  assert.ok(button.isConnected);
+  button.isPressed = false;
+  await page.pass(3000);
+  assert.ok(!button.isConnected, "it is read again for that");
+});
+
 test("how much room all of this takes is told", async () => {
   const page = await openProfile();
   assert.deepEqual(page.part("On this computer").querySelectorAll(".dbg-facts > div").map(line), ["Recording 4.0 kB", "Instructions and texts 2.0 kB", "Versions of files 0 B", "Index 9.0 kB"]);
