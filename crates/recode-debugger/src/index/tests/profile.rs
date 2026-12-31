@@ -118,9 +118,8 @@ fn inside_a_call_the_path_goes_on_with_the_slowest_helper() {
     assert_eq!(profile.totals.cost, Some(9));
 }
 
-#[test]
-fn calls_of_one_reply_are_judged_together() {
-    let mut chat = chat();
+/// Three calls at once, of which one waits for another, and then a single one.
+fn at_once(chat: &mut Chat) {
     let waited = What::ToolEnd {
         id: "rn_1/c".into(),
         state: End::Done,
@@ -143,6 +142,147 @@ fn calls_of_one_reply_are_judged_together() {
         .at(6.0, 0, reply("rn_1.2"))
         .at(6.0, 0, tool("rn_1/d", "rn_1.2", "read_file"))
         .at(7.0, 0, ended("rn_1/d", End::Failed));
+}
+
+/// Two calls at once, of which the second began a moment later and was done in less than a thousandth of a second.
+fn a_moment_later(chat: &mut Chat) {
+    chat.at(0.0, 0, turn("rn_1"))
+        .at(0.2, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.0, 0, reply("rn_1.1"))
+        .at(1.0, 0, tool("rn_1/a", "rn_1.1", "search_code"))
+        .at(1.0002, 0, tool("rn_1/b", "rn_1.1", "read_file"))
+        .at(1.0005, 0, ended("rn_1/b", End::Done))
+        .at(3.0, 0, ended("rn_1/a", End::Done));
+}
+
+/// The same with a third call, which began while the first one still ran and took longer.
+fn one_beside_another(chat: &mut Chat) {
+    chat.at(0.0, 0, turn("rn_1"))
+        .at(0.0, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.0, 0, reply("rn_1.1"))
+        .at(1.0, 0, tool("rn_1/a", "rn_1.1", "search_code"))
+        .at(2.0, 0, tool("rn_1/b", "rn_1.1", "patch"))
+        .at(3.0, 0, ended("rn_1/a", End::Done))
+        .at(5.0, 0, ended("rn_1/b", End::Done));
+}
+
+#[test]
+fn what_ran_beside_a_longer_call_is_not_in_the_path() {
+    let steps_of = |story: fn(&mut Chat)| {
+        let mut chat = chat();
+        story(&mut chat);
+        chat.save();
+        path(&chat.index(), 5 * S)
+    };
+    let search = |tenths| (Doing::Tool, "Tool search_code".to_owned(), tenths);
+    assert_eq!(steps_of(a_moment_later)[2..], [search(20)]);
+    // The search still ran when the patch began, so the patch did not wait for it.
+    assert_eq!(
+        steps_of(one_beside_another)[1..],
+        [
+            (Doing::Own, "Tool patch".to_owned(), 10),
+            (Doing::Tool, "Tool patch".to_owned(), 30),
+        ]
+    );
+}
+
+#[test]
+fn a_helper_that_never_asked_for_anything_was_waited_for_too() {
+    let mut chat = chat();
+    let helper = What::Helper {
+        call: "rn_1/a".into(),
+        kind: "review".into(),
+        model: "mock/two".into(),
+        label: "read it all".into(),
+    };
+    let over = What::HelperEnd {
+        state: End::Failed,
+        code: Some("limit".into()),
+    };
+    chat.at(0.0, 0, turn("rn_1"))
+        .at(0.0, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.0, 0, reply("rn_1.1"))
+        .at(1.0, 0, tool("rn_1/a", "rn_1.1", "delegate_task"))
+        .at(1.5, 7, helper)
+        .at(3.0, 7, over)
+        .at(3.5, 0, ended("rn_1/a", End::Failed));
+    chat.save();
+    let steps = path(&chat.index(), 4 * S);
+    let steps: Vec<_> = steps.iter().map(|it| (it.0, it.1.as_str(), it.2)).collect();
+    assert_eq!(
+        steps[1..4],
+        [
+            (Doing::Tool, "Tool delegate_task", 5),
+            (Doing::Tool, "Helper review", 15),
+            (Doing::Tool, "Tool delegate_task", 5),
+        ]
+    );
+}
+
+/// Also when the part begins or ends in the middle of a step, and when it is as short as a piece of one.
+#[test]
+fn a_part_of_the_time_has_that_part_of_the_path() {
+    let seen = |steps: &[crate::index::Step], from: u64, until: u64| -> Vec<_> {
+        let steps = steps
+            .iter()
+            .filter(|step| step.from < until && step.until > from);
+        // What Recodeing did between two steps belongs to the later one, which a part that ends before it does not have.
+        let event = |step: &crate::index::Step| (step.what != Doing::Own).then_some(step.event);
+        steps
+            .map(|step| {
+                (
+                    step.what,
+                    event(step),
+                    step.from.max(from),
+                    step.until.min(until),
+                )
+            })
+            .collect()
+    };
+    // Which of two calls the turn waited for in the end is not known before one of them ended.
+    type Story = fn(&mut Chat);
+    let stories: [(Story, u64); 5] = [
+        (a_turn, 0),
+        (helpers, 0),
+        (at_once, 0),
+        (a_moment_later, 0),
+        (one_beside_another, 3 * S),
+    ];
+    for (story, known) in stories {
+        let mut chat = chat();
+        story(&mut chat);
+        chat.save();
+        let index = chat.index();
+        let whole = index
+            .profile(0, u64::MAX, 7 * S)
+            .unwrap()
+            .path
+            .unwrap()
+            .steps;
+        let tenths = |at: u64| at * S / 10;
+        for from in (0..70).step_by(3).map(tenths) {
+            for until in (1..72).map(tenths).filter(|until| *until > from) {
+                let part = index.profile(from, until, 7 * S).unwrap();
+                let path = part.path.unwrap();
+                let when = format!("from {from} until {until}");
+                if until >= known {
+                    assert_eq!(
+                        seen(&path.steps, 0, u64::MAX),
+                        seen(&whole, from, until),
+                        "{when}"
+                    );
+                }
+                let sum: u64 = path.sums.iter().map(|(_, time)| time).sum();
+                assert_eq!(sum, part.busy, "{when}");
+            }
+        }
+    }
+}
+
+#[test]
+fn calls_of_one_reply_are_judged_together() {
+    let mut chat = chat();
+    at_once(&mut chat);
     chat.save();
     let index = chat.index();
     let profile = index.profile(0, u64::MAX, 7 * S).unwrap();

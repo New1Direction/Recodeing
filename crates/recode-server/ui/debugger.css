@@ -483,8 +483,13 @@
   background: var(--fill-on);
 }
 
-.dbg-rows:focus-visible .dbg-step.is-picked {
+/* The keys belong to the picked step, also while the debugger itself has them. */
+:is(.dbg, .dbg-rows):focus-visible .dbg-step.is-picked {
   box-shadow: inset 2px 0 0 var(--mint);
+}
+
+.dbg:focus-visible {
+  outline: 0;
 }
 
 :is(.dbg-step, .dbg-row).lane-models { --dbg-lane: var(--violet); }

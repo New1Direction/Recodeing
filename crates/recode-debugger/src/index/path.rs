@@ -4,6 +4,9 @@
 //! whatever had ended last then, and so on. Of calls that ran at the same time only the one that took longest is in it,
 //! and inside a call that started helpers it goes on with the helper that was done last. Making something faster that is
 //! not in it does not make the turn faster.
+//!
+//! A part of a turn has that part of its path: a step that began before it or went on after it counts as far as it is
+//! inside.
 
 use crate::event::{Event, Kind};
 use serde::Serialize;
@@ -25,13 +28,12 @@ pub enum What {
     Tool,
     /// A question was not answered yet.
     Question,
-    /// A call waited until another one was done.
-    Queue,
     /// Recodeing itself, between two of the others.
     Own,
 }
 
-/// A part of the path. `event` is what it is about, for Recodeing's own time what came after it.
+/// A part of the path. `event` is what it is about, for Recodeing's own time what came after it, or before it when
+/// nothing did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Step {
     pub event: i64,
@@ -110,21 +112,42 @@ impl<'a> Events<'a> {
         event.end.unwrap_or(self.until)
     }
 
-    /// Put the path of `by` between `from` and `until` into `steps`, the last one first.
-    pub fn walk(&self, by: u32, from: u64, until: u64, steps: &mut Vec<Step>) {
+    /// Whether `event` was waited for just before `at`. What still ran then was, when it is the end of the part. Later
+    /// on it only ran beside one that took longer.
+    fn is_before(&self, event: &Event, at: u64, is_the_end: bool) -> bool {
+        event.start < at && (is_the_end || self.end(event) <= at.saturating_add(NEAR))
+    }
+
+    /// Put the path of the turn `event` between `from` and `until` into `steps`, the last one first.
+    pub fn turn(&self, event: i64, from: u64, until: u64, steps: &mut Vec<Step>) {
+        let before = steps.len();
+        let at = self.walk(0, from, until, steps);
+        put(steps, event, What::Own, from, at);
+        // The first one can have begun earlier. The steps have no gaps, so that is only one of them.
+        while steps.len() > before
+            && let Some(first) = steps.last_mut()
+        {
+            if first.until > from {
+                first.from = first.from.max(from);
+                break;
+            }
+            steps.pop();
+        }
+    }
+
+    /// The same for the agent `by`, and until when nothing is known of it.
+    fn walk(&self, by: u32, from: u64, until: u64, steps: &mut Vec<Step>) -> u64 {
         let mut at = until;
         let mut next = None;
         let done = self.done.get(&by).into_iter().flatten().rev();
         for event in done {
-            let end = self.end(event);
-            // It ran beside one that took longer.
-            if end > at.saturating_add(NEAR) {
+            if !self.is_before(event, at, at == until) {
                 continue;
             }
+            let end = self.end(event).min(at);
             if end <= from || at <= from {
                 break;
             }
-            let end = end.min(at);
             put(steps, next.unwrap_or(event.id), What::Own, end, at);
             let begins = match event.kind {
                 Kind::Request => self.request(event, end, steps),
@@ -133,9 +156,11 @@ impl<'a> Events<'a> {
             at = begins.max(from).min(at);
             next = Some(event.id);
         }
-        if let Some(next) = next {
-            put(steps, next, What::Own, from, at);
-        }
+        let Some(next) = next else {
+            return until;
+        };
+        put(steps, next, What::Own, from, at);
+        from
     }
 
     fn request(&self, event: &Event, end: u64, steps: &mut Vec<Step>) -> u64 {
@@ -152,27 +177,24 @@ impl<'a> Events<'a> {
         let mut at = end;
         // Helpers of one call can run one after another or at the same time.
         for helper in self.helpers.get(&event.id).into_iter().flatten().rev() {
-            let done = self.end(helper);
-            if done > at.saturating_add(NEAR) || done <= begins {
+            let done = self.end(helper).min(at);
+            if !self.is_before(helper, at, at == end) || done <= begins {
                 continue;
             }
-            put(steps, event.id, What::Tool, done.min(at), at);
+            put(steps, event.id, What::Tool, done, at);
             let from = helper.start.max(begins);
-            let before = steps.len();
-            self.walk(helper.by, from, done.min(at), steps);
-            if steps.len() == before {
-                put(steps, helper.id, What::Tool, from, done.min(at));
-            }
+            let unknown = self.walk(helper.by, from, done, steps);
+            put(steps, helper.id, What::Tool, from, unknown);
             at = from;
         }
         for question in self.questions.get(&event.id).into_iter().flatten().rev() {
-            let answered = self.end(question);
-            if answered > at.saturating_add(NEAR) || answered <= begins {
+            let answered = self.end(question).min(at);
+            if !self.is_before(question, at, at == end) || answered <= begins {
                 continue;
             }
-            put(steps, event.id, What::Tool, answered.min(at), at);
+            put(steps, event.id, What::Tool, answered, at);
             let from = question.start.max(begins);
-            put(steps, question.id, What::Question, from, answered.min(at));
+            put(steps, question.id, What::Question, from, answered);
             at = from;
         }
         put(steps, event.id, What::Tool, begins, at);

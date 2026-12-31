@@ -332,8 +332,8 @@ impl Index {
         )?;
         let known = Events::new(events, &first, &since, now);
         let mut steps = Vec::new();
-        for (_, from, until) in self.turns_in(from, until, now)?.iter().rev() {
-            known.walk(0, *from, *until, &mut steps);
+        for (turn, from, until) in self.turns_in(from, until, now)?.into_iter().rev() {
+            known.turn(turn, from, until, &mut steps);
         }
         let within = |event: &&Event| event.start >= from && event.start < until;
         let within: Vec<Event> = events.iter().filter(within).cloned().collect();

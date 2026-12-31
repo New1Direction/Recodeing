@@ -268,7 +268,6 @@
 .look-models-less { --look: color-mix(in srgb, var(--violet) 52%, var(--panel)); }
 .look-tools { --look: var(--mint); }
 .look-approvals { --look: var(--amber); }
-.look-approvals-less { --look: color-mix(in srgb, var(--amber) 52%, var(--panel)); }
 .look-bad { --look: var(--coral); }
 .look-grey { --look: color-mix(in srgb, var(--text) 64%, var(--panel)); }
 .look-grey-less { --look: color-mix(in srgb, var(--text) 42%, var(--panel)); }

@@ -15,7 +15,6 @@
     writing: ["Writing the replies", "models"],
     tool: ["Tools", "tools"],
     question: ["Waiting for you", "approvals"],
-    queue: ["Waiting for another call", "approvals-less"],
     own: ["Between them", "grey-less"],
   };
 
