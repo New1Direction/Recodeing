@@ -211,6 +211,16 @@ async fn events_are_listed_and_found_by_what_they_are() {
         assert_eq!(found["id"], 1, "{from}");
     }
     assert_eq!(chat.get("/jump?to=previous&time=0").await, Value::Null);
+    // The turn went on after the call that failed, and the command says the same as its call.
+    let failed = chat.event_of("c3").await;
+    for from in ["next_failure", "previous_failure", "next_failure&from=1"] {
+        let found = chat.get(&format!("/jump?to={from}")).await;
+        assert_eq!(found["id"], failed, "{from}");
+    }
+    for from in ["next_failure&from", "previous_failure&from"] {
+        let found = chat.get(&format!("/jump?to={from}={failed}")).await;
+        assert_eq!(found, Value::Null, "{from}");
+    }
     assert_eq!(chat.get("/find?of=nothing").await, Value::Null);
 
     let take = chat.take.as_str();

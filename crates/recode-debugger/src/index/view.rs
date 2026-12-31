@@ -17,6 +17,11 @@ const COLUMNS: &str = "e.id, e.kind, e.track, e.by, e.turn, e.parent, e.start, e
 /// The last event of the conversation's own agent that is known by an id. In this order, the index gives it first.
 pub(super) const LAST_OF_ITS_OWN: &str =
     "e.mark = ? AND e.of = ? AND e.by = 0 ORDER BY e.turn DESC, e.id DESC LIMIT 1";
+/// Whether an event went wrong on its own: a command says the same as the call that ran it, and a turn the same as what
+/// failed in it. The events of a turn come after it and before the next one, so the next failure tells whether it has one.
+pub(super) const FAILED_ITSELF: &str = "e.state IN (2, 5) \
+     AND NOT (e.kind = 5 AND coalesce((SELECT state FROM events WHERE id = e.parent), 1) IN (2, 5)) \
+     AND NOT (e.kind = 0 AND e.id IS (SELECT turn FROM events WHERE id > e.id AND state IN (2, 5) ORDER BY id LIMIT 1))";
 /// How many ids a search looks at before it checks the time.
 const SEARCHED_AT_ONCE: i64 = 20_000;
 /// How long a search may take before it says where to go on.
@@ -370,6 +375,21 @@ impl Index {
     /// The last event before the one with the id `before` that `filter` lets through.
     pub fn previous(&self, before: i64, filter: &Filter) -> Result<Option<Event>> {
         self.nearest("e.id < ?", "ORDER BY e.id DESC", before, filter)
+    }
+
+    /// The first event after the one with the id `after` that went wrong on its own.
+    pub fn next_failure(&self, after: i64) -> Result<Option<Event>> {
+        let sql =
+            format!("SELECT {COLUMNS} WHERE e.id > ? AND {FAILED_ITSELF} ORDER BY e.id LIMIT 1");
+        Ok(self.events(&sql, [Value::Integer(after)])?.pop())
+    }
+
+    /// The last event before the one with the id `before` that went wrong on its own.
+    pub fn previous_failure(&self, before: i64) -> Result<Option<Event>> {
+        let sql = format!(
+            "SELECT {COLUMNS} WHERE e.id < ? AND {FAILED_ITSELF} ORDER BY e.id DESC LIMIT 1"
+        );
+        Ok(self.events(&sql, [Value::Integer(before)])?.pop())
     }
 
     fn nearest(&self, side: &str, order: &str, id: i64, filter: &Filter) -> Result<Option<Event>> {

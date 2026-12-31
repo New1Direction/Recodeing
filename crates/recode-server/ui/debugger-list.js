@@ -68,7 +68,8 @@
     /** What the filter found so far, or that there is none: then the steps are numbered without a gap. */
     const of = () => (seat.list ??= { found: null, next: null });
     const length = () => (seat ? of().found?.length ?? seat.thread.count : 0);
-    const eventAt = (nth) => (of().found ? of().found[nth] : seat.thread.known(nth + 1));
+    // The step at hand is known before the part of the list that it is in.
+    const eventAt = (nth) => (of().found ? of().found[nth] : seat.thread.known(nth + 1) ?? (seat.picked?.id === nth + 1 ? seat.picked : undefined));
 
     // ---- rows ----
 

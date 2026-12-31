@@ -149,8 +149,11 @@ function recorded(events = STEPS, more = {}) {
     }),
     "/jump": (query) => {
       const from = Number(query.from ?? it.events.length + 1);
-      const all = it.events.filter((event) => fits(event)(wanted(query)));
-      return (query.to === "next" ? all.find((event) => event.id > from) : all.findLast((event) => event.id < from)) ?? null;
+      const isBad = (event) => ["failed", "unknown"].includes(event?.state);
+      const isOfItself = (event) => isBad(event) && !(event.kind === "command" && isBad(byId(event.parent)))
+        && !(event.kind === "turn" && it.events.find((one) => one.id > event.id && isBad(one))?.turn === event.id);
+      const all = it.events.filter(query.to.endsWith("_failure") ? isOfItself : (event) => fits(event)(wanted(query)));
+      return (query.to.startsWith("next") ? all.find((event) => event.id > from) : all.findLast((event) => event.id < from)) ?? null;
     },
     "/find": (query) => it.events.find((event) => event.of === query.of) ?? null,
     "/events/": (query, id) => {

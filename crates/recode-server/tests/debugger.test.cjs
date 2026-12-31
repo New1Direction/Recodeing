@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { system } = require("./whole_page.cjs");
 const { Event } = require("./small_dom.cjs");
-const { MODEL, STEPS, at, recorded, step, withChat } = require("./debugger_page.cjs");
+const { MODEL, STEPS, at, line, recorded, step, withChat } = require("./debugger_page.cjs");
 const { words } = require("./at_the_page.cjs");
 
 test("nothing of the debugger is loaded, asked for or drawn before somebody opens it", async () => {
@@ -72,6 +72,36 @@ test("stepping, jumping to failures and playing only read", async () => {
   assert.deepEqual(page.asks.filter((one) => !one.startsWith("GET ")), []);
   assert.equal(page.line.got.length, sent, "the agent was told nothing");
   assert.equal(page.asked.length, others, "and nothing else was asked of the server");
+});
+
+test("a failure takes one question, and its step is there before its neighbours are", async () => {
+  const more = (id) => ({ name: "read_file", label: `src/${id}.mjs`, parent: null, of: `call_${id}`, ...(id === 340 && { state: "failed" }) });
+  const events = Array.from({ length: 700 }, (_, n) => step(n + 1, "tool", "tools", [n * 10, n * 10 + 5], more(n + 1)));
+  const long = recorded(events);
+  const { "/window": window, "/events": list } = long.answers;
+  long.answers["/window"] = () => ({ ...window(), shown: [], crowds: [[4, 0, at(0), at(7000), 700, 1, 3_500_000]] });
+  let isHeld = false;
+  let letGo;
+  const goes = new Promise((done) => { letGo = done; });
+  long.answers["/events"] = async (query) => {
+    if (isHeld) await goes;
+    const said = list(query);
+    return { ...said, events: said.events.slice(0, Number(query.limit)) };
+  };
+  const page = await withChat({ threads: { tk_a: long } });
+  await page.toggle();
+  isHeld = true;
+  const before = page.asks.length;
+  await page.key(page.dock(), "[");
+  const asked = page.asks.slice(before).filter((one) => one.includes("/jump"));
+  assert.deepEqual(asked, ["GET /jump?from=700&to=previous_failure"]);
+  assert.equal(line(page.find(".dbg-step.is-picked")), "Read src/340.mjs Failed, 5 ms");
+  assert.equal(page.find(".dbg-step.is-picked").getAttribute("aria-posinset"), "340");
+  assert.ok(page.dock().querySelectorAll(".dbg-step.is-waiting").length > 5, "what is around it is on its way");
+  letGo();
+  await page.pass(100);
+  assert.equal(page.dock().querySelectorAll(".dbg-step.is-waiting").length, 0);
+  assert.equal(line(page.find(".dbg-step.is-picked")), "Read src/340.mjs Failed, 5 ms");
 });
 
 test("playing goes from step to step in the time they took", async () => {

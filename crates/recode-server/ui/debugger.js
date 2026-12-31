@@ -7,7 +7,6 @@
   const SEATS = 8;
   /** A chat that took no longer than this is shown as a whole at first, in microseconds. */
   const SHORT_CHAT = 120_000_000;
-  const WRONG = encodeURIComponent(JSON.stringify({ states: ["failed", "unknown"] }));
 
   let Time;
   let Data;
@@ -263,18 +262,11 @@
     if (event && mine === seat) look(event);
   }
 
-  /** The next thing that went wrong, or the one before. A command says the same as the call that ran it, and a turn the same
-   *  as what failed in it, so those are passed over. */
+  /** The next thing that went wrong on its own, or the one before: no command whose call failed with it, and no turn in
+   *  which something failed. */
   async function failure(mine, by, from) {
-    const { thread } = mine;
-    for (let id = from; ;) {
-      const found = await thread.ask(`/jump?from=${id}&to=${by > 0 ? "next" : "previous"}&filter=${WRONG}`);
-      if (!found?.id) return null;
-      const call = found.kind === "command" && found.parent ? await thread.event(found.parent) : null;
-      const inside = found.kind === "turn" ? await thread.ask(`/jump?from=${found.id}&to=next&filter=${WRONG}`) : null;
-      if (!Time.isBad(call?.state) && inside?.turn !== found.id) return found;
-      id = found.id;
-    }
+    const found = await mine.thread.ask(`/jump?from=${from}&to=${by > 0 ? "next" : "previous"}_failure`);
+    return found?.id ? found : null;
   }
 
   async function toFailure(by) {

@@ -372,3 +372,75 @@ fn a_line_that_is_there_twice_counts_once() {
         once.iter().map(shown).collect::<Vec<_>>()
     );
 }
+
+/// A command says the same as the call that ran it, and a turn the same as what failed in it.
+#[test]
+fn each_failure_is_told_once_from_both_sides() {
+    let mut chat = chat();
+    let command = |id: &'static str, at: f64| What::Command {
+        id: id.into(),
+        place: "sandbox".into(),
+        about: "npm test".into(),
+        since: (at * S as f64).round() as u64,
+        at: None,
+        exit: Some(1),
+        cpu_us: None,
+        peak: None,
+    };
+    let end = |run: &'static str, state| What::TurnEnd {
+        run: run.into(),
+        state,
+        code: None,
+    };
+    // The call failed with its command, and the turn went on.
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.0, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(1.1, 0, reply("rn_1.1"))
+        .at(1.2, 0, tool("rn_1/a", "rn_1.1", "execute_command"))
+        .at(1.4, 0, command("rn_1/a", 1.3))
+        .at(1.5, 0, ended("rn_1/a", End::Failed))
+        .at(1.6, 0, end("rn_1", End::Done));
+    // Only the command failed, and the turn after it.
+    chat.at(2.0, 0, turn("rn_2"))
+        .at(2.0, 0, request("rn_2.1", "rn_2", 1, 0, &["ms_1"]))
+        .at(2.1, 0, reply("rn_2.1"))
+        .at(2.2, 0, tool("rn_2/b", "rn_2.1", "execute_command"))
+        .at(2.4, 0, command("rn_2/b", 2.3))
+        .at(2.5, 0, ended("rn_2/b", End::Done))
+        .at(2.6, 0, end("rn_2", End::Failed));
+    // The turn failed on its own.
+    chat.at(3.0, 0, turn("rn_3"))
+        .at(3.1, 0, end("rn_3", End::Failed));
+    // The process was killed.
+    chat.at(4.0, 0, turn("rn_4"))
+        .at(4.0, 0, request("rn_4.1", "rn_4", 1, 0, &["ms_1"]));
+    chat.save();
+    let index = chat.index();
+    let events = all(&index);
+    let bad = |event: &&Event| matches!(event.state, State::Failed | State::Unknown);
+    assert_eq!(events.iter().filter(bad).count(), 7);
+    let named = |event: Event| (event.id, format!("{:?} {}", event.kind, event.name));
+    let mut told = Vec::new();
+    while let Some(event) = index
+        .next_failure(told.last().map_or(0, |(id, _)| *id))
+        .unwrap()
+    {
+        told.push(named(event));
+    }
+    let names: Vec<&str> = told.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Tool execute_command",
+            "Command sandbox",
+            "Turn ",
+            "Request mock/one"
+        ]
+    );
+    for from in 0..=events.len() as i64 + 1 {
+        let next = index.next_failure(from).unwrap().map(named);
+        assert_eq!(next, told.iter().find(|(id, _)| *id > from).cloned());
+        let previous = index.previous_failure(from).unwrap().map(named);
+        assert_eq!(previous, told.iter().rfind(|(id, _)| *id < from).cloned());
+    }
+}

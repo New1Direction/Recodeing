@@ -4,7 +4,7 @@
 use super::*;
 use crate::index::profile::HELPER_LABEL;
 use crate::index::trail::{SAME_AFTER, SAME_BEFORE};
-use crate::index::view::LAST_OF_ITS_OWN;
+use crate::index::view::{FAILED_ITSELF, LAST_OF_ITS_OWN};
 use crate::index::write::CALL_OF_TURN;
 
 /// What SQLite says it does for `sql`.
@@ -39,6 +39,19 @@ fn a_call_is_looked_for_in_its_own_turn_only() {
 fn the_last_of_many_calls_with_one_id_is_found_without_the_others() {
     let plan = plan(&format!("SELECT id FROM events e WHERE {LAST_OF_ITS_OWN}"));
     assert_eq!(plan, ["SEARCH e USING INDEX events_by_mark (mark=?)"]);
+}
+
+#[test]
+fn the_next_failure_is_found_without_what_went_well() {
+    let plan = plan(&format!(
+        "SELECT id FROM events e WHERE e.id > ? AND {FAILED_ITSELF} ORDER BY e.id LIMIT 1"
+    ));
+    let looks = |step: &&String| step.starts_with("SEARCH") || step.starts_with("SCAN");
+    let looks: Vec<&String> = plan.iter().filter(looks).collect();
+    assert_eq!(looks.len(), 3, "{plan:?}");
+    assert!(looks[0].contains("INDEX events_failed"), "{plan:?}");
+    assert!(looks[1].contains("PRIMARY KEY"), "{plan:?}");
+    assert!(looks[2].contains("INDEX events_failed"), "{plan:?}");
 }
 
 /// An agent can run the same tests hundreds of times. The nearest few are found without the others.

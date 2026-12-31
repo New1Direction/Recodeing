@@ -223,7 +223,8 @@ pub(super) struct WhichNext {
     /// In microseconds.
     #[serde(default)]
     time: Option<u64>,
-    /// `next`, `previous`, or `here` for the event at `from` or `time` itself, or else the last one.
+    /// `next`, `previous`, or `here` for the event at `from` or `time` itself, or else the last one. `next_failure` and
+    /// `previous_failure` lead to what went wrong on its own, whatever the filter says.
     to: String,
     #[serde(default)]
     filter: Option<String>,
@@ -246,11 +247,13 @@ pub(super) async fn jump(
         Ok(match which.to.as_str() {
             "next" => it.index.next(from.unwrap_or(0), &filter)?,
             "previous" => it.index.previous(from.unwrap_or(i64::MAX), &filter)?,
+            "next_failure" => it.index.next_failure(from.unwrap_or(0))?,
+            "previous_failure" => it.index.previous_failure(from.unwrap_or(i64::MAX))?,
             "here" => match from {
                 Some(from) => it.index.event(from)?,
                 None => it.index.at(u64::MAX)?,
             },
-            _ => return Err(Refusal::bad("`to` is `next`, `previous` or `here`.")),
+            _ => return Err(Refusal::bad("`to` has to be a direction or `here`.")),
         })
     };
     answer(&state, &headers, &take, ask).await
