@@ -153,3 +153,22 @@ test("a chat that is open is in the list on the left, and not offered again", as
   await page.settle();
   assert.equal(page.$("main-chat-card").hidden, true);
 });
+
+test("only an answer that finished has a green tick beside how it ended", async () => {
+  const how = {
+    Finished: [system("turn_finished", { stop_reason: "end_turn" })],
+    Failed: [system("turn_failed", { error_code: "invalid_request", message: "The model refused the request." })],
+    Stopped: [system("turn_finished", { stop_reason: "cancelled" })],
+  };
+  const marks = {};
+  for (const [name, end] of Object.entries(how)) {
+    const { page, a } = await atWork();
+    a.keep(...end, system("idle"));
+    await page.pass(300);
+    assert.equal(page.$("receipt-status").textContent, name);
+    const mark = page.$("receipt").querySelector(".receipt-mark");
+    marks[name] = [mark.style.color, mark.querySelector("path").getAttribute("d")];
+  }
+  assert.deepEqual(Object.values(marks).map(([color]) => color), ["var(--mint)", "var(--coral)", "var(--muted)"]);
+  assert.equal(new Set(Object.values(marks).map(([, drawing]) => drawing)).size, 3, "it can be told without colours too");
+});

@@ -418,6 +418,13 @@ function showProject(event) {
     showEditorContext(event.editor_context);
 }
 
+/** What stands beside how an answer ended: a tick, a cross, or a line when it did not come to an end by itself. */
+const ENDINGS = {
+  good: ["--mint", "M7.2 10.2l2 2 3.8-4"],
+  bad: ["--coral", "M7.6 7.6l4.8 4.8M12.4 7.6l-4.8 4.8"],
+  open: ["--muted", "M7 10h6"],
+};
+
 let lastReceiptRenderKey = "";
 function renderReceipt(receipt) {
   if (!receipt || globalThis.isAway?.()) return;
@@ -444,6 +451,11 @@ function renderReceipt(receipt) {
     baseLabel += `, ${changed}`;
   }
   ui["receipt-status"].textContent = baseLabel;
+  const isBad = receipt.status === "failed" || (receipt.status === "ended" && ver.rlGrade === "verified_fail");
+  const [color, drawing] = ENDINGS[isBad ? "bad" : receipt.status === "ended" ? "good" : "open"];
+  const mark = ui.receipt.querySelector(".receipt-mark");
+  mark.style.color = `var(${color})`;
+  mark.querySelector("path").setAttribute("d", drawing);
   ui["receipt-description"].textContent = prior
     ? "This is the previous turn; a new turn is in progress. An ended turn does not prove the task succeeded."
     : "This is a summary of reported tool activity. An ended turn does not prove the task succeeded.";

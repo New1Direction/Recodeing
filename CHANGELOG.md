@@ -15,6 +15,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 - **Undo of a file that got another spelling.** When a turn wrote `readme.md` where `README.md` was, on a disk that does not tell the two apart, **Undo** refused with a message about a later change. Now the file gets its content and its name back. The same goes for the two ways to write an accent.
 - Going back to a checkpoint gives a file the spelling back that it had then.
+- The line about the last answer has a green tick only when that answer finished. A failed one has a red cross.
 
 ## [1.36.0] - 2026-12-30
 
