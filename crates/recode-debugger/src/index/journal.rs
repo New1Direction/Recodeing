@@ -107,8 +107,9 @@ impl Writer<'_> {
                 break;
             }
             for run in next {
-                // Its first line is on the way.
-                if is_recorded && run.state == RunState::Running {
+                // Its first line is on the way, or its words are. Without those it would never have a title.
+                let is_running = run.state == RunState::Running;
+                if is_running && (is_recorded || !self.is_under_way(&run)?) {
                     return Ok(());
                 }
                 self.unrecorded(&run)?;
@@ -119,6 +120,16 @@ impl Writer<'_> {
             self.messages_before(now)?;
         }
         Ok(())
+    }
+
+    /// Whether the journal has more of a run than its beginning. The first message comes a moment later.
+    fn is_under_way(&self, run: &RunRecord) -> Result<bool> {
+        let after = self.live.progress.message;
+        let marks = self.journal.marks_after(self.take, after, AT_ONCE)?;
+        let has_words = marks.iter().any(|mark| mark.created_ms >= run.started_ms);
+        Ok(has_words
+            || !self.journal.model_calls_of(&run.id)?.is_empty()
+            || !self.journal.tool_calls(&run.id)?.is_empty())
     }
 
     /// Messages that no run has, stored before `until`.

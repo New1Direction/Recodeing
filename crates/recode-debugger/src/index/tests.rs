@@ -557,6 +557,48 @@ fn a_conversation_without_a_recording_is_read_from_the_journal() {
     assert_eq!((summary.turns, summary.recorded), (1, 0));
 }
 
+/// A turn is in the journal a moment before its words are, and a page can ask in between.
+#[test]
+fn a_turn_is_shown_when_its_words_are_known() {
+    for is_recorded in [false, true] {
+        let mut chat = chat();
+        let mut index = chat.index();
+        let run = RunId::new();
+        chat.store.start_run(&chat.take, &run).unwrap();
+        index.catch_up(&chat.store).unwrap();
+        assert_eq!(all(&index), []);
+        let words = Message::user("please look");
+        chat.store.append_message(&chat.take, &words).unwrap();
+        if is_recorded {
+            chat.at(1.0, 0, turn(run.as_str())).save();
+        }
+        index.catch_up(&chat.store).unwrap();
+        let events = all(&index);
+        assert_eq!(events.len(), 2, "{events:#?}");
+        assert_eq!(events[0].kind, Kind::Message);
+        let title = if is_recorded {
+            "find the bug"
+        } else {
+            "please look"
+        };
+        assert_eq!([&events[0].label, &events[1].label], [title; 2]);
+        assert_eq!(events[1].parent, Some(events[0].id));
+    }
+    // One that a person's own call began has no words.
+    let chat = chat();
+    let run = RunId::new();
+    chat.store.start_run(&chat.take, &run).unwrap();
+    let intent = ToolIntent {
+        call_id: "own".into(),
+        tool: "glob".into(),
+        input_hash: "i".into(),
+        effect: Effect::ReadOnly,
+    };
+    chat.store.tool_intent(&run, &intent).unwrap();
+    let kinds: Vec<Kind> = all(&chat.index()).iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [Kind::Turn, Kind::Tool]);
+}
+
 #[test]
 fn runs_that_were_not_recorded_stand_between_those_that_were() {
     let mut chat = chat();
