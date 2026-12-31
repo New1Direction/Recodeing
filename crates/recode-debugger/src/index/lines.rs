@@ -119,6 +119,7 @@ impl Writer<'_> {
                 same,
                 added,
                 window,
+                most,
             } => {
                 let turn = self.turn_of(&run, at)?;
                 let actor = self.actor(by);
@@ -136,10 +137,10 @@ impl Writer<'_> {
                     let tip = self.carried(&actor, same, &added)?;
                     self.db
                         .prepare_cached(
-                            "INSERT INTO requests (event, step, start, hash, context, rest, tip) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            "INSERT INTO requests (event, step, start, hash, context, rest, tip, most) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         )?
-                        .execute(params![event, step, at, hash, window, rest, tip])?;
+                        .execute(params![event, step, at, hash, window, rest, tip, most])?;
                     let now = Actor {
                         request: Some(event),
                         tip,

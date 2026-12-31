@@ -88,6 +88,7 @@ fn recorded(chat: &mut Chat, requests: &[Asked<'_>]) {
             same: 0,
             added: messages.iter().map(|message| added(message)).collect(),
             window: Some(1000),
+            most: None,
         });
         trace.note(What::Reply {
             id: (&id).into(),
@@ -350,6 +351,7 @@ fn a_helper_with_two_requests(chat: &mut Chat, reply: &Message) {
             same: step - 1,
             added: added.collect(),
             window: None,
+            most: None,
         });
         helper.note(What::Reply {
             id: id.into(),
@@ -418,6 +420,7 @@ fn what_a_helper_was_told_comes_from_the_recording() {
             same: 0,
             added: vec![task],
             window: None,
+            most: None,
         });
     }
     chat.text.clear();

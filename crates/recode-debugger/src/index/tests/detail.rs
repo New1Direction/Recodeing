@@ -205,6 +205,7 @@ fn the_texts_of_a_request_can_be_read_back() {
             same,
             added,
             window: None,
+            most: None,
         };
         let rest = Rest {
             digest: "all of it".into(),

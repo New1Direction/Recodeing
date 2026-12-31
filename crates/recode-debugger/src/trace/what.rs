@@ -174,6 +174,9 @@ pub enum What<'a> {
         /// How many tokens the model can take in.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<u64>,
+        /// How many tokens it can count as at most. A spending limit is held against that before the request is sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<u64>,
     },
     /// Its reply begins to arrive.
     FirstToken {

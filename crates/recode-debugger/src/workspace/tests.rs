@@ -120,6 +120,7 @@ impl Chat {
             same: 0,
             added: Vec::new(),
             window: None,
+            most: None,
         });
         let copy = self
             .place

@@ -176,8 +176,15 @@ pub(crate) fn estimate_text_tokens(request: &ModelRequest) -> u64 {
 
 /// The bytes [`estimate_tokens`] counts, and the number of images.
 pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
+    let messages = request.messages.iter().map(counted_message);
+    messages.fold((counted_frame(request), 0), |sum, own| {
+        (sum.0 + own.0, sum.1 + own.1)
+    })
+}
+
+/// The bytes of `request` without its messages: its instructions and its tools.
+pub(crate) fn counted_frame(request: &ModelRequest) -> u64 {
     let mut bytes: u64 = 0;
-    let mut images: u64 = 0;
     for part in &request.system {
         bytes += part.text.len() as u64;
     }
@@ -187,11 +194,15 @@ pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
             bytes += json_len(&tool.input_schema);
         }
     }
-    for message in &request.messages {
-        match &message.origin {
-            Some(origin) => bytes += json_len(&origin.wire),
-            None => count_blocks(message, &mut bytes, &mut images),
-        }
+    bytes
+}
+
+/// The bytes of one message, and the number of images in it.
+pub(crate) fn counted_message(message: &Message) -> (u64, u64) {
+    let (mut bytes, mut images) = (0, 0);
+    match &message.origin {
+        Some(origin) => bytes = json_len(&origin.wire),
+        None => count_blocks(message, &mut bytes, &mut images),
     }
     (bytes, images)
 }

@@ -128,7 +128,9 @@ CREATE TABLE requests (
     context     INTEGER,
     rest        INTEGER,
     -- The last message it carried. NULL when nobody recorded which it carried.
-    tip         INTEGER
+    tip         INTEGER,
+    -- How many tokens it could count as at most.
+    most        INTEGER
 ) STRICT;
 
 CREATE TABLE rests (

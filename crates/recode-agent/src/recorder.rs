@@ -19,6 +19,7 @@ use recode_debugger::sort::Sort;
 use recode_debugger::trace::{Added, Cause, End, Kept, Rest, Trace, What};
 use recode_debugger::workspace::Workspace;
 use recode_debugger::{bodies, label};
+use recode_llm::worst_case::{frame_token_bound, message_token_bound};
 use std::sync::atomic::AtomicBool;
 
 /// Records what one agent does: the main one, or a helper.
@@ -36,9 +37,18 @@ pub(crate) struct Recorder {
     request: String,
     /// What the last one carried.
     rest: Option<Digest>,
-    sent: Vec<Digest>,
+    sent: Vec<Carried>,
+    /// How many tokens it could count as at most without its messages.
+    frame: u64,
     /// For a helper: how its last turn ended. A helper whose turn did not end was stopped.
     helper: Option<(End, Option<String>)>,
+}
+
+/// A message of the last request.
+struct Carried {
+    digest: Digest,
+    /// How many tokens it and all before it can count as at most.
+    tokens: u64,
 }
 
 impl Drop for Recorder {
@@ -106,6 +116,7 @@ impl Recorder {
             request: String::new(),
             rest: None,
             sent: Vec::new(),
+            frame: 0,
             helper: None,
         }
     }
@@ -242,12 +253,25 @@ impl Recorder {
         self.request = self.id(&format!("{}.{}", self.run, self.requests));
         let now = checked.messages();
         let both = self.sent.iter().zip(now);
-        let same = both.take_while(|(before, (_, now))| **before == now.digest);
+        let same = both.take_while(|(before, (_, now))| before.digest == now.digest);
         let same = same.count();
         let new = now.iter().skip(same);
         let added = new.map(|(message, seen)| self.added(message, seen));
         let added = added.collect();
         let rest = self.rest(request, checked.rest());
+        // Only what is new is counted, however long the conversation is.
+        if rest.settings.is_some() {
+            self.frame = frame_token_bound(request);
+        }
+        self.sent.truncate(same);
+        let mut tokens = self.sent.last().map_or(0, |carried| carried.tokens);
+        for (message, seen) in now.iter().skip(same) {
+            tokens = tokens.saturating_add(message_token_bound(message));
+            self.sent.push(Carried {
+                digest: seen.digest,
+                tokens,
+            });
+        }
         self.trace.note(What::Request {
             id: (&self.request).into(),
             run: (&self.run).into(),
@@ -258,11 +282,9 @@ impl Recorder {
             same: u32::try_from(same).unwrap_or(u32::MAX),
             added,
             window,
+            most: Some(self.frame.saturating_add(tokens)),
         });
         self.rest = checked.rest().copied();
-        self.sent.truncate(same);
-        let new = now.iter().skip(same);
-        self.sent.extend(new.map(|(_, seen)| seen.digest));
     }
 
     /// A message that this request has and the last one had not.

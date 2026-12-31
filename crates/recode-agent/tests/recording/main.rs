@@ -11,6 +11,7 @@ use recode_debugger::event::{Event, Kind, State};
 use recode_debugger::index::{Filter, Index, Piece, Source};
 use recode_debugger::sort::{GUIDANCE_MARKERS, Sort};
 use recode_debugger::{bodies, folder};
+use recode_llm::worst_case::input_token_bound;
 use recode_llm::{MockError, MockProvider, MockRule, MockScript, MockStep};
 use recode_store::Store;
 use serde_json::{Value, json};
@@ -217,6 +218,37 @@ async fn the_next_turn_goes_on_with_what_the_last_one_sent() {
     let begins = of(&events, Kind::Begin);
     assert_eq!(begins.len(), 1, "one process after another");
     assert_eq!(begins[0].state, State::Done, "and none was cut off");
+}
+
+/// What each request was held to a limit with, as it is recorded, and as it follows from what the model got.
+fn bounds(bench: &Bench, index: &Index) -> [Vec<Option<u64>>; 2] {
+    let events = events(index);
+    let numbers = |event: &&Event| index.request(event.id).unwrap().unwrap();
+    let recorded = of(&events, Kind::Request);
+    let recorded = recorded.iter().map(|event| numbers(event).most);
+    let sent = bench.provider.requests();
+    let sent = sent.iter().map(|request| Some(input_token_bound(request)));
+    [recorded.collect(), sent.collect()]
+}
+
+#[tokio::test]
+async fn how_much_each_request_can_count_as_is_noted() {
+    let bench = bench(vec![
+        MockStep::tool("read_file", json!({"path": "a.txt"})),
+        MockStep::text("One."),
+        MockStep::text("Two."),
+        MockStep::text("Three."),
+    ]);
+    let (mut agent, take) = bench.agent(None).await;
+    agent.turn("First", |_| {}).await.unwrap();
+    // From here on the instructions are others.
+    agent.set_ultraspeed(true);
+    agent.turn("Second", |_| {}).await.unwrap();
+    let (mut other, _) = bench.agent(Some(&take)).await;
+    other.turn("Third", |_| {}).await.unwrap();
+    let [recorded, sent] = bounds(&bench, &bench.index(&take));
+    assert_eq!(recorded.len(), 4);
+    assert_eq!(recorded, sent);
 }
 
 #[tokio::test]
@@ -597,6 +629,8 @@ async fn a_conversation_that_was_made_shorter_says_so() {
     assert_ne!(told(&index, requests[1])[0], told(&index, requests[0])[0]);
     let window = index.request(requests[1].id).unwrap().unwrap().context;
     assert_eq!(window, Some(1000));
+    let [recorded, sent] = bounds(&bench, &index);
+    assert_eq!(recorded, sent);
 }
 
 #[tokio::test]

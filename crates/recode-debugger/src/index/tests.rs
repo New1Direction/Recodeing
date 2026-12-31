@@ -174,6 +174,7 @@ fn request<'a>(id: &'a str, run: &'a str, step: u32, same: u32, added: &[&'a str
             })
             .collect(),
         window: Some(1000),
+        most: Some(70),
     }
 }
 
@@ -551,6 +552,7 @@ fn the_journal_is_believed_about_tokens_and_cost() {
     assert_eq!(numbers.cost, Some(7));
     assert_eq!(numbers.first, Some(10_300_000));
     assert_eq!(numbers.stop.as_deref(), Some("tool_use"));
+    assert_eq!(numbers.most, Some(70));
 }
 
 #[test]

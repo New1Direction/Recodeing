@@ -66,6 +66,9 @@ pub struct Numbers {
     pub code: Option<String>,
     /// How many tokens the model can take in.
     pub context: Option<u64>,
+    /// How many tokens the request could count as at most when it was sent.
+    #[serde(skip)]
+    pub most: Option<u64>,
 }
 
 /// A message as a request carried it.
@@ -454,7 +457,7 @@ impl Index {
     pub fn request(&self, event: i64) -> Result<Option<Numbers>> {
         let mut read = self.db.prepare_cached(
             "SELECT step, first, input, output, cache_read, cache_write, reasoning, searches, cost, hash, stop, code, \
-               context FROM requests WHERE event = ?1",
+               context, most FROM requests WHERE event = ?1",
         )?;
         let found = read.query_row([event], |row| {
             Ok(Numbers {
@@ -473,6 +476,7 @@ impl Index {
                 stop: row.get(10)?,
                 code: row.get(11)?,
                 context: row.get(12)?,
+                most: row.get(13)?,
             })
         });
         Ok(found.optional()?)
