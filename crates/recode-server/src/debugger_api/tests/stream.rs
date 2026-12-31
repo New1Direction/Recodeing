@@ -4,13 +4,13 @@ use super::*;
 use std::time::Duration;
 
 /// A page that follows a conversation.
-struct Page {
+pub(super) struct Page {
     answer: reqwest::Response,
     read: String,
 }
 
 impl Page {
-    async fn of(chat: &Recorded) -> Self {
+    pub(super) async fn of(chat: &Recorded) -> Self {
         let address = format!("{}/api/debugger/threads/{}/live", chat.origin, chat.take);
         let answer = chat
             .client
@@ -31,7 +31,7 @@ impl Page {
         }
     }
 
-    async fn next(&mut self) -> Value {
+    pub(super) async fn next(&mut self) -> Value {
         let read = async {
             loop {
                 if let Some((event, rest)) = self.read.split_once("\n\n") {

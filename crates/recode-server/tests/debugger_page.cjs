@@ -2,16 +2,19 @@
 // The page with a chat whose agent has worked, and a server that tells the debugger what was recorded of it. What is drawn,
 // and how fast, is tested in Chrome (bench/thread-debugger).
 const assert = require("node:assert/strict");
+const { after } = require("node:test");
 const { dashboard, openPage, system } = require("./whole_page.cjs");
 const { words } = require("./at_the_page.cjs");
 const { Event } = require("./small_dom.cjs");
 const { KINDS, LANES, STATES } = require("../ui/debugger-time.js");
+/** What each answer of the real server is made of. A test of the server writes it (src/debugger_api/tests/shapes.rs). */
+const ANSWERS = require("./debugger-answers.json");
 
 const T = 1_798_000_000_000_000;
 const at = (ms) => T + ms * 1000;
 const PARTS = [
-  "debugger", "debugger-time", "debugger-words", "debugger-data", "debugger-dock", "debugger-lanes", "debugger-list", "debugger-step",
-  "diff-view",
+  "debugger", "debugger-time", "debugger-words", "debugger-data", "debugger-dock", "debugger-lanes", "debugger-list", "debugger-parts", "debugger-step",
+  "debugger-context", "debugger-profile", "debugger-problems", "debugger-moment", "diff-view",
 ];
 
 /** A step as the server tells it in full. The times are milliseconds after the chat began. */
@@ -31,10 +34,65 @@ const STEPS = [
   step(8, "request", "models", [610, 900], { name: MODEL, label: "It is rounded twice.", mid: at(700), of: "msg_4" }),
 ];
 
+/** What a model was given with a request, as the server tells it: the question, the rules, and a result. */
+const request = (event, more = {}) => ({
+  event, is_recorded: true, messages: 3, bytes: 1220,
+  numbers: { step: 2, first: event.mid, usage: { input: 1200, output: 40, cache_read: 8000 }, cost: 900, hash: "aa", stop: "tool_use", code: null, context: 200_000 },
+  groups: [{ sort: "guidance", count: 1, bytes: 800 }, { sort: "you", count: 1, bytes: 20 }, { sort: "results", count: 1, bytes: 400 }],
+  instructions: [{ name: "core", text: "You are Recodeing." }], tools: [{ name: "read_file", about: "Reads a file.", bytes: 300, is_hidden: false }],
+  settings: { model: MODEL, effort: "high", max_output_tokens: 32_000, tempo: null, show_thinking: true, server_tools: [], system_is_whole: false },
+  against: null, difference: null, ...more,
+});
+/** What is new against an earlier request. */
+const difference = (more = {}) => ({ same: 2, added: [2], gone: [], changed: [], is_summarized: false, instructions: [], tools: [], settings: [], ...more });
+/** A message as a request carried it. */
+const message = (place, sort, pieces, more = {}) => ({ place, message: `msg_${place}`, sort, bytes: 400, source: "sent", pieces, ...more });
+const saying = (text, bytes = text.length) => ({ piece: "text", text, bytes });
+
+/** What a model, a tool or an agent had of the time and the tokens. */
+const share = (name, more = {}) => ({
+  name, by: null, count: 1, failed: 0, time: 20_000, input: null, output: null, cache_read: null, cache_write: null, reasoning: null, cost: null, without_cost: 0, without_tokens: 0, ...more,
+});
+/** The sums of the chat of [`STEPS`], as the server tells them. `more` replaces parts of them. */
+const profile = (more = {}) => ({
+  now: at(1000), is_behind: false, disk: { recording: 4000, texts: 2000, contents: 0, index: 9000 }, steps: STEPS.map(slim),
+  profile: {
+    from: 0, until: at(1000), busy: 900_000,
+    totals: { requests: 3, input: 3000, output: 250, cache_read: 24_000, cache_write: null, reasoning: null, cost: 29_600, without_cost: 0, without_tokens: 0, cpu: 110_000, peak: 64_000_000 },
+    first_word: { count: 3, median: 60_000, p95: 90_000, sum: 210_000 }, writing: { count: 3, median: 120_000, p95: 200_000, sum: 430_000 },
+    models: [share(MODEL, { count: 3, time: 640_000, input: 3000, output: 250, cache_read: 24_000, cost: 29_600 })],
+    tools: [share("execute_command", { failed: 1, time: 190_000 }), share("read_file")],
+    agents: [share("", { by: 0, count: 3, time: 640_000, input: 3000, output: 250, cache_read: 24_000, cost: 29_600 })],
+    waits: { questions: 0, question_time: 0, queued: 0, queue_time: 0 },
+    path: {
+      steps: [
+        { event: 3, what: "first_word", from: at(10), until: at(60) }, { event: 3, what: "writing", from: at(60), until: at(200) }, { event: 4, what: "tool", from: at(210), until: at(230) },
+        { event: 6, what: "tool", from: at(410), until: at(600) }, { event: 8, what: "writing", from: at(700), until: at(900) },
+      ],
+      sums: [["first_word", 210_000], ["writing", 430_000], ["tool", 210_000], ["own", 50_000]],
+    },
+    together: null, repeated: [], ...more,
+  },
+});
+
 const slim = (event) => [
   event.id, KINDS.indexOf(event.kind), LANES.indexOf(event.lane), event.row, event.by, STATES.indexOf(event.state), event.start, event.end, event.mid,
   event.name, event.label, event.parent, event.turn, event.of,
 ];
+
+/** Where an answer that a test made up differs from what the real server says. No test passes with one. */
+const madeUp = new Set();
+after(() => assert.deepEqual([...madeUp], [], "the made-up server says what the real one never says"));
+
+function check(route, said, place = "") {
+  const known = ANSWERS[route]?.[place]?.split("|") ?? [];
+  if (known.includes("any") || said === null) return;
+  const word = Array.isArray(said) ? "array" : typeof said;
+  const isEvent = word === "object" && known.includes("event");
+  if (!isEvent && !known.includes(word)) madeUp.add(`${route} ${place || "itself"}: ${word}, and not ${known.join(" or ") || "known at all"}`);
+  else if (word === "array") for (const one of said) check(route, one, `${place}[]`);
+  else if (word === "object") for (const [name, one] of Object.entries(said)) if (one !== undefined) check(isEvent ? "event" : route, one, `${isEvent ? "" : place}.${name}`);
+}
 
 /** What the server knows of a chat. `more` answers what comes after the chat's own address, by the beginning of that. */
 function recorded(events = STEPS, more = {}) {
@@ -46,14 +104,23 @@ function recorded(events = STEPS, more = {}) {
   });
   const named = () => Object.values(Object.groupBy(it.events, ({ kind, name }) => `${kind} ${name}`))
     .map((all) => ({ kind: all[0].kind, name: all[0].name, count: all.length, failed: all.filter((event) => event.state === "failed").length }));
-  const fits = (event) => ({ kinds, states, names, text }) =>
-    (!kinds || kinds.includes(event.kind)) && (!states || states.includes(event.state)) && (!names || names.includes(event.name)) && (!text || event.label.includes(text));
+  const fits = (event) => ({ kinds, states, by, names, text }) =>
+    (!kinds || kinds.includes(event.kind)) && (!states || states.includes(event.state)) && (!by || by.includes(event.by)) && (!names || names.includes(event.name)) &&
+    (!text || event.label.includes(text));
   const wanted = (query) => JSON.parse(query.filter ?? "{}");
   const byId = (id) => it.events.find((event) => event.id === Number(id));
   it.answers = {
-    "": () => ({ ...state(), title: "The total is wrong", root: "/work/shop", disk: { recording: 4000, texts: 2000, contents: 0, index: 9000 }, summary: { ...state(), turns: 1, recorded: it.events.length, names: named(), agents: [], busy: [[T, last()]], lost: 0, damaged: 0, unknown: 0, is_full: false } }),
+    "": () => {
+      const { now, is_behind, last: latest, ...sums } = state();
+      return {
+        now, is_behind, title: "The total is wrong", root: "/work/shop", disk: { recording: 4000, texts: 2000, contents: 0, index: 9000 },
+        summary: { ...sums, turns: 1, recorded: it.events.length, names: named(), agents: [], busy: [[T, latest]], lost: 0, damaged: 0, unknown: 0, is_full: false },
+      };
+    },
     "/window": () => ({ ...state(), shown: it.events.map(slim), crowds: [] }),
-    "/events": (query) => ({ events: it.events.filter((event) => event.id > Number(query.after ?? 0) && fits(event)(wanted(query))), next: null }),
+    "/events": (query) => ({
+      events: it.events.filter((event) => event.id > Number(query.after ?? 0) && event.id < Number(query.before ?? Infinity) && fits(event)(wanted(query))), next: null,
+    }),
     "/jump": (query) => {
       const from = Number(query.from ?? it.events.length + 1);
       const all = it.events.filter((event) => fits(event)(wanted(query)));
@@ -85,6 +152,9 @@ function recorded(events = STEPS, more = {}) {
     const how = Object.keys(it.answers).filter((one) => pathname === (one || "/") || (one.endsWith("/") && pathname.startsWith(one))).sort((a, b) => b.length - a.length)[0] ?? name;
     const said = await it.answers[how]?.(Object.fromEntries(searchParams), decodeURIComponent(pathname.slice(how.length)), { method, body: body ? JSON.parse(body) : undefined });
     const code = said?.code_ ?? 200;
+    const route = pathname.replace(/^\/$/, "").replace(/\/\d+/, "/*");
+    if (code === 200) check(route, said);
+    else if (ANSWERS[`${route} ${code}`]) check(`${route} ${code}`, said.said_);
     return { ok: code < 400, status: code, json: async () => structuredClone(said?.said_ ?? said) };
   };
   /** Something happens in the chat, and the server tells it. */
@@ -94,10 +164,15 @@ function recorded(events = STEPS, more = {}) {
       if (place < 0) it.events.push(event);
       else it.events[place] = event;
     }
-    it.streams.at(-1).say({ ...state(), changed: news.map(slim) });
+    const said = { ...state(), changed: news.map(slim) };
+    check("/live", said);
+    it.streams.at(-1).say(said);
   };
   return it;
 }
+
+/** What stands beside each other in a row, in words. */
+const line = (row) => row.childNodes.map(words).filter(Boolean).join(" ");
 
 /** What the agent said and did, as the chat shows it. */
 const SAID = [
@@ -126,9 +201,9 @@ async function withChat({ threads = { tk_a: recorded() }, said = SAID, take = "t
     return thread ? thread.answer(rest, more) : { ok: false, status: 404, json: async () => ({ error: "take_not_found", message: "The open project has no saved chat with this name." }) };
   };
   await page.settle();
-  const line = page.line().open({ chat: "chat-a", take_id: take }, dashboard("caught_up", { working: false }));
+  const connection = page.line().open({ chat: "chat-a", take_id: take }, dashboard("caught_up", { working: false }));
   await page.pass(50);
-  line.keep(...said);
+  connection.keep(...said);
   await page.pass(50);
   page.loadsParts(...PARTS);
   const { loadPart } = page.page;
@@ -151,20 +226,34 @@ async function withChat({ threads = { tk_a: recorded() }, said = SAID, take = "t
     await page.pass(200);
   };
   return {
-    ...page, line, threads, asked: page.asked, asks: asked, loaded, dock, find, key, toggle,
+    ...page, line: connection, threads, asked: page.asked, asks: asked, loaded, dock, find, key, toggle,
     press: async (name) => {
-      const button = dock().querySelectorAll("button").find((one) => (one.getAttribute("aria-label") ?? one.textContent) === name);
+      const button = dock().querySelectorAll("button").find((one) => one.getAttribute("aria-label") === name || one.textContent === name);
       assert.ok(button, `there is a button "${name}"`);
       assert.ok(!button.disabled, `"${name}" can be pressed`);
       button.click();
       await page.pass(200);
     },
+    /** The part of the open tab whose line begins with `name`. */
+    part: (name) => dock().querySelectorAll(".dbg-part").find((one) => words(one.querySelector("summary")).startsWith(name)),
+    /** Folds or opens the part whose line begins with `name`, as a browser does for a press on it. */
+    fold: async (name) => {
+      const summary = dock().querySelectorAll("summary").find((one) => words(one).startsWith(name));
+      assert.ok(summary, `there is a part "${name}"`);
+      summary.dispatchEvent(new Event("click", { bubbles: true }));
+      summary.parentElement.open = !summary.parentElement.open;
+      summary.parentElement.dispatchEvent(new Event("toggle"));
+      await page.pass(200);
+      return summary.parentElement;
+    },
+    /** What the open tab says. */
+    said: () => words(find(".dbg-panel")),
     /** The steps in the list, in words. */
-    steps: () => dock().querySelectorAll(".dbg-step").filter((row) => !row.hidden).map((row) => row.childNodes.map(words).filter(Boolean).join(" ")),
+    steps: () => dock().querySelectorAll(".dbg-step").filter((row) => !row.hidden).map(line),
     /** The step that is looked at, and the row of the chat that is marked for it. */
     step: () => words(find(".dbg-head h3")),
     marked: () => page.rows(".is-at-step").map(words),
   };
 }
 
-module.exports = { MODEL, SAID, STEPS, T, at, recorded, step, withChat };
+module.exports = { MODEL, SAID, STEPS, T, at, difference, line, message, profile, recorded, request, saying, share, step, withChat };

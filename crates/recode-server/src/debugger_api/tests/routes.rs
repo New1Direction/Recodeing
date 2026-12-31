@@ -342,11 +342,14 @@ async fn a_change_is_shown_as_the_changes_panel_shows_it() {
     assert_eq!(said["file"]["shown"], Value::Null);
     assert_eq!(lines(&of("b.txt").await), ["-to be deleted"]);
     assert_eq!(lines(&of("new.txt").await), ["+new"]);
+    assert_eq!(said["why"], Value::Null);
     let said = of(".env").await;
     assert_eq!(
         (&said["unknown"], &said["file"]),
         (&json!("private"), &Value::Null)
     );
+    let why = said["why"].as_str().unwrap();
+    assert!(why.contains("can hold credentials"), "{why}");
     let said = of("run.sh").await;
     assert_eq!(said["modes"], json!([0o644, 0o755]));
     let gone = format!("/events/{change}/change?path=other.txt");

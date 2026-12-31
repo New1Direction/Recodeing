@@ -283,6 +283,8 @@ async fn a_private_file_is_never_touched_and_one_without_a_copy_is_named() {
         (&refused["unknown"], &refused["file"]),
         (&json!("private"), &Value::Null)
     );
+    let why = refused["why"].as_str().unwrap();
+    assert!(why.contains("can hold credentials"), "{why}");
 
     // Without a change of it there is nothing that is not known.
     chat.write("b.txt", "to be deleted\n");
@@ -301,8 +303,8 @@ async fn the_difference_is_from_now_to_then() {
     chat.write("a.txt", "one\n2\nthree\nfour\n");
     let said = chat.get(&format!("/moment/{event}/file?path=a.txt")).await;
     assert_eq!(
-        (&said["path"], &said["unknown"]),
-        (&json!("a.txt"), &Value::Null)
+        (&said["path"], &said["unknown"], &said["why"]),
+        (&json!("a.txt"), &Value::Null, &Value::Null)
     );
     let text = said["file"].to_string();
     assert!(

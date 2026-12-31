@@ -11,7 +11,8 @@
 use super::viewed::{self, Looking, Viewed};
 use super::{Answer, Refusal};
 use crate::changes_api::moment::{
-    Asked, Contents, Missing, Preview, Recorded, difference, go_back, preview, write_out_moment,
+    Asked, Contents, Missing, NoCopy, Preview, Recorded, difference, go_back, preview,
+    write_out_moment,
 };
 use crate::changes_api::{parsed_up_to, to_the_end};
 use crate::{Shared, api_authenticated, json_response, status_response};
@@ -215,14 +216,17 @@ async fn of_file(state: &Arc<Shared>, take: &str, id: i64, path: &str) -> Result
         let message = "This chat did not change this file after this step.";
         return Err(Refusal::new(StatusCode::NOT_FOUND, "file_not_found", message).into());
     };
-    let (unknown, file) = match found {
+    let (why, file) = match found {
         Ok(file) => (None, file),
-        Err(why) => (Some(why.code()), None),
+        Err(why) => (Some(why), None),
     };
-    Ok((
-        StatusCode::OK,
-        json!({ "path": path, "unknown": unknown, "file": file }),
-    ))
+    let said = json!({
+        "path": path,
+        "unknown": why.map(NoCopy::code),
+        "why": why.map(NoCopy::said),
+        "file": file,
+    });
+    Ok((StatusCode::OK, said))
 }
 
 /// A word that is not known here is refused: without the names of files, all of them would go back.

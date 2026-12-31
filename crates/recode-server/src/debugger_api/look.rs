@@ -9,6 +9,7 @@
 use super::viewed::{self, Looking, now};
 use super::{Answer, Refusal, answer, clean};
 use crate::changes_api::between;
+use crate::changes_api::moment::NoCopy;
 use crate::{Shared, api_authenticated, json_response, project_git, status_response};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -534,6 +535,7 @@ async fn difference(state: &Arc<Shared>, take: &str, id: i64, path: String) -> A
         "path": path,
         // Why the content of one side cannot be shown.
         "unknown": unknown,
+        "why": unknown.map(|why| NoCopy::Recorded(why).said()),
         // Whether credentials were left out.
         "is_whole": is_whole,
         "modes": modes,

@@ -3,6 +3,7 @@
 mod back;
 mod moment;
 mod routes;
+mod shapes;
 mod stream;
 
 use crate::Shared;
@@ -281,7 +282,7 @@ impl Recorded {
                 Effect::ReadOnly => "read_only".into(),
                 _ => "non_idempotent_effect".into(),
             },
-            input: format!("input of {id}").into(),
+            input: digest(label.as_bytes()).into(),
         });
         turn.guard.call_begins(name);
     }
@@ -300,6 +301,7 @@ impl Recorded {
         });
         let result = ToolResult {
             is_error,
+            output_hash: Some(digest(answer.as_bytes())),
             ..ToolResult::default()
         };
         self.store.tool_result(&turn.run, id, &result).unwrap();
