@@ -77,6 +77,34 @@ test("index.html wires iOS PWA metadata, mobile.css last, and mobile.js before d
   assert.ok(html.includes('id="home-view"'), "Rebot Home view panel must exist");
 });
 
+/** The `display` of an element with these classes in a wide window: of the rule with the most classes, and of those the last. */
+function shownAs(classes) {
+  let best = { weight: 0, display: "" };
+  for (const file of ["dashboard.css", "mobile.css"]) {
+    const css = fs.readFileSync(path.join(UI_DIR, file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const display = body.match(/(?:^|[;\s])display:\s*([\w-]+)/)?.[1];
+      if (!display) continue;
+      for (const one of selectors.split(",").map((selector) => selector.trim())) {
+        if (!/^(?:\.[\w-]+)+$/.test(one)) continue;
+        const names = one.slice(1).split(".");
+        if (names.length >= best.weight && names.every((name) => classes.includes(name))) best = { weight: names.length, display };
+      }
+    }
+  }
+  return best.display;
+}
+
+test("what only the phone's layout has does not show in a wide window", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "mobile.js"), "utf8");
+  for (const name of ["mobile-tabbar", "mobile-drawer-backdrop", "mobile-drawer-close", "mobile-drawer-quick", "mobile-cloud-connect"]) {
+    const classes = src.match(new RegExp(`el\\("\\w+", "([^"]*\\b${name})"`))[1].split(" ");
+    assert.equal(shownAs(classes), "none", name);
+  }
+});
+
 test("rebot-home.js parses cleanly, uses zero innerHTML and never says Puck", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
   new vm.Script(src, { filename: "rebot-home.js" });

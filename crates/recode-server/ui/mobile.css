@@ -3,7 +3,7 @@
 
 .mobile-tabbar,
 .mobile-drawer-backdrop,
-.mobile-drawer-close,
+.button.mobile-drawer-close,
 .mobile-drawer-quick,
 .mobile-cloud-connect {
   display: none;
@@ -281,7 +281,7 @@
     margin-top: 2px;
   }
 
-  .mobile-drawer-close {
+  .button.mobile-drawer-close {
     display: inline-flex;
     flex: 0 0 auto;
   }
