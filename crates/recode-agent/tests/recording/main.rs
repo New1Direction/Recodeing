@@ -8,7 +8,7 @@ use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
 use recode_core::{Answer, CancellationToken, Message, ModelRequest, TakeId, Usage};
 use recode_debugger::event::{Event, Kind, State};
-use recode_debugger::index::{Filter, Index, Piece, Source};
+use recode_debugger::index::{Filter, Index, Piece, Sent, Source};
 use recode_debugger::sort::{GUIDANCE_MARKERS, Sort};
 use recode_debugger::{bodies, folder};
 use recode_llm::worst_case::input_token_bound;
@@ -111,10 +111,17 @@ fn usage(input: u64, output: u64) -> Usage {
     }
 }
 
+/// The messages that `request` carried, as they were taken down when it was sent.
+fn sent_with(index: &Index, store: &Store, request: &Event) -> Vec<Sent> {
+    let carried = index.carried(store, request.id).unwrap().unwrap();
+    assert!(carried.is_recorded(), "{carried:?}");
+    index.messages(&carried, 0, u64::MAX).unwrap()
+}
+
 /// The messages that the model got, as the index has them: ids and texts.
-fn told(index: &Index, request: &Event) -> Vec<(String, String)> {
-    let sent = index.sent(request.id).unwrap();
-    let pair = |sent: recode_debugger::index::Sent| (sent.message, sent.body.digest);
+fn told(index: &Index, store: &Store, request: &Event) -> Vec<(String, String)> {
+    let pair = |sent: Sent| (sent.message, sent.body.digest);
+    let sent = sent_with(index, store, request);
     sent.into_iter().map(pair).collect()
 }
 
@@ -156,7 +163,7 @@ async fn a_turn_is_there_with_its_requests_and_calls() {
     // Each request has exactly the messages that the model got, and the texts of what came with them.
     let sent = bench.provider.requests();
     for (request, sent) in of(&events, Kind::Request).into_iter().zip(&sent) {
-        assert_eq!(told(&index, request), carried(sent));
+        assert_eq!(told(&index, &bench.store, request), carried(sent));
         let rest = index.rest(request.id).unwrap().unwrap();
         let text = |body| index.text(&body).unwrap();
         assert_eq!(
@@ -205,12 +212,12 @@ async fn the_next_turn_goes_on_with_what_the_last_one_sent() {
     let index = bench.index(&take);
     let events = events(&index);
     let requests = of(&events, Kind::Request);
-    let texts = |request: &Event| told(&index, request).len();
+    let texts = |request: &Event| told(&index, &bench.store, request).len();
     let texts: Vec<usize> = requests.iter().map(|request| texts(request)).collect();
     assert_eq!(texts, [1, 3, 5]);
     let sent = bench.provider.requests();
-    assert_eq!(told(&index, requests[1]), carried(&sent[1]));
-    assert_eq!(told(&index, requests[2]), carried(&sent[2]));
+    assert_eq!(told(&index, &bench.store, requests[1]), carried(&sent[1]));
+    assert_eq!(told(&index, &bench.store, requests[2]), carried(&sent[2]));
     let turns = of(&events, Kind::Turn);
     assert!(turns.iter().all(|turn| turn.state == State::Done));
     let summary = index.summary().unwrap();
@@ -352,7 +359,7 @@ async fn a_helpers_steps_are_there_and_what_it_was_told() {
         .collect();
     assert_eq!(by, [false, true, true, false]);
     // Nobody else saved what the helper was told, so the recording has the texts.
-    let sent = index.sent(requests[2].id).unwrap();
+    let sent = sent_with(&index, &bench.store, requests[2]);
     let texts: Vec<String> = sent
         .iter()
         .map(|sent| String::from_utf8(index.text(&sent.body).unwrap()).unwrap())
@@ -625,8 +632,11 @@ async fn a_conversation_that_was_made_shorter_says_so() {
     // The next request has other messages, and exactly those that it was sent with.
     let requests = of(&events, Kind::Request);
     let sent = bench.provider.requests();
-    assert_eq!(told(&index, requests[1]), carried(&sent[1]));
-    assert_ne!(told(&index, requests[1])[0], told(&index, requests[0])[0]);
+    assert_eq!(told(&index, &bench.store, requests[1]), carried(&sent[1]));
+    assert_ne!(
+        told(&index, &bench.store, requests[1])[0],
+        told(&index, &bench.store, requests[0])[0]
+    );
     let window = index.request(requests[1].id).unwrap().unwrap().context;
     assert_eq!(window, Some(1000));
     let [recorded, sent] = bounds(&bench, &index);
@@ -714,7 +724,8 @@ async fn what_the_model_was_given_is_named_and_proved() {
         .carried(&bench.store, requests[1].id)
         .unwrap()
         .unwrap();
-    let sorts: Vec<Sort> = carried.messages.iter().map(|sent| sent.sort).collect();
+    let sent = sent_with(&index, &bench.store, requests[1]);
+    let sorts: Vec<Sort> = sent.iter().map(|sent| sent.sort).collect();
     assert_eq!(
         sorts,
         [Sort::You, Sort::Guidance, Sort::Reply, Sort::Results]
