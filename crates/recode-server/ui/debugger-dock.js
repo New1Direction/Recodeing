@@ -297,7 +297,7 @@
       }
       if (seat !== mine || mine.tab !== name) return;
       if (panel.firstElementChild !== parts[name].node) panel.replaceChildren(parts[name].node);
-      parts[name].show(seat);
+      parts[name].show(seat, true);
     }
 
     // ---- the branch that is looked at in place of the chat ----

@@ -431,6 +431,31 @@ test("of several groups the newest is shown, and another one can be chosen", asy
   assert.equal(page.rows().length, 1);
 });
 
+test("branches that were started in another window are there when the tab is opened again", async () => {
+  const page = await opened([]);
+  assert.match(page.said(), /No branches yet/);
+  page.made.groups = [group([working(1), waiting(2)], { state: "working" })];
+  await page.press("Step");
+  await page.press("Branches");
+  assert.deepEqual(page.names(), ["1 Way 1", "2 Way 2"]);
+  assert.equal(page.made.lines.length, 1, "and what they do from now on is heard");
+});
+
+test("what is known stays in sight while it is read again, also when that fails", async () => {
+  let isDown = false;
+  const page = await opened([], {}, { routes: { "/branches": () => (isDown ? { code_: 500, said_: { error: "store", message: "The disk is full." } } : { groups: [group([branch(1), branch(2)])] }) } });
+  const [row] = page.rows();
+  isDown = true;
+  await page.press("Step");
+  await page.press("Branches");
+  assert.ok(page.rows()[0] === row, "the row is still the same one");
+  assert.match(page.said(), /The disk is full\./);
+  isDown = false;
+  await page.press("Step");
+  await page.press("Branches");
+  assert.doesNotMatch(page.said(), /The disk is full/);
+});
+
 test("the step where they begin can be looked at", async () => {
   const page = await opened([group([branch(1)])]);
   await page.press("Step 5");

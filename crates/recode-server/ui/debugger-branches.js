@@ -293,9 +293,12 @@
       try {
         const { groups } = await Data.call(`${Data.placeOf(chat.seat.take)}/branches`);
         chat.groups = groups;
+        chat.trouble = "";
         if (chat === shown) listen(chat);
       } catch (error) {
-        chat.error = error;
+        // What is known stays in sight.
+        if (chat.groups) chat.trouble = error.message;
+        else chat.error = error;
       }
       if (isShown(chat)) draw();
     }
@@ -538,7 +541,8 @@
 
     return {
       node,
-      show(seat) {
+      /** Shows the branches of a chat. `isOpened`: the person has just opened the tab. */
+      show(seat, isOpened = false) {
         if (seat.thread.isBranch) {
           this.leave();
           node.replaceChildren(ofBranch());
@@ -548,12 +552,13 @@
         const isOther = shown !== chat;
         if (isOther && shown) leaveLine(shown);
         shown = chat;
-        // A group that was started just now is not in what was read before.
-        const isUnread = !chat.groups || (seat.group && !chat.groups.some(({ id }) => id === seat.group));
+        // A group that was started just now, here or in another window, is not in what was read before.
+        const isUnread = isOpened || !chat.groups || (seat.group && !chat.groups.some(({ id }) => id === seat.group));
         if (isUnread && !chat.isReading) {
           chat.isReading = true;
           void read(chat).finally(() => { chat.isReading = false; });
-        } else if (isOther && chat.groups) listen(chat);
+        }
+        if (isOther && chat.groups) listen(chat);
         // What came while another tab was open is not drawn yet.
         draw();
       },
