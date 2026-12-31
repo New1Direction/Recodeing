@@ -1,0 +1,12 @@
+[
+  { "ceiling": 4500000, "count": 30, "at_once": 4, "room": 300000, "share": 110000, "why": "room for four, and the rest is divided" },
+  { "ceiling": 4160000, "count": 30, "at_once": 4, "room": 290000, "share": 100000, "why": "what the page proposes for thirty" },
+  { "ceiling": 1660000, "count": 5, "at_once": 4, "room": 290000, "share": 100000, "why": "what the page proposes for five" },
+  { "ceiling": 1000000, "count": 2, "at_once": 4, "room": 200000, "share": 300000, "why": "two can work at once when there are only two" },
+  { "ceiling": 1000000, "count": 2, "at_once": 1, "room": 200000, "share": 400000, "why": "one after the other needs room only once" },
+  { "ceiling": 1000000, "count": 10, "at_once": 4, "room": 400000, "share": 60000, "why": "room for four would leave nothing, so it is for one" },
+  { "ceiling": 390000, "count": 1, "at_once": 4, "room": 290000, "share": 100000, "why": "one alone" },
+  { "ceiling": 290000, "count": 5, "at_once": 4, "room": 290000, "share": 0, "why": "room for a request, and nothing beside it" },
+  { "ceiling": 100000, "count": 5, "at_once": 4, "room": 290000, "share": 0, "why": "less than the room" },
+  { "ceiling": 500000, "count": 5, "at_once": 4, "room": 0, "share": 100000, "why": "nobody knows what a request can cost" }
+]

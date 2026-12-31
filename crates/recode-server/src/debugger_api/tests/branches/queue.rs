@@ -28,7 +28,7 @@ async fn thirty_branches_work_a_few_at_a_time() {
         most_shown = most_shown.max(branches.iter().filter(at_work).count());
         // What those at work may spend, and what the others did.
         let held = branches.iter().map(|branch| match at_work(&branch) {
-            true => branch["share_micro_usd"].as_u64().unwrap(),
+            true => branch["limit_micro_usd"].as_u64().unwrap(),
             false if branch["state"] == "waiting" => 0,
             false => 100,
         });
@@ -154,15 +154,15 @@ async fn an_agent_is_told_what_the_person_chose_and_may_not_do_more() {
 }
 
 #[tokio::test]
-async fn one_that_nobody_knows_the_cost_of_counts_with_its_whole_share() {
+async fn one_that_nobody_knows_the_cost_of_counts_with_its_whole_limit() {
     let chat = went().await;
     chat.agent("[ $n = 1 ] && says '' null || says '' 10");
     let event = chat.event_of("c3").await;
     let more = json!({ "branches": many(3), "ceiling_micro_usd": 900, "at_once": 1 });
     let id = chat.begins(event, more).await;
     let group = chat.ended(&id).await;
-    let share = |n: usize| group["branches"][n]["share_micro_usd"].as_u64().unwrap();
-    assert_eq!((share(0), share(1), share(2)), (300, 300, 590), "{group}");
+    let limit = |n: usize| group["branches"][n]["limit_micro_usd"].as_u64().unwrap();
+    assert_eq!((limit(0), limit(1), limit(2)), (300, 300, 590), "{group}");
     assert_eq!(group["spent_micro_usd"], 320);
     assert_eq!(group["has_unknown_cost"], true);
 }

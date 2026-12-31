@@ -5,8 +5,8 @@
 //!
 //! - What a branch gets to know is what the chat has. When the recording says that a request carried something that was
 //!   never saved with the chat, a branch does not have it.
-//! - Whether a model has a price is known from what its requests in this chat cost, or from Recodeing's list. A
-//!   connection that is paid by a plan can turn out to have none only when a branch starts.
+//! - How much a request counts as is recorded with it. For a chat that was not recorded it is guessed from what the
+//!   provider counted.
 
 use super::super::viewed::Looking;
 use super::super::{Answer, Refusal};
@@ -15,12 +15,13 @@ use axum::http::StatusCode;
 use recode_core::{Block, MessageId, ModelRef};
 use recode_debugger::event::{Event, Kind as Is, State};
 use recode_debugger::index::Filter;
-use recode_llm::caps::caps;
-use recode_llm::connect::Choice;
 use std::collections::HashSet;
 
 /// How many messages are looked through at a time.
 const PAGE: u32 = 1_000;
+/// How a request counts that nothing is known of, in tokens, and how many bytes of text a token seldom has more than.
+const USUAL_TOKENS: u64 = 60_000;
+const BYTES_A_TOKEN: u64 = 4;
 /// What the messages of the person are called. Others are Recodeing's, or reports of helpers.
 const OF_THE_PERSON: [&str; 3] = ["normal", "line_up", "punch_in"];
 
@@ -41,8 +42,10 @@ pub(super) struct Decision {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub tools: Vec<String>,
-    /// Whether the cost of the model can be known. `None` until a branch starts.
+    /// Whether the chat knows what the model costs. `None` when it cannot say.
     pub has_price: Option<bool>,
+    /// How many tokens the request there could count as at most.
+    pub tokens: u64,
 }
 
 /// The decision that the step `id` belongs to.
@@ -76,7 +79,7 @@ fn message_of(it: &Looking<'_>, step: &Event) -> Answer<Option<Event>> {
 }
 
 /// Of the main agent only: what a helper was asked is not in the chat.
-fn requests() -> Filter {
+pub(super) fn requests() -> Filter {
     Filter {
         kinds: vec![Is::Request],
         by: vec![0],
@@ -147,6 +150,7 @@ fn before_message(it: &Looking<'_>, message: &Event) -> Answer<Option<Decision>>
         effort: None,
         tools: Vec::new(),
         has_price: None,
+        tokens: USUAL_TOKENS,
     };
     with_answer(it, decision, answer.as_ref()).map(Some)
 }
@@ -178,12 +182,33 @@ fn before_answer(it: &Looking<'_>, answer: &Event) -> Answer<Decision> {
         effort: None,
         tools: Vec::new(),
         has_price: None,
+        tokens: USUAL_TOKENS,
     };
     with_answer(it, decision, Some(answer))
 }
 
+/// How many tokens the request `event` could count as at most. When neither it nor the one before it says that, it is
+/// taken for a usual one.
+pub(super) fn tokens_of(it: &Looking<'_>, event: i64) -> Answer<u64> {
+    let before = it.index.previous(event, &requests())?;
+    for id in std::iter::once(event).chain(before.map(|before| before.id)) {
+        let Some(numbers) = it.index.request(id)? else {
+            continue;
+        };
+        let usage = &numbers.usage;
+        // What was read from the cache or written to it is a part of the request as well.
+        let read = [usage.input, usage.cache_read, usage.cache_write];
+        let counted = usage.input.map(|_| read.into_iter().flatten().sum::<u64>());
+        let guess = counted.map(|tokens| tokens.saturating_mul(BYTES_A_TOKEN));
+        if let Some(tokens) = numbers.most.or(guess) {
+            return Ok(tokens);
+        }
+    }
+    Ok(USUAL_TOKENS)
+}
+
 /// Goes through the messages of the chat until `look` says that it has seen enough.
-fn for_each_mark(
+pub(super) fn for_each_mark(
     it: &Looking<'_>,
     mut look: impl FnMut(&recode_store::MessageMark) -> bool,
 ) -> Answer<()> {
@@ -229,17 +254,8 @@ fn with_answer(
     decision.has_price = match numbers {
         Some(numbers) if numbers.cost.is_some() => Some(true),
         Some(numbers) if is_done && numbers.usage.input.is_some() => Some(false),
-        _ => decision.model.as_deref().and_then(is_listed),
+        _ => None,
     };
+    decision.tokens = tokens_of(it, answer.id)?;
     Ok(decision)
-}
-
-/// Whether Recodeing's list has a price for `model`. `None` when a plan pays for it, or when it is not on the list.
-fn is_listed(model: &str) -> Option<bool> {
-    let model = ModelRef::parse(model).ok()?;
-    let is_keyed = matches!(
-        Choice::parse(&model.connection)?,
-        Choice::Anthropic | Choice::Openai | Choice::Gemini | Choice::Deepseek | Choice::Openrouter
-    );
-    (is_keyed && caps(&model.model).price.is_some()).then_some(true)
 }

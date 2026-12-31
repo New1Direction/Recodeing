@@ -7,11 +7,13 @@
 
 use super::super::viewed::{self, Looking, now};
 use super::super::{Answer, clean};
+use super::plan::{for_each_mark, requests, tokens_of};
 use crate::Shared;
 use recode_core::TakeId;
 use recode_debugger::event::Kind;
 use recode_debugger::index::{Filter, Name};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -36,6 +38,34 @@ pub(super) struct Numbers {
 pub(super) async fn numbers(state: &Arc<Shared>, take: &TakeId, project: &Path) -> Answer<Numbers> {
     let viewed = viewed::open_in(state, take.as_str(), project).await?;
     viewed.ask_all(count).await
+}
+
+/// How many tokens the next request of the chat `take` can count as at most: its last one, and what was said since.
+/// `None` when it has sent none.
+pub(super) async fn next_tokens(
+    state: &Arc<Shared>,
+    take: &TakeId,
+    project: &Path,
+) -> Answer<Option<u64>> {
+    let viewed = viewed::open_in(state, take.as_str(), project).await?;
+    let look = |it: &mut Looking<'_>| {
+        let Some(last) = it.index.previous(i64::MAX, &requests())? else {
+            return Ok(None);
+        };
+        let carried = it.index.carried(it.store, last.id)?;
+        let carried = carried.map(|carried| carried.messages).unwrap_or_default();
+        let sent: HashSet<&str> = carried.iter().map(|sent| &*sent.message).collect();
+        let mut since = 0_u64;
+        for_each_mark(it, |mark| {
+            since = match sent.contains(mark.id.as_str()) {
+                true => 0,
+                false => since.saturating_add(mark.bytes),
+            };
+            true
+        })?;
+        Ok(Some(tokens_of(it, last.id)?.saturating_add(since)))
+    };
+    viewed.ask_all(look).await
 }
 
 pub(super) fn count(it: &mut Looking<'_>) -> Answer<Numbers> {

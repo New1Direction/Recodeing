@@ -3,8 +3,8 @@
 //! # Limits
 //!
 //! - A group is answered for before its files are made, so whether they could be made is told by the group itself.
-//! - Whether a model has a price is asked of the chat's own model. When that has none, the branches need another one. One
-//!   that the person chose and that has none is refused by the branch's agent, before it spends anything.
+//! - Whether a model has a price is asked of its connection, and of the chat when that one is not set up. When neither can
+//!   say, the branch's agent refuses it before it spends anything.
 
 use super::super::back::{Said, gaps, recorded};
 use super::super::viewed::{self, Viewed, now};
@@ -12,6 +12,7 @@ use super::super::{Answer, Refusal, clean};
 use super::file;
 use super::group::{Branch, FORMAT, Files, Group, GroupState, MOST};
 use super::plan::{Decision, decide};
+use super::price::Price;
 use super::queue::{AtWork, look_after};
 use super::{answered, blocking, canonical, data, done, no_group};
 use crate::Shared;
@@ -20,15 +21,16 @@ use crate::changes_api::moment::preview;
 use crate::changes_api::parsed_up_to;
 use crate::worktree_api::verify::check_for;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use recode_core::dollars::{Digits, dollars};
 use recode_core::{Effort, ModelRef};
 use recode_debugger::trace::Held;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +45,8 @@ const MOST_BYTES: usize = 4 * 1024 * 1024;
 const LONGEST_INSTRUCTION: usize = 100 * 1024;
 const LONGEST_NAME: usize = 120;
 const LONGEST_CHECK: usize = 4 * 1024;
+/// A cent, in micro-dollars.
+const CENT: u64 = 10_000;
 
 const NOT_AGREED: &str = "Say first that these agents may spend up to the limit.";
 
@@ -81,7 +85,7 @@ pub(super) async fn fork(
             .iter()
             .map(|path| path.display().to_string());
         let left_out: BTreeSet<String> = left_out.chain(looked.left_out).collect();
-        let said = json!({
+        let mut said = json!({
             "event": decision.event,
             "turn": decision.turn,
             "kind": decision.kind,
@@ -100,12 +104,63 @@ pub(super) async fn fork(
             "check": check,
             "at_once": AT_ONCE,
             "most": MOST,
-            "has_price": decision.has_price,
             "why_not": why_not(&state, &project),
         });
+        let costs = match &decision.model {
+            Some(model) => costs(&decision, model, &Price::of(&state, model).await),
+            None => costs(&decision, "", &Price::Unknown),
+        };
+        for (name, value) in costs {
+            said[name] = value;
+        }
         Ok((StatusCode::OK, clean(&said)?))
     };
     answered(&state, &headers, work).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct WhichModel {
+    model: String,
+}
+
+/// What a fork there would cost with another model.
+pub(super) async fn price(
+    State(state): State<Arc<Shared>>,
+    Path((take, id)): Path<(String, i64)>,
+    Query(WhichModel { model }): Query<WhichModel>,
+    headers: HeaderMap,
+) -> Response {
+    let work = async {
+        let project = state.current_project();
+        let viewed = viewed::open_in(&state, &take, &project).await?;
+        viewed.is_no_branch()?;
+        let decision = viewed.ask_all(move |it| decide(it, id)).await?;
+        let price = Price::of(&state, &model).await;
+        let said: Map<String, Value> = costs(&decision, &model, &price)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        Ok((StatusCode::OK, said.into()))
+    };
+    answered(&state, &headers, work).await
+}
+
+/// What is known of the cost of a branch that goes on with `model`.
+fn costs(decision: &Decision, model: &str, price: &Price) -> [(&'static str, Value); 3] {
+    let worst = price.worst(decision.tokens);
+    [
+        ("has_price", json!(has_price(decision, model, price))),
+        ("least_micro_usd", json!(worst.map(|worst| worst.next))),
+        ("room_micro_usd", json!(worst.map(|worst| worst.later))),
+    ]
+}
+
+/// Whether somebody knows what `model` costs. `None` when nobody can say.
+fn has_price(decision: &Decision, model: &str, price: &Price) -> Option<bool> {
+    let is_own = decision.model.as_deref() == Some(model);
+    price
+        .is_there()
+        .or_else(|| decision.has_price.filter(|_| is_own))
 }
 
 /// What of the files at a step a branch does not have.
@@ -145,18 +200,63 @@ fn why_not(state: &Shared, project: &FilePath) -> Option<&'static str> {
     )
 }
 
-/// Refused when a branch would go on with the chat's own model and nobody knows what that costs.
-fn has_known_price(decision: &Decision, branches: &[WantedBranch]) -> Answer<()> {
-    let is_own = |branch: &WantedBranch| branch.model.is_none() || branch.model == decision.model;
-    if decision.has_price != Some(false) || !branches.iter().any(is_own) {
-        return Ok(());
+/// Gives each branch what its requests can cost at most. Refused when nobody knows that of a model, and when the ceiling
+/// is lower than one request.
+async fn price_all(
+    state: &Arc<Shared>,
+    decision: &Decision,
+    branches: &mut [Branch],
+    ceiling: u64,
+) -> Result<(), Said> {
+    let mut prices = HashMap::new();
+    for branch in &mut *branches {
+        let Some(model) = &branch.model else {
+            continue;
+        };
+        if !prices.contains_key(model) {
+            let price = Price::of(state, model).await;
+            if has_price(decision, model, &price) == Some(false) {
+                let message = format!(
+                    "Nobody knows what {model} costs, so a branch with it cannot be held to a limit. Choose another model \
+                     for the branches."
+                );
+                return Err(Refusal::new(StatusCode::CONFLICT, "no_price", message).into());
+            }
+            prices.insert(model.clone(), price);
+        }
+        let own = decision
+            .tokens
+            .saturating_add(branch.instruction.len() as u64);
+        branch.worst = prices[model].worst(own);
+        branch.first_worst = branch.worst;
     }
-    let model = decision.model.as_deref().unwrap_or("this model");
+    let next = branches.iter().filter_map(|it| it.worst);
+    let least = next.map(|worst| worst.next).max().unwrap_or(0);
+    match least > ceiling {
+        true => Err(too_low(least, 0)),
+        false => Ok(()),
+    }
+}
+
+/// Said of a ceiling that leaves less than one request can cost. With `least` it would do, and `spent` of that counts as
+/// used.
+pub(super) fn too_low(least: u64, spent: u64) -> Said {
+    // Rounded up, because the amount that is named has to work.
+    let named = dollars(least.div_ceil(CENT).saturating_mul(CENT), Digits::Exact);
+    let used = match spent {
+        0 => String::new(),
+        _ => format!(
+            ", and {} counts as used already",
+            dollars(spent, Digits::Cents)
+        ),
+    };
     let message = format!(
-        "Nobody knows what {model} costs, so a branch with it cannot be held to a limit. Choose another model for the \
-         branches."
+        "The limit has to be {named} or more. A request is only sent when the most that it can cost is still left{used}."
     );
-    Err(Refusal::new(StatusCode::CONFLICT, "no_price", message))
+    let refusal = Refusal::new(StatusCode::CONFLICT, "limit_too_low", message);
+    let mut said = Said::from(refusal);
+    said.1["least_micro_usd"] = json!(least);
+    said
 }
 
 #[derive(Deserialize)]
@@ -303,7 +403,9 @@ pub(super) async fn begin(
         if let Some(why) = why_not(&shared, &project) {
             return Err(Refusal::new(StatusCode::CONFLICT, "cannot_fork", why).into());
         }
-        has_known_price(&decision, &wanted.branches)?;
+        let branches = wanted.branches.into_iter().zip(1..);
+        let mut branches: Vec<Branch> = branches.map(|(it, n)| it.made(n, &decision)).collect();
+        price_all(&shared, &decision, &mut branches, wanted.ceiling_micro_usd).await?;
         let source = viewed.take().clone();
         let gaps = match wanted.files {
             Files::Then => {
@@ -319,7 +421,6 @@ pub(super) async fn begin(
             said.1["gaps"] = json!(gaps);
             return Err(said);
         }
-        let branches = wanted.branches.into_iter().zip(1..);
         let group = Group {
             format: FORMAT.to_owned(),
             id: new_id()?,
@@ -341,7 +442,7 @@ pub(super) async fn begin(
             along: Vec::new(),
             missing: Vec::new(),
             has_begun: false,
-            branches: branches.map(|(it, n)| it.made(n, &decision)).collect(),
+            branches,
             waits: None,
         };
         let shown = clean(&group.shown())?;

@@ -41,7 +41,7 @@
 
 .dbg-way {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 176px 132px 128px 28px;
+  grid-template-columns: 20px minmax(0, 1fr) 172px 150px 128px 28px;
   gap: 6px;
   align-items: center;
 }

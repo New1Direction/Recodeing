@@ -2,7 +2,7 @@
 //! the project's check on what it made.
 //!
 //! The agent is `recode` itself, without a person at it: it may change the files of its copy and run commands in the
-//! sandbox, without the network, and it may spend its share. A shell looks after it ([`Leash`]), so that it ends with
+//! sandbox, without the network, and it is held to its limit. A shell looks after it ([`Leash`]), so that it ends with
 //! everything that it started when somebody stops it, and also when the dashboard is killed.
 //!
 //! # Limits
@@ -12,8 +12,9 @@
 //! - An agent that was killed in the middle of a request leaves a cost that nobody knows.
 
 use super::check::check;
-use super::group::{Branch, Group, State};
-use super::numbers::numbers;
+use super::group::{Branch, Group, State, WorstCase};
+use super::numbers::{next_tokens, numbers};
+use super::price::Price;
 use super::queue::AtWork;
 use super::said::{Ended, Heard, Why, ended, listen};
 use super::{canonical, file, sentence};
@@ -131,12 +132,8 @@ impl One<'_> {
             return Ok(ended);
         }
         let changed = self.keep(&folder).await?;
-        // What failed at once has nothing to check.
-        let is_to_be_checked = match ended.0 {
-            State::Done => true,
-            State::Failed => changed > 0,
-            _ => false,
-        };
+        // Somebody who stopped it does not wait for a check, and what failed at once has nothing to check.
+        let is_to_be_checked = !self.stop.is_stopped() && (ended.0 == State::Done || changed > 0);
         if is_to_be_checked && self.check(&folder).await {
             return Ok((State::Stopped, None));
         }
@@ -214,7 +211,7 @@ impl One<'_> {
 
     /// The arguments. What was allowed in the project does not hold in a copy, and nobody is there to be asked.
     fn tell(&self, agent: &mut Command, branch: &Branch, take: &TakeId, before: u64) {
-        let share = branch.share_micro_usd.unwrap_or(0);
+        let limit = branch.limit_micro_usd.unwrap_or(0);
         let instruction = match branch.goes_on {
             true => GO_ON,
             false => &branch.instruction,
@@ -226,7 +223,7 @@ impl One<'_> {
             // In one word, because it can begin with a dash.
             .arg(format!("--prompt={instruction}"))
             // A chat counts everything that it has ever spent.
-            .args(["--max-cost", &plain(before.saturating_add(share))])
+            .args(["--max-cost", &plain(before.saturating_add(limit))])
             .args(access.args())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -342,12 +339,12 @@ impl One<'_> {
             _ if is_journaled || spent.is_none_or(|spent| spent > before) => {
                 spent.map(|spent| spent.saturating_sub(before))
             }
-            Some(result) => {
+            Some(result) if result.num_turns > 0 => {
                 let dollars = result.total_cost_usd.and_then(micro_usd);
                 result.total_cost_micro_usd.or(dollars)
             }
             // A request is written down before it leaves, so there was none.
-            None => Some(0),
+            _ => Some(0),
         };
         let said = heard
             .result
@@ -355,7 +352,12 @@ impl One<'_> {
             .and_then(|result| result.result.clone());
         let said = said.or_else(|| heard.text.clone());
         let said = said.map(|said| truncate_chars(redact_string(said.trim()).0.trim(), MOST_SAID));
+        let worst = match self.group() {
+            Ok((_, branch)) => worst(self.state, &project, take, &branch).await,
+            Err(_) => None,
+        };
         self.at_work.branch(self.n, |branch| {
+            branch.worst = worst.or(branch.worst);
             branch.cost_micro_usd = cost;
             branch.totals = numbers.totals;
             branch.said = said.filter(|said| !said.is_empty());
@@ -398,6 +400,19 @@ impl One<'_> {
             .branch(self.n, |branch| branch.verdict = Some(verdict));
         is_stopped
     }
+}
+
+/// The most that a request can cost when `take`, the chat of `branch`, goes on. `None` when it has sent none, or when
+/// nobody can say.
+pub(super) async fn worst(
+    state: &Arc<Shared>,
+    project: &Path,
+    take: &TakeId,
+    branch: &Branch,
+) -> Option<WorstCase> {
+    let tokens = next_tokens(state, take, project).await.ok()??;
+    let price = Price::of(state, branch.model.as_deref()?).await;
+    price.worst(tokens)
 }
 
 /// What a branch changed. `missing` was not there when it began.

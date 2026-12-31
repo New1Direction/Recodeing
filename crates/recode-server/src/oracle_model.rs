@@ -31,8 +31,8 @@ use recode_core::config::Settings;
 use recode_core::dollars::{Digits, dollars};
 use recode_core::spend_ceiling::{self, CeilingInvalid};
 use recode_core::{
-    CancellationToken, Channel, Coded, LlmError, Message, ModelRef, ModelRequest, Provider, RunId,
-    TakeId,
+    CancellationToken, Channel, Coded, LlmError, Message, ModelCaps, ModelRef, ModelRequest,
+    Provider, RunId, TakeId,
 };
 use recode_llm::connect::{Choice, ConnectError, Lookups, connect};
 use recode_store::{
@@ -308,6 +308,13 @@ fn build_provider(
         dashboard: true,
     };
     Ok(connect(choice, settings, &lookups)?)
+}
+
+/// What the connection `choice` says of `model`, as it is set up now. Nothing is sent. `None` when it is not set up.
+pub(crate) fn caps_of(state: &Shared, choice: Choice, model: &str) -> Option<ModelCaps> {
+    let settings = load_settings(state).ok()?;
+    let provider = build_provider(state, choice, &settings).ok()?;
+    Some(provider.caps(model))
 }
 
 fn request_hash(request: &ModelRequest) -> Result<String, AskError> {

@@ -8,7 +8,7 @@
 //! - A group waits for the agents of other parts of the dashboard too: all of them share the same few places.
 //! - Room is looked at before a branch starts. One that is at work goes on when the computer gets short of memory.
 
-use super::group::{Branch, Files, Group, GroupState, State, Waits};
+use super::group::{Branch, Files, Group, GroupState, Start, State, Waits};
 use super::{agent, file, sentence};
 use crate::Shared;
 use crate::changes_api::branch::{Begin, Of, begin, lay_out};
@@ -25,7 +25,6 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, watch};
 use tokio::task::{Id, JoinSet};
 
 const NOT_SAVED: &str = "What this branch is at could not be written down, so it was not started";
-const NOTHING_LEFT: &str = "Nothing is left of the spending limit.";
 const BROKEN: &str = "Recodeing itself went wrong here, so this branch was given up.";
 
 /// A group that this dashboard works on.
@@ -196,35 +195,23 @@ impl AtWork {
         }
     }
 
-    /// Gives the branch `n` its share, when it still waits.
+    /// Gives the branch `n` its share, when it still waits and there is enough for it.
     fn take_on(&self, n: u32, now: u64) -> Option<Arc<StopSignal>> {
         let stop = Arc::new(StopSignal::default());
         lock(&self.stops).insert(n, Arc::clone(&stop));
         let taken = self.change(|group| {
-            let share = group.next_share();
             group.waits = None;
             group.state = GroupState::Working;
-            let branch = group.branch_mut(n)?;
-            if branch.state != State::Waiting {
-                return None;
-            }
-            if share == 0 {
-                branch.state = State::Stopped;
-                branch.error = Some(NOTHING_LEFT.to_owned());
-                return None;
-            }
-            branch.state = State::Preparing;
-            branch.share_micro_usd = Some(share);
-            branch.started_ms = Some(now);
-            Some(())
+            let waits = group.branch(n).map(|branch| branch.state) == Some(State::Waiting);
+            waits && group.take_on(n, now) == Start::Now
         });
         let is_taken = match taken {
-            Ok(taken) => taken.is_some(),
+            Ok(is_taken) => is_taken,
             // Nothing that costs money starts when nobody would know of it after a crash.
             Err(error) => {
                 self.branch(n, |branch| {
                     branch.state = State::Failed;
-                    branch.share_micro_usd = None;
+                    (branch.share_micro_usd, branch.limit_micro_usd) = (None, None);
                     branch.error = Some(format!("{NOT_SAVED}: {error}."));
                 });
                 false
@@ -349,7 +336,20 @@ impl Queue<'_> {
     }
 
     async fn start(&mut self, n: u32) {
-        let goes_on = self.at_work.now().branch(n).is_some_and(|it| it.goes_on);
+        let group = self.at_work.now();
+        match group.can_start(n) {
+            Start::Now => {}
+            Start::Later => {
+                self.at_work.show(|group| group.waits = Some(Waits::Limit));
+                return self.wait(None).await;
+            }
+            // Without a place and without files: it only gets to know that.
+            Start::Never => {
+                self.at_work.take_on(n, viewed::now() / 1_000);
+                return;
+            }
+        }
+        let goes_on = group.branch(n).is_some_and(|it| it.goes_on);
         if !goes_on && !self.has_start {
             match prepare(self.state, self.at_work).await {
                 Ok(()) => self.has_start = true,

@@ -85,13 +85,21 @@
     ".has_price": "boolean",
     ".instruction": "string",
     ".kind": "string",
+    ".least_micro_usd": "null|number",
     ".messages": "number",
     ".model": "string",
     ".most": "number",
+    ".room_micro_usd": "null|number",
     ".tools": "array",
     ".tools[]": "string",
     ".turn": "number",
     ".why_not": "null|string"
+  },
+  "/fork/*/price": {
+    "": "object",
+    ".has_price": "boolean|null",
+    ".least_micro_usd": "null|number",
+    ".room_micro_usd": "null|number"
   },
   "DELETE /branches/*": {
     "": "object",
@@ -111,6 +119,7 @@
     ".gaps[].paths[]": "string",
     ".gaps[].text": "string",
     ".gaps[].why": "string",
+    ".least_micro_usd": "number",
     ".message": "string"
   },
   "POST /branches/*/*/apply": {
@@ -152,6 +161,12 @@
   "POST /branches/*/again": {
     "": "group"
   },
+  "POST /branches/*/again 409": {
+    "": "object",
+    ".error": "string",
+    ".least_micro_usd": "number",
+    ".message": "string"
+  },
   "POST /branches/*/stop": {
     "": "group"
   },
@@ -181,11 +196,13 @@
     ".branches[].kept": "null|object",
     ".branches[].kept.at_ms": "number",
     ".branches[].kept.checkpoint": "string",
+    ".branches[].least_micro_usd": "null|number",
+    ".branches[].limit_micro_usd": "null|number",
     ".branches[].model": "string",
     ".branches[].n": "number",
     ".branches[].name": "string",
+    ".branches[].room_micro_usd": "null|number",
     ".branches[].said": "null|string",
-    ".branches[].share_micro_usd": "null|number",
     ".branches[].started_ms": "null|number",
     ".branches[].state": "string",
     ".branches[].take": "null|string",

@@ -4,15 +4,17 @@
 // before the person has agreed to that.
 (() => {
   const Words = globalThis.RecodeDebuggerWords;
-  const { make, press, text, line, unknowns, tick, amount } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, line, unknowns, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
   const COUNTS = [1, 5, 10, 30];
   const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-  /** What a branch may spend when nobody knows what the chat itself cost from there, and the steps that a limit is set in. */
+  /** What a branch may spend when nobody knows what the chat itself cost from there. */
   const UNKNOWN_COST = 500_000;
-  const STEP = 50_000;
+  const CENT = 10_000;
   /** So many times what the chat cost: another way can be the longer one. */
-  const ROOM = 3;
+  const LONGER = 3;
+  /** Connections that a plan pays for. */
+  const PLANS = ["claude-agent", "gemini-agent", "chatgpt"];
 
   /** Ways to do something that are different from each other, for branches that nobody wrote anything else for. */
   const WAYS = [
@@ -50,6 +52,15 @@
 
   const branches = (count) => Words.many(count, "branch", "branches");
   const dollars = (micro) => globalThis.RecodeDollars.text(micro, "exact");
+
+  /** What each of `count` branches can spend of a limit. The most that a next request can cost, `room`, stands aside for as many as
+   *  can work at once: `at_once`, or fewer when that would leave less than a quarter. The server divides in the same way. */
+  function shareOf({ ceiling, count, at_once: most, room }) {
+    const fit = Math.floor((ceiling * 3) / 4 / Math.max(room, 1));
+    const together = Math.max(1, Math.min(fit, most, count));
+    return Math.max(0, Math.floor((ceiling - room * together) / count));
+  }
+  const tooLow = (least) => `The limit has to be ${dollars(Math.ceil(least / CENT) * CENT)} or more. A request is only sent when the most that it can cost is still left.`;
   const listen = (node, name, run) => { node.addEventListener(name, run); return node; };
 
   /** A select with the models that are connected, but for `not`. The first choice is the one that changes nothing. */
@@ -121,8 +132,8 @@
     ];
   }
 
-  /** The form. `start(asked)` sends it. */
-  function formOf(plan, cost, isAgain, start, above) {
+  /** The form. `start(asked)` sends it, and `priceOf(model)` asks what a request there costs with another model. */
+  function formOf(plan, cost, isAgain, { start, priceOf }, above) {
     const { files } = plan;
     let count = 1;
     /** What the person was asked to agree to last. */
@@ -136,7 +147,7 @@
     const own = plan.model ? Words.modelOf(plan.model) : "";
     // Without a price nothing can be held to a limit.
     const not = plan.has_price === false ? plan.model : null;
-    const noPrice = `Nobody knows what ${own || "the model of this chat"} costs, so a branch with it cannot be held to a limit.`;
+    const noPrice = (name) => `Nobody knows what ${(name && Words.modelOf(name)) || "the model of this chat"} costs, so a branch with it cannot be held to a limit.`;
     const model = modelField(not ? "Choose a model" : chat(own), not);
     const effort = effortField(chat(EFFORTS[plan.effort]));
     const tools = toolsField(plan.tools);
@@ -211,15 +222,53 @@
     limitField.append(each);
     const agreed = tick("");
     let isOwnLimit = false;
-    const forEach = cost === null ? UNKNOWN_COST : Math.max(STEP, Math.ceil((cost * ROOM) / STEP) * STEP);
+    /** What is known of the price of each model. Of the chat's own one that came with the rest. */
+    const prices = new Map([[plan.model, plan]]);
+    const valueOf = (select) => select.value.replace("::", "/") || null;
+    const modelOf = (row) => (count > 1 ? valueOf(row.model) : null) ?? valueOf(model);
+    const models = () => rows.slice(0, count).map((row) => modelOf(row) ?? plan.model);
+
+    /** Asks for the price of each model that is new here. Without an answer nothing is said of it, and the server knows it then. */
+    function learnPrices() {
+      for (const name of models().filter((one) => !prices.has(one))) {
+        if (prices.has(name)) continue;
+        prices.set(name, {});
+        priceOf(name).then((said) => { prices.set(name, said); sayMoney(); }, () => {});
+      }
+    }
+
+    /** What a request of these branches can cost, and what they need to go on as far as the chat did, and further. */
+    function needOf() {
+      const known = models().map((name) => prices.get(name));
+      const highest = (name) => Math.max(...known.map((price) => price[name] ?? 0));
+      const times = ({ least_micro_usd: least }) => (least && plan.least_micro_usd ? least / plan.least_micro_usd : 1);
+      const work = known.reduce((sum, price) => sum + inFives((cost === null ? UNKNOWN_COST : Math.max(cost * LONGER, 1)) * times(price)), 0);
+      const room = highest("room_micro_usd");
+      return { least: highest("least_micro_usd"), room, limit: inFives(work + room * Math.min(count, Number(most.value))) };
+    }
+
+    /** Who pays when it is no key that is billed. */
+    function payerOf() {
+      const plans = models().map((name) => PLANS.find((one) => name?.startsWith(`${one}/`)));
+      const names = [...new Set(plans.filter(Boolean))].map((id) => providersState?.providers?.find((one) => one.id === id)?.name ?? "plan");
+      if (!names.length) return "";
+      return plans.every(Boolean) && names.length === 1
+        ? `Your ${names[0]} pays for this, and the limit counts it at list prices.`
+        : `Your ${names.join(" and your ")} pays for the branches that use it, and the limit counts them at list prices.`;
+    }
 
     /** Says what the branches may spend. Whoever agreed to something else has not agreed to that. */
     function sayMoney() {
-      if (!isOwnLimit) limit.put(forEach * count);
+      learnPrices();
+      const need = needOf();
+      if (!isOwnLimit) limit.put(need.limit);
       const { micro } = limit;
-      const share = micro === null || count === 1 ? "" : `${dollars(Math.floor(micro / count / 100) * 100)} for each branch.`;
+      const share = micro === null ? 0 : shareOf({ ceiling: micro, count, at_once: Number(most.value), room: need.room });
+      const about = `About ${globalThis.RecodeDollars.text(share < CENT ? share : share - (share % CENT))} ${count === 1 ? "of this is for the work" : "for each branch"}.`;
+      const aside = need.room ? "The rest stands aside, because a request is only sent when the most that it can cost is still left." : "";
       const before = cost === null ? "" : `This chat itself cost ${Words.money(cost)} from here on, by the price list.`;
-      each.textContent = [share, before].filter(Boolean).join(" ");
+      const said = micro === null ? [] : micro < need.least ? [tooLow(need.least)] : [about, aside];
+      each.textContent = [...said, before, payerOf()].filter(Boolean).join(" ");
       agreed.said.textContent = micro === null ? "These may spend that" : `These may spend up to ${dollars(micro)} ${count === 1 ? "in all" : "together"}`;
       const now = `${count} ${micro}`;
       if (now !== asked) agreed.box.checked = false;
@@ -230,7 +279,6 @@
 
     // ---- all of it ----
 
-    const valueOf = (select, value) => value || select.value.replace("::", "/") || null;
     /** What the server is asked for, or an error that says what is missing. */
     function wanted() {
       const all = what.value.trim();
@@ -238,8 +286,9 @@
         const way = count > 1 ? row.way.value.trim() : "";
         if (!all && !way) throw new Error(count > 1 ? `Say what branch ${at + 1} should do.` : "Say what it should do.");
         const told = way || (count > 1 ? `Branch ${at + 1}` : all);
-        const withModel = valueOf(row.model) ?? valueOf(model);
-        if (not && !withModel) throw new Error(`${noPrice} Choose another model${count > 1 ? ` for branch ${at + 1}` : ""}.`);
+        const withModel = modelOf(row);
+        const priced = withModel ?? plan.model;
+        if (prices.get(priced)?.has_price === false) throw new Error(`${noPrice(priced)} Choose another model${count > 1 ? ` for branch ${at + 1}` : ""}.`);
         return {
           name: WAYS.find(([, said]) => said === told)?.[0] ?? told.split("\n", 1)[0].slice(0, 60), instruction: [all, way].filter(Boolean).join("\n\n"),
           model: withModel, effort: valueOf(row.effort) ?? valueOf(effort), without: row.tools.without,
@@ -247,6 +296,8 @@
       });
       const { micro } = limit;
       if (micro === null) throw new Error("Say in dollars how much they may spend.");
+      const { least } = needOf();
+      if (micro < least) throw new Error(tooLow(least));
       if (isUnknown() && !known.box.checked) throw new Error("Some of the files are not known as they were then. Tick that they may go on with what is known, or begin with the files as they are now.");
       if (!agreed.box.checked) throw new Error("Agree first to what this may cost.");
       return {
@@ -257,7 +308,7 @@
 
     const form = sheetForm([
       ...above, whatField, make("div", "orch-field", make("span", "", "How many branches"), counts),
-      make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), ...(not ? [text(noPrice)] : []), tools.list,
+      make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), ...(not ? [text(noPrice(not))] : []), tools.list,
       differ,
       make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "Recodeing runs this in each branch at its end, so nobody has to take the agent's word."), atOnce, limitField),
       gaps, ...filesOf(files), agreed.node,
@@ -273,6 +324,7 @@
     form.classList.add("dbg-fork");
     // What all of them may use counts for each that has nothing of its own.
     listen(tools.list, "change", () => { for (const row of rows) row.tools.say(); });
+    listen(form, "change", sayMoney);
     take(1);
     return form;
   }
@@ -295,12 +347,13 @@
         closeSheet();
         begun(group);
       };
-      content.replaceChildren(formOf(plan, cost, isAgain, start, placeOf(thread, plan, first, event, toStep)));
+      const priceOf = (model) => thread.ask(`/fork/${event.id}/price?model=${encodeURIComponent(model)}`);
+      content.replaceChildren(formOf(plan, cost, isAgain, { start, priceOf }, placeOf(thread, plan, first, event, toStep)));
       startInSheet();
     } catch (error) {
       content.replaceChildren(text(`This could not be read. ${error.message}`));
     }
   }
 
-  globalThis.RecodeDebuggerFork = { open, WAYS };
+  globalThis.RecodeDebuggerFork = { open, shareOf, WAYS };
 })();

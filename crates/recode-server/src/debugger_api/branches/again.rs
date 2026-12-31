@@ -6,12 +6,13 @@
 //! - A chat whose cost nobody knows cannot go on, because `recode` holds it to no limit then. That is so when its agent was
 //!   ended in the middle of a request. Such a branch can only begin afresh.
 
+use super::super::back::Said;
 use super::super::viewed;
 use super::super::{Answer, Refusal, clean};
-use super::agent::{UNKNOWN_COST, known, spent};
-use super::begin::{cannot_write, closing, not_agreed, wanted};
+use super::agent::{UNKNOWN_COST, known, spent, worst};
+use super::begin::{cannot_write, closing, not_agreed, too_low, wanted};
 use super::file::{self, PATIENCE};
-use super::group::{Branch, Group, GroupState, State as Is};
+use super::group::{Branch, Group, GroupState, Start, State as Is, WorstCase};
 use super::queue::{AtWork, look_after};
 use super::{blocking, cost_of, data, done, group_of, no_branch, no_group};
 use crate::Shared;
@@ -22,6 +23,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,10 +117,23 @@ pub(super) async fn again(
             return Err(not_agreed().into());
         }
         let project = shared.current_project();
+        let (at, named) = (project.clone(), id.clone());
+        let group = blocking(&shared, move |state| group_of(state, &at, &named)).await?;
+        // A chat is longer than at its beginning, so what goes on in it takes more.
+        let mut longer = HashMap::new();
+        if wanted.how == How::GoOn {
+            for branch in group.branches.iter().filter(|it| wanted.is_meant(it)) {
+                if let Some(take) = &branch.take
+                    && let Some(worst) = worst(&shared, &project, take, branch).await
+                {
+                    longer.insert(branch.n, worst);
+                }
+            }
+        }
         let begun = blocking(&shared, move |state| {
-            begin_again(state, &project, &id, &wanted)
+            Ok(begin_again(state, &project, &id, &wanted, &longer))
         });
-        Ok((StatusCode::OK, clean(&begun.await?.shown())?))
+        Ok((StatusCode::OK, clean(&begun.await??.shown())?))
     };
     done(&state, &headers, work).await
 }
@@ -128,18 +143,19 @@ fn begin_again(
     project: &FilePath,
     id: &str,
     wanted: &WantedAgain,
-) -> Answer<Group> {
+    longer: &HashMap<u32, WorstCase>,
+) -> Result<Group, Said> {
     let group = group_of(state, project, id)?;
     let branches = &state.debugger.branches;
     if branches.is_closing() {
-        return Err(closing());
+        return Err(closing().into());
     }
     let database = state.config.db_path.as_deref();
     if let Some(at_work) = branches.at_work(id) {
         let asked = at_work.ask(|group| {
             // Nothing of it stays when it is refused.
             let mut changed = group.clone();
-            wanted.apply(&mut changed, database)?;
+            wanted.apply(&mut changed, database, longer)?;
             *group = changed;
             Ok(group.clone())
         });
@@ -156,7 +172,7 @@ fn begin_again(
     if !group.has_ended() {
         group.interrupt(|take| cost_of(state, take));
     }
-    wanted.apply(&mut group, database)?;
+    wanted.apply(&mut group, database, longer)?;
     group.error = None;
     group.state = GroupState::Preparing;
     file::save(&folder, &group).map_err(|error| cannot_write(&error))?;
@@ -167,25 +183,35 @@ fn begin_again(
 }
 
 impl WantedAgain {
-    /// Has the branches that are meant wait again.
-    fn apply(&self, group: &mut Group, database: Option<&FilePath>) -> Answer<()> {
-        let meant: Vec<u32> = match self.branch {
-            Some(n) => vec![n],
-            None => {
-                let left = |branch: &&Branch| matches!(branch.state, Is::Interrupted | Is::Stopped);
-                group.branches.iter().filter(left).map(|it| it.n).collect()
-            }
-        };
+    /// Without a number those are meant that were stopped or interrupted.
+    fn is_meant(&self, branch: &Branch) -> bool {
+        match self.branch {
+            Some(n) => branch.n == n,
+            None => matches!(branch.state, Is::Interrupted | Is::Stopped),
+        }
+    }
+
+    /// Has the branches that are meant wait again. `longer` is what those can ask for at most that go on.
+    fn apply(
+        &self,
+        group: &mut Group,
+        database: Option<&FilePath>,
+        longer: &HashMap<u32, WorstCase>,
+    ) -> Result<(), Said> {
+        let meant = group.branches.iter().filter(|it| self.is_meant(it));
+        let meant: Vec<u32> = meant.map(|it| it.n).collect();
+        if let (Some(_), true) = (self.branch, meant.is_empty()) {
+            return Err(no_branch().into());
+        }
         if meant.is_empty() {
-            return Err(cannot_go_on(
-                "No branch of this group was stopped or interrupted.",
-            ));
+            let message = "No branch of this group was stopped or interrupted.";
+            return Err(cannot_go_on(message).into());
         }
         for n in meant {
             let branch = group.branch_mut(n).ok_or_else(no_branch)?;
             if !branch.state.has_ended() {
                 let message = format!("{} is still at work.", branch.name);
-                return Err(Refusal::new(StatusCode::CONFLICT, "still_working", message));
+                return Err(Refusal::new(StatusCode::CONFLICT, "still_working", message).into());
             }
             let goes_on = match self.how {
                 How::Afresh => false,
@@ -193,6 +219,7 @@ impl WantedAgain {
                 How::GoOn if self.branch.is_none() && branch.take.is_none() => false,
                 How::GoOn => {
                     can_go_on(branch, database)?;
+                    branch.worst = longer.get(&n).copied().or(branch.worst);
                     true
                 }
             };
@@ -201,12 +228,10 @@ impl WantedAgain {
         if let Some(ceiling) = self.ceiling_micro_usd {
             group.ceiling_micro_usd = ceiling;
         }
-        if group.next_share() == 0 {
-            let message =
-                "Nothing is left of the limit. Name a higher one for all branches together.";
-            return Err(Refusal::bad(message));
-        }
-        Ok(())
+        let waiting = group.branches.iter().filter(|it| it.state == Is::Waiting);
+        let without = waiting.filter(|it| group.can_start(it.n) == Start::Never);
+        let least = without.map(|it| group.at_least(it.n)).max();
+        least.map_or(Ok(()), |least| Err(too_low(least, group.spent())))
     }
 }
 

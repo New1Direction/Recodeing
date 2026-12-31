@@ -2,6 +2,7 @@
 //! (`tests/debugger-branches-answers.json`), as [`super::super::shapes`] does it for the others.
 
 use super::super::shapes::Shapes;
+use super::limit::went_for_money;
 use super::*;
 use recode_core::ToolSpec;
 use recode_debugger::trace::Kept;
@@ -20,46 +21,6 @@ const CHECK: &str = "echo looking; grep good a.txt || { grep -q bad a.txt || sle
 fn each(names: &[&str]) -> Value {
     let one = |name: &&str| json!({ "name": name, "instruction": name });
     names.iter().map(one).collect()
-}
-
-/// The branch does everything that a number is known of.
-async fn is_busy(chat: &mut Recorded, branch: &Value) {
-    let take = TakeId::parse(branch["take"].as_str().unwrap()).unwrap();
-    let folder = recode_debugger::folder(&chat.store, &take).unwrap();
-    let own = PathBuf::from(branch["folder"].as_str().unwrap());
-    let trace = Trace::open(&folder, &take, &own).unwrap();
-    let main = (
-        std::mem::replace(&mut chat.take, take),
-        std::mem::replace(&mut chat.trace, trace),
-        std::mem::replace(&mut chat.sent, 0),
-    );
-    chat.usage = Usage {
-        cache_read: Some(5),
-        cache_write: Some(4),
-        reasoning: Some(1),
-        ..usage(10, 2)
-    };
-    chat.begin("go on");
-    chat.asks(vec![call(
-        "d1",
-        "execute_command",
-        json!({ "command": "npm test" }),
-    )]);
-    let since = chat.trace.now();
-    chat.starts("d1");
-    chat.trace.note(What::Command {
-        id: format!("{}/d1", chat.turn.as_ref().unwrap().run).into(),
-        place: "sandbox".into(),
-        about: "".into(),
-        since,
-        at: None,
-        exit: Some(1),
-        cpu_us: Some(5_000),
-        peak: Some(6),
-    });
-    chat.ends("d1", "failed", End::Failed);
-    (chat.take, chat.trace, chat.sent) = main;
-    chat.turn = None;
 }
 
 #[tokio::test]
@@ -108,6 +69,25 @@ async fn the_answers_about_branches_are_what_the_tests_of_the_page_expect() {
         (&json!(["patch"]), &json!("high"))
     );
     found.add("/fork/*", &told);
+
+    // With a price it is known what a request can cost.
+    let paid = went_for_money().await;
+    paid.agent("says 'done' 5");
+    let step = paid.event_of("c3").await;
+    found.add("/fork/*", &paid.get(&format!("/fork/{step}")).await);
+    for model in ["local/m", "nowhere/m"] {
+        let said = paid.get(&format!("/fork/{step}/price?model={model}")).await;
+        found.add("/fork/*/price", &said);
+    }
+    let (_, refused) = paid.branches(step, json!({ "ceiling_micro_usd": 9 })).await;
+    assert_eq!(refused["error"], "limit_too_low");
+    found.add("POST /branches 409", &refused);
+    let done = paid.begins(step, json!({})).await;
+    found.add("/branches", &json!({ "groups": [paid.ended(&done).await] }));
+    let again = json!({ "branch": 1, "how": "afresh", "ceiling_micro_usd": 9, "is_agreed": true });
+    let (_, refused) = paid.asks_of(&done, "again", again).await;
+    assert_eq!(refused["error"], "limit_too_low");
+    found.add("POST /branches/*/again 409", &refused);
 
     // One after the other: one that passes, one that does not, one that fails, and one that is stopped.
     let mut branches = each(&["right", "wrong", "fails", "waits", "fails"]);

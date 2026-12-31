@@ -127,6 +127,7 @@ fn helps(chat: &Recorded, call: &str) {
             same: 0,
             added: messages.iter().map(added).collect(),
             window: Some(1_000),
+            most: Some(900),
         });
         let failed = What::RequestFailed {
             id: (&id).into(),

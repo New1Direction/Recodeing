@@ -6,7 +6,7 @@
   const Time = globalThis.RecodeDebuggerTime;
   const Words = globalThis.RecodeDebuggerWords;
   const Data = globalThis.RecodeDebuggerData;
-  const { make, press, text, tick, amount } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
   const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
@@ -18,6 +18,7 @@
     memory: "The next one waits until this computer has more memory free.",
     disk: "The next one waits until there is more room on the disk.",
     room: "The next one waits until another agent has ended.",
+    limit: "The next one waits until one at work has ended, because what is left of the limit is not enough for another.",
   };
   /** What a branch came to: its sort, the words for it, the tone of its tag, and its place among the others. */
   const RESULTS = {
@@ -98,6 +99,7 @@
       ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
       ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],
       ["Cost", ...of((it) => [Words.money(it.cost_micro_usd), false]), "By the price list and the tokens that the provider reported. The provider does not report a cost."],
+      ["Limit", ...(branch.limit_micro_usd === null ? none : [dollars(branch.limit_micro_usd), false]), "What it can spend, with room for the most that its next request can cost. A request is only sent when as much is left."],
       ["Read", ...of((it) => tokens(it.input))],
       ["From the cache", ...of((it) => (it.cache_read === 0 ? ["0", true] : known(it.cache_read, (value) => `${Words.tokens(value)} tokens`)))],
       ["Wrote", ...of((it) => tokens(it.output))],
@@ -136,7 +138,7 @@
   function progressOf(group) {
     const { branches: all } = group;
     const count = (test) => all.filter(test).length;
-    const spent = `${spentOf(group)} spent${group.has_unknown_cost ? ", with the whole share of those whose cost nobody knows" : ""}.`;
+    const spent = `${spentOf(group)} spent${group.has_unknown_cost ? ", with the whole limit of those whose cost nobody knows" : ""}.`;
     if (group.state === "preparing") return `Getting the files ready. ${spent}`;
     if (isAtWork(group)) {
       const parts = [[count(({ state }) => AT_WORK.includes(state)), "at work"], [count(({ state }) => state === "waiting"), "waiting"], [count(hasEnded), "done"]];
@@ -148,12 +150,21 @@
 
   // ---- what asks first --------------------------------------------------------------------------
 
+  /** A limit that is enough for another try of `which`: what is spent, for each as much as the dearest one has cost so far, and the
+   *  most that a request can cost for as many as can work at once. */
+  function enoughFor(group, which) {
+    const highest = (all, of) => Math.max(0, ...all.map((one) => of(one) ?? 0));
+    const each = inFives(Math.max(1, highest(group.branches, costOf)));
+    const room = highest(which, (one) => one.room_micro_usd) * Math.min(which.length, group.at_once);
+    return Math.max(group.ceiling_micro_usd, inFives(group.spent_micro_usd + each * which.length + room));
+  }
+
   /** Asks how to go on, and for the money again: what was agreed to before was for what has ended. */
   function askToGoOn(group, branch, send) {
     const which = branch ? [branch] : group.branches.filter(({ state }) => HALTED.includes(state));
     const canGoOn = which.every(({ state }) => HALTED.includes(state));
     const how = choiceField([...(canGoOn ? [["go_on", "Where it stopped"]] : []), ["afresh", "From the beginning, in a new copy"]]);
-    const limit = amount(group.ceiling_micro_usd);
+    const limit = amount(enoughFor(group, which));
     const agreed = tick("");
     const say = () => {
       agreed.said.textContent = limit.micro === null ? "All of them may spend that" : `All ${branches(group.branches.length)} may spend up to ${dollars(limit.micro)} together`;

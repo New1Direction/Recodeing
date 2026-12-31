@@ -4,12 +4,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { STEPS, profile, recorded, withChat } = require("./debugger_page.cjs");
-const { group, plan } = require("./debugger_branches.cjs");
+const { group, plan, price } = require("./debugger_branches.cjs");
+const LIMITS = require("./debugger-limits.json");
 const { allInSight, choose, isInSight, words } = require("./at_the_page.cjs");
 const { Event } = require("./small_dom.cjs");
 
 const CONNECTED = {
-  orchestrator_provider: "anthropic", orchestrator_model: "claude-sonnet-5-6", providers: [{ id: "anthropic", name: "Claude API key" }, { id: "gemini", name: "Gemini API key" }], available_models: [],
+  orchestrator_provider: "anthropic", orchestrator_model: "claude-sonnet-5-6", providers: [{ id: "anthropic", name: "Claude API key" }, { id: "claude-agent", name: "Claude plan" }, { id: "gemini", name: "Gemini API key" }], available_models: [],
   models: [
     { provider: "anthropic", model: "claude-sonnet-5-6", label: "Sonnet 5.6", connected: true }, { provider: "gemini", model: "gemini-4-neon", label: "Gemini 4 Neon", connected: true },
     { provider: "openai", model: "gpt-x", label: "Not connected", connected: false },
@@ -17,11 +18,11 @@ const CONNECTED = {
 };
 const started = () => ({ code_: 201, said_: group() });
 
-/** The chat with the sheet open for its second request. `start` answers what is sent. */
-async function opened(say = {}, { start = started, steps = 3, events = STEPS, answers = {} } = {}) {
+/** The chat with the sheet open for its second request. `start` answers what is sent, and `prices` what another model costs. */
+async function opened(say = {}, { start = started, steps = 3, events = STEPS, answers = {}, prices = () => price() } = {}) {
   const sent = [];
   const thread = recorded(events, {
-    "/fork/": () => plan(say),
+    "/fork/": ({ model }, id) => (id.endsWith("/price") ? prices(model) : plan(say)),
     "/profile": () => profile(),
     "/branches": (query, rest, { method, body }) => {
       if (method !== "POST") return { groups: sent.length ? [group()] : [] };
@@ -81,6 +82,7 @@ test("one branch gets what was written, with the model, the effort and the tools
   await page.write(page.field("What should it do?"), "Look at the tax.");
   assert.deepEqual(page.names(page.field("Model")), ["Claude Sonnet 5.6, as in this chat", "Sonnet 5.6", "Gemini 4 Neon"], "only what is connected");
   choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pass(50);
   assert.equal(page.names(page.field("Effort"))[0], "High, as in this chat");
   choose(page.field("Effort"), "low");
   await page.pressIn("All 4 tools");
@@ -89,7 +91,7 @@ test("one branch gets what was written, with the model, the effort and the tools
   await page.agree();
   await page.pressIn("Start 1 branch");
   assert.deepEqual(page.sent, [{
-    event: 5, files: "then", with_gaps: false, ceiling_micro_usd: 100_000, at_once: 4, check: "node --test", is_agreed: true,
+    event: 5, files: "then", with_gaps: false, ceiling_micro_usd: 150_000, at_once: 4, check: "node --test", is_agreed: true,
     branches: [{ name: "Look at the tax.", instruction: "Look at the tax.", model: "gemini/gemini-4-neon", effort: "low", without: ["execute_command"] }],
   }]);
   assert.equal(page.sheet(), null, "the sheet is gone when they have started");
@@ -198,15 +200,89 @@ test("another number or another limit has to be agreed to again", async () => {
 test("the limit begins with what the chat itself cost from there, and one that was typed stays", async () => {
   const page = await opened();
   assert.ok(page.asks.some((asked) => asked.startsWith(`GET /profile?from=${STEPS[4].start}&until=${STEPS[1].end}`)), "from that step to the end of its turn");
-  assert.equal(page.field("Spend at most").value, "0.10");
+  assert.equal(page.field("Spend at most").value, "0.30", "three times that, and the most that the next request can cost");
   assert.match(words(page.sheet()), /This chat itself cost \$0\.0296 from here on, by the price list\./);
   await page.pressIn("10");
-  assert.equal(page.field("Spend at most").value, "1.00");
-  assert.match(words(page.sheet()), /\$0\.10 for each branch/);
+  assert.equal(page.field("Spend at most").value, "1.80", "four of them work at once");
+  assert.match(words(page.sheet()), /About \$0\.10 for each branch\. The rest stands aside, because a request is only sent when the most that it can cost is still left\./);
   await page.write(page.field("Spend at most"), "3");
   await page.pressIn("30");
   assert.equal(page.field("Spend at most").value, "3");
-  assert.match(words(page.sheet()), /\$0\.10 for each branch/);
+  assert.match(words(page.sheet()), /About \$0\.07 for each branch/);
+});
+
+test("what each branch can spend is worked out as the server does it", async () => {
+  const { page } = await opened();
+  for (const { why, share, ...asked } of LIMITS) assert.equal(page.RecodeDebuggerFork.shareOf(asked), share, why);
+});
+
+test("fewer at once need less room, so the limit is lower", async () => {
+  const page = await opened();
+  await page.pressIn("10");
+  choose(page.field("How many work at once"), "1");
+  await page.pass(50);
+  assert.equal(page.field("Spend at most").value, "1.20");
+  assert.match(words(page.sheet()), /About \$0\.10 for each branch/);
+});
+
+test("a limit that no request fits into is said before anything is sent", async () => {
+  const page = await opened();
+  await page.write(page.field("What should it do?"), "Look.");
+  await page.write(page.field("Spend at most"), "0.05");
+  const why = /The limit has to be \$0\.08 or more\. A request is only sent when the most that it can cost is still left\./;
+  assert.match(words(page.sheet()), why);
+  await page.agree();
+  await page.pressIn("Start 1 branch");
+  assert.match(page.wrong(), why);
+  assert.deepEqual(page.sent, []);
+  await page.write(page.field("Spend at most"), "0.08");
+  assert.doesNotMatch(words(page.field("Spend at most").closest("label")), /has to be/);
+});
+
+test("another model has its own price, for all of them or for one", async () => {
+  const asked = [];
+  const prices = (model) => { asked.push(model); return model.startsWith("gemini/") ? price() : price({ least_micro_usd: 160_000, room_micro_usd: 400_000 }); };
+  const page = await opened({ model: "openai/other" }, { prices });
+  assert.deepEqual(asked, [], "its own is known");
+  await page.pressIn("5");
+  assert.equal(page.field("Spend at most").value, "1.30");
+  choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pass(50);
+  assert.equal(page.field("Spend at most").value, "0.65", "half as much for each, and half the room");
+  choose(page.rows()[0].querySelector("select"), "anthropic::claude-sonnet-5-6");
+  await page.pass(50);
+  assert.equal(page.field("Spend at most").value, "2.00", "one of 0.20, four of 0.05, and room for the dearest four times");
+  choose(page.field("Model"), "");
+  choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pass(50);
+  assert.deepEqual(asked, ["gemini/gemini-4-neon", "anthropic/claude-sonnet-5-6"], "each is asked for once");
+});
+
+test("a chosen model that nobody knows the price of is refused here", async () => {
+  const page = await opened({}, { prices: () => price({ has_price: false, least_micro_usd: null, room_micro_usd: null }) });
+  await page.write(page.field("What should it do?"), "Look.");
+  choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pass(50);
+  await page.agree();
+  await page.pressIn("Start 1 branch");
+  assert.match(page.wrong(), /Nobody knows what .*Gemini 4 Neon.* costs, so a branch with it cannot be held to a limit\. Choose another model\./);
+  assert.deepEqual(page.sent, []);
+});
+
+test("when nobody can say what a request costs, the limit is only for what it may spend", async () => {
+  const page = await opened({ has_price: null, least_micro_usd: null, room_micro_usd: null });
+  assert.equal(page.field("Spend at most").value, "0.10");
+  await page.pressIn("10");
+  assert.equal(page.field("Spend at most").value, "1.00");
+  assert.match(words(page.sheet()), /About \$0\.10 for each branch\./);
+  assert.doesNotMatch(words(page.sheet()), /stands aside/);
+});
+
+test("with a plan it says who pays", async () => {
+  const page = await opened({ model: "claude-agent/claude-sonnet-5-6" });
+  assert.match(words(page.sheet()), /Your Claude plan pays for this, and the limit counts it at list prices\./);
+  const key = await opened();
+  assert.doesNotMatch(words(key.sheet()), /plan pays/);
 });
 
 test("without a known cost it does not make one up", async () => {
@@ -214,7 +290,7 @@ test("without a known cost it does not make one up", async () => {
   unknown.profile.totals = { ...unknown.profile.totals, cost: null, without_cost: 3 };
   const page = await opened({}, { answers: { "/profile": () => unknown } });
   assert.doesNotMatch(words(page.sheet()), /itself cost/);
-  assert.equal(page.field("Spend at most").value, "0.50");
+  assert.equal(page.field("Spend at most").value, "0.70");
 });
 
 test("a limit that is no amount is refused here", async () => {
@@ -310,6 +386,8 @@ test("a model that nobody knows the price of cannot go on, so another one has to
   assert.match(page.wrong(), /Choose another model/);
   assert.deepEqual(page.sent, []);
   choose(page.field("Model"), "gemini::gemini-4-neon");
+  await page.pass(50);
+  await page.agree();
   await page.pressIn("Start 1 branch");
   assert.equal(page.sent[0].branches[0].model, "gemini/gemini-4-neon");
 });
@@ -319,10 +397,13 @@ test("each of several branches can have the other model that is needed", async (
   await page.pressIn("5");
   assert.deepEqual(page.names(page.rows()[0].querySelector("select")), ["The same model", "Gemini 4 Neon"]);
   for (const row of page.rows().slice(1)) choose(row.querySelector("select"), "gemini::gemini-4-neon");
+  await page.pass(50);
   await page.agree();
   await page.pressIn("Start 5 branches");
-  assert.match(page.wrong(), /Choose another model/, "the first one has none yet");
+  assert.match(page.wrong(), /Choose another model for branch 1/, "the first one has none yet");
   choose(page.rows()[0].querySelector("select"), "gemini::gemini-4-neon");
+  await page.pass(50);
+  await page.agree();
   await page.pressIn("Start 5 branches");
   assert.deepEqual(page.sent[0].branches.map(({ model }) => model), Array(5).fill("gemini/gemini-4-neon"));
 });

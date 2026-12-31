@@ -7,6 +7,7 @@ use recode_agent::Agent;
 use recode_agent::budget::{BudgetError, CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_core::config::Settings;
 use recode_core::dollars::{Digits, dollars};
+use recode_llm::worst_case::USUAL_OUTPUT;
 use std::sync::Arc;
 
 /// The budget of a conversation.
@@ -54,7 +55,7 @@ pub(crate) fn budget(
     }
     let limits = RunLimits {
         max_requests: args.max_requests.unwrap_or(u32::MAX),
-        output_per_request: args.output_per_request.unwrap_or(8192),
+        output_per_request: args.output_per_request.unwrap_or(USUAL_OUTPUT),
         max_requested_output: args.max_requested_output,
     };
     let budget = RunBudget::with_cost_reservation(limits, cost_reservation(args))?

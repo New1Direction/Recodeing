@@ -15,6 +15,9 @@ use tokio::sync::Notify;
 
 /// How much is kept of its errors, in bytes.
 const MOST_ERRORS: usize = 2_000;
+/// The code of an agent whose next request could cost more than what is left of its limit.
+const HELD_BACK: &str = "spend_limit";
+const AT_ITS_LIMIT: &str = "It reached its limit: its next request could have cost more than what was left. Raise the limit to let it go on.";
 
 /// Why an agent was made to end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,9 @@ pub(super) fn ended(
             (State::Stopped, Some(why))
         }
         (_, Some(result)) if !result.is_error => (State::Done, None),
+        (_, Some(result)) if result.error_code.as_deref() == Some(HELD_BACK) => {
+            (State::Stopped, Some(AT_ITS_LIMIT.to_owned()))
+        }
         (_, Some(result)) => {
             let why = result.error.clone();
             let why = why.unwrap_or_else(|| "The agent failed and did not say why.".to_owned());

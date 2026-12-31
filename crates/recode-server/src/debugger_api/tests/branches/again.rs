@@ -208,9 +208,9 @@ async fn what_the_end_of_the_dashboard_interrupted_can_begin_afresh_also_with_a_
     // Nobody knows what the other one cost, so all of its limit counts as spent, and nothing can begin.
     assert_eq!(chat.group(&whole).await["spent_micro_usd"], 10);
     let (status, said) = chat.asks_of(&whole, "again", again).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
-    assert!(
-        said["message"].as_str().unwrap().contains("limit"),
+    assert_eq!(
+        (status, &said["error"]),
+        (StatusCode::CONFLICT, &json!("limit_too_low")),
         "{said}"
     );
     assert_eq!(chat.group(&whole).await["state"], "interrupted");

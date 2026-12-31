@@ -44,6 +44,9 @@ struct Recorded {
     /// What each request uses, and what that costs when it is known.
     usage: Usage,
     cost: Option<u64>,
+    /// Whom the chat asks, and how many tokens a request counts as at most.
+    model: &'static str,
+    most: Option<u64>,
     /// What each request has besides its messages.
     rest: Rest<'static>,
     state: Arc<Shared>,
@@ -163,6 +166,8 @@ impl Recorded {
             sent: 0,
             usage: usage(100, 20),
             cost: Some(7),
+            model: "mock/one",
+            most: None,
             rest: Rest {
                 digest: "rest".into(),
                 system: None,
@@ -219,7 +224,7 @@ impl Recorded {
         let id = format!("{}.{}", turn.run, turn.steps);
         let start = ModelCallStart {
             channel: Channel::Main,
-            model: ModelRef::new("mock", "one"),
+            model: ModelRef::parse(self.model).unwrap(),
             request_hash: "h".into(),
         };
         let journaled = self.store.model_call_sent(&turn.run, &start).unwrap();
@@ -241,12 +246,13 @@ impl Recorded {
             id: id.clone().into(),
             run: turn.run.as_str().into(),
             step: turn.steps,
-            model: "mock/one".into(),
+            model: self.model.into(),
             hash: "h".into(),
             rest: self.rest.clone(),
             same: self.sent as u32,
             added: added.collect(),
             window: Some(1_000),
+            most: self.most,
         });
         self.sent = context.len();
         self.trace.note(What::FirstToken {

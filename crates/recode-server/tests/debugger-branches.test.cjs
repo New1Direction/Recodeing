@@ -199,6 +199,38 @@ test("a stopped branch goes on or begins afresh, and only when what it may cost 
   assert.deepEqual(page.made.sent.at(-1), ["POST /again", "br_1", { branch: 2, how: "afresh", ceiling_micro_usd: 500_000, is_agreed: true }]);
 });
 
+test("for another try it proposes what that needs beside what is spent", async () => {
+  const atItsLimit = (n) => branch(n, { state: "stopped", verdict: null, limit_micro_usd: 300_000, totals: totals({ cost_micro_usd: 90_000 }), least_micro_usd: 160_000, room_micro_usd: 250_000 });
+  const page = await opened([group([atItsLimit(1), atItsLimit(2), atItsLimit(3), branch(4)], { state: "stopped", ceiling_micro_usd: 500_000, at_once: 2 })]);
+  const amount = () => page.sheet().querySelectorAll("input").find((one) => one.type !== "checkbox").value;
+  await page.press("Go on…");
+  assert.equal(amount(), "1.10", "0.29 are spent, 0.10 for each of three, and room for two at once");
+  page.page.closeSheet();
+  page.rows().find((row) => words(row).includes("Way 2")).querySelector("button").click();
+  await page.pass(200);
+  await page.press("Go on…");
+  assert.equal(amount(), "0.65", "only the second one");
+});
+
+test("the limit of the group stays when it is enough for another try", async () => {
+  const stopped = branch(1, { state: "stopped", verdict: null });
+  const page = await opened([group([stopped], { state: "stopped", ceiling_micro_usd: 5_000_000 })]);
+  await page.press("Go on…");
+  assert.equal(page.sheet().querySelectorAll("input").find((one) => one.type !== "checkbox").value, "5.00");
+});
+
+test("what is left of the limit can be the reason that the next one waits", async () => {
+  const page = await opened([group([working(1), waiting(2)], { state: "working", waits: "limit" })]);
+  assert.match(page.said(), /The next one waits until one at work has ended, because what is left of the limit is not enough for another\./);
+});
+
+test("the page of a branch says what it could spend", async () => {
+  const page = await opened([group([branch(1)])]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /Limit\s*\$0\.30/);
+});
+
 test("of several groups the newest is shown, and another one can be chosen", async () => {
   const page = await opened([group([branch(1), branch(2)], { id: "br_2", event: 8 }), group([branch(1)])]);
   assert.equal(page.rows().length, 2);

@@ -5,6 +5,7 @@ mod again;
 mod begin;
 mod bring;
 mod compare;
+mod limit;
 mod queue;
 mod routes;
 mod shapes;
@@ -31,6 +32,11 @@ says() {
 }
 fails() {
   printf '{"type":"result","subtype":"error_during_execution","is_error":true,"error":"%s","duration_ms":1,"num_turns":1,"result":null,"stop_reason":null,"usage":null,"total_cost_usd":null,"total_cost_micro_usd":%s,"permission_denials":[],"session_id":null}\n' "$1" "$2"
+  exit 1
+}
+# The most that its first request can cost is more than what it may spend, so it sent none.
+is_held_back() {
+  printf '{"type":"result","subtype":"error_during_execution","is_error":true,"error":"the next request could cost more","error_code":"spend_limit","duration_ms":1,"num_turns":0,"result":null,"stop_reason":null,"usage":null,"total_cost_usd":null,"total_cost_micro_usd":null,"permission_denials":[],"session_id":null}\n'
   exit 1
 }
 # Waits until the test says so.
@@ -173,7 +179,10 @@ impl Recorded {
 
 /// A turn in which a command changes files, all of which there is a copy of, and another one fails.
 async fn went() -> Recorded {
-    let mut chat = Recorded::new().await;
+    goes(Recorded::new().await)
+}
+
+fn goes(mut chat: Recorded) -> Recorded {
     chat.begin("fix the total");
     chat.asks(vec![
         Block::text("I look first."),
@@ -227,6 +236,46 @@ impl Recorded {
             self.store.release_claim(claim).unwrap();
         }
     }
+}
+
+/// The branch does everything that a number is known of.
+async fn is_busy(chat: &mut Recorded, branch: &Value) {
+    let take = TakeId::parse(branch["take"].as_str().unwrap()).unwrap();
+    let folder = recode_debugger::folder(&chat.store, &take).unwrap();
+    let own = PathBuf::from(branch["folder"].as_str().unwrap());
+    let trace = Trace::open(&folder, &take, &own).unwrap();
+    let main = (
+        std::mem::replace(&mut chat.take, take),
+        std::mem::replace(&mut chat.trace, trace),
+        std::mem::replace(&mut chat.sent, 0),
+    );
+    chat.usage = Usage {
+        cache_read: Some(5),
+        cache_write: Some(4),
+        reasoning: Some(1),
+        ..usage(10, 2)
+    };
+    chat.begin("go on");
+    chat.asks(vec![call(
+        "d1",
+        "execute_command",
+        json!({ "command": "npm test" }),
+    )]);
+    let since = chat.trace.now();
+    chat.starts("d1");
+    chat.trace.note(What::Command {
+        id: format!("{}/d1", chat.turn.as_ref().unwrap().run).into(),
+        place: "sandbox".into(),
+        about: "".into(),
+        since,
+        at: None,
+        exit: Some(1),
+        cpu_us: Some(5_000),
+        peak: Some(6),
+    });
+    chat.ends("d1", "failed", End::Failed);
+    (chat.take, chat.trace, chat.sent) = main;
+    chat.turn = None;
 }
 
 fn states(group: &Value) -> Vec<&str> {

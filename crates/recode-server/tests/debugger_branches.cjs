@@ -13,8 +13,10 @@ const MADE = 1_798_000_010_000;
 const plan = (more = {}) => ({
   event: 5, turn: 2, kind: "request", instruction: "", messages: 4, model: MODEL, effort: "high", tools: ["read_file", "write_file", "patch", "execute_command"],
   files: { is_exact: true, gaps: [], left_out: [], left_out_count: 0, along: [] }, check: { command: "node --test", why: "There are test files here." },
-  at_once: 4, most: 30, has_price: true, why_not: null, ...more,
+  at_once: 4, most: 30, has_price: true, least_micro_usd: 80_000, room_micro_usd: 200_000, why_not: null, ...more,
 });
+/** What a request there would cost with another model, which is half as much. */
+const price = (more = {}) => ({ has_price: true, least_micro_usd: 40_000, room_micro_usd: 100_000, ...more });
 
 const totals = (more = {}) => ({
   input: 4000, output: 300, cache_read: 9000, cache_write: null, reasoning: null, requests: 3, calls: 4, failures: 0, repeated: 0, cost_micro_usd: 20_000, peak_bytes: 60_000_000, cpu_ms: 140, ...more,
@@ -25,11 +27,11 @@ const files = (more = {}) => ({ changed: 1, added: 2, removed: 1, paths: ["src/c
 /** A branch that is done and passed its check. */
 const branch = (n, more = {}) => ({
   n, name: `Way ${n}`, instruction: `Fix it.\n\nWay ${n}`, model: null, effort: null, without: [], state: "done", error: null, take: `tk_b${n}`, folder: `/data/branches/br_1/${n}/shop`,
-  share_micro_usd: 100_000, started_ms: MADE + 1000, ended_ms: MADE + 1000 + n * 1000, doing: null, totals: totals(), said: `I did it in way ${n}.`, files: files(), verdict: verdict("passed"), kept: null, ...more,
+  limit_micro_usd: 300_000, least_micro_usd: 90_000, room_micro_usd: 200_000, started_ms: MADE + 1000, ended_ms: MADE + 1000 + n * 1000, doing: null, totals: totals(), said: `I did it in way ${n}.`, files: files(), verdict: verdict("passed"), kept: null, ...more,
 });
 
 /** One whose turn has not come yet, and one that is at work. */
-const waiting = (n, more = {}) => branch(n, { state: "waiting", take: null, folder: null, share_micro_usd: null, started_ms: null, ended_ms: null, totals: null, said: null, files: null, verdict: null, ...more });
+const waiting = (n, more = {}) => branch(n, { state: "waiting", take: null, folder: null, limit_micro_usd: null, started_ms: null, ended_ms: null, totals: null, said: null, files: null, verdict: null, ...more });
 const working = (n, more = {}) => branch(n, { state: "working", ended_ms: null, said: null, files: null, verdict: null, doing: { kind: "tool", name: "execute_command", label: "node --test" }, ...more });
 
 const group = (branches = [branch(1)], more = {}) => ({
@@ -87,7 +89,7 @@ function crew(groups, more = {}) {
 /** The chat with the tab of its branches open. `undone` is what was asked to go back. */
 async function opened(groups, more = {}, { routes = {}, threads = {} } = {}) {
   const made = crew(groups, more);
-  const thread = recorded(STEPS, { ...made.routes, "/fork/": () => plan(), "/profile": () => profile(), ...routes });
+  const thread = recorded(STEPS, { ...made.routes, "/fork/": (query, id) => (id.endsWith("/price") ? price() : plan()), "/profile": () => profile(), ...routes });
   const undone = [];
   const page = await withChat({ threads: { tk_a: thread, ...threads }, branches: made, answers: {
     "GET /api/providers": () => ({ providers: [], models: [], available_models: [] }),
@@ -129,4 +131,4 @@ async function opened(groups, more = {}, { routes = {}, threads = {} } = {}) {
   return { ...page, made, thread, undone, sheet, button, inSheet, tick, choose, rows, cells, names, column };
 }
 
-module.exports = { MADE, branch, checkpoint, crew, files, group, opened, plan, totals, verdict, waiting, working };
+module.exports = { MADE, branch, checkpoint, crew, files, group, opened, plan, price, totals, verdict, waiting, working };

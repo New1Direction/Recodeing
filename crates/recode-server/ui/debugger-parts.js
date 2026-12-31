@@ -197,11 +197,14 @@
         const micro = /^\d+(?:\.\d+)?$/.test(value) ? globalThis.RecodeDollars.micro(Number(value)) : null;
         return micro > 0 ? micro : null;
       },
-      put(micro) { field.value = (micro / 1e6).toFixed(2); },
+      put(micro) { field.value = globalThis.RecodeDollars.text(micro, "exact").replace(/[$,]/g, ""); },
     };
     if (first !== null) it.put(first);
     return it;
   }
+
+  /** An amount that is proposed: the next five cents above what it has to be. */
+  const inFives = (micro) => Math.ceil(micro / 50_000) * 50_000;
 
   const percent = (part) => (part > 0 && part < 0.01 ? "< 1 %" : `${Math.round(part * 100)} %`);
 
@@ -285,5 +288,5 @@
     return show;
   }
 
-  globalThis.RecodeDebuggerParts = { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, unknowns, fileChange, fileTick, outcome, tick, amount, percent, shares, table, following };
+  globalThis.RecodeDebuggerParts = { make, press, text, fold, section, line, lines, facts, code, longText, fields, pieces, unknowns, fileChange, fileTick, outcome, tick, amount, inFives, percent, shares, table, following };
 })();

@@ -10,6 +10,7 @@
 //! | [`begin`] | Says what a fork at a step would be, and begins a group |
 //! | [`again`] | Stops branches, has some try again, and deletes a group |
 //! | [`group`], [`file`](mod@file) | What a group is, what it may spend, and where that is written down |
+//! | [`price`] | The most that a request of a branch can cost |
 //! | [`queue`] | Starts the branches of a group when there is room, and sees to it that they end |
 //! | [`agent`], [`said`] | One branch at work: its folder, its chat, its agent and what that says |
 //! | [`check`] | The project's check on what a branch made |
@@ -38,6 +39,7 @@ mod group;
 mod live;
 mod numbers;
 mod plan;
+mod price;
 mod queue;
 mod said;
 
@@ -72,6 +74,10 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
         .route(
             "/api/debugger/threads/{take}/fork/{event}",
             get(begin::fork),
+        )
+        .route(
+            "/api/debugger/threads/{take}/fork/{event}/price",
+            get(begin::price),
         )
         .route(
             "/api/debugger/threads/{take}/branches",
