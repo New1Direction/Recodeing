@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::memory_api::{resolve_mem_dir, write_to_memory};
+use crate::memory_api::{MemoryUnwritten, resolve_mem_dir, write_to_memory};
 use crate::project_fs::project_matches_canonical;
 use crate::session::chats;
 use crate::store_api::{TakeSummary, take_to_summary};
@@ -16,7 +16,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_store::{MAX_QUERY_TERMS, ReelQuery, Store, StoreError, Take, Term};
-use recode_tape::memory::{MemoryPattern, memory_file};
+use recode_tape::memory::{MemoryPattern, PatternError, memory_file};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
@@ -52,6 +52,23 @@ enum NotSearched {
 impl From<StoreError> for NotSearched {
     fn from(error: StoreError) -> Self {
         Self::Saved(error)
+    }
+}
+
+impl From<PatternError> for NotSearched {
+    fn from(error: PatternError) -> Self {
+        match error {
+            PatternError::Invalid(why) => Self::Pattern(why),
+            PatternError::Failed(_) | PatternError::Unread { .. } => {
+                Self::Memory(error.to_string())
+            }
+        }
+    }
+}
+
+impl From<MemoryUnwritten> for NotSearched {
+    fn from(error: MemoryUnwritten) -> Self {
+        Self::Memory(error.to_string())
     }
 }
 
@@ -141,9 +158,9 @@ fn find(
             .collect());
     }
     if let Some(pattern) = pattern_in(asked) {
-        let pattern = MemoryPattern::new(pattern).map_err(NotSearched::Pattern)?;
+        let pattern = MemoryPattern::new(pattern)?;
         let takes = store.saved_conversations(MOST_READ, is_wanted)?;
-        return with_pattern(store, memory, takes, &pattern).map_err(NotSearched::Memory);
+        return with_pattern(store, memory, takes, &pattern);
     }
     let terms = terms_in(asked);
     // Without a word every chat would match.
@@ -198,8 +215,9 @@ fn with_pattern(
     memory: Option<&Path>,
     takes: Vec<Take>,
     pattern: &MemoryPattern,
-) -> Result<Vec<Found>, String> {
-    let memory = memory.ok_or("there is no folder for them")?;
+) -> Result<Vec<Found>, NotSearched> {
+    let no_folder = || NotSearched::Memory("there is no folder for them".into());
+    let memory = memory.ok_or_else(no_folder)?;
     let mut found = Vec::new();
     for take in takes {
         let began = if take.created_ms > 0 {

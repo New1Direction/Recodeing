@@ -10,7 +10,7 @@ use index::{IndexEntry, update_global_index, update_project_index};
 
 use crate::receipt::extract_receipt_iter;
 use crate::redact::{is_clean, redact, redact_string};
-use recode_core::{Block, Message, MessageKind, Part, Role};
+use recode_core::{Block, Coded, Message, MessageKind, Part, Role};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -402,20 +402,50 @@ pub fn memory_file(memory_dir: &Path, project_root: &str, take_id: &str, began_m
     folder.join(file_name(take_id, began_ms))
 }
 
+/// Why a pattern could not be looked for in the memory files.
+#[derive(Debug, thiserror::Error)]
+pub enum PatternError {
+    #[error("{0}")]
+    Invalid(String),
+    /// The search itself went wrong.
+    #[error("{0}")]
+    Failed(String),
+    #[error("{}: {error}", file.display())]
+    Unread {
+        file: PathBuf,
+        error: std::io::Error,
+    },
+}
+
+impl Coded for PatternError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "memory_pattern_invalid",
+            Self::Failed(_) => "memory_search_failed",
+            Self::Unread { .. } => "memory_unread",
+        }
+    }
+}
+
 /// A pattern that is looked for in the memory files of chats, one after the other.
 pub struct MemoryPattern(recode_ffi::Regex);
 
 impl MemoryPattern {
     /// Upper and lower case are the same to it.
-    pub fn new(pattern: &str) -> Result<Self, String> {
+    pub fn new(pattern: &str) -> Result<Self, PatternError> {
         let regex = recode_ffi::Regex::new(pattern, false, true, false);
-        regex.map(Self).map_err(|error| error.to_string())
+        regex
+            .map(Self)
+            .map_err(|error| PatternError::Invalid(error.to_string()))
     }
 
     /// The first line that was said in the chat in `file` and that the pattern finds, with secrets
     /// taken out.
-    pub fn first_in(&self, file: &Path) -> Result<Option<String>, String> {
-        let unread = |error: std::io::Error| format!("{}: {error}", file.display());
+    pub fn first_in(&self, file: &Path) -> Result<Option<String>, PatternError> {
+        let unread = |error| PatternError::Unread {
+            file: file.to_path_buf(),
+            error,
+        };
         if fs::metadata(file).map_err(unread)?.len() > MAX_SEARCH_FILE_BYTES {
             return Ok(None);
         }
@@ -427,7 +457,8 @@ impl MemoryPattern {
                 continue;
             }
             let at = self.0.find(line.as_bytes(), 0);
-            if is_said && at.map_err(|error| error.to_string())?.is_some() {
+            let failed = |error: recode_ffi::EngineError| PatternError::Failed(error.to_string());
+            if is_said && at.map_err(failed)?.is_some() {
                 let clean = redact_string(line.trim()).0;
                 return Ok(Some(truncate_chars(&clean, MAX_SNIPPET_CHARS)));
             }
@@ -559,6 +590,22 @@ pub fn search_memory(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_pattern_that_cannot_be_looked_for_says_why_with_a_code() {
+        let Err(wrong) = MemoryPattern::new("a (") else {
+            panic!("that is no pattern");
+        };
+        assert_eq!(wrong.code(), "memory_pattern_invalid");
+        assert!(wrong.to_string().contains("missing )"), "{wrong}");
+        let gone = Path::new("/nowhere/a.md");
+        let unread = MemoryPattern::new("a").unwrap().first_in(gone).unwrap_err();
+        assert_eq!(unread.code(), "memory_unread");
+        assert!(
+            unread.to_string().starts_with("/nowhere/a.md: "),
+            "{unread}"
+        );
+    }
 
     #[test]
     fn project_and_search_memory_redacts_collapses_and_points_to_seq() {

@@ -31,10 +31,10 @@ use std::sync::Arc;
 /// So many of the files without a copy are named; the others are counted.
 const MOST_NAMES: usize = 20;
 
-/// Why nobody knows what agents changed.
+/// Why nobody knows what was changed.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub(crate) struct ChangesUnknown(String);
+pub(crate) struct ChangesUnknown(pub(super) String);
 
 impl Coded for ChangesUnknown {
     fn code(&self) -> &'static str {

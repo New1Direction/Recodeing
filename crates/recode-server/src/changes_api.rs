@@ -44,6 +44,7 @@ pub(crate) use checkpoints::{
 };
 pub(crate) use commit::commit_changes;
 use git::{current_branch, is_git_repo};
+use plain::ChangesUnknown;
 pub(crate) use plain::{between, has_repository, keep_changes};
 pub(crate) use revert::{revert_file, revert_hunk, revert_line, stage_hunk};
 #[cfg(test)]
@@ -254,13 +255,16 @@ pub(crate) async fn files_changed_in(
     state: &Shared,
     project: &Path,
     range: Option<&str>,
-) -> Result<Vec<ChangedFileView>, String> {
+) -> Result<Vec<ChangedFileView>, ChangesUnknown> {
     let range = range.filter(|_| plain::has_repository(state, project));
     let Some(range) = range else {
-        return changed_files(state, project).await;
+        return changed_files(state, project).await.map_err(ChangesUnknown);
     };
-    let diff = diff_of(project, &[range], &[]).await?;
-    let diff = diff.ok_or_else(|| format!("Git cannot read {range} in this folder."))?;
+    let diff = diff_of(project, &[range], &[])
+        .await
+        .map_err(ChangesUnknown)?;
+    let unreadable = || ChangesUnknown(format!("Git cannot read {range} in this folder."));
+    let diff = diff.ok_or_else(unreadable)?;
     Ok(files_in(&diff, &Wanted::All))
 }
 

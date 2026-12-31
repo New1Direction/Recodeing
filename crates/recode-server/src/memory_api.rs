@@ -5,6 +5,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use recode_core::Coded;
 use recode_store::{ReelPage, ReelQuery, Store, Take};
 use recode_tape::memory::{
     TakeProjectionInput, project_take_to_memory, recent_index_snippet, resolve_memory_dir,
@@ -109,8 +110,23 @@ pub(crate) async fn get_memory_status(
     }
 }
 
+/// Why a chat could not be written to memory.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct MemoryUnwritten(String);
+
+impl Coded for MemoryUnwritten {
+    fn code(&self) -> &'static str {
+        "memory_unwritten"
+    }
+}
+
 /// Writes what was said in `take` to memory. A chat without a message has no file.
-pub(crate) fn write_to_memory(store: &Store, mem_dir: &Path, take: &Take) -> Result<bool, String> {
+pub(crate) fn write_to_memory(
+    store: &Store,
+    mem_dir: &Path,
+    take: &Take,
+) -> Result<bool, MemoryUnwritten> {
     let Ok(stored) = store.messages(&take.id) else {
         return Ok(false);
     };
@@ -128,7 +144,8 @@ pub(crate) fn write_to_memory(store: &Store, mem_dir: &Path, take: &Take) -> Res
         updated_ms: take.updated_ms,
         messages: &messages,
     };
-    project_take_to_memory(mem_dir, &input).map(|_| true)
+    project_take_to_memory(mem_dir, &input).map_err(MemoryUnwritten)?;
+    Ok(true)
 }
 
 pub(crate) async fn backfill_memory(
@@ -167,7 +184,8 @@ pub(crate) async fn backfill_memory(
             .map_err(|err| format!("Failed listing takes: {err}"))?;
         let mut projected = 0usize;
         for entry in entries {
-            projected += usize::from(write_to_memory(&store, &mem_dir, &entry.take)?);
+            let written = write_to_memory(&store, &mem_dir, &entry.take);
+            projected += usize::from(written.map_err(|error| error.to_string())?);
         }
         Ok((projected, mem_dir))
     })

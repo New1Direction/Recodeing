@@ -228,7 +228,9 @@ pub(crate) async fn generate_tour_for_project(
         .unwrap_or_else(|| "HEAD".into());
 
     let commits = (range != "working").then_some(range);
-    let files = files_changed_in(state, &project, commits).await?;
+    let files = files_changed_in(state, &project, commits)
+        .await
+        .map_err(|why| why.to_string())?;
     let (commits, range_label) = match commits {
         _ if !has_repository(state, &project) => (Vec::new(), WITHOUT_REPOSITORY.to_owned()),
         None => (Vec::new(), format!("Not committed yet, on {branch}")),
