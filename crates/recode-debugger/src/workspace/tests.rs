@@ -1,6 +1,7 @@
 //! A project is put together again at every step of a turn by programs from outside, Git and `tar`, and compared with
 //! a copy that `cp` made at that step.
 
+mod damaged;
 mod limits;
 
 use super::*;

@@ -173,7 +173,7 @@ pub(super) fn gaps(moment: &Moment, preview: &Preview) -> Vec<Value> {
         ),
         (
             lost,
-            gap("lost", "A part of the recording is damaged.", &[], lost),
+            gap("lost", "A part of the recording is missing or damaged.", &[], lost),
         ),
         (
             u64::from(preview.is_forgotten),

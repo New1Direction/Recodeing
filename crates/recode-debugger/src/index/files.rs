@@ -45,7 +45,7 @@ pub enum Gap {
     Files(u64),
     /// What this call did to it.
     Call(i64),
-    /// A list of files is damaged.
+    /// A list of files, or something that can have been a look at them.
     Lost,
 }
 
@@ -214,22 +214,33 @@ impl Index {
         };
         self.begin(&mut moment)?;
         let mut read_looks = self.db.prepare_cached(
-            "SELECT after, event, head, doubt FROM looks WHERE turn = ?1 ORDER BY id",
+            "SELECT l.after, l.event, l.head, l.doubt, e.kind IS ?2 FROM looks l \
+             LEFT JOIN events e ON e.id = l.event WHERE l.turn = ?1 ORDER BY l.id",
         )?;
-        let looks = read_looks.query_map([turn], |row| {
+        let looks = read_looks.query_map(params![turn, Kind::Gap as i64], |row| {
             let (after, event) = (row.get(0)?, row.get(1)?);
-            Ok((after, event, row.get(2)?, row.get(3)?))
+            Ok((after, event, row.get(2)?, row.get(3)?, row.get(4)?))
         })?;
         let mut last_look = 0;
         let mut later = Vec::new();
+        let (mut has_hole, mut is_whole) = (false, true);
         for look in looks {
-            let (after, own, head, doubt): (i64, Option<i64>, Option<String>, String) = look?;
+            let (after, own, head, doubt, is_hole): (_, Option<i64>, Option<String>, String, bool) =
+                look?;
             // One that has an event of its own can be asked for by that.
             let is_before = after < event || own.is_some_and(|own| own < event);
-            if !is_before {
-                later.extend(own);
+            if is_hole {
+                is_whole &= !is_before;
+                has_hole = true;
                 continue;
             }
+            if !is_before {
+                // What it says of the time before it only holds since the hole.
+                later.extend(own.filter(|_| !has_hole));
+                continue;
+            }
+            // It tells what changed since the look before it, and that one can be what is missing.
+            is_whole &= !has_hole;
             last_look = last_look.max(after);
             moment.commit = head.or(moment.commit.take());
             let doubt: Vec<String> = read(&doubt)?;
@@ -263,6 +274,7 @@ impl Index {
         for call in calls {
             moment.gaps.push(Gap::Call(call?));
         }
+        moment.gaps.extend((!is_whole).then_some(Gap::Lost));
         Ok(moment)
     }
 

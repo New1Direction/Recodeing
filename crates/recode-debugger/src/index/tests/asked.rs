@@ -320,14 +320,52 @@ fn what_could_not_be_recorded_is_said() {
     let summary = index.summary().unwrap();
     assert_eq!((summary.lost, summary.damaged, summary.unknown), (4, 1, 1));
     assert!(summary.is_full);
-    let events = all(&index);
+    // What a later version wrote is no failure.
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.kind == Kind::Gap)
-            .count(),
-        2
+        gaps(&index),
+        [
+            "1000 damaged Unknown: A line of the recording is damaged",
+            "1000 later Done: An event of a later version, which is not known here",
+            "3000 lost Unknown: 4 events could not be recorded",
+            "4000 full Unknown: The recording is full, so nothing more is recorded",
+        ]
     );
+}
+
+/// What is missing, in the order of the steps: the millisecond, its name, how it counts, and what is said of it.
+fn gaps(index: &Index) -> Vec<String> {
+    let all = all(index).into_iter();
+    let gaps = all.filter(|event| event.kind == Kind::Gap);
+    gaps.map(|it| {
+        format!(
+            "{} {} {:?}: {}",
+            it.start / 1_000,
+            it.name,
+            it.state,
+            it.label
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn what_is_damaged_at_the_beginning_or_the_end_has_its_place_too() {
+    let mut chat = chat();
+    chat.text = chat.text.replace("\"made\":1", "\"made\":500000");
+    chat.text.push_str("##\n###\n");
+    chat.at(1.0, 0, turn("rn_1"));
+    chat.save();
+    let mut index = chat.index();
+    let first = "500 damaged Unknown: 2 lines of the recording are damaged";
+    assert_eq!(gaps(&index), [first]);
+
+    chat.text.push_str("####\n");
+    chat.save();
+    index.catch_up(&chat.store).unwrap();
+    let last = "1000 damaged Unknown: A line of the recording is damaged";
+    assert_eq!(gaps(&index), [first, last]);
+    index.catch_up(&chat.store).unwrap();
+    assert_eq!(gaps(&index), [first, last], "each is told once");
 }
 
 #[test]

@@ -9815,6 +9815,7 @@
         "crates/recode-debugger/src/index/tests/trail.rs",
         "crates/recode-debugger/src/trace/tests.rs",
         "crates/recode-debugger/src/workspace/tests.rs",
+        "crates/recode-debugger/src/workspace/tests/damaged.rs",
         "crates/recode-debugger/src/workspace/tests/limits.rs",
         "crates/recode-server/src/debugger_api/tests.rs",
         "crates/recode-server/src/debugger_api/tests/back.rs",

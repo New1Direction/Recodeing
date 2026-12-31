@@ -202,7 +202,8 @@ Only the page with your own session token can read any of this. Guests of a [sha
 - Files that Git ignores are not looked at. There is no copy of a file that can hold credentials by its name, or has something in it that looks like one.
 - Files that Git does not have as they are can be copied when a turn begins: up to 2 MiB each and 32 MiB in all, and 2 MiB in all in a folder without a
   repository. After a call it is up to 16 MiB. Of the others the size and the time are known, so one that nobody changed since is still the same.
-- What is not known is named where it is missing, and never taken for nothing.
+- What is not known is named where it is missing, and never taken for nothing. A line of the recording that is damaged or could not be written has a step
+  of its own, **Not recorded**, and no step after it in that turn counts as one whose files are known exactly.
 - Recognized credentials are taken out. That does not find every secret.
 
 **Going back**

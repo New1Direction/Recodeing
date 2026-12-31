@@ -10,6 +10,13 @@ use rusqlite::{OptionalExtension as _, params};
 use std::path::Path;
 use std::time::Instant;
 
+/// How many lines of a reading could not be read: because they are damaged, or because a later version wrote them.
+#[derive(Clone, Copy, Default)]
+struct Unread {
+    damaged: u64,
+    later: u64,
+}
+
 /// The key of what goes on as a pause.
 const PAUSE: &str = "pause";
 
@@ -46,10 +53,12 @@ impl Writer<'_> {
         let mut is_behind = false;
         let mut failed = None;
         let mut last = self.live.progress.last;
-        let read = trace::read_each(path, self.live.offset(), &mut reading, |_, line| {
+        let mut told = Unread::default();
+        let read = trace::read_each(path, self.live.offset(), &mut reading, |reading, line| {
+            let missing = self.unread(reading, &mut told);
             last = line.0;
             count += 1;
-            failed = self.take_line(line).err();
+            failed = missing.and_then(|()| self.take_line(line)).err();
             self.live.progress.last = last;
             is_behind = count % LINES_AT_ONCE == 0 && begun.elapsed() >= STEP_TIME;
             failed.is_none() && !is_behind
@@ -62,6 +71,7 @@ impl Writer<'_> {
             read => read?,
         }
         if !is_behind {
+            self.unread(&reading, &mut told)?;
             // Whoever began to record in between has not been read, so both answers have to be no.
             let is_recorded = was_recorded || trace::is_being_written(path);
             if !is_recorded {
@@ -348,15 +358,16 @@ impl Writer<'_> {
             }
             What::Lost { count } => {
                 self.live.progress.lost += count;
-                self.gap(at, "lost", &format!("{count} events could not be recorded"))?;
+                let label = match count {
+                    1 => "An event could not be recorded",
+                    _ => &format!("{count} events could not be recorded"),
+                };
+                self.gap(at, "lost", State::Unknown, label)?;
             }
             What::Full => {
                 self.live.progress.is_full = true;
-                self.gap(
-                    at,
-                    "full",
-                    "The recording is full, so nothing more is recorded",
-                )?;
+                let label = "The recording is full, so nothing more is recorded";
+                self.gap(at, "full", State::Unknown, label)?;
             }
         }
         Ok(())
@@ -387,7 +398,48 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn gap(&mut self, at: u64, name: &str, label: &str) -> Result<()> {
+    /// Say of the lines that could not be read since the last time that they are missing here.
+    fn unread(&mut self, reading: &Reading, told: &mut Unread) -> Result<()> {
+        let now = Unread {
+            damaged: reading.damaged,
+            later: reading.unknown,
+        };
+        let before = std::mem::replace(told, now);
+        // Nobody knows when it was. The line before is the last whose time is known.
+        let progress = &self.live.progress;
+        let begun = reading.made.or(progress.made).unwrap_or(0);
+        let at = progress.last.max(begun);
+        match now.damaged - before.damaged {
+            0 => {}
+            1 => self.gap(
+                at,
+                "damaged",
+                State::Unknown,
+                "A line of the recording is damaged",
+            )?,
+            count => {
+                let label = format!("{count} lines of the recording are damaged");
+                self.gap(at, "damaged", State::Unknown, &label)?;
+            }
+        }
+        match now.later - before.later {
+            0 => {}
+            1 => self.gap(
+                at,
+                "later",
+                State::Done,
+                "An event of a later version, which is not known here",
+            )?,
+            count => {
+                let label = format!("{count} events of a later version, which are not known here");
+                self.gap(at, "later", State::Done, &label)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Something is missing here. It can have been a look at the files, so it stands among those too.
+    fn gap(&mut self, at: u64, name: &str, state: State, label: &str) -> Result<()> {
         let turn = self.turn();
         let new = New {
             turn,
@@ -396,7 +448,12 @@ impl Writer<'_> {
             label,
             ..New::at(Kind::Gap, at)
         };
-        self.add(new, Some(at), State::Unknown)?;
+        let event = self.add(new, Some(at), state)?;
+        self.db
+            .prepare_cached(
+                "INSERT INTO looks (turn, after, event, doubt) VALUES (?1, ?2, ?2, '[]')",
+            )?
+            .execute(params![turn, event])?;
         Ok(())
     }
 

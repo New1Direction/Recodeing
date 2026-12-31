@@ -40,7 +40,9 @@ Only a saved conversation has a recording, and none is made when `debugger.recor
 - **What** is an object with one field, whose name is the kind of event. Two kinds have nothing to say and are only a text:
   `"paused"` and `"resumed"`. So is `"full"`.
 - *optional* fields are left out when nothing is known or nothing is to be said. Unknown is never written as `0`.
-- A reader passes over a kind of event that it does not know, and over a line without a meaning. It says how many there were.
+- A reader passes over a kind of event that it does not know, and over a line without a meaning. It says how many there were, in their place among the
+  events. Any of them can have said what changed in the files, so from there to the end of the turn no step's files are known exactly. The same is true
+  after `lost` and `full`.
 - A line that is the same as the one before it counts once.
 
 Three texts name things, and name the same thing in every line about it:
