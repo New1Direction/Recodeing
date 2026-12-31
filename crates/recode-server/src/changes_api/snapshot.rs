@@ -60,7 +60,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{Belonging, in_project};
 pub(super) use store::{
-    Store, ask_project, ask_project_long, files, first_line, in_place, joined, paths, remove,
+    Store, ask_new, ask_project, ask_project_long, files, first_line, git_path, in_place, joined,
+    paths, quoted, remove,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -198,10 +199,10 @@ impl Listed {
 
 /// A file as it is, or is to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
+pub(super) struct Entry {
     /// What Git keeps of its kind and permission bits.
-    mode: String,
-    id: String,
+    pub mode: String,
+    pub id: String,
     /// All its permission bits. A link has none of its own.
     bits: Option<u32>,
 }
@@ -212,7 +213,7 @@ impl Entry {
     }
 }
 
-type Files = BTreeMap<PathBuf, Entry>;
+pub(super) type Files = BTreeMap<PathBuf, Entry>;
 
 /// One file to write, or to remove. `None` where it is not there.
 #[derive(Clone, Debug)]
@@ -544,7 +545,11 @@ pub(super) fn path_of(name: &[u8]) -> PathBuf {
 }
 
 /// The files of `tree`, each with the permission bits that the first of `known` has for it.
-async fn entries(store: &Store, tree: &str, known: &[&Modes]) -> Result<Files, SnapshotError> {
+pub(super) async fn entries(
+    store: &Store,
+    tree: &str,
+    known: &[&Modes],
+) -> Result<Files, SnapshotError> {
     let listed = store.git(&["ls-tree", "-r", "-z", tree]).await?;
     let mut files = Files::new();
     for line in listed.split(|byte| *byte == 0).filter(|l| !l.is_empty()) {

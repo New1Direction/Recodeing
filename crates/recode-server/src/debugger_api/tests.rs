@@ -1,6 +1,7 @@
 //! A conversation in a real Git project is recorded as the agent records it, and a dashboard is asked about it.
 
 mod back;
+mod branches;
 mod moment;
 mod routes;
 mod shapes;
@@ -131,7 +132,10 @@ impl Recorded {
         let mut state = Arc::try_unwrap(state).ok().unwrap();
         state.project_dir = std::sync::RwLock::new(project.clone());
         state.config.project = project.clone();
+        state.config.executable = dir.path().join("agent");
         state.dirs_override = Some(temp_dirs(dir.path()));
+        // Whatever this computer is short of.
+        state.debugger.branches.is_short_of(None);
         let (state, origin, server) = serve_test_state(state).await;
         Self {
             trace: Trace::open(&folder, &take, &project).unwrap(),

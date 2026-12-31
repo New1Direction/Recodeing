@@ -16,14 +16,13 @@
 
 use super::checkpoints::{self, Going, WithoutATurn, carry_out, failed, refusal};
 pub(crate) use super::checkpoints::{Answer, to_the_end};
-use super::snapshot::{self, MOST_NAMES, SnapshotError, Store, is_same_file, names};
+use super::conflict::{self, Changes, Theirs, changed_too, is_left_out, name_of};
+use super::snapshot::{self, MOST_NAMES, SnapshotError, Store, names};
 use crate::{Shared, folder_copies, project_git, worktree_list};
 use axum::http::StatusCode;
 use recode_tape::checkout::Checkout;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const FAILED: &str = "apply_failed";
@@ -51,20 +50,6 @@ pub(crate) fn is_same_folder(one: &Path, other: &Path) -> bool {
     one.is_ok_and(|one| other.is_ok_and(|other| one == other))
 }
 
-/// What Git has by one name: its kind and whether it can be run, and its content.
-type Version = (String, String);
-
-/// A file that two trees have in different versions. `None` where one does not have it.
-#[derive(Debug)]
-struct Different {
-    old: Option<Version>,
-    new: Option<Version>,
-}
-
-type Changes = BTreeMap<PathBuf, Different>;
-/// Files of the person, each as it is now.
-type Theirs = BTreeMap<PathBuf, Option<Version>>;
-
 /// Bring the changes of the winner into the open project.
 pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Value, Answer> {
     let Some(_alone) = state.files_gate.alone_soon().await else {
@@ -77,7 +62,7 @@ pub(crate) async fn keep_winner(state: &Shared, winner: Winner<'_>) -> Result<Va
             winner.project.display(),
             project.display()
         );
-        return Err(conflict("other_project", &said));
+        return Err(refuse("other_project", &said));
     }
     state.refuse_during_a_turn(KEEPING.before).await?;
     let store = checkpoints::open(state, &project).await.map_err(cannot)?;
@@ -138,11 +123,11 @@ fn cannot(cause: SnapshotError) -> Answer {
 /// The folders of the variants are among the temporary files, where the commands of another agent can put a link in the
 /// place of one. Git is given such a folder by its name, so this is looked at before it is read and again after that.
 fn refuse_replaced(winner: &Winner<'_>) -> Result<(), Answer> {
-    let refused = |why| conflict("variant_unreadable", &format!("{}: {why}.", winner.name));
+    let refused = |why| refuse("variant_unreadable", &format!("{}: {why}.", winner.name));
     worktree_list::check_place(winner.folder).map_err(refused)
 }
 
-fn conflict(error: &str, said: &str) -> Answer {
+fn refuse(error: &str, said: &str) -> Answer {
     let message = redact_string(&format!("{said} Nothing was changed.")).0;
     refusal(StatusCode::CONFLICT, error, &message)
 }
@@ -155,7 +140,7 @@ fn refused_for(winner: &Winner<'_>, theirs: Theirs, name: &str) -> Answer {
         files.len(),
         names(&files)
     );
-    let (status, mut answer) = conflict("changed_since_bakeoff", &said);
+    let (status, mut answer) = refuse("changed_since_bakeoff", &said);
     let files = files.iter().map(|path| path.display().to_string());
     answer["files"] = files.collect();
     answer["anyway"] = json!(name);
@@ -169,7 +154,7 @@ async fn changes_of(store: &Store, winner: &Winner<'_>) -> Result<(Changes, Valu
     let closed = snapshot::closed_folders(winner.folder, &added.stderr).await;
     if let [closed, ..] = &closed.map_err(cannot)?[..] {
         let said = format!("`{}` of {} cannot be read.", closed.display(), winner.name);
-        return Err(conflict("variant_unreadable", &said));
+        return Err(refuse("variant_unreadable", &said));
     }
     let tree = look.tree().await.map_err(cannot)?;
     let head = look.git(&["rev-parse", "HEAD"], Vec::new()).await;
@@ -188,7 +173,7 @@ async fn changes_of(store: &Store, winner: &Winner<'_>) -> Result<(Changes, Valu
                 names(&gone),
                 winner.folder.display()
             );
-            return Err(conflict("variant_incomplete", &said));
+            return Err(refuse("variant_incomplete", &said));
         }
     }
     let ignored = [
@@ -212,15 +197,6 @@ async fn changes_of(store: &Store, winner: &Winner<'_>) -> Result<(Changes, Valu
     Ok((changes, json!({ "count": left.len(), "names": first })))
 }
 
-fn is_left_out(path: &Path, change: &Different) -> bool {
-    let has = |name: &str| path.components().any(|part| part.as_os_str() == name);
-    let is_new = change.old.is_none();
-    let mut versions = change.old.iter().chain(&change.new);
-    has(".recode")
-        || is_new && (has("node_modules") || has("target"))
-        || versions.any(|(kind, _)| kind == "160000")
-}
-
 /// Of `paths`, those that are not in the project as they were at `base`.
 async fn changed_since(
     store: &Store,
@@ -232,38 +208,6 @@ async fn changed_since(
     let update = ["update-index", "--add", "--remove", "-z", "--stdin"];
     look.git(&update, snapshot::joined(paths)).await?;
     look.differences(base, &look.tree().await?).await
-}
-
-/// Of what the person changed, the files that are neither as before nor as the variant has them.
-fn changed_too(project: &Path, changes: &Changes, theirs: Changes) -> Theirs {
-    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-    // Where upper and lower case are not told apart, a file is there by its old and its new name.
-    let is_renamed = |path: &PathBuf| {
-        let mut others = changes.iter().filter(|(other, change)| {
-            *other != path && change.new.is_none() && !theirs.contains_key(*other)
-        });
-        others.any(|(other, _)| {
-            lower(other) == lower(path) && is_same_file(&project.join(other), &project.join(path))
-        })
-    };
-    let conflicts = theirs.iter().filter(|(path, theirs)| {
-        let wanted = changes.get(*path).map(|change| &change.new);
-        wanted != Some(&theirs.new) && !is_renamed(path)
-    });
-    conflicts
-        .map(|(path, theirs)| (path.clone(), theirs.new.clone()))
-        .collect()
-}
-
-/// Names these files in these versions, so that "anyway" is not said for later ones.
-fn name_of(theirs: &Theirs) -> String {
-    let mut name = Sha256::new();
-    for (path, version) in theirs {
-        let (kind, id) = version.clone().unwrap_or_default();
-        name.update(path.as_os_str().as_encoded_bytes());
-        name.update(format!("\0{kind} {id}\0"));
-    }
-    hex::encode(name.finalize())
 }
 
 /// Git looks at what is in a folder, with the project's filters, as it did when the bake-off started. Its
@@ -314,36 +258,7 @@ impl<'a> Look<'a> {
     }
 
     async fn differences(&self, old: &str, new: &str) -> Result<Changes, SnapshotError> {
-        let compare = [
-            "diff-tree",
-            "-r",
-            "-z",
-            "--raw",
-            "--no-renames",
-            "--no-abbrev",
-            old,
-            new,
-        ];
-        let listed = self.git(&compare, Vec::new()).await?.stdout;
-        let mut parts = listed
-            .split(|byte| *byte == 0)
-            .filter(|part| !part.is_empty());
-        let mut changes = Changes::new();
-        // `:<old mode> <new mode> <old id> <new id> <letter>`, then the path.
-        while let (Some(what), Some(path)) = (parts.next(), parts.next()) {
-            let what = String::from_utf8_lossy(what);
-            let what: Vec<&str> = what.trim_start_matches(':').split(' ').collect();
-            let &[old_kind, new_kind, old_id, new_id, _] = &what[..] else {
-                return Err(SnapshotError::Failed("an unknown answer".to_owned()));
-            };
-            let version =
-                |kind: &str, id: &str| (kind != "000000").then(|| (kind.to_owned(), id.to_owned()));
-            let change = Different {
-                old: version(old_kind, old_id),
-                new: version(new_kind, new_id),
-            };
-            changes.insert(snapshot::path_of(path), change);
-        }
-        Ok(changes)
+        let listed = self.git(&conflict::compare(old, new), Vec::new()).await?;
+        conflict::changes_in(&listed.stdout)
     }
 }

@@ -339,11 +339,8 @@ impl Store {
             .env("GIT_DIR", &self.dir)
             .env("GIT_WORK_TREE", &self.project)
             .env("GIT_INDEX_FILE", self.dir.join(self.index))
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("GIT_AUTHOR_NAME", "Recodeing")
-            .env("GIT_AUTHOR_EMAIL", "checkpoint@recodeing.local")
-            .env("GIT_COMMITTER_NAME", "Recodeing")
-            .env("GIT_COMMITTER_EMAIL", "checkpoint@recodeing.local");
+            .env("GIT_LITERAL_PATHSPECS", "1");
+        signed(&mut command);
         if objects == Objects::AndTheProjects {
             command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.borrowed);
         }
@@ -447,6 +444,34 @@ fn alone(mut command: Command) -> Command {
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_GLOBAL", "/dev/null");
     command
+}
+
+/// Run Git in the repository `folder/.git`, which Recodeing itself makes just now and nobody else has written to: another
+/// one could name programs that Git starts. `folder` is its work tree. Without a `.git` there, Git can make one.
+pub(in crate::changes_api) async fn ask_new(
+    folder: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, SnapshotError> {
+    let mut command = alone(Command::from(git_command()));
+    command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor="]);
+    command.args(args).current_dir(folder);
+    let dir = folder.join(".git");
+    // Told of a work tree, `init` would write down where it is, and that is another folder for a copy.
+    if dir.exists() {
+        command.env("GIT_DIR", dir).env("GIT_WORK_TREE", folder);
+    }
+    signed(&mut command);
+    run(command, input).await.map(|out| out.stdout)
+}
+
+/// Commits are Recodeing's, and not the person's.
+fn signed(command: &mut Command) {
+    command
+        .env("GIT_AUTHOR_NAME", "Recodeing")
+        .env("GIT_AUTHOR_EMAIL", "checkpoint@recodeing.local")
+        .env("GIT_COMMITTER_NAME", "Recodeing")
+        .env("GIT_COMMITTER_EMAIL", "checkpoint@recodeing.local");
 }
 
 async fn run(command: Command, input: Vec<u8>) -> Result<std::process::Output, SnapshotError> {
@@ -566,8 +591,9 @@ pub(in crate::changes_api) fn files(error: std::io::Error) -> SnapshotError {
     SnapshotError::Files(error.to_string())
 }
 
-/// `path` for `GIT_ALTERNATE_OBJECT_DIRECTORIES`, where a `:` would otherwise end it.
-fn quoted(path: &Path) -> OsString {
+/// `path` for `GIT_ALTERNATE_OBJECT_DIRECTORIES`, where a `:` would otherwise end it, and for the file that names such
+/// folders.
+pub(in crate::changes_api) fn quoted(path: &Path) -> OsString {
     let mut bytes = vec![b'"'];
     for byte in path.as_os_str().as_encoded_bytes() {
         if matches!(byte, b'"' | b'\\') {

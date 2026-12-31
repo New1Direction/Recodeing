@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 /// Such a file, and what going back does to it.
 #[derive(Clone, Debug)]
-pub(super) struct Seen {
+pub(in crate::changes_api) struct Seen {
     pub path: PathBuf,
     /// As it was at the moment. `None` when nobody knows any more.
     pub then: Option<Part>,
@@ -41,7 +41,7 @@ pub(super) struct Seen {
 /// What going back does to the file that is there now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum What {
+pub(in crate::changes_api) enum What {
     Changed,
     Added,
     Deleted,
@@ -49,7 +49,7 @@ pub(super) enum What {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum State {
+pub(in crate::changes_api) enum State {
     /// It is as it was then.
     AsThen,
     /// It is as the chat left it.
@@ -63,7 +63,7 @@ pub(super) enum State {
 type InTree = Option<Part>;
 
 /// Compare the files in `later` with those of the project.
-pub(super) async fn look(
+pub(in crate::changes_api) async fn look(
     project: &Path,
     moment: &Moment,
     later: Vec<Later>,

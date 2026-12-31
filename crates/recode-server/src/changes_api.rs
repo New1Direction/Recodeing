@@ -23,10 +23,12 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
 
+pub(crate) mod branch;
 #[cfg(test)]
 mod checkpoint_tests;
 mod checkpoints;
 mod commit;
+mod conflict;
 mod findings;
 mod git;
 pub(crate) mod moment;

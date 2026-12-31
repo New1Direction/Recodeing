@@ -31,9 +31,12 @@ mod raw;
 mod work;
 
 pub(crate) use back::{Asked, Preview, Recorded, difference, go_back, preview};
+pub(super) use look::{Seen, State, look};
 
+#[cfg(test)]
 use super::checkpoints::{self, Answer, failed};
 use super::snapshot::{self, Disk, Found, Modes, SnapshotError, Store, There};
+#[cfg(test)]
 use crate::Shared;
 use raw::Versions;
 use recode_debugger::index::{Moment, Part};
@@ -271,8 +274,20 @@ pub(super) async fn write_out(store: &Store, was: Was, into: &Path) -> Result<()
     snapshot::go(&into, &plan).await
 }
 
+/// The files of the project as they were at a moment, all that are known.
+pub(super) async fn was(store: &Store, recorded: Recorded) -> Result<Was, SnapshotError> {
+    let Recorded {
+        moment,
+        later,
+        contents,
+    } = recorded;
+    let moment = look::completed(store.project(), moment, later, &contents).await?;
+    tree_of(store, &moment, &contents, None).await
+}
+
 /// Write the files of `project` as they were at a moment into the empty folder `into`. The answer names those that nobody
 /// has a copy of.
+#[cfg(test)]
 pub(crate) async fn write_out_moment(
     state: &Shared,
     project: &Path,
@@ -281,14 +296,7 @@ pub(crate) async fn write_out_moment(
 ) -> Result<Vec<Missing>, Answer> {
     let cannot = |cause: SnapshotError| failed("not_written_out", &cause);
     let store = checkpoints::open(state, project).await.map_err(cannot)?;
-    let Recorded {
-        moment,
-        later,
-        contents,
-    } = recorded;
-    let moment = look::completed(store.project(), moment, later, &contents).await;
-    let was = tree_of(&store, &moment.map_err(cannot)?, &contents, None).await;
-    let was = was.map_err(cannot)?;
+    let was = was(&store, recorded).await.map_err(cannot)?;
     let missing = was.missing.clone();
     write_out(&store, was, into).await.map_err(cannot)?;
     Ok(missing)

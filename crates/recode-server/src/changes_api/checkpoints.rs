@@ -36,6 +36,7 @@ use axum::{
     response::Response,
 };
 pub(crate) use gate::{FilesGate, tell_refused};
+pub(super) use list::commit;
 use list::{CheckpointEntry, Unreadable};
 use recode_core::Coded;
 use recode_ext::turn_undo::{FilesHeld, HoldError, hold_files};

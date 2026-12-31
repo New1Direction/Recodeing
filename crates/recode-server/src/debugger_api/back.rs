@@ -11,9 +11,10 @@
 use super::viewed::{self, Looking, Viewed};
 use super::{Answer, Refusal};
 use crate::changes_api::moment::{
-    Asked, Contents, Missing, NoCopy, Preview, Recorded, difference, go_back, preview,
-    write_out_moment,
+    Asked, Contents, NoCopy, Preview, Recorded, difference, go_back, preview,
 };
+#[cfg(test)]
+use crate::changes_api::moment::{Missing, write_out_moment};
 use crate::changes_api::{parsed_up_to, to_the_end};
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::body::Bytes;
@@ -35,7 +36,7 @@ const MOST_NAMED: usize = 20;
 const MOST_BYTES: usize = 1024 * 1024;
 
 /// What another part of the dashboard answers with.
-type Said = (StatusCode, Value);
+pub(super) type Said = (StatusCode, Value);
 
 impl From<Refusal> for Said {
     fn from(refusal: Refusal) -> Self {
@@ -45,7 +46,7 @@ impl From<Refusal> for Said {
 }
 
 /// What the recording says about the moment before the event `id`, once all of it has been read.
-async fn recorded(viewed: Arc<Viewed>, id: i64) -> Answer<Recorded> {
+pub(super) async fn recorded(viewed: Arc<Viewed>, id: i64) -> Answer<Recorded> {
     let ask = move |it: &mut Looking<'_>| {
         let moment = it.index.moment(id)?.ok_or_else(Refusal::no_event)?;
         let later = it.index.changed_since(&moment)?;
@@ -77,6 +78,7 @@ pub(super) async fn moment(
 async fn told(state: &Arc<Shared>, take: &str, id: i64) -> Result<Said, Said> {
     let project = state.current_project();
     let viewed = viewed::open_in(state, take, &project).await?;
+    viewed.is_no_branch()?;
     let recorded = recorded(Arc::clone(&viewed), id).await?;
     let from = recorded.moment.event;
     let beyond = viewed.ask(move |it| Ok(it.index.beyond(from, MOST_COUNTED)?));
@@ -104,7 +106,7 @@ async fn told(state: &Arc<Shared>, take: &str, id: i64) -> Result<Said, Said> {
 }
 
 /// What is not known about the files, one entry for each reason.
-fn gaps(moment: &Moment, preview: &Preview) -> Vec<Value> {
+pub(super) fn gaps(moment: &Moment, preview: &Preview) -> Vec<Value> {
     let gap = |why: &str, text: &str, names: &[String], count: u64| {
         let names: Vec<&String> = names.iter().take(MOST_NAMED).collect();
         json!({ "why": why, "text": text, "paths": names, "count": count })
@@ -211,6 +213,7 @@ pub(super) async fn file(
 async fn of_file(state: &Arc<Shared>, take: &str, id: i64, path: &str) -> Result<Said, Said> {
     let project = state.current_project();
     let viewed = viewed::open_in(state, take, &project).await?;
+    viewed.is_no_branch()?;
     let recorded = recorded(viewed, id).await?;
     let Some(found) = difference(&project, recorded, path).await? else {
         let message = "This chat did not change this file after this step.";
@@ -269,12 +272,13 @@ async fn goes_back(state: &Arc<Shared>, take: &str, id: i64, body: &[u8]) -> Res
     };
     let project = state.current_project();
     let viewed = viewed::open_in(state, take, &project).await?;
+    viewed.is_no_branch()?;
     let read = async { Ok(recorded(viewed, id).await?) };
     go_back(state, &project, asked, read).await
 }
 
 /// The files of the project that `paths` name, each in the one way that the recording names it.
-fn named(paths: &[String]) -> Answer<Vec<PathBuf>> {
+pub(super) fn named(paths: &[String]) -> Answer<Vec<PathBuf>> {
     let is_plain = |path: &&String| {
         let parts = FilePath::new(path).components();
         let names = parts.map(|part| match part {
@@ -296,14 +300,8 @@ fn named(paths: &[String]) -> Answer<Vec<PathBuf>> {
 
 /// Write the project's files as they were before the event `id` of the chat `take` into the empty folder `into`. The
 /// answer names those of which nobody has a copy.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "for a branch of a chat, which is made from a step of it"
-    )
-)]
-pub(crate) async fn write_out(
+#[cfg(test)]
+pub(super) async fn write_out(
     state: &Arc<Shared>,
     take: &str,
     id: i64,
@@ -311,6 +309,7 @@ pub(crate) async fn write_out(
 ) -> Result<Vec<Missing>, Said> {
     let project = state.current_project();
     let viewed = viewed::open_in(state, take, &project).await?;
+    viewed.is_no_branch()?;
     let recorded = recorded(viewed, id).await?;
     write_out_moment(state, &project, recorded, into).await
 }

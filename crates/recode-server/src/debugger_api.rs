@@ -7,9 +7,10 @@
 //! | [`asked`] | What a model was given with a request, where the time went, and what went wrong |
 //! | [`live`] | Tells the page what is new |
 //! | [`back`] | What going back to a step would do to the project's files, and doing it |
+//! | [`branches`] | Goes on from a step in other ways, each in a copy of the project |
 //!
-//! Every answer comes from the recording and the journal. Nothing here runs a tool, sends a request or answers a question.
-//! Only [`back`] writes into a project, when the person asks for it.
+//! Every answer comes from the recording and the journal. Only [`branches`] starts agents, and only [`back`] and it write
+//! into a project, when the person asks for it.
 //!
 //! # Limits
 //!
@@ -20,6 +21,7 @@
 
 mod asked;
 mod back;
+mod branches;
 mod live;
 mod look;
 #[cfg(test)]
@@ -88,6 +90,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/api/debugger/threads/{take}/moment/{event}/restore",
             post(back::restore),
         )
+        .merge(branches::routes())
 }
 
 /// Why there is no answer.

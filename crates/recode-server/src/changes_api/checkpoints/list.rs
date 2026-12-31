@@ -164,7 +164,8 @@ pub(super) async fn add(store: &Store, new: New<'_>) -> Result<CheckpointEntry, 
     })
 }
 
-async fn commit(
+/// Makes a commit of `tree`. It lasts as long as a ref names it.
+pub(in crate::changes_api) async fn commit(
     store: &Store,
     tree: &str,
     parent: Option<&str>,

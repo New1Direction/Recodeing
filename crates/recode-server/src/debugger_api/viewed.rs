@@ -8,6 +8,7 @@
 //! - What only the journal has, as when the recording is switched off, is seen when somebody asks, and at the latest
 //!   [`WITHOUT_RECORDING`] later while a page follows.
 
+use super::branches::{self, Branches};
 use super::look::Slim;
 use super::{Answer, Refusal};
 use crate::Shared;
@@ -50,14 +51,22 @@ pub(super) fn now() -> u64 {
 }
 
 /// Nothing that a panic could leave half done is behind these locks: the index does each change as one transaction.
-fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The conversations that somebody looks at.
+/// The conversations that somebody looks at, and the branches of conversations that are at work.
 #[derive(Default)]
 pub(crate) struct Debugger {
     viewed: Mutex<HashMap<TakeId, Arc<Viewed>>>,
+    pub(super) branches: Branches,
+}
+
+impl Debugger {
+    /// Stops the agents that work here, for the end of the dashboard.
+    pub(crate) async fn close(&self) {
+        self.branches.close().await;
+    }
 }
 
 #[cfg(test)]
@@ -80,6 +89,8 @@ pub(super) struct Viewed {
     followed: Mutex<Followed>,
     news: broadcast::Sender<Arc<str>>,
     used: Mutex<Instant>,
+    /// Whether it is the chat of a branch, which works in a copy of the project.
+    is_branch: bool,
 }
 
 #[derive(Default)]
@@ -132,11 +143,18 @@ pub(super) async fn open_in(
     let project = project.to_path_buf();
     let known = lock(&state.debugger.viewed).get(&id).cloned();
     let viewed = match known {
-        Some(viewed) if belongs(&viewed.take, &project) => viewed,
-        Some(_) => return Err(unknown()),
+        Some(viewed) => {
+            let (shared, take) = (Arc::clone(state), viewed.take.clone());
+            let whose = blocking(move || Ok(Whose::of(&shared, &take, &project))).await?;
+            whose.map(|_| viewed).ok_or_else(unknown)?
+        }
         None => {
-            let opened = blocking(move || Viewed::open(&db_path, &id, &project)).await?;
-            keep(state, opened.ok_or_else(unknown)?)
+            let shared = Arc::clone(state);
+            let open = move || {
+                let whose = |take: &Take| Whose::of(&shared, take, &project);
+                Viewed::open(&db_path, &id, whose)
+            };
+            keep(state, blocking(open).await?.ok_or_else(unknown)?)
         }
     };
     *lock(&viewed.used) = Instant::now();
@@ -167,6 +185,24 @@ fn keep(state: &Arc<Shared>, opened: Viewed) -> Arc<Viewed> {
     opened
 }
 
+/// How a chat belongs to a project.
+enum Whose {
+    /// It works in the project's folder.
+    Own,
+    /// It is a branch of such a one, and works in a copy.
+    Branch,
+}
+
+impl Whose {
+    /// `None` when it does not. Waits for the disk.
+    fn of(state: &Shared, take: &Take, project: &Path) -> Option<Self> {
+        if belongs(take, project) {
+            return Some(Self::Own);
+        }
+        branches::has(state, take, project).then_some(Self::Branch)
+    }
+}
+
 fn belongs(take: &Take, project: &Path) -> bool {
     let project = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
     let (root, cwd) = (&take.project_root, &take.cwd);
@@ -174,7 +210,7 @@ fn belongs(take: &Take, project: &Path) -> bool {
 }
 
 /// Runs what waits for a disk or a lock where nothing else has to wait for it.
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Answer<T> + Send + 'static,
 ) -> Answer<T> {
     let failed = |_| {
@@ -186,12 +222,18 @@ async fn blocking<T: Send + 'static>(
 }
 
 impl Viewed {
-    /// `None` when the project has no such conversation.
-    fn open(db_path: &Path, id: &TakeId, project: &Path) -> Answer<Option<Self>> {
+    /// `None` when there is no such conversation, or `whose` says that it is none of the project's.
+    fn open(
+        db_path: &Path,
+        id: &TakeId,
+        whose: impl FnOnce(&Take) -> Option<Whose>,
+    ) -> Answer<Option<Self>> {
         let store = Store::open(db_path)?;
-        let take = store.find_take(id)?.filter(|take| belongs(take, project));
         let folder = recode_debugger::folder(&store, id);
-        let (Some(take), Some(folder)) = (take, folder) else {
+        let (Some(take), Some(folder)) = (store.find_take(id)?, folder) else {
+            return Ok(None);
+        };
+        let Some(whose) = whose(&take) else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -203,7 +245,22 @@ impl Viewed {
             followed: Mutex::default(),
             news: broadcast::channel(64).0,
             used: Mutex::new(Instant::now()),
+            is_branch: matches!(whose, Whose::Branch),
         }))
+    }
+
+    pub(super) fn take(&self) -> &TakeId {
+        &self.take.id
+    }
+
+    /// Refuses what only makes sense for a chat that works in the project itself.
+    pub(super) fn is_no_branch(&self) -> Answer<()> {
+        if !self.is_branch {
+            return Ok(());
+        }
+        let message = "This chat is a branch and worked in a copy of the project, so going back or branching off from \
+                       it is not possible. Do that in the chat that it comes from.";
+        Err(Refusal::new(StatusCode::CONFLICT, "of_a_branch", message))
     }
 
     fn is_idle(&self) -> bool {
