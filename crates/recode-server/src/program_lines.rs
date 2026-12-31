@@ -9,28 +9,29 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 /// The most that is kept of one line. What a program says of its cost is far shorter.
 const MAX_LINE: usize = 1024 * 1024;
 /// The most that the transcript shows of one line. It holds 256 KB, so longer ones would drive out the rest.
+#[cfg(any(feature = "labs", test))]
 const MAX_SHOWN: usize = 64 * 1024;
 
-pub(super) struct Lines<R> {
+pub(crate) struct Lines<R> {
     from: BufReader<R>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Line {
-    pub(super) text: String,
+pub(crate) struct Line {
+    pub(crate) text: String,
     /// How many bytes at its end were left out.
-    pub(super) left_out: usize,
+    pub(crate) left_out: usize,
 }
 
 impl<R: AsyncRead + Unpin> Lines<R> {
-    pub(super) fn new(from: R) -> Self {
+    pub(crate) fn new(from: R) -> Self {
         Self {
             from: BufReader::new(from),
         }
     }
 
     /// The next line without its end, or `None` after the last one. Bytes that are no text become `�`.
-    pub(super) async fn next(&mut self) -> Option<Line> {
+    pub(crate) async fn next(&mut self) -> Option<Line> {
         let (mut kept, mut left_out, mut is_begun) = (Vec::new(), 0, false);
         loop {
             // An output that cannot be read has ended.
@@ -61,8 +62,9 @@ impl<R: AsyncRead + Unpin> Lines<R> {
 }
 
 impl Line {
-    /// The line as the transcript shows it.
-    pub(super) fn shown(self) -> String {
+    /// The line as the transcript of a run shows it.
+    #[cfg(any(feature = "labs", test))]
+    pub(crate) fn shown(self) -> String {
         let end = self.text.floor_char_boundary(MAX_SHOWN);
         let left_out = self.left_out + self.text.len() - end;
         if left_out == 0 {

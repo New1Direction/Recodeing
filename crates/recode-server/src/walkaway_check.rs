@@ -18,17 +18,15 @@
 use super::git::read_worktree_diff;
 use super::handle::WalkAwayRunHandle;
 use super::runtime::WalkAwayManager;
+use crate::booth_check;
 use crate::worktree_api::verify::check_for;
+use recode_core::CancellationToken;
 use recode_core::walkaway::ArmCheck;
-use recode_core::{CancellationToken, ToolCall};
 use recode_tape::checkout::{Checkout, said_by};
 use recode_tools::{Booth, ExecutionOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-
-/// A first build in a fresh folder can take minutes.
-const LIMIT_MS: u64 = 10 * 60 * 1000;
 
 /// What the tests said of one arm.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,50 +137,17 @@ fn check_folder(
 }
 
 fn run(command: &str, folder: &Path, options: &ExecutionOptions) -> Checked {
-    // In the booth Go gets a cache for each folder, which stays for days. An arm's folder is soon gone,
-    // so its cache goes with this check.
-    let cache = command.starts_with("go ").then(tempfile::tempdir);
-    let command = match &cache {
-        None => command.to_string(),
-        Some(Ok(cache)) => format!("export GOCACHE='{}'; {command}", cache.path().display()),
-        Some(Err(error)) => return Checked::unknown(format!("no folder for Go's cache: {error}")),
-    };
-    let call = ToolCall {
-        id: "race-check".into(),
-        name: "execute_command".into(),
-        input: serde_json::json!({"command": command, "timeout_ms": LIMIT_MS}),
-    };
-    let output = match recode_tools::prepare(&call, folder) {
-        Ok(prepared) => prepared.run_with(folder, options),
-        Err(error) => return Checked::unknown(error),
-    };
-    let data = |key: &str| output.data.get(key);
-    let is = |key: &str| data(key).and_then(serde_json::Value::as_bool) == Some(true);
-    let code = data("exit_code").and_then(serde_json::Value::as_i64);
-    let mut checked = if data("booth").and_then(serde_json::Value::as_str) == Some("refused") {
-        Checked::unknown("the sandbox is not available here, and tests do not run without it")
-    } else if is("timed_out") {
-        Checked::unknown("the tests did not finish in 10 minutes")
-    } else {
-        match code {
-            Some(0) => Checked {
-                check: ArmCheck::Passed,
-                ..Checked::default()
-            },
-            // What a shell says of a program that is not there, or cannot be started.
-            Some(126 | 127) => Checked::unknown("the test command could not be started"),
-            Some(_) if is("booth_hint") => {
-                Checked::unknown("the sandbox may have refused something the tests need")
-            }
-            Some(_) => Checked {
-                check: ArmCheck::Failed,
-                ..Checked::default()
-            },
-            None => Checked::unknown("the tests were stopped before they ended"),
-        }
-    };
-    checked.output = output.text();
-    checked
+    let ended = booth_check::run(command, folder, options);
+    Checked {
+        check: match ended.passed {
+            Some(true) => ArmCheck::Passed,
+            Some(false) => ArmCheck::Failed,
+            None => ArmCheck::Unknown,
+        },
+        command: None,
+        note: ended.why,
+        output: ended.output,
+    }
 }
 
 /// The files of a worktree that git would commit, as they were at one moment.

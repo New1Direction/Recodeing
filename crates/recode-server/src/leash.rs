@@ -1,4 +1,6 @@
-//! Ends the agent program of a run, and what it started, together with the run.
+//! Ends an agent program that works on its own, and what it started, together with whoever started it.
+//!
+//! It is for the runs of Walk Away and for the branches of a chat.
 //!
 //! A small shell waits beside the program until the dashboard tells it to act, or is gone: its input closes
 //! then, also when the dashboard is killed and can do nothing more itself. The shell asks the program and
@@ -123,14 +125,14 @@ trap - EXIT
 "#;
 
 /// Why a program is not at work.
-pub(super) struct NotStarted {
-    pub(super) error: String,
+pub(crate) struct NotStarted {
+    pub(crate) error: String,
     /// `None` when it was at work for a moment.
-    pub(super) cost_micro_usd: Option<u64>,
+    pub(crate) cost_micro_usd: Option<u64>,
 }
 
 impl NotStarted {
-    pub(super) fn at_no_cost(why: &str, error: &io::Error) -> Self {
+    pub(crate) fn at_no_cost(why: &str, error: &io::Error) -> Self {
         Self {
             error: format!("{why}: {error}"),
             cost_micro_usd: Some(0),
@@ -138,7 +140,7 @@ impl NotStarted {
     }
 }
 
-pub(super) struct Leash {
+pub(crate) struct Leash {
     /// It holds the lock for as long as it is there, and does its work when it is told to, or when its
     /// input is closed.
     watch: Child,
@@ -149,7 +151,7 @@ pub(super) struct Leash {
 impl Leash {
     /// Start `command` with a shell that looks after it, which holds `lock` too. The program gets a group of
     /// its own, and no input: outside the terminal's group, reading from the terminal would halt it.
-    pub(super) async fn start(
+    pub(crate) async fn start(
         command: &mut Command,
         lock: Option<File>,
     ) -> Result<(Self, Child), NotStarted> {
@@ -199,7 +201,7 @@ impl Leash {
 
     /// Ask the program and what it started to stop, and kill what does not. This returns only when that is
     /// done, however long it takes. `report` hears once why it takes longer than usual.
-    pub(super) async fn pull(mut self, child: &mut Child, report: impl Fn(String)) {
+    pub(crate) async fn pull(mut self, child: &mut Child, report: impl Fn(String)) {
         let mut is_told = false;
         let mut tell = |why: String| {
             if !std::mem::replace(&mut is_told, true) {
@@ -246,7 +248,7 @@ impl Leash {
     }
 
     /// The program has ended by itself, or was not started.
-    pub(super) async fn release(mut self) {
+    pub(crate) async fn release(mut self) {
         // Waited for, so that it holds the lock no longer.
         let _ = self.watch.kill().await;
     }

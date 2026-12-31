@@ -20,12 +20,8 @@ pub mod exec;
 pub mod git;
 #[path = "walkaway_handle.rs"]
 pub mod handle;
-#[path = "walkaway_leash.rs"]
-mod leash;
 #[path = "walkaway_level.rs"]
 mod level;
-#[path = "walkaway_lines.rs"]
-mod lines;
 #[path = "walkaway_meter.rs"]
 mod meter;
 #[path = "walkaway_ops.rs"]

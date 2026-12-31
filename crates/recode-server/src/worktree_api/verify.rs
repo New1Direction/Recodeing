@@ -62,7 +62,7 @@ pub(super) async fn run_verify_step(
 }
 
 #[cfg(not(test))]
-fn launcher() -> Option<std::path::PathBuf> {
+pub(crate) fn launcher() -> Option<std::path::PathBuf> {
     std::env::current_exe().ok()
 }
 
