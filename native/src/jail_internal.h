@@ -75,4 +75,20 @@ rcn_status rcn_jail_os_check(const rcn_jail_plan *plan);
  * confined and must not go on to run the command. */
 int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap);
 
+/* ---- which programs are in a jail: jail_inside.c ---- */
+
+/* What a jail whose first writable root is `root` is known by. Whoever has it may be sent a signal, so
+ * nothing else may ever have it. */
+uint64_t rcn_jail_mark_of(const char *root);
+
+/* The same as the name of a service, for a profile of Seatbelt. */
+#define RCN_JAIL_MARK_CAP 32
+void rcn_jail_mark_name(const char *root, char name[RCN_JAIL_MARK_CAP]);
+
+/* Called by the launcher once the jail is in force: marks a process whose jail cannot carry the mark itself. */
+void rcn_jail_mark(const rcn_jail_plan *plan);
+
+/* rcn_jail_signal for a `root` that is resolved. *found is 0 before. */
+rcn_status rcn_jail_os_signal(const char *root, int32_t signo, uint32_t *found);
+
 #endif /* RCN_JAIL_INTERNAL_H */

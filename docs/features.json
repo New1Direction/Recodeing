@@ -4028,7 +4028,9 @@
         "native/src/jail.c",
         "native/src/jail_macos.c",
         "native/src/jail_linux.c",
+        "native/src/jail_inside.c",
         "crates/recode-ffi/src/process.rs",
+        "crates/recode-ffi/src/jailed.rs",
         "crates/recode-tools/src/command/options.rs",
         "crates/recode-tools/src/command/booth_hint.rs",
         "crates/recode-core/src/booth_platform.rs",
@@ -4043,6 +4045,8 @@
         "crates/recode-core/tests/booth_defaults.rs",
         "crates/recode/tests/go_in_booth.rs",
         "native/tests/test_jail_ports.c",
+        "native/tests/test_jail_inside.c",
+        "crates/recode-ffi/tests/jailed.rs",
         "crates/recode/tests/own_servers.rs"
       ],
       "depends_on": [
@@ -4072,6 +4076,7 @@
         "native_c_functions": [
           "rcn_jail_probe",
           "rcn_jail_wrap",
+          "rcn_jail_signal",
           "rcn_argv_free",
           "rcn_jail_main"
         ],

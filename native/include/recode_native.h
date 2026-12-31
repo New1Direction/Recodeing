@@ -336,6 +336,18 @@ void rcn_argv_free(char **argv);
  * not be executed. It never runs the command unconfined. */
 int rcn_jail_main(int argc, char **argv);
 
+/* Find the programs of this user that run in a jail for `root`, the first of its writable roots, and
+ * send each of them `signo`, or nothing when that is 0. What a jailed command starts is in its jail as
+ * well, also in a session of its own and after the command has ended, and it cannot leave it. *found is how
+ * many there are, the caller not counted; one that has ended but was not collected is none. `root` must
+ * exist. RCN_E_UNSUPPORTED where nothing says in which jail a program is.
+ *
+ * A jail is known by a mark made from the path of `root`, which no other program has; one that an older
+ * version of this library made has none. On Linux the mark is a limit that the launcher sets (RLIMIT_LOCKS,
+ * which the kernel does not use), and a program that lowers its own is not found; nor is one whose launcher
+ * had a lower limit already. Thread-safe. */
+rcn_status rcn_jail_signal(const char *root, int32_t signo, uint32_t *found);
+
 /* ============================================================================================
  * tape (korg-ledger@v1)
  * ========================================================================================== */

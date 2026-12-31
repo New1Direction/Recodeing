@@ -358,6 +358,16 @@ static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps) {
   return rcn_jail_add_temp_dir(plan, temps, getenv("TMPDIR"));
 }
 
+/* How rcn_jail_signal knows later what runs in this jail: only here may a program look up a service of this name. Nobody
+ * offers one. */
+static void emit_mark(seatbelt *sb, const rcn_jail_plan *plan) {
+  char name[RCN_JAIL_MARK_CAP], rule[RCN_JAIL_MARK_CAP + 48];
+  if (plan->mode != RCN_JAIL_WORKSPACE_WRITE || plan->roots.len == 0) return;
+  rcn_jail_mark_name(plan->roots.items[0], name);
+  snprintf(rule, sizeof rule, "(allow mach-lookup (global-name \"%s\"))\n", name);
+  sb_emit(sb, rule);
+}
+
 /* Returns SB_OK, SB_NOMEM, or SB_TOO_BIG when the plan does not fit in one profile. */
 static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strlist *temps) {
   /* A protected path costs two filters at the least, an unreadable one three. Saying no here
@@ -380,6 +390,7 @@ static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strl
     sb_emit_rule(sb, "(allow file-write*", "subpath", &areas);
     emit_network(sb, plan->network, &areas);
     emit_refused(sb, plan);
+    emit_mark(sb, plan);
     /* Last, because later rules win: over the writable areas, and over "(allow file-read*)". An
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */

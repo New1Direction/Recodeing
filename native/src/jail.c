@@ -591,6 +591,17 @@ static void report(const char *why) {
   }
 }
 
+rcn_status rcn_jail_signal(const char *root, int32_t signo, uint32_t *found) {
+  if (found == NULL) return RCN_E_INVAL;
+  *found = 0;
+  if (root == NULL || signo < 0) return RCN_E_INVAL;
+  char *real = NULL;
+  rcn_status status = resolve_existing(root, &real);
+  if (status == RCN_OK) status = rcn_jail_os_signal(real, signo, found);
+  free(real);
+  return status;
+}
+
 int rcn_jail_main(int argc, char **argv) {
   rcn_jail_plan plan = {0};
   char **command = NULL;
@@ -600,6 +611,7 @@ int rcn_jail_main(int argc, char **argv) {
    * which it runs without the jail in force. */
   if (launcher_parse(argc, argv, &plan, &command, why, sizeof why) == 0 &&
       rcn_jail_os_apply(&plan, why, sizeof why) == 0) {
+    rcn_jail_mark(&plan);
     execvp(command[0], command);
     snprintf(why, sizeof why, "cannot execute %s: %s", command[0], strerror(errno));
     code = EXIT_NOT_EXECUTED;

@@ -39,11 +39,12 @@ test-proc: $(BUILD)/test_proc $(BUILD)/test_proc_usage $(BUILD)/test_spawn_cost
 test-proc-loop: $(BUILD)/test_proc_loop
 	./$(BUILD)/test_proc_loop
 
-test-jail: $(BUILD)/test_jail $(BUILD)/test_jail_places $(BUILD)/test_jail_home $(BUILD)/test_jail_ports
+test-jail: $(BUILD)/test_jail $(BUILD)/test_jail_places $(BUILD)/test_jail_home $(BUILD)/test_jail_ports $(BUILD)/test_jail_inside
 	./$(BUILD)/test_jail
 	./$(BUILD)/test_jail_places
 	./$(BUILD)/test_jail_home
 	./$(BUILD)/test_jail_ports
+	./$(BUILD)/test_jail_inside
 
 test-tape: $(BUILD)/test_tape
 	./$(BUILD)/test_tape
@@ -78,7 +79,7 @@ $(BUILD)/test_spawn_cost: tests/test_spawn_cost.c $(PROC) $(COMMON) include/reco
 
 # The jail test binaries are their own launchers. They run jailed commands with plain fork/exec so
 # they do not depend on the proc module.
-$(BUILD)/test_jail $(BUILD)/test_jail_places $(BUILD)/test_jail_home $(BUILD)/test_jail_ports: $(BUILD)/%: tests/%.c tests/jail_runner.h tests/jail_helper.c \
+$(BUILD)/test_jail $(BUILD)/test_jail_places $(BUILD)/test_jail_home $(BUILD)/test_jail_ports $(BUILD)/test_jail_inside: $(BUILD)/%: tests/%.c tests/jail_runner.h tests/jail_helper.c \
 		tests/jail_helper.h $(JAIL) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< tests/jail_helper.c $(JAIL) $(COMMON) $(LDLIBS)

@@ -46,6 +46,9 @@ static struct {
   const char *const *sockets;
 } g_jail;
 
+/* What not every test program needs. */
+#define UNUSED __attribute__((unused))
+
 #define CMD(...) ((const char *const[]){__VA_ARGS__, NULL})
 #define HELPER(...) CMD(g_self, "__helper", __VA_ARGS__)
 
@@ -190,7 +193,7 @@ static void use_jail(int32_t mode, int32_t network, const char *const *roots, co
   g_jail.sockets = NULL;
 }
 
-static int exists(const char *path) {
+UNUSED static int exists(const char *path) {
   struct stat st;
   return lstat(path, &st) == 0;
 }
@@ -202,7 +205,7 @@ static void put_file(const char *path, const char *text) {
   fclose(f);
 }
 
-static int file_is(const char *path, const char *text) {
+UNUSED static int file_is(const char *path, const char *text) {
   char buf[256] = "";
   FILE *f = fopen(path, "r");
   if (f == NULL) return 0;
@@ -213,13 +216,13 @@ static int file_is(const char *path, const char *text) {
 }
 
 /* 1 when the launcher printed exactly one line, and it is ours. */
-static int one_jail_line(const outcome *out) {
+UNUSED static int one_jail_line(const outcome *out) {
   const char *newline = strchr(out->text, '\n');
   return strncmp(out->text, "recode jail: ", 13) == 0 && newline != NULL && newline[1] == '\0';
 }
 
 /* 1 when `argv` runs and exits 0 outside any jail: the tool exists on this machine. */
-static int available(const char *const *argv) {
+UNUSED static int available(const char *const *argv) {
   outcome out;
   run(NULL, argv, &out);
   return out.exit_code == 0;
@@ -268,7 +271,7 @@ static int make_tree(void) {
 
 /* 1 when the scratch tree sits inside a directory every jail keeps writable, which would make
  * "a write outside the roots fails" untestable. */
-static int tree_is_in_system_temp(void) {
+UNUSED static int tree_is_in_system_temp(void) {
   char real[PATH_MAX];
 #ifdef __APPLE__
   char dir[PATH_MAX];

@@ -247,6 +247,26 @@ static int helper_resolve(const char *name) {
   return WORKED;
 }
 
+/* Leave a program running in a session of its own, without a parent, a terminal or an open file, as a
+ * server does that puts itself in the background, and print its id. It ends by itself after a while. */
+static int helper_leave(void) {
+  pid_t pid = fork();
+  if (pid < 0) return verdict(-1);
+  if (pid == 0) {
+    if (setsid() < 0 || chdir("/") != 0) _exit(1);
+    pid_t left = fork();
+    if (left != 0) {
+      printf("%ld\n", (long)left);
+      _exit(fflush(stdout) != 0 || left < 0);
+    }
+    for (int fd = 0; fd < 64; fd++) close(fd);
+    sleep(60);
+    _exit(0);
+  }
+  int status = 0;
+  return waitpid(pid, &status, 0) == pid && status == 0 ? WORKED : BROKEN;
+}
+
 int helper_main(int argc, char **argv) {
   const char *op = argc > 2 ? argv[2] : "";
   const char *a = argc > 3 ? argv[3] : NULL;
@@ -259,6 +279,7 @@ int helper_main(int argc, char **argv) {
   if (strcmp(op, "fds") == 0) return helper_fds();
   if (strcmp(op, "cwd") == 0) return helper_cwd();
   if (strcmp(op, "die") == 0) return verdict(raise(SIGKILL));
+  if (strcmp(op, "leave") == 0) return helper_leave();
   if (a == NULL) return BROKEN;
   if (strcmp(op, "write") == 0) return helper_write(a, O_WRONLY | O_CREAT | O_TRUNC);
   if (strcmp(op, "append") == 0) return helper_write(a, O_WRONLY | O_APPEND);

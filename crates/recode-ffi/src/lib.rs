@@ -10,6 +10,8 @@ mod clone;
 mod engine;
 pub mod groups;
 #[cfg(unix)]
+mod jailed;
+#[cfg(unix)]
 mod memory;
 #[cfg(unix)]
 mod process;
@@ -23,6 +25,8 @@ pub use engine::{
     FUZZY_MAX_RESULTS, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,
     diff_unified, diff_unified_with_context, fuzzy_rank_indices, locate, locate_exact,
 };
+#[cfg(unix)]
+pub use jailed::{end_jailed, jailed};
 #[cfg(unix)]
 pub use memory::{Memory, Pressure, memory};
 #[cfg(unix)]
