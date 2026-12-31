@@ -154,8 +154,9 @@ class Tab {
   }
 
   press(key, modifiers = 0) {
-    const known = KEYS[key] ?? { text: key };
-    const { text, commands, ...rest } = known;
+    const { text: letter, commands, ...rest } = KEYS[key] ?? { text: key };
+    // With Alt, Ctrl or ⌘ a key is a command and types nothing.
+    const text = modifiers & 7 ? undefined : letter;
     return Promise.all([
       this.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, text, commands, modifiers, ...rest }),
       this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, modifiers, ...rest }),
@@ -191,11 +192,15 @@ class Tab {
   }
 }
 
+/** A window's own bars take room from its page. Without more height than the page is told to have, the page's last lines are
+ *  outside of the window: Chrome does not draw what changes there, and its own clock never says when a letter was shown. */
+const BARS = 200;
+
 /** Starts Chrome with a profile of its own in `folder`. */
 export async function startChrome({ folder, width = 1440, height = 900 }) {
   const profile = fs.mkdtempSync(path.join(folder, 'chrome-'));
   const child = spawn(resolveChromeBin(), [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`,
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height + BARS}`,
     '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
     // Without this, each start on macOS leaves a copy of Chrome in the temporary folder.
     '--disable-features=MacAppCodeSignClone', 'about:blank',
@@ -225,7 +230,7 @@ export async function startChrome({ folder, width = 1440, height = 900 }) {
     wire,
     async open(url) {
       // A window of its own: Chrome does not draw a tab that is behind another one.
-      const { targetId } = await wire.send('Target.createTarget', { url: 'about:blank', newWindow: true, width, height });
+      const { targetId } = await wire.send('Target.createTarget', { url: 'about:blank', newWindow: true, width, height: height + BARS });
       const { sessionId } = await wire.send('Target.attachToTarget', { targetId, flatten: true });
       const tab = new Tab(wire, sessionId, targetId);
       for (const domain of ['Page', 'Runtime', 'Performance']) await tab.send(`${domain}.enable`);

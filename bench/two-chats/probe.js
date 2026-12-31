@@ -233,11 +233,12 @@
     if (yes && goal.stop?.from) goal.stop.from = clock();
     return yes;
   };
-  /** A text on the screen, outside of the agent's own words, that starts with one of these. */
+  /** A text on the screen that starts with one of these, outside of the agent's own words and of the debugger, which names what
+   *  was stopped long ago. */
   function pageSays(which) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
       if (node.nodeType === Node.TEXT_NODE) return which.test(node.data.trim()) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-      return node.matches('.entry.assistant, script, style, dialog:not([open])') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      return node.matches('.entry.assistant, #debugger, script, style, dialog:not([open])') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
     });
     while (walker.nextNode()) {
       const { parentElement: place, data } = walker.currentNode;

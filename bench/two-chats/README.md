@@ -15,6 +15,7 @@ cargo build --release -p recode --bin recode && node bench/two-chats/run.mjs
 | File | What it does |
 | --- | --- |
 | `run.mjs` | Plays the story and then the nine cases around it: two tabs on one chat, two tabs with a chat each, a reload, a line that drops in the middle of a tool or of a message, an approval that waits, two chats that change one file, a stop while a command runs, and the end of the program. Exits with 1 when a check fails or a time misses its target |
+| `play.mjs` | The rounds of the story on one dashboard. `run.mjs` uses it |
 | `requests.mjs` | Does the same work on the page of two builds and compares what the model was sent, byte for byte |
 | `film.mjs` | Films the story in real time. Needs `ffmpeg` |
 
@@ -30,7 +31,7 @@ node bench/two-chats/requests.mjs --before /path/to/old/recode --after /path/to/
 node bench/two-chats/film.mjs --recode /path/to/recode --to story.mp4
 ```
 
-`--plain-folder` plays all of it in a folder without a Git repository. `run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
+`--plain-folder` plays all of it in a folder without a Git repository. `--debugger`, with the Thread Debugger open above the chat, is not ready: some checks fail with it, and why is not known yet. `run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
 `result.json`.
 
 ## How the times are taken
