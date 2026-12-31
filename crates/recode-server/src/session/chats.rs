@@ -25,6 +25,7 @@ use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(doc)]
@@ -34,6 +35,8 @@ use super::changed;
 pub(crate) const CHAT_HEADER: &str = "x-recode-chat";
 const MAX_OPEN: usize = 32;
 const KEPT_OPEN: usize = 8;
+const ELSEWHERE: &str =
+    "Another folder was opened in the meantime, so this conversation was not opened.";
 
 struct Open {
     current: Arc<Chat>,
@@ -105,17 +108,27 @@ impl Chat {
         self.open_locked(shared, None, History::default()).await
     }
 
-    /// The caller holds the `input_lock`.
+    /// The caller holds the `input_lock`. While a history was loaded, somebody can have opened another folder: there it has
+    /// no place.
     async fn open_locked(
         self: &Arc<Self>,
         shared: &Arc<Shared>,
         take_id: Option<String>,
         history: History,
     ) -> Result<(), &'static str> {
+        let folder = history.folder().map(Path::to_path_buf);
+        let is_open = |folder: &PathBuf| *folder == shared.current_project();
+        if !folder.as_ref().is_none_or(is_open) {
+            return Err(ELSEWHERE);
+        }
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.history = history.in_place_of(&guard.history);
         guard.is_wide = false;
+        // What is in the chat is of that folder, whichever is open by now.
+        if folder.is_some_and(|folder| shared.wide_at(&folder).is_some()) {
+            guard.keep_to_owner();
+        }
         guard.end_turn();
         guard.told.clear();
         guard.active_take_id = take_id.clone();

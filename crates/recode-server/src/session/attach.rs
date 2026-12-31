@@ -89,6 +89,14 @@ pub(super) fn sent_event(line: &str, input_line: u64) -> Option<String> {
     Some(event("sent", more))
 }
 
+impl super::LiveChildState {
+    /// From now on this chat is of a folder that no share link reaches.
+    pub(super) fn keep_to_owner(&mut self) {
+        self.is_wide = true;
+        self.bus.drop_guests();
+    }
+}
+
 impl Chat {
     /// Let a page in, and start the agent if it is not there. While an agent is being started anew, or is handed a
     /// message, the page waits: then it is told of that too.

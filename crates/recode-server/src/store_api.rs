@@ -382,7 +382,7 @@ fn load_take_sync(
         take_id,
         messages,
         start_missing,
-        history: History::new(replay_lines, start_missing),
+        history: History::new(replay_lines, start_missing).of(project),
     })
 }
 

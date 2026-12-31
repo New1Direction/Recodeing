@@ -3,6 +3,8 @@
 use crate::rbac::{ShareRole, ShareStore};
 use crate::tests::{serve_test_state, temp_dirs, test_state};
 use futures_util::{SinkExt as _, StreamExt as _};
+use recode_core::{Gain, Message as UserMessage, ModelRef};
+use recode_store::{NewTake, Store};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -21,6 +23,7 @@ line init ',"protocol":"recode-line@v1"'
 line idle
 while IFS= read -r message; do
   printf '%s %s\n' "$PWD" "$message" >> "$0.got"
+  case $message in *"go away"*) exit 0;; esac
   case $message in *"say a lot"*)
     much=$(head -c 200000 /dev/zero | tr '\0' m)
     for i in 1 2 3 4 5 6 7 8 9 10; do for k in 1 2 3 4 5 6 7 8 9 10; do line notice ",\"message\":\"$much\""; done; done;;
@@ -33,6 +36,8 @@ done
 "#;
 
 struct Shared {
+    state: Arc<crate::Shared>,
+    db: PathBuf,
     origin: String,
     home: PathBuf,
     agent: PathBuf,
@@ -51,7 +56,8 @@ impl Shared {
         std::fs::write(&agent, AGENT).unwrap();
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
         std::fs::set_permissions(&agent, mode).unwrap();
-        let state = Arc::try_unwrap(test_state("live", None));
+        let db = top.join("recode.db");
+        let state = Arc::try_unwrap(test_state("live", Some(db.clone())));
         let mut state = state.unwrap_or_else(|_| panic!("unique"));
         state.config.executable = agent.clone();
         state.project_dir = RwLock::new(home.join("app"));
@@ -60,8 +66,10 @@ impl Shared {
         let links = ShareStore::open(&dirs.data).unwrap();
         let link = links.create("guest", ShareRole::Participant, "session", 3600);
         state.dirs_override = Some(dirs);
-        let (_, origin, _) = serve_test_state(state).await;
+        let (state, origin, _) = serve_test_state(state).await;
         Self {
+            state,
+            db,
             origin,
             home,
             agent,
@@ -85,6 +93,13 @@ impl Shared {
     }
 
     async fn post(&self, route: &str, chat: Option<&str>, body: Value) -> Value {
+        let (is_done, answer) = self.asks(route, chat, body).await;
+        assert!(is_done, "{route}: {answer}");
+        answer
+    }
+
+    /// Whether it was done, and the answer.
+    async fn asks(&self, route: &str, chat: Option<&str>, body: Value) -> (bool, Value) {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let request = client.post(format!("{}{route}", self.origin));
         let mut request = request.bearer_auth("secret").header("Origin", &self.origin);
@@ -92,8 +107,23 @@ impl Shared {
             request = request.header(crate::session::chats::CHAT_HEADER, chat);
         }
         let answer = request.json(&body).send().await.unwrap();
-        assert!(answer.status().is_success(), "{route}: {}", answer.status());
-        answer.json().await.unwrap()
+        (answer.status().is_success(), answer.json().await.unwrap())
+    }
+
+    /// A conversation in `folder` in which the owner said `text`.
+    fn saved(&self, folder: &Path, text: &str) -> String {
+        let store = Store::open(&self.db).unwrap();
+        let folder = folder.display().to_string();
+        let model = ModelRef::new("anthropic", "test-model");
+        let take = NewTake::new(&folder, &folder, Gain::default(), model);
+        let id = store.create_take(&take).unwrap().id;
+        store.append_message(&id, &UserMessage::user(text)).unwrap();
+        id.to_string()
+    }
+
+    /// The first thing that happens when another project is opened.
+    fn is_now_in(&self, folder: &Path) {
+        *self.state.project_dir.write().unwrap() = folder.to_owned();
     }
 
     async fn switch_to(&self, folder: &Path) {
@@ -252,4 +282,72 @@ async fn a_guest_who_reads_slowly_gets_nothing_of_a_home_folder() {
         !told.contains("heard in ada"),
         "the guest got what was said in the home folder"
     );
+}
+
+/// The owner opens or copies a chat of the home folder, and goes on in a project before that is done.
+#[tokio::test]
+async fn a_guest_gets_nothing_of_a_chat_that_was_loaded_in_the_home_folder() {
+    // Whether the project is open before the chat's turn has come, or only while the agent before it is being stopped.
+    for (copies, is_early) in [(false, true), (true, true), (false, false), (true, false)] {
+        let shared = Shared::new().await;
+        shared.switch_to(&shared.home).await;
+        let take = shared.saved(&shared.home, "for the owner alone");
+        let open = format!("/api/takes/{take}/resume");
+        let route = if copies { "/api/takes/fork" } else { &open };
+        if copies {
+            shared.post(&open, None, json!({})).await;
+        }
+        std::fs::write(shared.agent.with_extension("slow"), "").unwrap();
+        let chat = shared.state.live_manager.as_ref().unwrap().current();
+        let held = chat.input_lock.lock().await;
+        let project = shared.home.join("app");
+        let leaves = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            if is_early {
+                shared.is_now_in(&project);
+            }
+            drop(held);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            shared.is_now_in(&project);
+        };
+        let ((is_done, answer), ()) = tokio::join!(shared.asks(route, None, json!({})), leaves);
+        assert!(!is_early || !is_done, "{route}: {answer}");
+
+        let case = format!("copies {copies}, early {is_early}: {answer}");
+        let mut guest = shared.connect(&shared.guest).await;
+        let told = json!(heard(&mut guest, "caught_up").await).to_string();
+        assert!(!told.contains("for the owner alone"), "{case}: {told}");
+
+        // As soon as the project has a chat of its own, the guest is let in.
+        shared.switch_to(&project).await;
+        let mut guest = shared.connect(&shared.guest).await;
+        say(&mut guest, "from the guest").await;
+        let told = json!(heard(&mut guest, "heard in app").await).to_string();
+        assert!(!told.contains("for the owner alone"), "{case}: {told}");
+    }
+}
+
+/// The chat's agent has ended, so a message starts one. By then another folder is open.
+#[tokio::test]
+async fn a_message_of_a_guest_starts_no_agent_in_the_home_folder() {
+    let shared = Shared::new().await;
+    let mut guest = shared.connect(&shared.guest).await;
+    heard(&mut guest, "caught_up").await;
+    let chat = shared.state.live_manager.as_ref().unwrap().current();
+    say(&mut guest, "go away").await;
+    while !chat.inner.lock().await.child_ended {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let held = chat.input_lock.lock().await;
+    say(&mut guest, "from the guest").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    shared.is_now_in(&shared.home);
+    drop(held);
+    let mut owner = shared.connect("secret").await;
+    heard(&mut owner, "caught_up").await;
+    say(&mut owner, "from the owner").await;
+    heard(&mut owner, "heard in ada").await;
+    let got = shared.got();
+    assert!(!got.contains("from the guest"), "{got}");
 }

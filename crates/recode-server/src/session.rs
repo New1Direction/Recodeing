@@ -253,8 +253,7 @@ impl Chat {
         guard.choices.add_to(&mut args);
         let project = shared.current_project();
         if shared.wide_at(&project).is_some() {
-            guard.is_wide = true;
-            guard.bus.drop_guests();
+            guard.keep_to_owner();
         }
         let (mut cmd, _held) = shared.agent_in(&project).map_err(|_| {
             "Could not start Recode: the project is gone, or a link took its place. Open it again."
@@ -554,6 +553,10 @@ impl Chat {
                 .is_err()
             {
                 return Err(("error", "Could not restart the agent session."));
+            }
+            // The folder that is open by now can be one that a guest has no business in.
+            if from.is_some_and(|from| guard.bus.is_refused(from)) {
+                return Err(attach::REPLACED);
             }
             epoch = guard.generation;
             stdin = guard.stdin.take();
