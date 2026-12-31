@@ -53,6 +53,7 @@ share, state, created_ms, updated_ms, message_count, totals }` (serde).
 | `tags_in_use()` | `Vec<(String, u64)>`, most used first |
 | `alt_take(&source, &upto_message, title)` | `Take` of kind `Alt` holding a copy of the history up to that message (same ids, numbers, bytes, bounce points, index text) |
 | `branch_take(&source, Option<&upto_message>, folder, title, tag)` | `Take` of kind `Main` without a parent, whose directory is `folder`, a copy of the project: a copy of the history up to that message as in `alt_take`, then one harness message that says where the work goes on; empty without a message. Its totals and its ceiling begin at nothing. `bad_take` for a relative folder or a history that would end between a call and its result |
+| `is_answered(&take, &upto_message)` | Whether the history of a branch can end with that message: every call until there has its result |
 | `take_before(&source, &message)` | `Take` of kind `Alt` holding a copy of the history before that message; empty when it is the first |
 
 Tags: lowercase, at most `MAX_TAGS` (20) per take, `MAX_TAG_CHARS` (64) each, no spaces, colons,

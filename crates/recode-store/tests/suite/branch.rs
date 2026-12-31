@@ -227,8 +227,11 @@ fn a_history_that_would_end_between_a_call_and_its_result_is_refused() {
             .branch_take(&source.id, Some(&cut.message.id), COPY, None, "fork")
             .unwrap_err();
         assert_eq!(error.code(), "bad_take", "{error}");
+        let answered = store.is_answered(&source.id, &cut.message.id).unwrap();
+        assert!(!answered, "it is told before");
     }
     for cut in [&one, &result] {
+        assert!(store.is_answered(&source.id, &cut.message.id).unwrap());
         branch(&store, &source, Some(cut));
     }
     let takes = store.reel(&Default::default(), &recode_store::ReelPage::first(100));

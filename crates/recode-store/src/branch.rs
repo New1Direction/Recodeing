@@ -16,7 +16,7 @@ use crate::takes::{
     require_take,
 };
 use recode_core::{Block, Message, MessageId, TakeId};
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use std::path::Path;
 
 impl Store {
@@ -89,6 +89,14 @@ impl Store {
             require_take(tx, &take.id)
         })
     }
+
+    /// Whether the history of a branch can end with the message `upto` of `take`: every call until there has its result.
+    pub fn is_answered(&self, take: &TakeId, upto: &MessageId) -> Result<bool> {
+        self.read(|conn| {
+            let upto = require_seq(conn, take, upto)?;
+            Ok(unanswered(conn, take, upto)?.is_none())
+        })
+    }
 }
 
 /// Copies the messages of `source` up to the number `upto` to the new take `take`, with the bounce points among them and
@@ -131,7 +139,7 @@ pub(crate) fn copy_history(
 
 /// The first call in the messages up to the number `upto` that has no result there. Only one of the last reply can have
 /// none: no model answers before it has the results of all its calls.
-fn unanswered(tx: &Transaction<'_>, take: &TakeId, upto: u64) -> Result<Option<String>> {
+fn unanswered(tx: &Connection, take: &TakeId, upto: u64) -> Result<Option<String>> {
     let from_the_last_reply = query_messages(
         tx,
         take.as_str(),
