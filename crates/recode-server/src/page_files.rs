@@ -97,6 +97,26 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
         .route("/changes-tabs.js", get(page_file!("changes-tabs.js", JS)))
         .route("/librarian.js", get(page_file!("librarian.js", JS)))
+        // The debugger loads these when it opens.
+        .route("/debugger.js", get(page_file!("debugger.js", JS)))
+        .route("/debugger-time.js", get(page_file!("debugger-time.js", JS)))
+        .route(
+            "/debugger-words.js",
+            get(page_file!("debugger-words.js", JS)),
+        )
+        .route("/debugger-data.js", get(page_file!("debugger-data.js", JS)))
+        .route("/debugger-dock.js", get(page_file!("debugger-dock.js", JS)))
+        .route(
+            "/debugger-lanes.js",
+            get(page_file!("debugger-lanes.js", JS)),
+        )
+        .route("/debugger-list.js", get(page_file!("debugger-list.js", JS)))
+        .route("/debugger-step.js", get(page_file!("debugger-step.js", JS)))
+        .route("/debugger.css", get(page_file!("debugger.css", CSS)))
+        .route(
+            "/debugger-step.css",
+            get(page_file!("debugger-step.css", CSS)),
+        )
         // The page loads these four in every build. They do nothing until the labs features are on.
         .route("/walkaway.js", get(page_file!("walkaway.js", JS)))
         .route("/orb-fleet.js", get(page_file!("orb-fleet.js", JS)))

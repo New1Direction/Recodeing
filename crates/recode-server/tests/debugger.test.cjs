@@ -1,0 +1,220 @@
+"use strict";
+// The debugger of a chat in the page: that nothing of it is there before it is opened, what its keys and buttons do, and
+// that looking at a chat changes nothing in it.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { system } = require("./whole_page.cjs");
+const { Event } = require("./small_dom.cjs");
+const { STEPS, at, recorded, step, withChat } = require("./debugger_page.cjs");
+
+test("nothing of the debugger is loaded, asked for or drawn before somebody opens it", async () => {
+  const page = await withChat();
+  page.line.keep(system("notice", { level: "info", text: "Still here" }));
+  await page.pass(2_000);
+  assert.deepEqual([page.loaded, page.asks, page.dock()], [[], [], null]);
+});
+
+test("it opens above the chat, and closes without leaving anything", async () => {
+  const page = await withChat();
+  const before = page.screen();
+  page.$("prompt").focus();
+  await page.toggle();
+  assert.equal(page.$("session-view").firstElementChild, page.dock());
+  assert.ok(page.dock().contains(page.document.activeElement), "its keys work at once");
+  assert.deepEqual(page.steps(), [
+    "You The total is wrong", "Turn The total is wrong 900 ms", "Sonnet 5.6 I look at the cart. 190 ms", "Read src/cart.mjs 20 ms",
+    "Sonnet 5.6 Now the tests. 160 ms", "Ran node --test Failed, 190 ms", "Ran in the sandbox Failed, 170 ms", "Sonnet 5.6 It is rounded twice. 290 ms",
+  ].map((row) => row.replace("Sonnet", "Claude Sonnet")));
+  assert.equal(page.step(), "Claude Sonnet 5.6", "it begins at the end");
+
+  await page.toggle();
+  assert.equal(page.dock(), null);
+  assert.equal(page.threads.tk_a.streams[0].isClosed, true);
+  assert.equal(page.document.activeElement, page.$("prompt"));
+  const asks = page.asks.length;
+  await page.pass(5_000);
+  assert.equal(page.asks.length, asks, "a closed debugger asks for nothing");
+  assert.ok(page.screen() === before, "the page is as it was");
+});
+
+test("a chat that ended badly opens at what went wrong", async () => {
+  const events = STEPS.slice(0, 7).map((event) => (event.kind === "turn" ? { ...event, state: "failed" } : event));
+  const page = await withChat({ threads: { tk_a: recorded(events) } });
+  await page.toggle();
+  // The turn failed because the call did, and the command says the same as the call that ran it.
+  assert.equal(page.step(), "Ran");
+  assert.match(page.find(".dbg-rest").textContent, /It ended with exit code 1/);
+});
+
+test("stepping, jumping to failures and playing only read", async () => {
+  const page = await withChat();
+  const [sent, others] = [page.line.got.length, page.asked.length];
+  await page.toggle();
+  await page.press("Step back");
+  await page.press("Step back");
+  assert.equal(page.step(), "Ran");
+  await page.key(page.dock(), "ArrowLeft");
+  await page.key(page.dock(), "ArrowLeft");
+  assert.equal(page.step(), "Read");
+  await page.key(page.dock(), "]");
+  assert.equal(page.step(), "Ran");
+  await page.key(page.dock(), "]");
+  assert.equal(page.step(), "Ran", "there is no failure after it");
+  await page.key(page.dock(), "[");
+  await page.key(page.dock(), "0");
+  await page.press("Play");
+  await page.pass(3_000);
+  assert.equal(page.step(), "Claude Sonnet 5.6", "it played to the end");
+  await page.press("Latest");
+
+  assert.ok(page.asks.length > 4);
+  assert.deepEqual(page.asks.filter((one) => !one.startsWith("GET ")), []);
+  assert.equal(page.line.got.length, sent, "the agent was told nothing");
+  assert.equal(page.asked.length, others, "and nothing else was asked of the server");
+});
+
+test("playing goes from step to step in the time they took", async () => {
+  const page = await withChat();
+  await page.toggle();
+  for (let presses = 0; presses < 7; presses += 1) await page.press("Step back");
+  assert.equal(page.step(), "You");
+  await page.key(page.dock(), " ", { wait: 0 });
+  const seen = new Set([page.find(".dbg-step.is-picked .dbg-step-about").textContent]);
+  for (let passed = 0; passed < 1_100; passed += 20) {
+    await page.pass(20);
+    seen.add(page.find(".dbg-step.is-picked .dbg-step-about").textContent);
+  }
+  assert.deepEqual([...seen], ["The total is wrong", "I look at the cart.", "src/cart.mjs", "Now the tests.", "node --test", "", "It is rounded twice."]);
+});
+
+test("its keys do not answer a question of the agent", async () => {
+  const page = await withChat();
+  page.line.keep(system("ask", { id: "q1", question: { kind: "approval", title: "Run it?", options: [], allow_other: false } }));
+  await page.pass(50);
+  await page.toggle();
+  const sent = page.line.got.length;
+  for (const key of ["y", "n", "1", "2"]) await page.key(page.document.activeElement, key);
+  assert.equal(page.line.got.length, sent);
+  assert.ok(!page.$("question-panel")?.hidden, "the question is still open");
+});
+
+test("a step finds its row in the chat, and a row its step", async () => {
+  const page = await withChat();
+  await page.toggle();
+  assert.deepEqual(page.marked(), [], "opening it does not move the chat");
+  await page.key(page.dock(), "[");
+  assert.equal(page.marked().length, 1);
+  assert.match(page.marked()[0], /node --test/);
+  await page.press("Step back");
+  assert.match(page.marked()[0], /Now the tests/);
+
+  const row = page.rows().find((one) => /cart\.mjs/.test(one.textContent) && one.classList.contains("tool")) ?? page.of("toolRowMap").get("call_1").row;
+  row.click();
+  await page.pass(200);
+  assert.equal(page.step(), "Read");
+  await page.toggle();
+  assert.deepEqual(page.marked(), [], "nothing stays marked");
+});
+
+test("a chat that goes on is followed until somebody looks at a step", async () => {
+  const chat = recorded(STEPS.slice(0, 5).map((event) => (event.id === 2 || event.id === 5 ? { ...event, end: null, state: "open" } : event)));
+  chat.isOpen = true;
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  assert.equal(page.find(".dbg-live").textContent, "Live");
+  assert.equal(page.find(".dbg-live").getAttribute("aria-pressed"), "true");
+  chat.goesOn(STEPS[4], { ...STEPS[5], end: null, state: "open" });
+  await page.pass(200);
+  assert.equal(page.step(), "Running");
+
+  await page.press("Step back");
+  assert.equal(page.step(), "Claude Sonnet 5.6");
+  assert.equal(page.find(".dbg-live").textContent, "Go live");
+  chat.goesOn(STEPS[5], STEPS[6]);
+  await page.pass(200);
+  assert.equal(page.step(), "Claude Sonnet 5.6", "it stays where the person is");
+  assert.equal(page.steps().length, 7);
+
+  await page.key(page.dock(), "l");
+  assert.equal(page.step(), "Ran in the sandbox");
+  chat.goesOn({ ...step(9, "request", "models", [700, null], { state: "open" }), id: 8, start: at(700) });
+  await page.pass(200);
+  assert.equal(page.steps().length, 8);
+  assert.match(page.find(".dbg-step.is-picked").textContent, /so far|ms|s$/);
+});
+
+test("a chat that is not saved says so, and one that could not be read can be asked for again", async () => {
+  const unsaved = await withChat({ take: null });
+  await unsaved.toggle();
+  assert.match(unsaved.find(".dbg-state").textContent, /Nothing to look at yet/);
+  assert.equal(unsaved.find(".dbg-body").hidden, true);
+  await unsaved.toggle();
+  assert.equal(unsaved.dock(), null);
+
+  const chat = recorded();
+  chat.refuses = { status: 500, said: { error: "index_failed", message: "The disk is full." } };
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  assert.match(page.find(".dbg-state").textContent, /This could not be read.*The disk is full/);
+  chat.refuses = null;
+  await page.press("Try again");
+  assert.equal(page.steps().length, 8);
+});
+
+test("a draft stays as it is, with the words that are marked in it", async () => {
+  const page = await withChat();
+  page.type("half a correction");
+  page.$("prompt").setSelectionRange(5, 6);
+  await page.toggle();
+  await page.key(page.dock(), "[");
+  await page.key(page.dock(), " ");
+  await page.pass(300);
+  await page.key(page.dock(), "Escape");
+  const box = page.$("prompt");
+  assert.equal(page.document.activeElement, box);
+  assert.deepEqual([box.value, box.selectionStart, box.selectionEnd], ["half a correction", 5, 6]);
+});
+
+test("each chat has its own place in the debugger", async () => {
+  const other = recorded([{ ...STEPS[0], label: "How do I run it?", of: "msg_9" }]);
+  const page = await withChat({ threads: { tk_a: recorded(), tk_b: other } });
+  await page.toggle();
+  await page.key(page.dock(), "[");
+  assert.equal(page.step(), "Ran");
+
+  page.$("rail-new-chat-btn").click();
+  await page.pass(200);
+  assert.match(page.find(".dbg-state").textContent, /Nothing to look at yet/);
+  assert.equal(page.threads.tk_a.streams.at(-1).isClosed, true, "only the chat on the screen is followed");
+  const b = page.lines.at(-1);
+  b.open({ chat: "chat-1", take_id: "tk_b" }, { type: "dashboard", subtype: "caught_up", working: false });
+  await page.pass(300);
+  assert.deepEqual(page.steps(), ["You How do I run it?"]);
+
+  const entry = page.list().find((one) => one.textContent.includes("The total is wrong"));
+  entry.click();
+  await page.pass(300);
+  assert.equal(page.step(), "Ran");
+  assert.equal(page.steps().length, 8);
+});
+
+test("search and filter narrow the list, and say how many are left", async () => {
+  const page = await withChat();
+  await page.toggle();
+  const search = page.find(".dbg-search");
+  search.value = "cart";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  await page.pass(400);
+  assert.deepEqual(page.steps(), ["Claude Sonnet 5.6 I look at the cart. 190 ms", "Read src/cart.mjs 20 ms"]);
+  assert.equal(page.find(".dbg-count").textContent, "2 steps");
+  await page.key(search, "Escape");
+  await page.pass(300);
+  assert.equal(page.steps().length, 8);
+
+  await page.press("Filter");
+  const failed = page.dock().querySelectorAll(".dbg-filter-menu label").find((one) => one.textContent.startsWith("Failed"));
+  failed.querySelector("input").checked = true;
+  failed.querySelector("input").dispatchEvent(new Event("change", { bubbles: true }));
+  await page.pass(300);
+  assert.deepEqual(page.steps(), ["Ran node --test Failed, 190 ms", "Ran in the sandbox Failed, 170 ms"]);
+});

@@ -366,6 +366,8 @@
         () => globalThis.RecodePins?.openModal?.()),
       buildMenuItem("compass", "Step by step", "A walk through the changes, in the order that explains them", "",
         () => openChangesModal("steps", { range: "working" })),
+      buildMenuItem("clock", "Debugger", "Every step of the agent, with its time, its cost and what it saw", "⌘J",
+        () => void toggleDebugger()),
       buildMenuItem("book", "What Recodeing remembers", "Notes from earlier chats in this project", "",
         () => globalThis.RecodeWorkReceipt?.openLessonsModal?.()),
     );

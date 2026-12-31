@@ -44,24 +44,50 @@ use std::sync::Arc;
 use viewed::Looking;
 
 pub(crate) fn routes() -> Router<Arc<Shared>> {
-    let of = |rest: &str| format!("/api/debugger/threads/{{take}}{rest}");
     Router::new()
-        .route(&of(""), get(look::thread))
-        .route(&of("/window"), get(look::window))
-        .route(&of("/events"), get(look::events))
-        .route(&of("/events/{event}"), get(look::event))
-        .route(&of("/events/{event}/change"), get(look::change))
-        .route(&of("/jump"), get(look::jump))
-        .route(&of("/find"), get(look::find))
-        .route(&of("/requests/{event}"), get(asked::request))
-        .route(&of("/requests/{event}/messages"), get(asked::messages))
-        .route(&of("/trail/{event}"), get(asked::trail))
-        .route(&of("/profile"), get(asked::profile))
-        .route(&of("/findings"), get(asked::findings))
-        .route(&of("/live"), get(live::live))
-        .route(&of("/moment/{event}"), get(back::moment))
-        .route(&of("/moment/{event}/file"), get(back::file))
-        .route(&of("/moment/{event}/restore"), post(back::restore))
+        .route("/api/debugger/threads/{take}", get(look::thread))
+        .route("/api/debugger/threads/{take}/window", get(look::window))
+        .route("/api/debugger/threads/{take}/events", get(look::events))
+        .route(
+            "/api/debugger/threads/{take}/events/{event}",
+            get(look::event),
+        )
+        .route(
+            "/api/debugger/threads/{take}/events/{event}/change",
+            get(look::change),
+        )
+        .route("/api/debugger/threads/{take}/jump", get(look::jump))
+        .route("/api/debugger/threads/{take}/find", get(look::find))
+        .route(
+            "/api/debugger/threads/{take}/requests/{event}",
+            get(asked::request),
+        )
+        .route(
+            "/api/debugger/threads/{take}/requests/{event}/messages",
+            get(asked::messages),
+        )
+        .route(
+            "/api/debugger/threads/{take}/trail/{event}",
+            get(asked::trail),
+        )
+        .route("/api/debugger/threads/{take}/profile", get(asked::profile))
+        .route(
+            "/api/debugger/threads/{take}/findings",
+            get(asked::findings),
+        )
+        .route("/api/debugger/threads/{take}/live", get(live::live))
+        .route(
+            "/api/debugger/threads/{take}/moment/{event}",
+            get(back::moment),
+        )
+        .route(
+            "/api/debugger/threads/{take}/moment/{event}/file",
+            get(back::file),
+        )
+        .route(
+            "/api/debugger/threads/{take}/moment/{event}/restore",
+            post(back::restore),
+        )
 }
 
 /// Why there is no answer.

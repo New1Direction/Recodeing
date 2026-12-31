@@ -239,6 +239,7 @@ function searchEntries() {
   action("Choose a model", "Your plans, your keys and the models on this computer", "connect chatgpt claude deepseek openai gemini api key provider switch", () => openModelsModal());
   action("What the agent may do", "Ask first, this project or full access", "permissions safety allow auto approve sandbox network internet", press("perm-trigger"));
   action("What needs me?", "A short answer about what waits for you", "status briefing summary voice", () => void askWhatNeedsMe());
+  action("Debug this chat", "Every step of the agent, with its time, its cost and what it saw", "debugger timeline trace profile replay time travel fork inspect", () => void toggleDebugger(), "⌘J");
   action("Continue in a new chat", "Takes a short summary of this one along", "handoff compact carry branch", () => void performThreadHandoff(""));
   action("Get a second opinion", "A careful answer that changes nothing", "oracle deep reason architecture debug", () => void runOracleConsultation(""));
   action("Pause or resume the agent", "Nothing is lost in between", "suspend takeover", () => parts.RecodeCoopBrowser?.toggleAgentPause());
@@ -445,6 +446,7 @@ const SHORTCUTS = {
     ["Show or hide the side bar", COMMAND, "B"],
     ["Show or hide the details of the chat", COMMAND, "I"],
     ["Open or close a second screen beside this one", COMMAND, "\\"],
+    ["Open or close the debugger of the chat", COMMAND, "J"],
     ...["Chat", "History", "Rules and tools", "Sandbox", "CLI", "Browser", "Files"].map((name, at) => [`Go to ${name}`, COMMAND, String(at + 1)]),
     ["Draw on a screenshot", COMMAND, "Shift", "S"],
     ["Show or hide the names of the buttons", COMMAND, "Shift", "L"],

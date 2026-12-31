@@ -203,8 +203,9 @@ function renderStoredOrLiveMessage(event, isSaved = catchingUp) {
         chatMediaTracker?.resetTurn();
         const shown = chatImages.splitImageRefs(block.text);
         setActiveThreadTitle(shown.text || block.text);
-        if (!globalThis.takeWaiting?.(block.text, event.delivery))
-          entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
+        const row = globalThis.takeWaiting?.(block.text, event.delivery)
+          || entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
+        if (event.message.id) row.dataset.messageId = event.message.id;
         firstSent = true;
         active = true;
         controls();

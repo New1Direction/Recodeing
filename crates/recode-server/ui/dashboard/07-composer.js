@@ -699,6 +699,11 @@ document.addEventListener("keydown", (event) => {
     toggleInspector();
     return;
   }
+  if (hasMod && !event.shiftKey && event.key.toLowerCase() === "j") {
+    event.preventDefault();
+    void toggleDebugger();
+    return;
+  }
   if (hasMod && !event.shiftKey && event.key === "\\") {
     event.preventDefault();
     setSplitView(layoutState.splitView ? "off" : "field");

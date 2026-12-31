@@ -90,6 +90,7 @@ function drawOpenChats() {
   list.hidden = buttons.length === 0;
   drawChatLabel();
   keepChatsSoon();
+  globalThis.RecodeDebugger?.changeChat();
 }
 
 /** The saved conversations are there again. */

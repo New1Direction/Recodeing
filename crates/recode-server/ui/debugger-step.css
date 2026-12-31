@@ -1,0 +1,184 @@
+/* What one step of a chat was, in the debugger, and the parts that its other tabs have as well: facts, sections, long texts
+   and lines that lead to a step. */
+
+.dbg-head-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.dbg-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+
+.dbg-room {
+  flex: 1 1 0;
+}
+
+.dbg-about {
+  display: block;
+  margin: 3px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dbg-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+.dbg-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dbg-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dbg-why {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.dbg-why:is(.is-failed, .is-unknown) {
+  color: var(--coral);
+}
+
+.dbg-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 10px 14px;
+  margin: 12px 0 0;
+}
+
+.dbg-facts dt,
+.dbg-fields dt {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.dbg-facts dd,
+.dbg-fields dd {
+  margin: 0;
+}
+
+.dbg-facts dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-part {
+  margin-top: 16px;
+}
+
+.dbg-part > summary {
+  margin-bottom: 6px;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dbg-part > summary::marker {
+  color: var(--dim);
+}
+
+.dbg-part h4 {
+  margin: 10px 0 2px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.dbg-text {
+  max-height: 260px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--r-2);
+  background: var(--code-bg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.dbg-long > .button {
+  margin-top: 6px;
+}
+
+.dbg-fields {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.dbg-fields .is-short {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.dbg-fields .is-short dt {
+  flex: none;
+  min-width: 84px;
+}
+
+.dbg-said p,
+.dbg-aside {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.dbg-said p:not(.dbg-aside) {
+  white-space: pre-wrap;
+}
+
+.dbg-aside {
+  color: var(--muted);
+}
+
+.dbg-rows-of {
+  margin: 0 -8px;
+}
+
+.dbg-change > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.dbg-change > summary code {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-change-body {
+  margin: 2px 0 10px;
+}
+
+.dbg-path {
+  display: block;
+  margin: 6px 0 4px;
+  color: var(--muted);
+}

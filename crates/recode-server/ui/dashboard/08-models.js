@@ -66,6 +66,16 @@ async function openCloudSheet(name, options) {
   }
 }
 
+/** Opens the debugger above the chat, or closes it. With `of`, the id of a message or a call, it opens at that. */
+async function toggleDebugger(of) {
+  try {
+    await loadPart("debugger", { hasStyle: true });
+    await globalThis.RecodeDebugger.toggle(of);
+  } catch (error) {
+    openSheet("The debugger could not be opened", textIn("p", error.message));
+  }
+}
+
 let swarmsReady = null;
 
 /** Loads Swarms the first time it opens or runs. */
