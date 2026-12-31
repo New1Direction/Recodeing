@@ -154,8 +154,10 @@ stays out of reach:
 A folder below these places that you open as the project, such as `~/.config/nvim`, is a project like any other, and
 so is one that you name in `booth.writable`.
 
-While your home folder is open, there is no app preview, because a previewed page could read everything in it. A share
-link does not work either, and one that is in use ends. Both are back when you open a project.
+While your home folder is open, nothing of it goes to others. There is no app preview, because a previewed page could
+read everything in it. A share link does not work, and one that is in use ends. A shared room gets nothing, and **Ship**
+publishes and commits nothing. All of that is back when you open a project. A bake-off that was made of your home folder
+has no preview then either.
 
 **Limits:** on Linux the sandbox can only grant access, so a command there cannot add a file or folder directly in your
 home folder. It can change what is there and work in the folders in it, and the file tools can add one. At most 16,384
@@ -320,9 +322,11 @@ Limits:
 - Helpers, swarm workers and worktree tasks keep the network the run was started with, without your answer.
 - An answer that you take back, wherever that is, counts for the next command of every conversation. One that you
   give counts in another open conversation from its next start. The page starts its agents again for both.
-- A command that is at work keeps the network until it ends. **Off** in the page ends it.
-- A file that cannot be read allows nothing and is left as it is. You are told, and an answer you give meanwhile
-  lasts for that conversation.
+- A command that is at work keeps the network until it ends. **Off** in the page ends it. It does not end a program that
+  a command left running in a session of its own: that one keeps the network, and can send on what later commands
+  give it. End it yourself.
+- A file that cannot be read allows nothing and is left as it is. You are told, and an answer that cannot be saved
+  counts for its command only.
 
 ### Recodeing's own servers
 

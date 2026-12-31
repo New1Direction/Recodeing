@@ -511,8 +511,8 @@ that agents changed and at no others, so the size of the folder does not matter,
 
 **Checkpoints** are kept in Recodeing's data folder, as for any project.
 
-**One agent at a time** works beside your chat, in the folder itself: a thread, or a swarm worker that works in the
-project itself. What needs a copy of the project for each agent is refused with a message for now, and leaves nothing in
+**One agent at a time** should work beside your chat, in the folder itself: a thread, or a swarm worker that works in the
+project itself. Nothing holds a second one back, and all of them change the same files. What needs a copy of the project for each agent is refused with a message for now, and leaves nothing in
 the folder: threads and swarm workers with a copy of their own, bake-offs, Walk Away runs and `recode --worktree-task`.
 They work in a project with Git that has a commit. The branches of the [Thread Debugger](DEBUGGER.md) do work here. Each
 has a copy in Recodeing's data folder, and what you bring in from one is in **Changes** and can be undone.

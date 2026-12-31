@@ -80,7 +80,7 @@ impl SwarmManager {
         };
         let start = start.map_err(|why| {
             format!(
-                "Nobody was added: {why}. One agent at a time can work in the project itself (the workspace `inherit`)."
+                "Nobody was added: {why}. One agent at a time should work in the project itself (the workspace `inherit`), because all of them change the same files there."
             )
         })?;
         let (prepared_worktrees, note) =

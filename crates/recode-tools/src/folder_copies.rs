@@ -1,7 +1,7 @@
 //! Copies of a folder that has no repository, one for each agent that works beside others.
 //!
 //! **They are switched off for now** ([`IS_ON`]): [`ready`] refuses, before a copy is made and before a result comes into
-//! the folder. One agent at a time works in such a folder itself.
+//! the folder. In such a folder itself one agent at a time should work: nothing holds a second one back.
 //!
 //! They are worktrees, as in any project, of a repository that Recodeing keeps in its own data folder
 //! ([`recode_tape::checkout::private`]). [`ready`] puts the folder as it is now into that repository. This goes before
@@ -10,8 +10,7 @@
 //!
 //! # Limits
 //!
-//! - A folder that is larger than [`folder_files`] lists has no copies, nor has a home folder. One agent at a time works in
-//!   such a folder itself.
+//! - A folder that is larger than [`folder_files`] lists has no copies, nor has a home folder.
 //! - Files over 8 MB, and those whose names say that they hold keys or passwords, are in no copy. A note says how many.
 //! - The history of a repository inside the folder is in no copy. Its files are.
 //! - The copies of threads are below `.recode/worktrees` in the folder until they are merged or removed.
