@@ -1,5 +1,7 @@
 //! Going back to a step of a chat, in the project itself. Copies that `cp` made and `diff` say whether it worked.
 
+mod remains;
+
 use super::moment::assert_same;
 use super::*;
 use crate::changes_api::{Moment, act};
@@ -740,7 +742,8 @@ async fn a_damaged_object_changes_nothing_and_one_that_is_gone_is_named() {
         "{said:?}"
     );
     let went = chat.goes_back(event, json!({})).await;
-    assert_eq!(names(&went["left"]), ["b.txt"], "{went}");
+    // A command made the other one, and it can have been of that file.
+    assert_eq!(names(&went["left"]), ["b.txt", "made/new.txt"], "{went}");
     assert_eq!(chat.read("a.txt").unwrap(), "one\ntwo\nthree\n");
 }
 

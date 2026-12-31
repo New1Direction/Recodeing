@@ -43,6 +43,13 @@ impl Modes {
         }
     }
 
+    /// These, with other permission bits for some files.
+    pub(in crate::changes_api) fn with(mut self, files: BTreeMap<PathBuf, u32>) -> Self {
+        self.named.extend(files);
+        self.has_all_bits = true;
+        self
+    }
+
     /// The permission bits of a folder, or `None` when nothing is known about it.
     pub(super) fn folder(&self, path: &Path) -> Option<u32> {
         self.folders.get(path).copied().or(self.other_folders)

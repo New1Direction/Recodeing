@@ -211,7 +211,7 @@ pub(super) struct Entry {
     pub mode: String,
     pub id: String,
     /// All its permission bits. A link has none of its own.
-    bits: Option<u32>,
+    pub bits: Option<u32>,
 }
 
 impl Entry {

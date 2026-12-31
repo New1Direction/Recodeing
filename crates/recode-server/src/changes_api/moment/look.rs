@@ -12,6 +12,8 @@
 //!   ignore it, or somebody made it in between.
 //! - What a call changed in a folder that nobody could look through is not known.
 
+mod remains;
+
 use super::super::snapshot::{Disk, Found, SnapshotError, There, id_of};
 use super::files::{listed, trees_of};
 use super::raw::{Raw, Raws, Versions};
@@ -39,6 +41,16 @@ pub(in crate::changes_api) struct Seen {
     pub has_copy: bool,
 }
 
+impl Seen {
+    /// The permission bits that it had then. `None` when they are not known, and for a link.
+    pub fn bits(&self) -> Option<u32> {
+        match Kind::of(self.then.as_ref()?) {
+            Kind::File { bits, .. } => bits,
+            Kind::Link => None,
+        }
+    }
+}
+
 /// What going back does to the file that is there now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,7 +70,13 @@ pub(in crate::changes_api) enum State {
     /// Somebody changed it since.
     Touched,
     Unknown(NoCopy),
+    /// A command made it, and it can be all that is left of a file of which nobody has a copy.
+    Remains,
 }
+
+/// What is said of a file that [remains](State::Remains).
+pub(in crate::changes_api) const REMAINS: &str =
+    "It can be all that is left of a file that cannot come back, so it stays.";
 
 /// What a tree of the moment has in the place of a file. `None` when Git does not have that tree any more.
 type InTree = Option<Part>;
@@ -81,7 +99,8 @@ pub(in crate::changes_api) async fn look(
         project: project.to_path_buf(),
         contents: Arc::clone(contents),
     };
-    blocking(move || Ok(eye.look(changes))).await
+    let moment = moment.clone();
+    blocking(move || Ok(eye.look(&changes, &moment))).await
 }
 
 /// `moment` with what the chat found out later about files that it only knows from a tree: their very bytes and all their
@@ -124,6 +143,8 @@ struct Change {
     last: Part,
     /// Whether the moment tells of the file at all.
     is_told: bool,
+    /// The agent wrote it itself, and no command made it.
+    is_written: bool,
 }
 
 async fn changes(
@@ -141,6 +162,7 @@ async fn changes(
             then: in_tree.unwrap_or(Some(file.then)),
             found: file.found,
             last: file.last,
+            is_written: file.is_written,
             path,
         }
     };
@@ -199,9 +221,10 @@ struct Eye {
 }
 
 impl Eye {
-    fn look(&self, changes: Vec<Change>) -> Vec<Seen> {
+    fn look(&self, changes: &[Change], moment: &Moment) -> Vec<Seen> {
         let mut disk = Disk::new(&self.project);
-        let second = self.second_names(&changes);
+        let second = self.second_names(changes);
+        let mut marks = Vec::new();
         let seen = changes.iter().enumerate().map(|(at, change)| {
             let path = &change.path;
             let then = self.best(change);
@@ -213,6 +236,12 @@ impl Eye {
                 Found::File(_) if second.contains(&at) => Found::Nothing,
                 there => there,
             };
+            marks.push(match &there {
+                Found::File(there) if there.bits.is_some() => {
+                    Some((there.size, there.stamp.written()))
+                }
+                _ => None,
+            });
             let (what, state) = self.state_of(&mut disk, path, there, then.as_ref(), &change.last);
             Seen {
                 path: path.clone(),
@@ -222,7 +251,9 @@ impl Eye {
                 state,
             }
         });
-        seen.collect()
+        let mut seen: Vec<Seen> = seen.collect();
+        remains::keep(&mut seen, changes, &marks, moment);
+        seen
     }
 
     /// A disk can find one file by two spellings of its name. The chat left it by one of them, so by the other, that of a

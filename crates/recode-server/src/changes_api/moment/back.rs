@@ -15,7 +15,7 @@ use super::super::checkpoints::{
 };
 use super::super::snapshot::{self, Disk, Found, SnapshotError, ask_project, names};
 use super::super::{ChangedFileView, between};
-use super::look::{Seen, State, look, not_proven};
+use super::look::{REMAINS, Seen, State, look, not_proven};
 use super::raw::{Raw, Versions};
 use super::{Contents, NoCopy, blocking, is_ours, open, tree_of};
 use crate::Shared;
@@ -120,6 +120,7 @@ pub(crate) async fn preview(
                 State::AsThen | State::Ready => "ready",
                 State::Touched => "touched",
                 State::Unknown(_) => "unknown",
+                State::Remains => "remains",
             },
         })
     });
@@ -258,10 +259,13 @@ impl Left {
         self.0.push((path.to_path_buf(), why));
     }
 
-    fn add_unknown(&mut self, seen: &[Seen]) {
+    /// Those of `seen` that cannot go back.
+    fn add_kept(&mut self, seen: &[Seen]) {
         for file in seen {
-            if let State::Unknown(why) = file.state {
-                self.add(&file.path, why.said());
+            match file.state {
+                State::Unknown(why) => self.add(&file.path, why.said()),
+                State::Remains => self.add(&file.path, REMAINS),
+                State::AsThen | State::Ready | State::Touched => {}
             }
         }
     }
@@ -301,26 +305,31 @@ pub(crate) async fn go_back(
         contents,
     } = read.await?;
     let mut left = Left::default();
-    let later = wanted(&project, later, asked.paths.as_deref(), &mut left);
-    if later.is_empty() {
+    let wanted = wanted(&project, &later, asked.paths.as_deref(), &mut left);
+    if wanted.is_empty() {
         return Ok(left.told(&[], Value::Null));
     }
+    // At all of them, because another file can be the reason why one stays.
+    let look = async || {
+        let seen = look(&project, &moment, later.clone(), &contents).await;
+        let mut seen = seen.map_err(cannot)?;
+        seen.retain(|file| wanted.contains(&file.path));
+        Ok::<_, Answer>(seen)
+    };
 
-    let first = look(&project, &moment, later.clone(), &contents).await;
-    let first = first.map_err(cannot)?;
+    let first = look().await?;
     let goes = |file: &&Seen| matches!(file.state, State::Ready | State::Touched);
     let paths = first.iter().filter(goes).map(|file| file.path.clone());
     let paths: Vec<PathBuf> = paths.collect();
     if paths.is_empty() {
-        left.add_unknown(&first);
+        left.add_kept(&first);
         return Ok(left.told(&[], Value::Null));
     }
     let store = checkpoints::open(state, &project).await.map_err(cannot)?;
     // Before the look that counts: an edit after this is found when the file is written.
     let before = snapshot::save(&store, &paths).await.map_err(cannot)?;
-    let seen = look(&project, &moment, later, &contents).await;
-    let seen = seen.map_err(cannot)?;
-    left.add_unknown(&seen);
+    let seen = look().await?;
+    left.add_kept(&seen);
     let (mut paths, mut touched) = (Vec::new(), Vec::new());
     for file in seen.iter().filter(goes) {
         if file.state == State::Touched {
@@ -368,11 +377,14 @@ pub(crate) async fn go_back(
 /// together.
 fn wanted(
     project: &Path,
-    later: Vec<Later>,
+    later: &[Later],
     asked: Option<&[PathBuf]>,
     left: &mut Left,
-) -> Vec<Later> {
-    let Some(asked) = asked else { return later };
+) -> HashSet<PathBuf> {
+    let path_of = |file: &Later| PathBuf::from(&file.path);
+    let Some(asked) = asked else {
+        return later.iter().map(path_of).collect();
+    };
     let names: HashSet<&Path> = later.iter().map(|file| Path::new(&file.path)).collect();
     for path in asked.iter().filter(|path| !names.contains(path.as_path())) {
         left.add(path, "This chat did not change it after this step.");
@@ -381,7 +393,7 @@ fn wanted(
     let files = asked.iter().filter(|path| is_ours(path));
     let files: HashSet<PathBuf> = files.filter_map(|path| listed.name_of(path)).collect();
     let asked: HashSet<&Path> = asked.iter().map(PathBuf::as_path).collect();
-    let is_wanted = |file: &Later| {
+    let mut is_wanted = |file: &Later| {
         let path = Path::new(&file.path);
         let mut is_other_name = || {
             is_ours(path)
@@ -391,7 +403,8 @@ fn wanted(
         };
         asked.contains(path) || is_other_name()
     };
-    later.into_iter().filter(is_wanted).collect()
+    let wanted = later.iter().filter(|file| is_wanted(file));
+    wanted.map(path_of).collect()
 }
 
 /// Names these files in these versions, so that "anyway" is not said for later ones.

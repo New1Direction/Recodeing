@@ -95,7 +95,8 @@ copy**. Nothing is tried again by itself. Where nobody knows whether something d
 names each file first. The files as they are now are saved before anything changes, and **Undo** brings them back.
 
 - A file that somebody else has changed since then is named, and stays unless you say that it may be replaced.
-- A file without a copy is named and stays. So does what is only known in part.
+- A file without a copy is named and stays. So does what is only known in part, and what a command moved, packed or made of a file without a copy:
+  it can be all that is left of it.
 - Only the files go back. The chat stays as it is, and so do commits, the index of Git, installed programs, and everything outside the
   project: messages that were sent, databases, deployments, payments. What a step did there is listed.
 
@@ -210,6 +211,8 @@ Only the page with your own session token can read any of this. Guests of a [sha
 **Going back**
 
 - With more than 500 changed files, single ones cannot be left out.
+- A file without a copy that a command moved is known by its size and its time, and does not go back to its old place. When one is gone and nobody can say
+  where to, all files that commands made since then stay.
 - What was staged is not restored. Git's attributes and sparse settings are those of now.
 - Nothing goes back while an agent works in the folder, and not in your home folder.
 
@@ -223,6 +226,7 @@ Only the page with your own session token can read any of this. Guests of a [sha
 - What an agent installs or builds where Git ignores it is gone when it is done, and its check does not have it.
 - Peak memory and processor time are those of the commands, not of the agent.
 - When a request was cut off in the middle, nobody knows what it cost. It counts as all that it could have cost, and such a branch can only begin afresh.
+- What is brought in opens a file to nobody new: one that a branch opened to others, or let run as its owner, stays as closed as it is in your folder.
 - What a command left in the background is ended with the branch. A program that never was in the sandbox, such as an MCP server, is not found.
 
 **Names**

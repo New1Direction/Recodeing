@@ -121,6 +121,19 @@ test("what is not known is said, and those files cannot be ticked", async () => 
   assert.deepEqual(page.sent, [{ paths: ["a.txt"], anyway: null }]);
 });
 
+test("what can be all that is left of a file stays, and cannot be ticked", async () => {
+  const page = await opened({ changed: [file("a.txt"), file("moved/big.bin", "deleted", "remains")] });
+  const kept = ["moved/big.bin Can be all that is left of a file without a copy", false];
+  assert.deepEqual(page.files(), [["a.txt Changes back", true], kept]);
+  assert.deepEqual(page.sheet().querySelectorAll(".dbg-back-file input").map((box) => box.disabled), [false, true]);
+  await page.pressIn("Put 1 file back");
+  assert.deepEqual(page.sent, [{ paths: ["a.txt"], anyway: null }]);
+
+  const alone = await opened({ changed: [file("moved/big.bin", "deleted", "remains")] });
+  assert.equal(alone.button("Put 0 files back"), undefined);
+  assert.deepEqual(alone.files(), [kept]);
+});
+
 test("what cannot be undone is named", async () => {
   const events = [...STEPS.slice(0, 5), { ...STEPS[5], label: "curl -d @x https://example.com" }, ...STEPS.slice(6)];
   const page = await opened({ beyond: [{ event: 6, reach: "network" }], beyond_count: 1 }, { events });

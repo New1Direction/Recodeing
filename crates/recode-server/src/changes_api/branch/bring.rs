@@ -8,8 +8,13 @@
 //! What the chat itself changed after the step can be put back as well. Without that the project is not what the
 //! branch's check ran on.
 //!
+//! Nobody can open more of a file than before: one that is there keeps its permission bits, but for those that the branch
+//! took away. What goes back gets those that it had.
+//!
 //! # Limits
 //!
+//! - What a branch opened for more people stays closed, and nobody is told. A new file, also one that the branch only moved,
+//!   gets the permission bits that it had in the branch.
 //! - Private files, Recodeing's own ones, and new files that a program can make again stay out. The answer names them.
 //! - Only branches from the files of a step know what the chat changed after it. For one that began with the files of a
 //!   moment without a step, nothing goes back.
@@ -21,7 +26,7 @@ use super::super::checkpoints::{
 use super::super::conflict::{
     Changes, Different, Theirs, Version, changed_too, changes_in, compare, is_left_out, name_of,
 };
-use super::super::moment::{Recorded, Seen, State, look};
+use super::super::moment::{GIVEN, REMAINS, Recorded, Seen, State, look};
 use super::super::snapshot::{self, Files, SnapshotError, Store, entries, names};
 use super::compare::What;
 use super::end::tree_with;
@@ -81,6 +86,7 @@ fn cannot(cause: SnapshotError) -> Answer {
 
 /// The two trees between which a branch did its work.
 struct Work {
+    start: Kept,
     end: Kept,
     /// Every file that the branch had at its end.
     has: Files,
@@ -96,6 +102,7 @@ impl Work {
         Ok(Self {
             has: entries(store, &end.tree, &[&end.modes]).await?,
             all: changes_in(&listed)?,
+            start,
             end,
         })
     }
@@ -158,8 +165,10 @@ impl Work {
         if sensitive_project_path(&file.path) {
             return Err(PRIVATE);
         }
-        if let State::Unknown(why) = file.state {
-            return Err(why.said());
+        match file.state {
+            State::Unknown(why) => return Err(why.said()),
+            State::Remains => return Err(REMAINS),
+            State::AsThen | State::Ready | State::Touched => {}
         }
         match (self.has.get(&file.path), &file.then) {
             (Some(entry), _) => Ok(Some((entry.mode.clone(), entry.id.clone()))),
@@ -182,6 +191,25 @@ fn touched(project: &Path, changes: &Changes, there: &Files) -> Theirs {
 fn version_in(files: &Files, path: &Path) -> Option<Version> {
     let entry = files.get(path)?;
     Some((entry.mode.clone(), entry.id.clone()))
+}
+
+/// The permission bits of a file that is to be `version` and is `there` now, when the branch had it like this at its `start`
+/// and at its `end`. Whether it can be run goes with the version.
+fn bits_of(
+    path: &Path,
+    version: &Version,
+    there: &Files,
+    [start, end]: [&Files; 2],
+) -> Option<u32> {
+    let [now, start, end] = [there, start, end].map(|files| files.get(path)?.bits);
+    let Some(now) = now else {
+        return end.map(|end| end & GIVEN);
+    };
+    if version_in(there, path).as_ref() == Some(version) {
+        return Some(now);
+    }
+    let closed = end.filter(|end| start.is_some_and(|start| start != *end));
+    Some(now & closed.unwrap_or(GIVEN) & GIVEN)
 }
 
 /// What bringing in the branch `n` would do. `recorded` is what the chat did since the step. Nothing is written.
@@ -263,7 +291,7 @@ pub(crate) async fn bring(
     let paths: Vec<PathBuf> = changes.keys().cloned().chain(first).collect();
     // Before the look that counts: an edit after this is found when the file is written.
     let before = snapshot::save(&store, &paths).await.map_err(cannot)?;
-    let there = snapshot::found_by(&store, &before, &paths, &[]).await;
+    let there = snapshot::found_by(&store, &before, &paths, &[&before.modes]).await;
     let there = there.map_err(cannot)?;
 
     let mut theirs = touched(&project, &changes, &there);
@@ -272,6 +300,7 @@ pub(crate) async fn bring(
         .into_iter()
         .map(|(path, change)| (path, change.new))
         .collect();
+    let mut bits = BTreeMap::new();
     let back = work.back(&project, recorded.as_ref()).await;
     for file in back.map_err(cannot)? {
         match work.then(&file) {
@@ -279,6 +308,7 @@ pub(crate) async fn bring(
                 if file.state == State::Touched {
                     theirs.insert(file.path.clone(), version_in(&there, &file.path));
                 }
+                bits.extend(file.bits().map(|bits| (file.path.clone(), bits)));
                 to.insert(file.path, then);
             }
             Err(why) => left.push((file.path, why)),
@@ -291,9 +321,17 @@ pub(crate) async fn bring(
 
     let files = to.iter();
     let files = files.filter_map(|(path, version)| Some((path, version.as_ref()?)));
-    let tree = tree_with(&store, files).await.map_err(cannot)?;
+    let tree = tree_with(&store, files.clone()).await.map_err(cannot)?;
+    let start = entries(&store, &work.start.tree, &[&work.start.modes]).await;
+    let start = start.map_err(cannot)?;
+    for (path, version) in files {
+        if !bits.contains_key(path) {
+            let of_file = bits_of(path, version, &there, [&start, &work.has]);
+            bits.extend(of_file.map(|bits| (path.clone(), bits)));
+        }
+    }
+    let modes = work.end.modes.clone().with(bits);
     let paths: Vec<PathBuf> = to.into_keys().collect();
-    let modes = work.end.modes.clone();
     let plan = snapshot::plan_to(&store, before, &tree, modes, &paths).await;
     let plan = plan.map_err(cannot)?;
     let mut checkpoint = Value::Null;

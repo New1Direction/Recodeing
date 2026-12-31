@@ -7,7 +7,9 @@
 
   /** What going back does to a file, and why one stays as it is unless the person wants otherwise. */
   const DOES = { changed: "Changes back", added: "Comes back", deleted: "Is deleted", permissions: "Gets its permissions back" };
-  const STAYS = { touched: "Changed since by something else", unknown: "Nobody has a copy" };
+  const STAYS = {
+    touched: "Changed since by something else", unknown: "Nobody has a copy", remains: "Can be all that is left of a file without a copy",
+  };
   /** Where a call that could reach further ran. */
   const REACH = {
     network: "could use the network", computer: "ran outside the sandbox", service: "worked outside the project", unknown: "nobody knows where it ran",
@@ -33,7 +35,7 @@
     const it = fileTick({ path, label: `Put ${path} back`, isOn: state === "ready", note: STAYS[state] ?? DOES[what] ?? "" },
       () => thread.ask(`/moment/${event.id}/file?path=${encodeURIComponent(path)}`), changed,
       (said) => (said.file || said.unknown ? [] : [text("Only its permissions change.")]));
-    it.box.disabled = state === "unknown";
+    it.box.disabled = state === "unknown" || state === "remains";
     return it;
   }
 

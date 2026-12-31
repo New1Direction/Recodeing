@@ -31,7 +31,7 @@ mod raw;
 mod work;
 
 pub(crate) use back::{Asked, Preview, Recorded, difference, go_back, preview};
-pub(super) use look::{Seen, State, look};
+pub(super) use look::{REMAINS, Seen, State, look};
 
 #[cfg(test)]
 use super::checkpoints::{self, Answer, failed};
@@ -57,7 +57,7 @@ type Reader = Box<dyn Read + Send>;
 /// whether the owner can run it is known then.
 const LISTED: u32 = 0o100_000;
 /// The permission bits that a file gets back.
-const GIVEN: u32 = 0o1777;
+pub(super) const GIVEN: u32 = 0o1777;
 /// The largest file that is taken although Git keeps another form of it, in bytes.
 const MOST_CONVERTED: u64 = 64 * 1024 * 1024;
 
