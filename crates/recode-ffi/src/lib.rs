@@ -1,10 +1,12 @@
 //! Safe Rust access to Recodeing's native C and C++ libraries.
 //!
 //! # Limits
-//! The process, jail, watch and memory wrappers are available on Unix. Only selected native and
-//! engine APIs are wrapped. A jail can only enforce the protections supported by the host operating
-//! system.
+//! The process, jail, watch, memory and clone wrappers are available on Unix. Only selected native
+//! and engine APIs are wrapped. A jail can only enforce the protections supported by the host
+//! operating system.
 
+#[cfg(unix)]
+mod clone;
 mod engine;
 pub mod groups;
 #[cfg(unix)]
@@ -14,6 +16,8 @@ mod process;
 #[cfg(unix)]
 mod watch;
 
+#[cfg(unix)]
+pub use clone::{CloneError, CloneLimits, Cloned, clone_tree};
 pub use engine::{
     EngineError, FUZZY_MAX_CANDIDATES, FUZZY_MAX_INPUT_BYTES, FUZZY_MAX_QUERY_BYTES,
     FUZZY_MAX_RESULTS, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,

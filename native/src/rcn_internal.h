@@ -4,6 +4,7 @@
 
 #include "recode_native.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -24,6 +25,13 @@ int rcn_buf_printf(rcn_buf *buf, const char *fmt, ...) __attribute__((format(pri
 
 /* Milliseconds on the monotonic clock. */
 uint64_t rcn_now_ms(void);
+
+/* Whether `name` is one ordinary component of a path, of at most 255 bytes. */
+bool rcn_is_component(const char *name);
+
+/* What an entry of the open directory is, as in a record of rcn_list_directory. A regular file with other links is 'f'
+ * as well unless count_links is set, which costs a system call for each file. */
+uint8_t rcn_entry_type(int dir_fd, const struct dirent *entry, bool count_links);
 
 /* For the small text files in which Linux tells about itself. */
 

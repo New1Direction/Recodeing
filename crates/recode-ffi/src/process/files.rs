@@ -99,11 +99,7 @@ pub fn list_directory(
     max_entries: u32,
     max_bytes: usize,
 ) -> Result<Vec<DirectoryEntry>, NativeError> {
-    let mut buf = Buffer(NativeBuf {
-        ptr: ptr::null_mut(),
-        len: 0,
-        cap: 0,
-    });
+    let mut buf = Buffer(NativeBuf::EMPTY);
     checked(
         // SAFETY: directory remains open, and the zeroed buffer is writable and freed on return.
         unsafe { rcn_list_directory(directory.as_raw_fd(), max_entries, max_bytes, &mut buf.0) },
@@ -121,11 +117,7 @@ pub fn list_directory_prefix(
     max_entries: u32,
     max_bytes: usize,
 ) -> Result<(Vec<DirectoryEntry>, bool), NativeError> {
-    let mut buf = Buffer(NativeBuf {
-        ptr: ptr::null_mut(),
-        len: 0,
-        cap: 0,
-    });
+    let mut buf = Buffer(NativeBuf::EMPTY);
     let mut truncated = 0;
     checked(
         // SAFETY: directory remains open; both output pointers are writable and the buffer is freed.

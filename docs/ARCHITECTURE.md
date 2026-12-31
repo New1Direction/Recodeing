@@ -11,7 +11,7 @@ This document is the map. The two C headers and the `recode-core` crate are the 
 
 | Layer | Language | Lives in | Job | Why this language |
 | --- | --- | --- | --- | --- |
-| Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts) and say what they used, confine them (the booth), wait until a file was written to, say how tight memory is, and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
+| Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts) and say what they used, confine them (the booth), wait until a file was written to, say how tight memory is, make a copy of a folder that shares its data, and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
 | Engine | C++20 | `engine/` | Regex, parallel code search, globs, fuzzy ranking, diff and patch, HTML to Markdown | CPU-heavy text work over many files: threads, tight loops over bytes, no I/O policy |
 | Core | Rust | `crates/` | Everything else: models, the agent loop, tools, the gate, storage, MCP, the UI | Async I/O, strict types at every boundary, and one place where memory safety is the default |
 | Workspace runtime | Rust and TypeScript | `orbd/` | Durable goals, host control, workspaces and the optional runner | The workspace host's control plane |
@@ -381,7 +381,7 @@ The plan report contains metadata, not source text or a dollar-cost estimate.
 
 ## Limits
 
-- Linux code paths in `native/` (Landlock, seccomp, epoll, inotify, `/proc`, cgroups) are written to the documented kernel
-  interfaces and are not exercised on the macOS machine this was developed on.
+- Linux code paths in `native/` (Landlock, seccomp, epoll, inotify, `/proc`, cgroups, `FICLONE`) are written to the documented
+  kernel interfaces and are not exercised on the macOS machine this was developed on.
 - There is no cloud. A booth runs on your hardware; the Control Room is a server you host.
 - The mock provider proves plumbing, not model quality.

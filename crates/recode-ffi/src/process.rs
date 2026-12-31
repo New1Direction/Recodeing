@@ -82,10 +82,18 @@ struct ExitInfo {
 const _: () = assert!(std::mem::size_of::<ExitInfo>() == 96);
 
 #[repr(C)]
-struct NativeBuf {
+pub(crate) struct NativeBuf {
     ptr: *mut u8,
     len: usize,
     cap: usize,
+}
+
+impl NativeBuf {
+    pub(crate) const EMPTY: Self = Self {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    };
 }
 
 #[repr(C)]
@@ -237,7 +245,18 @@ impl Drop for Process {
     }
 }
 
-struct Buffer(NativeBuf);
+pub(crate) struct Buffer(pub(crate) NativeBuf);
+
+impl Buffer {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        if self.0.ptr.is_null() {
+            return &[];
+        }
+        // SAFETY: the C API fills len bytes at ptr, and only the drop of this buffer frees them.
+        unsafe { std::slice::from_raw_parts(self.0.ptr, self.0.len) }
+    }
+}
+
 impl Drop for Buffer {
     fn drop(&mut self) {
         // SAFETY: the C API accepts both zeroed and successfully populated buffers.
@@ -519,11 +538,7 @@ fn run_inner(
 }
 
 fn retained(proc: &Process, stream: i32, dropped: u64) -> Result<Retained, NativeError> {
-    let mut buf = Buffer(NativeBuf {
-        ptr: ptr::null_mut(),
-        len: 0,
-        cap: 0,
-    });
+    let mut buf = Buffer(NativeBuf::EMPTY);
     checked(
         // SAFETY: proc is live and buf is a zeroed output buffer owned by this function.
         unsafe { rcn_proc_retained(proc.0.as_ptr(), stream, &mut buf.0) },

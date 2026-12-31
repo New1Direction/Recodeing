@@ -206,13 +206,16 @@ rcn_status rcn_open_regular_beneath(int32_t root_fd, const char *relative, int32
   return result;
 }
 
+bool rcn_is_component(const char *name) {
+  if (name == NULL) return false;
+  size_t length = strnlen(name, 256);
+  return length > 0 && length <= 255 && strchr(name, '/') == NULL && strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+}
+
 rcn_status rcn_open_child_directory(int32_t parent_fd, const char *name, int32_t *out_fd) {
   if (out_fd == NULL) return RCN_E_INVAL;
   *out_fd = -1;
-  if (parent_fd < 0 || name == NULL) return RCN_E_INVAL;
-  size_t length = strnlen(name, 256);
-  if (length == 0 || length > 255 || strchr(name, '/') != NULL ||
-      strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return RCN_E_INVAL;
+  if (parent_fd < 0 || !rcn_is_component(name)) return RCN_E_INVAL;
   struct stat parent;
   if (fstat(parent_fd, &parent) != 0) return rcn_fail_sys(errno);
   if (!S_ISDIR(parent.st_mode)) return RCN_E_INVAL;
@@ -233,6 +236,15 @@ static uint8_t listed_type(const struct dirent *entry, bool count_links) {
     case DT_UNKNOWN: return 0;
     default: return 'o';
   }
+}
+
+uint8_t rcn_entry_type(int dir_fd, const struct dirent *entry, bool count_links) {
+  uint8_t type = listed_type(entry, count_links);
+  if (type != 0) return type;
+  struct stat info;
+  if (fstatat(dir_fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) return 'u';
+  return S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? (info.st_nlink == 1 ? 'f' : 'h') :
+         S_ISLNK(info.st_mode) ? 'l' : 'o';
 }
 
 static rcn_status list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes,
@@ -274,16 +286,7 @@ static rcn_status list_directory(int32_t dir_fd, uint32_t max_entries, size_t ma
       result = RCN_E_RANGE;
       break;
     }
-    uint8_t type = listed_type(entry, truncated == NULL);
-    struct stat info;
-    if (type == 0) {
-      type = 'u';
-      if (fstatat(dir_fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0) {
-        type = S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? (info.st_nlink == 1 ? 'f' : 'h') :
-               S_ISLNK(info.st_mode) ? 'l' : 'o';
-      }
-    }
-    if (rcn_buf_append_byte(out, type) != 0 ||
+    if (rcn_buf_append_byte(out, rcn_entry_type(dir_fd, entry, truncated == NULL)) != 0 ||
         rcn_buf_append(out, entry->d_name, length) != 0 ||
         rcn_buf_append_byte(out, 0) != 0) {
       result = RCN_E_NOMEM;

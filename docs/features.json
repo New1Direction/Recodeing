@@ -3358,6 +3358,36 @@
       }
     },
     {
+      "id": "native-folder-clone",
+      "name": "C folder copy: a copy of a folder that shares its data with the original, with a limit and nothing left behind",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/clone.c",
+        "crates/recode-ffi/src/clone.rs"
+      ],
+      "tests": [
+        "native/tests/test_clone.c",
+        "crates/recode-ffi/src/clone/tests.rs"
+      ],
+      "depends_on": [
+        "native-file-layer"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "native_c_functions": [
+          "rcn_clone_tree"
+        ]
+      }
+    },
+    {
       "id": "native-memory",
       "name": "C memory reading: how much there is, how much could still be had, and how tight it is",
       "group": "native",
