@@ -57,7 +57,7 @@ function pieces(text, size) {
 
 /**
  * Starts the model. `script(asked)` gets `{ first, last, steps, body }`: what the person said first and last in the
- * conversation, and how many replies the model gave since. It gives `{ think, say, call, pace }`, or `{ fail }` with
+ * conversation, and how many replies the model gave since. It gives `{ think, say, call, pace, usage }`, or `{ fail }` with
  * `{ status, type, message }` to refuse the request. A conversation is known by what was said first in it.
  */
 export async function startModel(script) {
@@ -124,7 +124,7 @@ export async function startModel(script) {
       message: {
         id: `msg_${requests.length}`, type: 'message', role: 'assistant', model: body.model, content: [],
         stop_reason: null, stop_sequence: null,
-        usage: { input_tokens: 25, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 },
+        usage: { input_tokens: 25, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1, ...planned.usage },
       },
     });
     const thought = planned.think ? 1 : 0;
