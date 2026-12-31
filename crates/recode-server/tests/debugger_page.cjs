@@ -22,7 +22,7 @@ const PARTS = [
 
 /** A step as the server tells it in full. The times are milliseconds after the chat began. */
 const step = (id, kind, lane, [from, until], more = {}) => ({
-  id, kind, lane, row: 0, by: 0, turn: 2, parent: 2, start: at(from), end: until === null ? null : at(until), mid: null, state: "done", name: "", label: "", of: null, ...more,
+  id, kind, lane, row: 0, by: 0, turn: kind === "turn" ? id : 2, parent: 2, start: at(from), end: until === null ? null : at(until), mid: null, state: "done", name: "", label: "", of: null, ...more,
 });
 const MODEL = "anthropic/claude-sonnet-5-6";
 /** A question, two requests with a call each, of which the second fails, and an answer. */
@@ -148,6 +148,7 @@ function recorded(events = STEPS, more = {}) {
       events: it.events.filter((event) => event.id > Number(query.after ?? 0) && event.id < Number(query.before ?? Infinity) && fits(event)(wanted(query))), next: null,
     }),
     "/jump": (query) => {
+      if (query.to === "here") return it.events.findLast((event) => event.start <= Number(query.time)) ?? null;
       const from = Number(query.from ?? it.events.length + 1);
       const isBad = (event) => ["failed", "unknown"].includes(event?.state);
       const isOfItself = (event) => isBad(event) && !(event.kind === "command" && isBad(byId(event.parent)))

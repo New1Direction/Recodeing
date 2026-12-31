@@ -15,6 +15,8 @@
     end_turn: "Finished", tool_use: "Asked for tools", max_tokens: "Reached its limit", refusal: "Declined", pause_turn: "Paused",
     cancelled: "Stopped", different_model: "Another model answered", details_withheld: "Finished",
   };
+  /** The states of a step that did not end well, so that it has something that it came from. */
+  const HAS_TRAIL = /^(?:failed|unknown|stopped)$/;
   const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
 
   /** The lines that a call wanted to change, when it says so itself. */
@@ -154,9 +156,10 @@
       return part;
     }
 
-    async function trail(seat, event, signal) {
+    /** Draws what a step came from, which is on its way in `asked`. */
+    async function trail(seat, event, asked) {
       const box = make("div");
-      const said = await seat.thread.ask(`/trail/${event.id}`, { signal });
+      const said = await asked;
       const { now } = seat.thread;
       const row = (one, note) => line(one, now, hands.pick, note);
       const group = (title, ...rows) => { if (rows.length) box.append(make("h4", "", title), make("div", "dbg-rows-of", ...rows)); };
@@ -221,13 +224,20 @@
       const { signal } = mine;
       if (isOther) drawHead(seat, event);
       try {
+        const askTrail = () => seat.thread.ask(`/trail/${event.id}`, { signal });
         const read = async (isWhole) => {
-          const said = await seat.thread.ask(`/events/${event.id}${isWhole ? "?whole=true" : ""}`, { signal });
+          const step = seat.thread.ask(`/events/${event.id}${isWhole ? "?whole=true" : ""}`, { signal });
+          // Of what is known to have gone wrong, both are asked for at once.
+          let asked = HAS_TRAIL.test(event.state) ? askTrail() : null;
+          // It is only waited for when the step is there.
+          asked?.catch(() => {});
+          const said = await step;
           if (signal.aborted) return;
           drawHead(seat, said.event, said.led);
           drawRest(seat, said, () => { void read(true).catch(fail); });
-          if (!/^(?:failed|unknown|stopped)$/.test(said.event.state)) return;
-          const more = await trail(seat, said.event, signal);
+          if (!HAS_TRAIL.test(said.event.state)) return;
+          asked ??= askTrail();
+          const more = await trail(seat, said.event, asked);
           if (more && !signal.aborted) rest.append(more);
         };
         await read(false);

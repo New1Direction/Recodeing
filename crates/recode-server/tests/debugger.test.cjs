@@ -118,6 +118,98 @@ test("playing goes from step to step in the time they took", async () => {
   assert.deepEqual([...seen], ["The total is wrong", "I look at the cart.", "src/cart.mjs", "Now the tests.", "node --test", "", "It is rounded twice."]);
 });
 
+const MINUTE = 60_000;
+/** A chat with a turn of three minutes and one of ten, seven minutes later. All of it is told roughly, and a part of it as it is. */
+function twoTurns() {
+  const chat = recorded([
+    step(1, "message", "you", [0, 0], { label: "First", turn: 2 }), step(2, "turn", "agent", [0, 3 * MINUTE], { label: "First" }),
+    step(3, "tool", "tools", [2 * MINUTE, 3 * MINUTE], { name: "execute_command", label: "node --test", parent: 2, turn: 2, of: "call_2", state: "failed" }),
+    step(4, "message", "you", [10 * MINUTE, 10 * MINUTE], { label: "Again", turn: 5 }), step(5, "turn", "agent", [10 * MINUTE, 20 * MINUTE], { label: "Again" }),
+    step(6, "request", "models", [10 * MINUTE + 5_000, 20 * MINUTE], { name: MODEL, parent: 5, turn: 5 }),
+  ]);
+  const window = chat.answers["/window"];
+  chat.answers["/window"] = ({ from, until = Infinity }) => {
+    const { shown, ...said } = window();
+    if (from === undefined) return { ...said, shown: shown.filter(([id]) => id > 3), crowds: [[1, 0, at(0), at(3 * MINUTE), 1, 0, 3 * MINUTE * 1000], [4, 0, at(2 * MINUTE), at(3 * MINUTE), 1, 1, MINUTE * 1000]] };
+    return { ...said, shown: shown.filter((slim) => slim[6] <= until && (slim[7] ?? Infinity) >= from) };
+  };
+  return chat;
+}
+
+test("a place before the last turn is that of the step before it, also when that is not in the part that is looked at", async () => {
+  const page = await withChat({ threads: { tk_a: twoTurns() } });
+  await page.toggle();
+  assert.equal(page.step(), "Claude Sonnet 5.6");
+  // From the end it plays the part in sight again, which begins a little before the turn.
+  await page.press("Latest");
+  await page.press("Play");
+  assert.equal(line(page.find(".dbg-step.is-picked")), "Ran node --test Failed, 1 min");
+  await page.pass(20_000);
+  assert.equal(page.step(), "Claude Sonnet 5.6");
+});
+
+test("when a key goes out of sight, what is there is asked for together with the step", async () => {
+  const page = await withChat({ threads: { tk_a: twoTurns() } });
+  await page.toggle();
+  page.asks.length = 0;
+  let askedBefore = null;
+  page.page.Element.prototype.scrollIntoView = function () { askedBefore ??= [...page.asks]; };
+  await page.key(page.dock(), "[");
+  assert.equal(page.step(), "Ran");
+  const [jump, ...others] = page.asks;
+  assert.equal(jump, "GET /jump?from=6&to=previous_failure");
+  assert.deepEqual(others.map((one) => one.replace(/\?.*/, "")).sort(), ["GET /events/3", "GET /trail/3", "GET /window"]);
+  assert.deepEqual(askedBefore, page.asks, "all of it is on its way before the chat moves");
+});
+
+test("of a long chat its last turn is in sight first, also when it has too many turns to tell them one by one", async () => {
+  // After its end the chat was shortened, which is in no turn.
+  const shortened = step(7, "cut", "agent", [20 * MINUTE + 1_000, 20 * MINUTE + 1_000], { turn: null });
+  for (const [isTold, more] of [[true, []], [false, []], [true, [shortened]]]) {
+    const chat = twoTurns();
+    chat.events.push(...more);
+    const window = chat.answers["/window"];
+    chat.answers["/window"] = (query) => {
+      const said = window(query);
+      if (isTold || query.from !== undefined) return said;
+      return { ...said, shown: [], crowds: [[1, 0, at(0), at(20 * MINUTE), 2, 0, 13 * MINUTE * 1000]] };
+    };
+    const page = await withChat({ threads: { tk_a: chat } });
+    await page.toggle();
+    const [part] = page.asks.filter((one) => one.startsWith("GET /window?from="));
+    const from = (Number(part.match(/from=(\d+)/)[1]) - at(0)) / 1000 / MINUTE;
+    // With half as much more before it.
+    assert.ok(from > 4.5 && from < 5, `the part that is asked for begins after ${from} minutes`);
+  }
+});
+
+test("of a short chat all is in sight first", async () => {
+  const again = [
+    step(9, "message", "you", [MINUTE, MINUTE], { name: "normal", label: "And now?", turn: 10, parent: null }), step(10, "turn", "agent", [MINUTE, MINUTE + 900], { label: "And now?", parent: 9 }),
+    step(11, "request", "models", [MINUTE + 10, MINUTE + 900], { name: MODEL, turn: 10, parent: 10 }),
+  ];
+  const page = await withChat({ threads: { tk_a: recorded([...STEPS, ...again]) } });
+  await page.toggle();
+  await page.press("Latest");
+  await page.press("Play");
+  const played = Number(page.find(".dbg-step.is-picked").id.slice("dbg-step-".length));
+  assert.ok(played < 4, `from the end it plays what is in sight, and that begins at step ${played}`);
+});
+
+test("a long chat that runs stays in sight, however long its last step takes", async () => {
+  const chat = twoTurns();
+  for (const event of chat.events.slice(4)) Object.assign(event, { end: null, state: "open" });
+  chat.isOpen = true;
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  const clock = page.of("Date");
+  const then = clock.now;
+  clock.now = () => then() + 4 * MINUTE;
+  await page.pass(2_000);
+  await page.press("Play");
+  assert.equal(page.find(".dbg-step.is-picked").id, "dbg-step-6", "what is in sight begins in that step now");
+});
+
 test("its keys do not answer a question of the agent", async () => {
   const page = await withChat();
   page.line.keep(system("ask", { id: "q1", question: { kind: "approval", title: "Run it?", options: [], allow_other: false } }));
@@ -208,7 +300,7 @@ test("a chat that begins while the debugger is open is followed, and leaves its 
 });
 
 test("the next turn is followed as long as nobody looked at a step of their own choice", async () => {
-  const next = step(9, "turn", "agent", [2000, null], { state: "open", parent: null, turn: 9 });
+  const next = step(9, "turn", "agent", [2000, null], { state: "open", parent: null });
   for (const isChosen of [false, true]) {
     const chat = recorded();
     const page = await withChat({ threads: { tk_a: chat } });

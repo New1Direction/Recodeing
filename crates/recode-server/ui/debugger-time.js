@@ -185,14 +185,16 @@
         for (const it of [...events.values(), ...crowds]) rows[it.lane] = Math.max(rows[it.lane] ?? 0, it.row + 1);
         return rows;
       },
-      /** The last event that had begun at `time`. */
+      /** The last event that had begun at `time`, or undefined when it can be one that is not told here: one that had ended before
+       *  `from`, or one of a crowd. */
       at(time) {
         let last;
         for (const event of events.values()) {
           if (event.start > time) continue;
           if (!last || event.start > last.start || (event.start === last.start && event.id > last.id)) last = event;
         }
-        return last;
+        const isSure = last && last.start >= from && !crowds.some((crowd) => crowd.start <= time && crowd.until > last.start);
+        return isSure ? last : undefined;
       },
       /** The event of a row that is at `time`, or the nearest one within `reach`. */
       find(lane, row, time, reach, now) {

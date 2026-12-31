@@ -106,7 +106,7 @@ test("what went well later in the turn is not retried", async () => {
 });
 
 test("problems stand by turn, and the first of a turn is marked when there are more", async () => {
-  const events = [...TRIES, step(11, "message", "you", [2000, 2000], { name: "normal", label: "Still wrong", turn: null, parent: null }), step(12, "turn", "agent", [2000, 2900], { label: "Still wrong", turn: null, parent: 11 }), asks(13, 2010, { turn: 12, state: "failed", label: "overloaded" })];
+  const events = [...TRIES, step(11, "message", "you", [2000, 2000], { name: "normal", label: "Still wrong", turn: null, parent: null }), step(12, "turn", "agent", [2000, 2900], { label: "Still wrong", parent: 11 }), asks(13, 2010, { turn: 12, state: "failed", label: "overloaded" })];
   const page = await openProblems([wrong(1, "check", 4), wrong(2, "conflict", 6), wrong(3, "request", 13, { turn: 12 })], { events });
   assert.match(page.said(), /^3 problems in 2 turns/);
   assert.deepEqual(page.dock().querySelectorAll(".dbg-turn").map((one) => words(one.querySelector("summary")).replace(/^.*\d\d:\d\d:\d\d: /, "")), ["The total is wrong", "Still wrong"]);

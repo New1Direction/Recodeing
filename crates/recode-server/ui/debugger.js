@@ -46,13 +46,20 @@
 
   const whole = () => ({ from: 0, until: Math.max(Time.NEAREST, seat.thread.clock.length) });
 
+  /** The last step of a chat, and the turn that it is in. */
+  async function endOf(thread) {
+    const last = await thread.event(thread.count);
+    return { last, turn: await thread.event(last?.turn ?? 0) };
+  }
+
   /** Where to begin: all of a short chat, and of a long one its last turn. */
-  function begin(mine) {
+  async function begin(mine) {
     const { thread } = mine;
+    const isLong = thread.clock.length > SHORT_CHAT;
+    // What comes after a turn is in none.
+    const turn = isLong ? (await endOf(thread)).turn ?? [...thread.all.events.values()].findLast((event) => event.kind === "turn") : null;
     mine.isReady = true;
     mine.isFollowing = thread.isOpen;
-    if (thread.clock.length <= SHORT_CHAT) return;
-    const turn = [...thread.all.events.values()].filter((event) => event.kind === "turn").at(-1);
     if (!turn) return;
     const from = thread.clock.place(turn.start);
     const room = Math.max(Time.NEAREST, thread.clock.length - from);
@@ -77,7 +84,7 @@
       const isNew = !mine.isReady;
       if (isNew) {
         await mine.thread.load();
-        begin(mine);
+        await begin(mine);
       }
       mine.error = null;
       if (mine !== seat || !isOpen) return;
@@ -99,11 +106,9 @@
 
   /** What is looked at first in a chat that has ended: what went wrong last if that is how it ended, or its last step. */
   async function pickFirst(mine) {
-    const { thread } = mine;
-    const last = await thread.event(thread.count);
+    const { last, turn } = await endOf(mine.thread);
     if (!last || mine !== seat) return;
-    const turn = last.kind === "turn" ? last : await thread.event(last.turn ?? 0);
-    const found = Time.isBad(turn?.state) ? await failure(mine, -1, thread.count + 1) : null;
+    const found = Time.isBad(turn?.state) ? await failure(mine, -1, mine.thread.count + 1) : null;
     if (mine !== seat) return;
     look(found?.turn === (turn?.id ?? null) ? found : last, { isQuiet: true });
     mine.isUntouched = true;
@@ -154,10 +159,11 @@
       seat.head = clock.place(event.start);
       intoView(event);
       dock.list.mark(event);
-      if (!isQuiet) toRow(event);
     }
     dock.details();
     redraw();
+    // The questions are on their way while the chat goes to the row, which is the most work of all of it.
+    if (!isQuiet) toRow(event);
   }
 
   /** The same, by a press of the person: what plays stops there. */
@@ -201,6 +207,8 @@
     const isAll = view.from <= 0 && view.until >= all.until;
     seat.view = view;
     seat.mode = isAll ? "all" : seat.thread.isOpen && view.until >= all.until ? "end" : "free";
+    // What is missing there is asked for now, and not when it is drawn.
+    seat.thread.need(view);
     redraw();
   }
 
@@ -222,10 +230,9 @@
     Object.assign(mine, { head: place, isFollowing: false, isUntouched: false, isPlaying });
     redraw();
     const time = Math.round(mine.thread.clock.time(place));
-    const sheet = mine.thread.best(mine.view ?? whole());
-    const isCrowded = sheet.crowds.some((crowd) => crowd.start <= time && crowd.until >= time - 1_000_000);
-    if (!isCrowded) return at(mine, sheet.at(time));
-    // Among very many steps only the server knows which one it was. One question at a time, and the last one counts.
+    const known = mine.thread.best(mine.view ?? whole()).at(time);
+    if (known) return at(mine, known);
+    // Only the server knows which one it was. One question at a time, and the last one counts.
     nextPlace = time;
     if (isFinding) return;
     isFinding = true;
@@ -248,9 +255,9 @@
     if (!event || event.id === mine.picked?.id) return;
     mine.picked = event;
     dock.list.mark(event);
-    toRow(event);
     dock.details();
     redraw();
+    toRow(event);
   }
 
   async function step(by) {

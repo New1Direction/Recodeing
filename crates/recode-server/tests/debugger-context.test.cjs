@@ -56,7 +56,7 @@ test("a request of the next turn is not taken for that of a turn that never sent
   const events = [
     STEPS[0], { ...STEPS[1], state: "failed" },
     step(3, "message", "you", [1000, 1000], { name: "normal", label: "Again", turn: null, parent: null }),
-    step(4, "turn", "agent", [1000, 1900], { parent: 3, turn: null }), step(5, "request", "models", [1010, 1200], { turn: 4, parent: 4 }),
+    step(4, "turn", "agent", [1000, 1900], { parent: 3 }), step(5, "request", "models", [1010, 1200], { turn: 4, parent: 4 }),
   ];
   const page = await openAt(2, { events });
   assert.match(page.said(), /No request to a model belongs to this step\./);

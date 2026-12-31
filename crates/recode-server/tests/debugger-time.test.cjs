@@ -138,6 +138,23 @@ test("the step at a time is the last one that had begun, the inner one of two", 
   assert.equal(at(100), 4);
 });
 
+test("a part of the timeline only says which step it was when it is sure", () => {
+  const range = { from: TEN + 10 * S, until: TEN + 50 * S };
+  const at = (sheet, second) => sheet.at(TEN + second * S)?.id;
+  // The turn began before this part. What had ended before it is not told.
+  const part = time.sheetOf(answer([slim(1, 0, 40, { kind: "turn", lane: "agent" }), slim(9, 20, 21)]), range);
+  assert.equal(at(part, 15), undefined, "a step that ended before this part can have begun after the turn");
+  assert.equal(at(part, 20), 9);
+  assert.equal(at(part, 45), 9);
+
+  const crowd = [time.LANES.indexOf("tools"), 1, TEN + 22 * S, TEN + 30 * S, 900, 0, S];
+  const crowded = time.sheetOf(answer([slim(9, 20, 21), slim(950, 40, 41)], [crowd]), range);
+  assert.equal(at(crowded, 21.5), 9);
+  assert.equal(at(crowded, 25), undefined);
+  assert.equal(at(crowded, 38), undefined, "the last one of the crowd began later than what is told");
+  assert.equal(at(crowded, 40), 950);
+});
+
 test("what is under the pointer is found, also when it is too thin to hit", () => {
   const sheet = time.sheetOf(answer([slim(1, 0, 10), slim(2, 20, 20.001), slim(3, 30, null, { state: "open" })]), { from: TEN, until: TEN + 50 * S });
   const reach = 0.5 * S;

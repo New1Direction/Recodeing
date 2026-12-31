@@ -13,7 +13,7 @@ test("the totals of a turn are one press away, and are those of the turn alone",
   const later = { turn: 10, parent: 10 };
   const events = [
     ...STEPS, step(9, "message", "you", [2000, 2000], { name: "normal", label: "And now?", turn: null, parent: null }),
-    step(10, "turn", "agent", [2000, 2500], { label: "And now?", turn: null, parent: 9 }), step(11, "request", "models", [2010, 2400], { name: MODEL, ...later }),
+    step(10, "turn", "agent", [2000, 2500], { label: "And now?", parent: 9 }), step(11, "request", "models", [2010, 2400], { name: MODEL, ...later }),
   ];
   const thread = recorded(events, { "/profile": ({ from, until }) => profile({ from: Number(from), until: Number(until) }) });
   const page = await withChat({ threads: { tk_a: thread } });
@@ -64,4 +64,52 @@ test("an answer can be copied, and says when that is only its beginning", async 
   await page.press("Step back");
   await page.press("Copy the beginning");
   assert.deepEqual(copied.at(-1), "the beginning");
+});
+
+test("what a failure came from is asked for together with the step, and before the chat goes to its row", async () => {
+  let arrive;
+  const chat = recorded();
+  const says = chat.answers["/events/"];
+  chat.answers["/events/"] = async (query, id) => {
+    if (id === "7") await new Promise((done) => { arrive = done; });
+    return says(query, id);
+  };
+  chat.answers["/trail/"] = () => ({ led: [], inside: [], first: null, later: [STEPS[5]], later_count: 1, again: [], suspects: null });
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  page.asks.length = 0;
+  let askedBefore = null;
+  page.page.Element.prototype.scrollIntoView = function () { askedBefore ??= [...page.asks]; };
+  await page.key(page.dock(), "ArrowLeft");
+  assert.deepEqual(page.asks, ["GET /events/7", "GET /trail/7"], "both are on their way at once");
+  assert.deepEqual(askedBefore, page.asks, "they are before the chat moves");
+  assert.doesNotMatch(page.said(), /What it came from/, "nothing is said of it before the step is there");
+  arrive();
+  await page.pass(200);
+  assert.match(page.said(), /What it came from ?Failed after this/);
+  assert.deepEqual(page.asks, ["GET /events/7", "GET /trail/7"], "it is asked for once");
+});
+
+test("a step that fails while it is looked at says what it came from as soon as it has ended", async () => {
+  const chat = recorded(STEPS.slice(0, 5).concat(step(6, "tool", "tools", [6, null], { parent: 5, of: "call_2", name: "execute_command", label: "node --test", state: "open" })));
+  chat.isOpen = true;
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  assert.ok(!page.asks.some((one) => one.startsWith("GET /trail/")), "a step that goes on has not failed");
+  chat.goesOn(STEPS[5]);
+  await page.pass(400);
+  assert.equal(page.asks.filter((one) => one === "GET /trail/6").length, 1);
+});
+
+test("a step that has failed says what it came from, also when the page has not heard of it yet", async () => {
+  const chat = recorded(STEPS.slice(0, 5).concat(step(6, "tool", "tools", [6, null], { parent: 5, of: "call_2", name: "execute_command", label: "node --test", state: "open" })));
+  chat.isOpen = true;
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  await page.key(page.dock(), "ArrowLeft");
+  page.asks.length = 0;
+  chat.events[5] = STEPS[5];
+  await page.key(page.dock(), "ArrowRight");
+  assert.deepEqual(page.asks, ["GET /events/6", "GET /trail/6"]);
+  assert.match(words(page.find(".dbg-head")), /Failed/);
 });

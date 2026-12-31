@@ -25,7 +25,8 @@ command palette. It opens above the chat, and the chat stays as it is. `⌘J` cl
 
 Every step has its real place in time. There is a lane each for you, the agent, its helpers, requests to models, tools,
 questions to you, commands and changed files. Things that ran at the same time lie below one another. Time in which nobody
-worked, such as the night between two turns, is folded, and a mark says so.
+worked, such as the night between two turns, is folded, and a mark says so. A chat with more than two minutes of work opens at its last
+turn, and a shorter one with all of it.
 
 **Looking changes nothing.** Playing and moving the playhead only read what was recorded. No tool runs again, no request is
 sent, nothing is approved and no file is touched.
@@ -175,8 +176,9 @@ Only the page with your own session token can read any of this. Guests of a [sha
   process had written is there. There is no queue and nothing to lose when much happens at once. What the model is sent does not change.
 - **The database of chats stays the authority** for what was said, how things ended, tokens and cost. The recording has the times. Its schema did
   not change, so an earlier version still opens your chats.
-- **The index is a cache.** It reads on from where it stopped. Each question of the page is answered from it with a page of results, so the time does not
-  grow with the length of the chat.
+- **The index is a cache.** It reads on from where it stopped. A question about a step, or about the part that is in sight, is answered from it with a
+  page of results, so the time for it does not grow with the length of the chat. The sums of all of it, a search for a word and the first look at it do take
+  longer the longer a chat is.
 - **Files are kept once.** A version is named by its content and kept as the part that differs from the one before. What Git already has is only named.
   The looks at the project are the ones that [undo](DASHBOARD.md#take-back-a-file-a-hunk-or-a-line) takes anyway.
 - **A branch's folder is a clone.** On a Mac's disk it shares its data with the first copy until something is written.
