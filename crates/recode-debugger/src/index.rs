@@ -273,6 +273,12 @@ fn connected(path: &Path) -> Result<Connection> {
 /// waits for the disk. The places where events are found by their ids are spread all over, which takes more memory.
 fn made(path: &Path, take: &TakeId) -> Result<Connection> {
     let _ = fs::remove_file(path);
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    // SQLite gives what it keeps beside a database the bits of that.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?;
     let db = Connection::open(path)?;
     db.set_prepared_statement_cache_capacity(64);
     db.execute_batch(

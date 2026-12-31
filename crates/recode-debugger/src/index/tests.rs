@@ -330,6 +330,33 @@ fn one<'a>(events: &'a [Event], kind: Kind, name: &str) -> &'a Event {
 }
 
 #[test]
+fn the_index_can_be_read_by_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let folder = chat.folder.clone();
+    let see = |when: &str| {
+        let files = std::fs::read_dir(&folder).unwrap().flatten();
+        let index = files.filter(|file| file.file_name().to_str().unwrap().starts_with(FILE));
+        let mut count = 0;
+        for file in index {
+            let mode = file.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{when}: {:?}", file.file_name());
+            count += 1;
+        }
+        count
+    };
+    let mut index = Index::open(&chat.folder, &chat.take).unwrap();
+    assert_eq!(see("while it is made"), 1);
+    while index.catch_up(&chat.store).unwrap().is_behind {}
+    chat.at(9.0, 0, turn("rn_9"));
+    chat.save();
+    index.catch_up(&chat.store).unwrap();
+    assert!(see("with what SQLite keeps beside it") > 1);
+}
+
+#[test]
 fn a_turn_becomes_spans_with_their_parents() {
     let mut chat = chat();
     a_turn(&mut chat);
