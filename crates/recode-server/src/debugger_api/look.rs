@@ -212,13 +212,14 @@ pub(super) async fn events(
 
 #[derive(Deserialize)]
 pub(super) struct WhichNext {
-    /// The event to begin at. Without one, the last event of `time` counts, or else the end.
+    /// The id to begin at, which there need not be. Without one it is the last event at `time`, and without that the end
+    /// that `to` leads away from.
     #[serde(default)]
     from: Option<i64>,
     /// In microseconds.
     #[serde(default)]
     time: Option<u64>,
-    /// `next`, `previous`, or `here` for the event at `from` or `time` itself.
+    /// `next`, `previous`, or `here` for the event at `from` or `time` itself, or else the last one.
     to: String,
     #[serde(default)]
     filter: Option<String>,
@@ -233,18 +234,18 @@ pub(super) async fn jump(
 ) -> Response {
     let ask = move |it: &mut Looking<'_>| {
         let filter = filter_in(which.filter.as_deref())?;
-        let at = match (which.from, which.time) {
-            (Some(from), _) => it.index.event(from)?,
-            (None, time) => it.index.at(time.unwrap_or(u64::MAX))?,
+        let from = match (which.from, which.time) {
+            (Some(from), _) => Some(from),
+            (None, Some(time)) => Some(it.index.at(time)?.map_or(0, |event| event.id)),
+            (None, None) => None,
         };
-        let from = at.as_ref().map(|event| event.id);
         Ok(match which.to.as_str() {
             "next" => it.index.next(from.unwrap_or(0), &filter)?,
-            "previous" => match from {
-                Some(from) => it.index.previous(from, &filter)?,
-                None => None,
+            "previous" => it.index.previous(from.unwrap_or(i64::MAX), &filter)?,
+            "here" => match from {
+                Some(from) => it.index.event(from)?,
+                None => it.index.at(u64::MAX)?,
             },
-            "here" => at,
             _ => return Err(Refusal::bad("`to` is `next`, `previous` or `here`.")),
         })
     };

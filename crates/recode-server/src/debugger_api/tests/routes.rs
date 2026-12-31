@@ -200,6 +200,17 @@ async fn events_are_listed_and_found_by_what_they_are() {
     assert_eq!(first, Value::Null);
     let last = chat.get("/jump?to=here").await;
     assert!(last["id"].as_i64().unwrap() > 0);
+    // From the end, the last one counts too, and from the beginning the first.
+    let count = chat.get("").await["summary"]["events"].as_i64().unwrap();
+    for from in [String::new(), format!("&from={}", count + 1)] {
+        let found = chat.get(&format!("/jump?to=previous{from}")).await;
+        assert_eq!(found["id"], count, "{from}");
+    }
+    for from in ["", "&from=0", "&time=0"] {
+        let found = chat.get(&format!("/jump?to=next{from}")).await;
+        assert_eq!(found["id"], 1, "{from}");
+    }
+    assert_eq!(chat.get("/jump?to=previous&time=0").await, Value::Null);
     assert_eq!(chat.get("/find?of=nothing").await, Value::Null);
 
     let take = chat.take.as_str();
