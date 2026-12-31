@@ -434,6 +434,29 @@ test("a list that was hidden shows the step at hand once it is seen again", asyn
   assert.equal(box.scrollTop, 0);
 });
 
+test("the chat below has half of the height, and some of it however far the debugger is drawn", async () => {
+  const page = await withChat();
+  await page.toggle();
+  const dock = page.dock();
+  page.page.innerHeight = 2000;
+  const height = async (column) => {
+    dock.parentElement.clientHeight = column;
+    await page.press("Show only the timeline");
+    await page.press("Show the steps");
+    return Number.parseInt(dock.style.height, 10);
+  };
+  assert.equal(await height(852), 426);
+  assert.equal(await height(1600), 680, "more than that is of no use to it");
+  assert.equal(await height(400), 260, "it can still be used in a low window");
+  dock.parentElement.clientHeight = 852;
+  const grip = dock.querySelector(".dbg-grip");
+  for (let press = 0; press < 40; press += 1) {
+    dock.offsetHeight = Number.parseInt(dock.style.height, 10);
+    await page.key(grip, "ArrowDown", { wait: 0 });
+  }
+  assert.equal(Number.parseInt(dock.style.height, 10), 852 - 260, "the message box and a few lines stay");
+});
+
 test("in a low window the timeline leaves enough of the details to be read", async () => {
   const page = await withChat();
   await page.toggle();
@@ -448,7 +471,7 @@ test("in a low window the timeline leaves enough of the details to be read", asy
     return set["--dbg-lanes"];
   };
   assert.equal(await share(800), "46.0%");
-  assert.equal(await share(460), "32.4%", "165 of 244 pixels are for what is below it");
+  assert.equal(await share(570), "32.4%", "165 of 244 pixels are for what is below it");
 });
 
 test("the keys of the debugger go on after something in the details was pressed that is not there any more", async () => {

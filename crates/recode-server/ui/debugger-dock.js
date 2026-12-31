@@ -12,8 +12,8 @@
   /** The height of its bar, and what the list and the details have at least while the person has not divided it. */
   const BAR = 41;
   const LEAST_BELOW = 165;
-  /** What always stays of the chat below. */
-  const LEAST_CHAT = 150;
+  /** What always stays below it: the message box, and some lines of the chat. */
+  const LEAST_CHAT = 260;
   /** How long the details wait for the next step while many go by, in milliseconds. */
   const CALM = 150;
 
@@ -342,7 +342,7 @@
       // On a phone the column is as long as the chat.
       const column = Math.min(node.parentElement?.clientHeight || 0, globalThis.innerHeight || Infinity);
       const most = Math.max(LEAST_HEIGHT, column - LEAST_CHAT);
-      const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column * 0.62)));
+      const height = Math.min(most, Math.max(LEAST_HEIGHT, settings.height || Math.min(680, column / 2)));
       // Without a step it is only as high as what it says.
       node.classList.toggle("is-bare", isBare());
       node.style.height = settings.isFolded || isBare() ? "" : `${Math.round(height)}px`;
