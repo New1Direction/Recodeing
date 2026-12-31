@@ -225,8 +225,9 @@ fn can_go_on(branch: &Branch, database: Option<&FilePath>) -> Answer<()> {
         let message = format!("{name} has no folder and no chat to go on with. Start it afresh.");
         return Err(cannot_go_on(message));
     };
-    let spend = spent(database, take).map_err(cannot_go_on)?;
-    match known(&spend) {
+    let spend = spent(database, take)
+        .map_err(|error| cannot_go_on(format!("What {name} has cost could not be read: {error}.")));
+    match known(&spend?) {
         Some(_) => Ok(()),
         None => Err(cannot_go_on(format!(
             "{name}: {UNKNOWN_COST} Start it afresh."

@@ -8035,13 +8035,17 @@
         "crates/recode-core/src/config.rs"
       ],
       "tests": [
-        "crates/recode-core/src/config_tests.rs"
+        "crates/recode-core/src/config_tests.rs",
+        "crates/recode/tests/tool_switch_cli.rs"
       ],
       "depends_on": [],
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "low",
       "claims": {
+        "flags": [
+          "recode --without-tools"
+        ],
         "settings": [
           "tools.disable",
           "tools.enable"
@@ -9720,6 +9724,81 @@
         ],
         "settings_written_by_the_dashboard": [
           "routing.connections.<provider>"
+        ]
+      }
+    },
+    {
+      "id": "debugger-branches",
+      "name": "Thread Debugger: branches of a chat, each with an agent in a copy of the project, under one spending limit",
+      "group": "orchestration",
+      "tier": "core",
+      "part": "dashboard",
+      "surfaces": [
+        "dashboard",
+        "mac_app"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-server/src/debugger_api/branches.rs",
+        "crates/recode-server/src/debugger_api/branches/again.rs",
+        "crates/recode-server/src/debugger_api/branches/agent.rs",
+        "crates/recode-server/src/debugger_api/branches/begin.rs",
+        "crates/recode-server/src/debugger_api/branches/check.rs",
+        "crates/recode-server/src/debugger_api/branches/compare.rs",
+        "crates/recode-server/src/debugger_api/branches/file.rs",
+        "crates/recode-server/src/debugger_api/branches/group.rs",
+        "crates/recode-server/src/debugger_api/branches/live.rs",
+        "crates/recode-server/src/debugger_api/branches/numbers.rs",
+        "crates/recode-server/src/debugger_api/branches/plan.rs",
+        "crates/recode-server/src/debugger_api/branches/queue.rs",
+        "crates/recode-server/src/debugger_api/branches/said.rs",
+        "crates/recode-server/src/changes_api/branch.rs",
+        "crates/recode-server/src/changes_api/branch/bring.rs",
+        "crates/recode-server/src/changes_api/branch/compare.rs",
+        "crates/recode-server/src/changes_api/branch/end.rs",
+        "crates/recode-server/src/changes_api/branch/outside.rs",
+        "crates/recode-server/src/changes_api/branch/repository.rs",
+        "crates/recode-server/src/changes_api/conflict.rs",
+        "crates/recode-server/src/leash.rs",
+        "crates/recode-server/src/program_lines.rs",
+        "crates/recode-server/src/booth_check.rs",
+        "crates/recode-store/src/branch.rs"
+      ],
+      "tests": [
+        "crates/recode-server/src/debugger_api/tests/branches.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/again.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/begin.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/bring.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/compare.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/queue.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/routes.rs",
+        "crates/recode-store/tests/suite/branch.rs",
+        "crates/recode/tests/branch_copy.rs",
+        "crates/recode/tests/branches_dashboard.rs"
+      ],
+      "depends_on": [
+        "native-folder-clone",
+        "checkpoints",
+        "changes-panel",
+        "permission-modes"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "high",
+      "claims": {
+        "event_streams": [
+          "debugger_api/branches/live.rs: /api/debugger/threads/{take}/branches/live"
+        ],
+        "http_routes_dashboard": [
+          "DELETE /api/debugger/branches/{group}",
+          "GET /api/debugger/branches/{group}/{n}/change",
+          "GET /api/debugger/branches/{group}/{n}/changes",
+          "GET /api/debugger/threads/{take}/branches/live",
+          "GET /api/debugger/threads/{take}/fork/{event}",
+          "GET|POST /api/debugger/branches/{group}/{n}/apply",
+          "GET|POST /api/debugger/threads/{take}/branches",
+          "POST /api/debugger/branches/{group}/again",
+          "POST /api/debugger/branches/{group}/stop"
         ]
       }
     },
@@ -13570,9 +13649,10 @@
         "crates/recode-server/src/walkaway_claim.rs",
         "crates/recode-server/src/walkaway_cli.rs",
         "crates/recode-server/src/walkaway_driver.rs",
-        "crates/recode-server/src/walkaway_leash.rs",
+        "crates/recode-server/src/leash.rs",
         "crates/recode-server/src/walkaway_level.rs",
-        "crates/recode-server/src/walkaway_lines.rs",
+        "crates/recode-server/src/program_lines.rs",
+        "crates/recode-server/src/booth_check.rs",
         "crates/recode-server/src/walkaway_meter.rs",
         "crates/recode-server/src/labs/built.rs"
       ],

@@ -28,7 +28,7 @@ use futures_util::future::{FusedFuture as _, FutureExt as _};
 use recode_core::dollars::{micro_usd, plain};
 use recode_core::{MessageId, ModelRef, TakeId};
 use recode_ffi::{CloneLimits, clone_tree};
-use recode_store::{CeilingSpend, Store};
+use recode_store::{CeilingSpend, Store, StoreError};
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -187,7 +187,8 @@ impl One<'_> {
         let database = self.state.config.db_path.clone();
         let database = database.ok_or("Chats are not saved here.")?;
         let take = take.clone();
-        blocking(move || spent(&database, &take)).await
+        let not_read = |error: StoreError| format!("What it has cost could not be read: {error}.");
+        blocking(move || spent(&database, &take).map_err(not_read)).await
     }
 
     async fn start(
@@ -458,9 +459,8 @@ fn chat(database: &Path, group: &Group, folder: &Path, title: &str) -> Result<Ta
 }
 
 /// What counts against the ceiling of the chat `take`.
-pub(super) fn spent(database: &Path, take: &TakeId) -> Result<CeilingSpend, String> {
-    let spend = Store::open(database).and_then(|store| store.ceiling_spend(take));
-    spend.map_err(|error| format!("What it has cost could not be read: {error}."))
+pub(super) fn spent(database: &Path, take: &TakeId) -> Result<CeilingSpend, StoreError> {
+    Store::open(database).and_then(|store| store.ceiling_spend(take))
 }
 
 /// What a chat has cost, when nothing of it is at work. `None` when nobody knows, as after a request that was cut off.
