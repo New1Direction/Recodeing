@@ -13,6 +13,7 @@
  *          A from-scratch implementation that must reproduce the frozen conformance vectors.
  *   files  inspect filesystem metadata needed to avoid unsafe replacements.
  *   watch  wait until one file was written to, without looking at it again and again.
+ *   memory how much memory there is, and how tight it is.
  *
  * ABI rules
  *   - Every function returns rcn_status unless documented otherwise. 0 is success, negative is failure.
@@ -427,6 +428,40 @@ rcn_status rcn_watch_wake(rcn_watch *watch);
 
 /* Stop watching and free the handle, which nobody may be using any more. NULL is allowed. */
 void rcn_watch_free(rcn_watch *watch);
+
+/* ============================================================================================
+ * memory
+ * ========================================================================================== */
+
+#define RCN_PRESSURE_UNKNOWN 0 /* the system does not say */
+#define RCN_PRESSURE_NORMAL 1
+#define RCN_PRESSURE_WARNING 2
+#define RCN_PRESSURE_CRITICAL 3
+
+typedef struct rcn_memory_info {
+  uint64_t total_bytes;
+  uint64_t available_bytes; /* what could still be had, at most total_bytes; valid when has_available is 1 */
+  int32_t has_available;
+  int32_t pressure; /* RCN_PRESSURE_* */
+} rcn_memory_info;
+
+/* How much memory there is, how much of it could still be had, and how tight it is, all at this moment.
+ *
+ * macOS: available_bytes is an estimate: all pages that are free, were not used lately, or may be thrown away. Some of
+ * those not used lately must be compressed first, and one that may also be thrown away counts twice, so it is
+ * more likely too high than too low. The pressure is the level that the system tells programs.
+ *
+ * Linux: available_bytes is the kernel's estimate, MemAvailable. The pressure is critical when all tasks at once
+ * waited for memory for more than 10 % of the last ten seconds, and a warning when some did. Where the kernel does
+ * not measure that, it is critical with less than 5 % of the total available, and a warning with less than 10 %.
+ *
+ * A control group that the process is in (cgroup v2, at /sys/fs/cgroup) can allow less than the machine has. Then its
+ * limit is the total, available_bytes is what is left of it, with the file cache that the group is not using, and the
+ * pressure is that inside the group.
+ *
+ * RCN_E_SYS or RCN_E_UNSUPPORTED when the system does not even say how much there is. *out is all zero then.
+ * Thread-safe. */
+rcn_status rcn_memory(rcn_memory_info *out);
 
 #ifdef __cplusplus
 }

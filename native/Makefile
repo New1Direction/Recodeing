@@ -1,6 +1,6 @@
 # Build and test the C native layer without cargo.
 #   make test            every module
-#   make test-proc       one module (proc, jail, tape, files, watch)
+#   make test-proc       one module (proc, jail, tape, files, watch, memory)
 #   make test SAN=address,undefined
 #   make test WERROR=1      warnings fail the build (CI sets it)
 
@@ -25,9 +25,10 @@ JAIL := $(wildcard src/jail*.c)
 TAPE := $(wildcard src/tape*.c) $(wildcard src/sha256*.c)
 FILES := $(wildcard src/files*.c)
 WATCH := $(wildcard src/watch*.c)
+MEMORY := $(wildcard src/memory*.c)
 
-.PHONY: test test-proc test-proc-loop test-jail test-tape test-files test-watch clean
-test: test-proc test-proc-loop test-jail test-tape test-files test-watch
+.PHONY: test test-proc test-proc-loop test-jail test-tape test-files test-watch test-memory clean
+test: test-proc test-proc-loop test-jail test-tape test-files test-watch test-memory
 
 test-proc: $(BUILD)/test_proc $(BUILD)/test_proc_usage $(BUILD)/test_spawn_cost
 	./$(BUILD)/test_proc
@@ -51,6 +52,9 @@ test-files: $(BUILD)/test_files
 
 test-watch: $(BUILD)/test_watch
 	./$(BUILD)/test_watch
+
+test-memory: $(BUILD)/test_memory
+	./$(BUILD)/test_memory
 
 $(BUILD)/test_proc: tests/test_proc.c tests/proc_helpers.h $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
@@ -86,6 +90,10 @@ $(BUILD)/test_files: tests/test_files.c $(FILES) $(COMMON) include/recode_native
 $(BUILD)/test_watch: tests/test_watch.c $(WATCH) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_watch.c $(WATCH) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_memory: tests/test_memory.c $(MEMORY) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_memory.c $(MEMORY) $(COMMON) $(LDLIBS)
 
 clean:
 	rm -rf $(BUILD)

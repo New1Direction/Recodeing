@@ -3358,6 +3358,35 @@
       }
     },
     {
+      "id": "native-memory",
+      "name": "C memory reading: how much there is, how much could still be had, and how tight it is",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/memory.c",
+        "native/src/memory_linux.c",
+        "crates/recode-ffi/src/memory.rs"
+      ],
+      "tests": [
+        "native/tests/test_memory.c",
+        "crates/recode-ffi/tests/memory.rs"
+      ],
+      "depends_on": [],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {
+        "native_c_functions": [
+          "rcn_memory"
+        ]
+      }
+    },
+    {
       "id": "native-process-layer",
       "name": "C process layer: start, read, write, resize, signal and end process groups",
       "group": "native",

@@ -1,11 +1,14 @@
 //! Safe Rust access to Recodeing's native C and C++ libraries.
 //!
 //! # Limits
-//! The process and jail wrappers are available on Unix. Only selected native and engine APIs are
-//! wrapped. A jail can only enforce the protections supported by the host operating system.
+//! The process, jail, watch and memory wrappers are available on Unix. Only selected native and
+//! engine APIs are wrapped. A jail can only enforce the protections supported by the host operating
+//! system.
 
 mod engine;
 pub mod groups;
+#[cfg(unix)]
+mod memory;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
@@ -16,6 +19,8 @@ pub use engine::{
     FUZZY_MAX_RESULTS, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,
     diff_unified, diff_unified_with_context, fuzzy_rank_indices, locate, locate_exact,
 };
+#[cfg(unix)]
+pub use memory::{Memory, Pressure, memory};
 #[cfg(unix)]
 pub use process::{
     DirectoryEntry, DirectoryEntryKind, JailCapabilities, JailPolicy, NativeError, ProcessOptions,
