@@ -72,6 +72,7 @@ async fn once_interrupted_no_task_starts_and_nothing_is_merged() {
 
 /// The person wrote in it while the tasks were at work.
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn tasks_in_a_folder_without_a_repository_have_copies_and_come_back() {
     let dir = tempfile::tempdir().unwrap();
     let top = dir.path().canonicalize().unwrap();

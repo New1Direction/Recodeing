@@ -163,11 +163,24 @@ function renderThreadsUi(threads) {
   }
 }
 
+/** A folder without Git cannot be copied, so there the one agent works in the folder itself. */
+function offerOwnCopy(isThere) {
+  const tick = ui["thread-worktree-toggle"];
+  if (!tick || tick.disabled === !isThere) return;
+  tick.disabled = !isThere;
+  tick.checked = isThere;
+  tick.parentElement.title = isThere
+    ? "Your own files stay as they are until you merge"
+    : "Agents get a copy of their own only in a project with Git for now. Here one at a time works in the folder itself.";
+}
+
 async function loadThreads() {
   try {
     const res = await fetch("/api/threads", { credentials: "same-origin", headers: apiHeaders(false) });
     if (!res.ok) return;
-    renderThreadsUi((await res.json()).threads || []);
+    const data = await res.json();
+    offerOwnCopy(data.git_available !== false);
+    renderThreadsUi(data.threads || []);
   } catch {
     // The next look may work.
   }

@@ -40,7 +40,7 @@ Each of these was written down as a limit or a rule, and did not hold.
 | Use an OpenAI model with a window of 1,050,000 tokens under a spend ceiling | A prompt above 272,000 tokens is counted at the maker's higher rate. Seven models were counted too low | Raise the ceiling, or compact earlier |
 | Start Walk Away runs through the API | A `provider` that does not exist is refused. It used to start `recode` | Send `claude`, `codex`, `opencode` or `recode` ([how](STUDIO_AND_CLOUD.md#7-walk-away-races-the-tests-decide)) |
 | Name a model with `--fast-model`, `RECODE_FAST_MODEL` or `--pair` that cannot be used, for example without its key | The run ends before anything is sent, and names the model and the reason. It used to go on with the main model at its price | Set the key, or leave the option out ([how](REFERENCE.md#which-model-helpers-use)) |
-| Start background threads in a project where Git cannot make a worktree | The thread is not started, and the page says why. It used to work in your own files | Do what Git's message says. Projects without Git, or without a commit, work as before |
+| Start background threads in a project where Git cannot make a worktree | The thread is not started, and the page says why. It used to work in your own files | Do what Git's message says. In a project without Git, or without a commit, a thread works in the folder itself, and without Git [one at a time](DASHBOARD.md#any-folder-with-or-without-a-repository) |
 | Use `recode-solo` | It refuses what `recode` refuses, such as `rm -rf ~` and writing `.envrc` | Run it yourself ([the rules](SOLO.md#using-it)) |
 
 **Reload any open dashboard before using Run now.** If you call the automations API, send the

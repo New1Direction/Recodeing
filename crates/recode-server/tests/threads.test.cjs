@@ -64,6 +64,31 @@ test("a task in a folder without a repository brings its work into the folder, a
   assert.equal(said(page), "Its work is in the folder notes now.");
 });
 
+test("a folder without Git offers no copy, and its one task works in the folder itself", async () => {
+  let git_available = false;
+  const page = await openTask({}, {
+    "GET /api/threads": () => ({ git_available, threads: [TASK] }),
+    "POST /api/threads": () => ({ thread: { branch: "" } }),
+  });
+  const tick = page.$("thread-worktree-toggle");
+  assert.deepEqual([tick.checked, tick.disabled], [false, true]);
+  assert.match(tick.parentElement.title, /only in a project with Git for now/);
+  page.$("thread-prompt-input").value = "Change a file";
+  page.$("thread-spawn-btn").click();
+  await page.settle();
+  const started = page.asked.find((one) => one.what === "POST /api/threads");
+  assert.equal(started.body.isolated_worktree, false);
+
+  // Another project is open now, and there a copy is the choice to begin with. Yours stays.
+  git_available = true;
+  await page.of("loadThreads")();
+  assert.deepEqual([tick.checked, tick.disabled], [true, false]);
+  assert.match(tick.parentElement.title, /stay as they are/);
+  tick.checked = false;
+  await page.of("loadThreads")();
+  assert.equal(tick.checked, false);
+});
+
 test("a task says what is not in its copy, beside what its workers may do", async () => {
   const page = await openTask({ copy_note: "Not in the copy: 1 file over 8 MB.", access_note: "It asks first now." });
   assert.match(words(page.$("threads-list")), /Not in the copy: 1 file over 8 MB\. ?It asks first now\./);

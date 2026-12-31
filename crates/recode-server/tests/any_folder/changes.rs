@@ -24,7 +24,7 @@ pub fn fill(folder: &Path) {
 }
 
 /// A turn of an agent in `folder` that does `work`.
-fn turn(place: &Place, folder: &Path, work: impl FnOnce()) {
+pub fn turn(place: &Place, folder: &Path, work: impl FnOnce()) {
     let guard = TurnUndoGuard::capture(folder, &place.data.join("undo"), "Change things");
     work();
     drop(guard);

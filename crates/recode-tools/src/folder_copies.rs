@@ -1,5 +1,8 @@
 //! Copies of a folder that has no repository, one for each agent that works beside others.
 //!
+//! **They are switched off for now** ([`IS_ON`]): [`ready`] refuses, before a copy is made and before a result comes into
+//! the folder. One agent at a time works in such a folder itself.
+//!
 //! They are worktrees, as in any project, of a repository that Recodeing keeps in its own data folder
 //! ([`recode_tape::checkout::private`]). [`ready`] puts the folder as it is now into that repository. This goes before
 //! every new copy, and before the result of one comes into the folder, so what the person changed meanwhile is a part of
@@ -17,6 +20,7 @@
 use recode_core::Coded;
 use recode_core::paths::sensitive_project_path;
 use recode_ext::folder_files::{self, FolderError, MADE_AGAIN};
+use recode_ext::home_folder;
 use recode_ext::turn_undo::{Look, TurnUndoGuard};
 use recode_tape::checkout::{self, private};
 use std::path::{Path, PathBuf};
@@ -26,9 +30,16 @@ const KEPT_IN: &str = "copies";
 /// Where the copies of threads are, in the folder itself.
 const IN_PROJECT: &str = ".recode/worktrees";
 
+/// Whether a folder without a repository can be copied. Before it can, a result has to come into the folder in another way
+/// than by a merge. Git would take a file of the person's away that a `.gitignore` names since the copies were made, and
+/// not keep who may read a file.
+const IS_ON: bool = false;
+
 /// Why there can be no copies of a folder.
 #[derive(Debug, thiserror::Error)]
 pub enum CopyError {
+    #[error("agents get a copy of their own only in a project with Git for now, and {0}")]
+    NotYet(&'static str),
     #[error("agents cannot get copies of this folder, because {0}")]
     Folder(#[from] FolderError),
     #[error(
@@ -46,6 +57,7 @@ pub enum CopyError {
 impl Coded for CopyError {
     fn code(&self) -> &'static str {
         match self {
+            Self::NotYet(_) => "copies_need_git",
             Self::Folder(why) => why.code(),
             Self::NoProgram => "no_program",
             Self::NoDataFolder => "no_data_folder",
@@ -87,6 +99,15 @@ pub fn is_kept(project: &Path) -> bool {
 ///
 /// Why there can be no copies. Nothing was changed.
 pub fn ready(project: &Path, data: Option<&Path>, home: Option<&Path>) -> Result<Start, CopyError> {
+    ready_when(IS_ON, project, data, home)
+}
+
+fn ready_when(
+    is_on: bool,
+    project: &Path,
+    data: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<Start, CopyError> {
     let above = match checkout::is_in_repository(project) {
         true if is_in_a_commit(project) => {
             private::give_way(project);
@@ -95,6 +116,16 @@ pub fn ready(project: &Path, data: Option<&Path>, home: Option<&Path>) -> Result
         true => private::Above::WithoutIt,
         false => private::Above::Nothing,
     };
+    if !is_on {
+        // Said first, so that nobody makes a repository of a home folder for this.
+        if home_folder::wide(project, home).is_some() {
+            return Err(FolderError::Home.into());
+        }
+        return Err(CopyError::NotYet(match above {
+            private::Above::WithoutIt => "nothing in this folder is committed yet",
+            private::Above::Nothing => "this folder has none",
+        }));
+    }
     let data = data.ok_or(CopyError::NoDataFolder)?;
     let found = folder_files::list(project, home)?;
     if !checkout::is_git_there() {
@@ -186,7 +217,8 @@ pub fn before_merge(
 }
 
 /// How `files` of `project` are now, for who makes sure that no turn is at work and writes them. As with
-/// [`before_merge`], what became of them is entered when the answer is dropped.
+/// [`before_merge`], what became of them is entered when the answer is dropped. `None` in a project with a repository:
+/// there the changes are what Git says.
 pub fn before_writing(
     project: &Path,
     data: Option<&Path>,
@@ -194,7 +226,8 @@ pub fn before_writing(
     files: &[PathBuf],
 ) -> Option<TurnUndoGuard> {
     let undo = data?.join("undo");
-    is_kept(project).then(|| TurnUndoGuard::of_files(project, &undo, label, files))
+    let is_plain = is_kept(project) || !checkout::is_in_repository(project);
+    is_plain.then(|| TurnUndoGuard::of_files(project, &undo, label, files))
 }
 
 /// Takes away the folders that copies were in, once the last one is gone. In a project with a repository they stay.
@@ -219,6 +252,39 @@ mod tests {
             left_out(2, 1, 0).as_deref(),
             Some("Not in the copy: 2 files over 8 MB, 1 file with a name for keys or passwords.")
         );
+    }
+
+    /// Also where there are copies from before: nothing of them comes into the folder.
+    #[test]
+    fn there_are_no_copies_of_a_folder_without_git_for_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, data) = (dir.path().join("notes"), dir.path().join("data"));
+        write(&folder, "a.txt");
+        for has_copies in [false, true] {
+            assert_eq!(is_kept(&folder), has_copies);
+            let refused = ready(&folder, Some(&data), None).unwrap_err();
+            assert_eq!(refused.code(), "copies_need_git");
+            let said = refused.to_string();
+            assert!(said.ends_with("and this folder has none"), "{said}");
+            assert_eq!(data.join(KEPT_IN).exists(), has_copies);
+            ready_when(true, &folder, Some(&data), None).unwrap();
+        }
+
+        assert!(matches!(
+            ready(&folder, Some(&data), Some(&folder)),
+            Err(CopyError::Folder(FolderError::Home))
+        ));
+
+        let top = dir.path().join("top");
+        write(&top, "notes/a.txt");
+        checkout::git(&top, &["--git-dir=.git", "init", "-q"]).unwrap();
+        let refused = ready(&top.join("notes"), Some(&data), None).unwrap_err();
+        let said = refused.to_string();
+        assert!(
+            said.ends_with("and nothing in this folder is committed yet"),
+            "{said}"
+        );
+        assert!(ready(&top, Some(&data), None).unwrap().kept.is_none());
     }
 
     #[test]
@@ -254,7 +320,8 @@ mod tests {
         for file in ["a.txt", ".env", "node_modules/x.js", "inner/b.txt"] {
             write(&folder, file);
         }
-        let start = ready(&folder, Some(&data), None).unwrap();
+        let ready = |home| ready_when(true, &folder, Some(&data), home);
+        let start = ready(None).unwrap();
         let commit = start.kept.unwrap();
         assert_eq!(in_commit(&folder, &commit), ["a.txt", "inner/b.txt"]);
         let note = "Not in the copy: 1 file with a name for keys or passwords.";
@@ -262,7 +329,7 @@ mod tests {
         assert!(is_kept(&folder) && !folder.join(".git").exists());
         assert_eq!(name_of_place(&folder, "main".to_owned()), "notes");
         assert!(matches!(
-            ready(&folder, Some(&data), Some(&folder)),
+            ready(Some(&folder)),
             Err(CopyError::Folder(FolderError::Home))
         ));
     }
@@ -272,22 +339,23 @@ mod tests {
     fn a_folder_in_a_repository_is_copied_with_it_only_when_that_has_its_files() {
         let dir = tempfile::tempdir().unwrap();
         let (top, data) = (dir.path().join("top"), dir.path().join("data"));
+        let ready = |project: &Path| ready_when(true, project, Some(&data), None);
         write(&top, "web/a.txt");
         checkout::git(&top, &["--git-dir=.git", "init", "-q"]).unwrap();
-        let web = ready(&top.join("web"), Some(&data), None).unwrap();
+        let web = ready(&top.join("web")).unwrap();
         assert!(web.kept.is_some(), "the one above has no commit yet");
 
         checkout::git(&top, &["add", "web"]).unwrap();
         let commit = ["commit", "-qm", "Web"];
         checkout::git(&top, &[checkout::OWN_NAME, &commit[..]].concat()).unwrap();
         write(&top, "notes/b.txt");
-        let web = ready(&top.join("web"), Some(&data), None).unwrap();
+        let web = ready(&top.join("web")).unwrap();
         assert!(web.kept.is_none() && !is_kept(&top.join("web")));
-        let notes = ready(&top.join("notes"), Some(&data), None).unwrap();
+        let notes = ready(&top.join("notes")).unwrap();
         assert_eq!(
             in_commit(&top.join("notes"), &notes.kept.unwrap()),
             ["b.txt"]
         );
-        assert!(ready(&top, Some(&data), None).unwrap().kept.is_none());
+        assert!(ready(&top).unwrap().kept.is_none());
     }
 }

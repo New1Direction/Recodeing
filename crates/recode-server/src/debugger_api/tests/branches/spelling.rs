@@ -141,6 +141,47 @@ async fn a_folder_that_gets_another_name_leaves_there_what_is_ignored() {
     }
 }
 
+/// The branch says anew what is ignored, and so does the person meanwhile. No file of the person's goes for that, and
+/// none is replaced.
+#[tokio::test]
+async fn a_new_gitignore_takes_no_file_of_the_project_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for repository in [WITH_GIT, ""] {
+        let after =
+            format!("printf 'mine\\n' > notes.txt; {repository}\nchmod 600 notes.txt a.txt");
+        let (chat, event) = chat_in(&after).await;
+        let work = "printf 'notes.txt\\n' >> .gitignore; printf 'branch\\n' >> a.txt; printf 'x\\n' > made.txt";
+        let (id, group) = chat.branch_does(event, work, json!({})).await;
+        let changed = [".gitignore", "a.txt", "made.txt"];
+        let files = &group["branches"][0]["files"]["paths"];
+        assert_eq!(files, &json!(changed), "{group}");
+        let look = |project: &Path| {
+            assert_eq!(read(project, "notes.txt"), "mine\n", "{repository:?}");
+            assert_eq!(read(project, ".gitignore"), "*.o\nnotes.txt\n");
+            assert_eq!(read(project, "a.txt"), "one\nbranch\n");
+            for name in ["notes.txt", "a.txt"] {
+                let mode = fs::metadata(project.join(name)).unwrap().permissions();
+                assert_eq!(mode.mode() & 0o777, 0o600, "{name}, {repository:?}");
+            }
+        };
+        chat.there_and_back(&id, json!({}), look).await;
+
+        // Now there is a file of the person's by the name of one that the branch made, and Git ignores it.
+        chat.write("made.txt", "mine as well\n");
+        git(&chat.project, "printf 'made.txt\\n' >> .gitignore");
+        for (asked, named) in [
+            (json!({}), json!([".gitignore", "made.txt"])),
+            (json!({ "paths": ["made.txt"] }), json!(["made.txt"])),
+        ] {
+            let (status, said) = chat.brings(&id, asked).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{said}");
+            assert_eq!(said["files"], named, "{repository:?}: {said}");
+        }
+        assert_eq!(read(&chat.project, "made.txt"), "mine as well\n");
+        assert_eq!(read(&chat.project, "a.txt"), "one\n");
+    }
+}
+
 #[tokio::test]
 async fn an_accent_that_is_written_in_another_way_is_no_second_file() {
     for repository in [WITH_GIT, ""] {

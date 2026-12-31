@@ -80,7 +80,7 @@ impl SwarmManager {
         };
         let start = start.map_err(|why| {
             format!(
-                "Nobody was added: {why}. One agent at a time can work in the folder itself: add one with the workspace `inherit`."
+                "Nobody was added: {why}. One agent at a time can work in the project itself (the workspace `inherit`)."
             )
         })?;
         let (prepared_worktrees, note) =

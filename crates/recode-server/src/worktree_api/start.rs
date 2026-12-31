@@ -205,7 +205,7 @@ async fn spawn_one_thread_from(
     if req.isolated_worktree {
         start = folder_copies::ready(state, &project).await.map_err(|why| {
             format!(
-                "Not started: {why}. Switch Own copy off to let one agent at a time work in the folder itself."
+                "Not started: {why}. Without a copy of its own, one agent at a time can work in the folder itself."
             )
         })?;
     }

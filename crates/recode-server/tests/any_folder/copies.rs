@@ -3,7 +3,7 @@
 use crate::Place;
 #[cfg(feature = "labs")]
 use crate::changes::fill;
-use crate::changes::{file, in_folder, lines, names, notes, swap};
+use crate::changes::{file, in_folder, lines, names, notes, swap, turn};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::fs;
@@ -71,6 +71,7 @@ async fn both_are_there(place: &Place, folder: &Path) {
 }
 
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn what_an_agent_committed_in_its_copy_is_part_of_its_work() {
     let (place, folder) = notes().await;
     let asked = json!({ "prompt": "Change things", "isolated_worktree": true });
@@ -99,6 +100,7 @@ async fn what_an_agent_committed_in_its_copy_is_part_of_its_work() {
 }
 
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn a_background_agent_works_in_its_own_copy_and_its_result_comes_back() {
     let (place, folder) = notes().await;
     fs::write(folder.join(".env"), "KEY=1\n").unwrap();
@@ -143,6 +145,7 @@ async fn a_background_agent_works_in_its_own_copy_and_its_result_comes_back() {
 }
 
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn a_result_that_does_not_fit_leaves_the_folder_as_it_is() {
     let (place, folder) = notes().await;
     let thread = ended_thread(
@@ -167,6 +170,7 @@ async fn a_result_that_does_not_fit_leaves_the_folder_as_it_is() {
 }
 
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn the_workers_of_a_swarm_have_a_copy_each() {
     let (place, folder) = notes().await;
     let made = place
@@ -194,6 +198,7 @@ async fn the_workers_of_a_swarm_have_a_copy_each() {
 }
 
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn a_bake_off_makes_no_repository_in_the_folder() {
     let (place, folder) = notes().await;
     fs::write(folder.join(".env"), "KEY=1\n").unwrap();
@@ -228,6 +233,7 @@ async fn a_bake_off_makes_no_repository_in_the_folder() {
 /// Walk Away is behind the labs switch.
 #[cfg(feature = "labs")]
 #[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
 async fn a_run_that_you_walked_away_from_comes_into_the_folder() {
     let place = Place::open_with("notes", true).await;
     let folder = place.home.join("notes");
@@ -275,6 +281,67 @@ async fn a_run_that_you_walked_away_from_comes_into_the_folder() {
     assert!(!in_folder(&folder).contains(&".git".to_owned()));
 }
 
+/// What a copy's result could do to the files of such a folder is not settled yet, so nobody gets a copy.
+#[tokio::test]
+async fn agents_side_by_side_are_refused_and_one_works_in_the_folder_itself() {
+    let (place, folder) = notes().await;
+    let before = in_folder(&folder);
+    let asked = json!({ "prompt": "Change things" });
+    let made = json!({ "goal": "Change things" });
+    let made = place.post("/api/swarms", made).await;
+    let swarm = made["swarm"]["id"].as_str().unwrap();
+    let action = format!("/api/swarms/{swarm}/action");
+    let add =
+        json!({ "action": "add", "name": "page", "brief": "Build", "workspace": "share", "n": 2 });
+    let own_copy = json!({ "prompt": "Change things", "isolated_worktree": true });
+    for (route, body) in [
+        ("/api/threads", own_copy),
+        ("/api/bakeoff", asked),
+        (&action, add),
+    ] {
+        let (status, refused) = place.try_post(route, body).await;
+        assert!(!status.is_success(), "{route}: {refused}");
+        is_refused_for_now(&refused);
+    }
+    assert_eq!(in_folder(&folder), before, "nothing is left there");
+    assert!(!place.data.join("copies").exists());
+
+    let in_it = json!({ "prompt": "Change things", "isolated_worktree": false });
+    let started = ended_thread(&place, in_it).await;
+    assert_eq!(path_in(&started, "worktree_path"), folder);
+    assert_eq!(started["isolated_worktree"], false);
+}
+
+/// It says why, and what works instead.
+fn is_refused_for_now(refused: &Value) {
+    let said = refused.to_string();
+    assert!(
+        said.contains("only in a project with Git for now"),
+        "{said}"
+    );
+    assert!(
+        said.to_lowercase().contains("one agent at a time"),
+        "{said}"
+    );
+}
+
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn nobody_walks_away_from_a_folder_without_git() {
+    let place = Place::open_with("notes", true).await;
+    let folder = place.home.join("notes");
+    fill(&folder);
+    let before = in_folder(&folder);
+    let launch = json!({
+        "prompt": "Change things", "provider": "fixture", "model": "fixture-http",
+        "egress_profile": "offline", "spend_cap_micro_usd": 100_000,
+    });
+    let (status, refused) = place.try_post("/api/walkaway/launch", launch).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    is_refused_for_now(&refused);
+    assert_eq!(in_folder(&folder), before, "nothing is left there");
+}
+
 #[tokio::test]
 async fn a_folder_that_cannot_be_copied_takes_one_agent_at_a_time() {
     let place = Place::open("").await;
@@ -303,9 +370,20 @@ async fn a_folder_that_cannot_be_copied_takes_one_agent_at_a_time() {
     assert_eq!(path_in(&started["thread"], "worktree_path"), place.home);
 }
 
-/// Also when Recodeing keeps a repository for the folder. The harness looks through every answer.
 #[tokio::test]
 async fn nothing_asks_for_a_repository() {
+    let (place, folder) = notes().await;
+    let request = json!({ "prompt": "Change things", "isolated_worktree": false });
+    ended_thread(&place, request).await;
+    turn(&place, &folder, || {
+        swap(&folder.join("list.txt"), "line 2\n", "LINE TWO\n");
+    });
+    no_answer_asks_for_a_repository(&place).await;
+}
+
+#[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
+async fn nothing_asks_for_a_repository_when_one_is_kept_for_the_folder() {
     let (place, folder) = notes().await;
     let request = json!({ "prompt": "Change things", "isolated_worktree": true });
     let thread = ended_thread(&place, request).await;
@@ -323,6 +401,11 @@ async fn nothing_asks_for_a_repository() {
         ["list.txt", "node_modules", "old.txt"],
         "nothing is left over"
     );
+    no_answer_asks_for_a_repository(&place).await;
+}
+
+/// An agent changed `list.txt`. The harness looks through every answer.
+async fn no_answer_asks_for_a_repository(place: &Place) {
     for route in [
         "/api/bakeoff",
         "/api/changes",

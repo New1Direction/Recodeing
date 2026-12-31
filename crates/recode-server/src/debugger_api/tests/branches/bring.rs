@@ -304,3 +304,32 @@ async fn branches_from_the_files_as_they_are_now_know_nothing_that_goes_back() {
     assert_eq!(brought["differs"]["count"], 0, "{brought}");
     assert_same(&chat.made(), &chat.copied("after"), "as the branch had it");
 }
+
+/// Without a repository the list of changes is what Recodeing itself kept of the files.
+#[tokio::test]
+async fn what_is_brought_into_a_folder_without_git_is_among_its_changes() {
+    let make = |project: &Path| fs::write(project.join("a.txt"), "one\n").unwrap();
+    let mut chat = Recorded::of("project", make).await;
+    let event = chat.works("c1", "printf 'later\n' > later.txt").await;
+    let work = "printf 'branch\n' >> a.txt; printf 'x\n' > made.txt";
+    let (id, _) = chat.branch_does(event, work, json!({})).await;
+    let changes = async || {
+        let ask = chat.client.get(format!("{}/api/changes", chat.origin));
+        let answer = ask.bearer_auth("secret").send().await.unwrap();
+        let changes: Value = answer.json().await.unwrap();
+        let files = changes["files"].as_array().unwrap().iter();
+        let names = files.map(|file| file["path"].as_str().unwrap().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    let before = changes().await;
+    assert!(!before.contains(&"a.txt".to_owned()), "{before:?}");
+
+    let (status, brought) = chat.brings(&id, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{brought}");
+    let after = changes().await;
+    for name in ["a.txt", "made.txt"] {
+        assert!(after.contains(&name.to_owned()), "{after:?}");
+    }
+    chat.undoes_it(&brought).await;
+    assert_eq!(changes().await, before);
+}

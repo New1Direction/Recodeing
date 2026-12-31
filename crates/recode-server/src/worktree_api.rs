@@ -226,7 +226,7 @@ impl WorktreeManager {
                 && other.project_root == thread.project_root
         };
         if must_be_alone && threads.iter().any(is_there) {
-            return Err("Not started: Another agent is at work in this folder itself. Wait until it has ended, or switch Own copy on for this one.".to_owned());
+            return Err("Not started: Another agent is at work in this folder itself. Wait until it has ended.".to_owned());
         }
         while threads.len() >= MAX_THREADS {
             let oldest = threads

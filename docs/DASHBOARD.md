@@ -484,8 +484,8 @@ finished, what was written is put back.
 
 It waits for a rewind that is under way, and it is refused while the agent works. A variant can be kept only
 in the project that the bake-off was started in. The dialog shows the newest bake-off of the open project.
-A folder that is a part of a larger repository gets no bake-off; open the folder of that repository. In a
-folder without a repository the variants are [copies](#any-folder-with-or-without-a-repository) of the folder.
+A folder that is a part of a larger repository gets no bake-off; open the folder of that repository. A
+folder without a repository gets [none for now](#any-folder-with-or-without-a-repository) either.
 
 Limits:
 
@@ -511,10 +511,11 @@ that agents changed and at no others, so the size of the folder does not matter,
 
 **Checkpoints** are kept in Recodeing's data folder, as for any project.
 
-**Agents side by side** (threads, swarms, bake-offs, Walk Away runs, `recode --worktree-task`) each get a copy
-of the folder, made from a repository that Recodeing keeps in its data folder (`copies/`). What an agent did
-comes back when you merge it. What you changed in the folder meanwhile stays. A result that does not fit your
-own changes leaves the folder as it is. What came back is in **Changes** and can be undone.
+**One agent at a time** works beside your chat, in the folder itself: a thread, or a swarm worker that works in the
+project itself. What needs a copy of the project for each agent is refused with a message for now, and leaves nothing in
+the folder: threads and swarm workers with a copy of their own, bake-offs, Walk Away runs and `recode --worktree-task`.
+They work in a project with Git that has a commit. The branches of the [Thread Debugger](DEBUGGER.md) do work here. Each
+has a copy in Recodeing's data folder, and what you bring in from one is in **Changes** and can be undone.
 
 **Your home folder** works too, and one line says what that means: agents can reach everything in it that is
 not [protected](SAFETY.md#when-the-project-is-your-home-folder). A folder in it is safer. Nothing looks through a home
@@ -525,22 +526,19 @@ Limits:
 - **Changes** cannot show how a file was that is over 512 KiB, is a link, or was one of too many that changed at once
   (over 1,500 files or 16 MiB in one turn). The panel names such files. In a home folder it also cannot tell what
   commands changed, and says that. Your own edits of a file that an agent changed are part of what is shown.
-- A checkpoint or a copy is of at most 10,000 files and 256 MiB together. For a larger folder, and for a home folder,
-  there is none, and the message says which limit it is. One thread at a time can then work in the folder itself.
-- Files over 8 MiB, and files that look private (`.env`, keys), are in no checkpoint and no copy, and Recodeing says how
+- A checkpoint is of at most 10,000 files and 256 MiB together. For a larger folder, and for a home folder,
+  there is none, and the message says which limit it is.
+- Files over 8 MiB, and files that look private (`.env`, keys), are in no checkpoint, and Recodeing says how
   many it left out. Neither is what a program can make again: `node_modules`, `target`, `.venv`, `dist` and folders like
   them, and what a `.gitignore` in the folder names. Of a repository inside the folder, the files are in it and the
   history is not.
-- Checkpoints and copies are made with the program Git. On a Mac without Apple's developer tools Recodeing does
+- Checkpoints are made with the program Git. On a Mac without Apple's developer tools Recodeing does
   not start it, because macOS would only offer to install them, and says that there can be none. **Changes** and undo work.
-- The copies of threads and Walk Away runs are below `.recode/worktrees` in the folder until you merge or remove them. A
-  finished Walk Away run (a labs feature) has a button for it.
-- When you make a repository in the folder yourself, that one counts from then on. A copy made before cannot be
-  merged any more. Its files are still there.
+- When you make a repository in the folder yourself, that one counts from then on.
 
 Verified with `crates/recode-server/tests/any_folder_http.rs`, `crates/recode-server/tests/changes-without-git.test.cjs`,
-`crates/recode-tape/tests/private_repository.rs` and `crates/recode-agent/tests/worktree.rs`, on macOS and Linux as far as
-each of them runs there.
+`crates/recode-server/tests/threads.test.cjs` and `crates/recode/tests/limits_cli.rs`, on macOS and Linux as far as each of
+them runs there.
 
 ### Review and tidy the changes
 
