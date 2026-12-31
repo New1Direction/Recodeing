@@ -10,6 +10,20 @@ All notable changes to **Recodeing** are documented in this file.
 - **Go back to a step.** The project's files become what they were just before it, or only one of them does. What somebody changed since then is named first, and **Undo** brings everything back.
 - **Go on from an earlier step in up to 30 other ways at once.** Each branch is an agent with what this one knew then and a copy of the project of its own, in the sandbox, without the network and without `git push`. A few work at a time, all of them share one spending limit that you agree to first, and a check of your choice runs on what each one made. Compare any two, and bring what one changed into your project with a checkpoint to go back to.
 - **A recording of each saved chat**, on this computer only: when each step happened, and the texts and files it needs to be shown again, without recognized credentials. All of them together take 5 GiB at most (`debugger.keep_gb` in your [settings](docs/SETTINGS.md)): those that you did not use for the longest time go first, and your chats stay. `"debugger": {"record": false}` turns it off. What a model is sent stays the same. The format is [`recode-trace@v1`](spec/recode-trace-v1.md).
+- **Any folder opens, with or without Git**, your home folder too. **Undo**, checkpoints and **Changes** work in it, agents that work side by side get a copy each, and Recodeing puts no `.git` into it. When the project is your home folder, its startup files, settings, keys and browser profiles [stay out of reach](docs/SAFETY.md#when-the-project-is-your-home-folder). [How much of a folder is kept, and other limits](docs/DASHBOARD.md#any-folder-with-or-without-a-repository).
+- **The models are those that your accounts offer now.** The page and the terminal's `/model` ask each connected account for its own list, so a new model is there without connecting again. Long lists have a search. `RECODE_NO_MODEL_CHECK=1` turns the asking off. [What is asked, and when](docs/DASHBOARD.md#which-models-are-offered).
+- **Allow the network in this folder.** One answer, and later commands in the folder use the network without a question, still inside the sandbox. `recode access network on|off` and the switch **Commands may use the internet** do the same. Without it the network is off, as before. On macOS commands still cannot open the ports of Recodeing's own servers. [Limits](docs/SAFETY.md#the-network-of-a-folder).
+- **History finds what was said in any chat**, in this folder or in all of them: words, a phrase in quotes, or a pattern between slashes.
+- **A Home to start from**, a **Search** for chats, files, screens and actions, and a sheet with the keyboard shortcuts.
+- `recode --without-tools NAME,NAME` takes tools away from the model for one run.
+
+### Changed
+
+- **One look and plain words on the whole page.** Questions and settings open in the same kind of sheet, buttons and lists look the same everywhere, and what went wrong stands beside what you pressed. The voice, wallpaper and built-in browser panels follow later.
+- **One Changes panel** with the pages **Files**, **Step by step**, **Problems** and **Checkpoints**. Comments on lines go to the chat together.
+- What the agent may do has the three names that the terminal has: **Ask first**, **This project** and **Full access**. The other levels are under **More choices**.
+- Anthropic's default model is `claude-sonnet-5-6`.
+- `npm` and `npx` work in the sandbox, with a cache for each project. Without the network, npm, pip, cargo and uv stop at the first failure instead of trying again.
 
 ### Fixed
 
@@ -18,6 +32,13 @@ All notable changes to **Recodeing** are documented in this file.
 - **Undo of a file that got another spelling.** When a turn wrote `readme.md` where `README.md` was, on a disk that does not tell the two apart, **Undo** refused with a message about a later change. Now the file gets its content and its name back. The same goes for the two ways to write an accent.
 - Going back to a checkpoint gives a file the spelling back that it had then.
 - The line about the last answer has a green tick only when that answer finished. A failed one has a red cross.
+- **Changes** lists every changed file, up to 500, and counts the lines of the whole file. Before, it had the first 40 and counted only the part that it showed.
+- Opening another folder asks before it ends the work of an agent, and a file of the folder you left is no longer in the editor, where it could be saved into the new one.
+- A new file, a copy and a dropped file ask before they replace one that is there.
+- An automation runs to its end, for up to ten minutes, and is not started twice. Background runs stand in the right column of the board.
+- Bots: **With your own commands** can be saved, and pausing a bot no longer throws away what you wrote in its other settings.
+- The button for notifications turns them on, and a picture or note that could not be saved says so.
+- The browser version no longer says that checks passed or agents ran when nothing had run. It says what needs Recodeing on a computer, and it can open a folder.
 
 ## [1.36.0] - 2026-12-30
 
