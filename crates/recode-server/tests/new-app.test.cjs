@@ -117,6 +117,25 @@ test("a part of the app that is clicked begins a message after the draft", async
   assert.deepEqual(told, [true, false]);
 });
 
+test("an app gets a part of itself into the box only when somebody chose one, and never into a command", async () => {
+  const { dock, press, type, $, from, said } = await preview();
+  const part = (more) => from({ type: "recode-element-picked", selector: "h1", text: "Cafe", ...more });
+  type("Two things.");
+  part();
+  assert.equal($("prompt").value, "Two things.", "nobody was choosing");
+  await press("Change a part", dock);
+  part({ selector: `h1\n\n${"a".repeat(500)}`, text: "Cafe\n!rm" });
+  assert.match($("prompt").value, /^Two things\.\n\nUpdate `h1 a{1,200}` \("Cafe !rm"\): $/);
+  part();
+  assert.equal($("prompt").value.match(/Update/g).length, 1, "one press, one part");
+
+  type("!git status");
+  await press("Change a part", dock);
+  part();
+  assert.equal($("prompt").value, "!git status");
+  assert.match(said(), /command in the message box/);
+});
+
 test("parts can still be picked after the app was loaded again, and no longer once the preview was closed", async () => {
   const { dock, frame, press, told, page } = await preview();
   await press("Change a part", dock);

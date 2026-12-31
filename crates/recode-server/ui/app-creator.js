@@ -445,12 +445,18 @@
         if (!prev || prev.message !== entry.message || prev.kind !== entry.kind) showErrors([...runtimeErrors, entry].slice(-40));
         return;
       }
-      if (ev.data.type !== "recode-element-picked") return;
+      // The app can say this at any time. It counts only while somebody chooses a part of it.
+      if (ev.data.type !== "recode-element-picked" || !picksPart()) return;
       pickPart(false);
-      const selector = String(ev.data.selector || "element");
-      const text = String(ev.data.text || "").trim();
+      const inOneLine = (words) => String(words || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      const selector = inOneLine(ev.data.selector) || "element";
+      const text = inOneLine(ev.data.text);
       const box = document.getElementById("prompt");
       if (!box) return;
+      if (box.value.trimStart().startsWith("!")) {
+        say("There is a command in the message box. Run it or clear it, then choose the part again.");
+        return;
+      }
       // What is in the box already stays before it.
       box.value = [box.value.trim(), `Update ${text ? `\`${selector}\` ("${text}")` : `\`${selector}\``}: `].filter(Boolean).join("\n\n");
       box.dispatchEvent(new Event("input", { bubbles: true }));
