@@ -1,0 +1,683 @@
+/* The debugger of a chat. It hangs above the chat while it is open, and nothing of it is loaded before that. Buttons, tabs,
+   tags and fields are the ones that the whole page has; here is only where they stand, and what the page has nowhere else. */
+
+.conversation > .dbg.dbg {
+  --dbg-names: 92px;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: -12px 0 0;
+  container: dbg / inline-size;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* When there is too little room it is the debugger that gets less: the message box stays whole, and the chat keeps a strip. */
+.conversation > .dbg.dbg:not(.is-folded) {
+  min-height: 220px;
+}
+
+.conversation > .dbg ~ .timeline-frame {
+  min-height: 96px;
+}
+
+.dbg-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The bar */
+
+.dbg-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.dbg-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.dbg-tools-end {
+  margin-left: auto;
+}
+
+.dbg-speed {
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-time {
+  flex: none;
+  min-width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-live::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+  content: "";
+}
+
+.dbg-live.is-live::before {
+  background: var(--mint);
+  animation: dbg-live 1.6s ease-in-out infinite;
+}
+
+@keyframes dbg-live {
+  50% { opacity: 0.35; }
+}
+
+.dbg-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--amber);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nothing to show */
+
+.dbg-state {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px;
+  text-align: center;
+}
+
+.dbg-state strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dbg-state p {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+.dbg-state .button {
+  margin-top: 6px;
+}
+
+.dbg-none {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--muted);
+}
+
+/* The timeline. The names of the lanes, the strip and the time share one left edge. */
+
+.dbg-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dbg-timeline {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 92px;
+  max-height: var(--dbg-lanes, 46%);
+  padding: 8px 4px 0 0;
+}
+
+.dbg.is-folded .dbg-body {
+  flex: none;
+}
+
+.dbg.is-folded .dbg-timeline {
+  max-height: min(420px, 56vh);
+  padding-bottom: 6px;
+}
+
+/* The room for a scroll bar is kept in all three, so that a moment is at the same place in each. */
+.dbg-line,
+.dbg-lanes-scroll {
+  display: flex;
+  flex: none;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.dbg-lanes-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dbg-lane-name {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: var(--dbg-names);
+  padding-left: 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.dbg-names {
+  flex: none;
+  width: var(--dbg-names);
+}
+
+.dbg-timeline canvas {
+  display: block;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  touch-action: none;
+}
+
+.dbg-strip {
+  height: 26px;
+  border-radius: var(--r-1);
+  background: var(--fill);
+  cursor: grab;
+}
+
+.dbg-axis {
+  height: 20px;
+  cursor: ew-resize;
+}
+
+.dbg-axis:focus-visible {
+  outline: 2px solid var(--mint-border);
+  outline-offset: -2px;
+}
+
+.dbg-tip {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(380px, 80%);
+  padding: 7px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.dbg-tip strong {
+  font-weight: 600;
+}
+
+.dbg-tip-about {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.dbg-tip-facts {
+  color: var(--dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Below it: the steps, and what one of them was */
+
+.dbg-below {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, var(--dbg-split, 42%)) 7px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.dbg.is-folded :is(.dbg-below, .dbg-between, .dbg-grip) {
+  display: none;
+}
+
+/* What gives one part more room and another less */
+
+.dbg-split,
+.dbg-between,
+.dbg-grip {
+  position: relative;
+  flex: none;
+  background: transparent;
+  touch-action: none;
+}
+
+.dbg-between {
+  z-index: 3;
+  height: 7px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+}
+
+.dbg-split {
+  cursor: col-resize;
+}
+
+.dbg-grip {
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  left: 0;
+  z-index: 3;
+  height: 8px;
+  cursor: row-resize;
+}
+
+.dbg-split::after,
+.dbg-between::after,
+.dbg-grip::after {
+  position: absolute;
+  background: var(--border-soft);
+  content: "";
+  transition: background-color 0.14s ease;
+}
+
+.dbg-split::after {
+  inset: 0 3px;
+}
+
+.dbg-between::after {
+  inset: 3px 0;
+}
+
+.dbg-grip::after {
+  inset: 3px 0 4px;
+  background: transparent;
+}
+
+:is(.dbg-split, .dbg-between, .dbg-grip):is(:hover, :focus-visible)::after {
+  background: var(--mint-border);
+}
+
+:is(.dbg-split, .dbg-between, .dbg-grip):focus-visible {
+  outline: 0;
+}
+
+.dbg-list,
+.dbg-details {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dbg-list {
+  container: dbg-list / inline-size;
+}
+
+/* How a step ended and how long it took matters more than whose it was. */
+@container dbg-list (max-width: 330px) {
+  .dbg-step-whose {
+    display: none;
+  }
+}
+
+.dbg-list-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.dbg-search {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dbg-filter-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-count {
+  flex: none;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-filter-menu {
+  position: absolute;
+  z-index: 6;
+  top: 38px;
+  right: 8px;
+  left: 8px;
+  max-height: calc(100% - 46px);
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-3);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.dbg-filter-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0 12px;
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.dbg-filter-group legend {
+  padding: 0 0 2px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.dbg-filter-group .tick {
+  min-width: 0;
+  min-height: 24px;
+}
+
+/* One who has a long name. */
+.dbg-filter-group .is-wide {
+  grid-column: 1 / -1;
+  max-width: 100%;
+}
+
+.dbg-tick-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-tick-count {
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-rows {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: 0;
+}
+
+.dbg-rows-room {
+  position: relative;
+}
+
+/* A step, in the list and wherever else one leads to another. */
+
+.dbg-step,
+.dbg-row {
+  --dbg-lane: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dbg-step {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  padding: 0 10px 0 calc(12px + var(--dbg-depth, 0) * 12px);
+  contain: strict;
+}
+
+.dbg-row {
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dbg-step:hover,
+.dbg-row:hover {
+  background: var(--surface-hover);
+}
+
+.dbg-step.is-picked {
+  background: var(--fill-on);
+}
+
+/* The keys belong to the picked step, also while the debugger itself has them. */
+:is(.dbg, .dbg-rows):focus-visible .dbg-step.is-picked {
+  box-shadow: inset 2px 0 0 var(--mint);
+}
+
+.dbg:focus-visible {
+  outline: 0;
+}
+
+:is(.dbg-step, .dbg-row).lane-models { --dbg-lane: var(--violet); }
+:is(.dbg-step, .dbg-row):is(.lane-tools, .lane-commands) { --dbg-lane: var(--mint); }
+:is(.dbg-step, .dbg-row).lane-approvals { --dbg-lane: var(--amber); }
+:is(.dbg-step, .dbg-row):is(.is-failed, .is-unknown) { --dbg-lane: var(--coral); }
+
+.depth-1 { --dbg-depth: 1; }
+.depth-2 { --dbg-depth: 2; }
+.depth-3 { --dbg-depth: 3; }
+.depth-4 { --dbg-depth: 4; }
+.depth-5 { --dbg-depth: 5; }
+.depth-6 { --dbg-depth: 6; }
+
+.dbg-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dbg-lane);
+}
+
+:is(.is-refused, .is-unknown, .is-stopped) > .dbg-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--dbg-lane);
+}
+
+/* A checkpoint has another shape: an agent can go on from there. */
+.is-checkpoint > .dbg-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0 -0.5px;
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+.dbg-checkpoint::before {
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+.dbg-step-title,
+.dbg-row-title {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.depth-0 > .dbg-step-title {
+  font-weight: 600;
+}
+
+.dbg-step-about,
+.dbg-row-about {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.is-code > .dbg-step-about,
+.dbg code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.dbg-step-took,
+.dbg-row-facts {
+  flex: none;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.is-failed, .is-unknown) > :is(.dbg-step-took, .dbg-row-facts) {
+  color: var(--coral);
+}
+
+/* The details */
+
+.dbg-tabs.dbg-tabs {
+  flex: none;
+  align-items: flex-end;
+  gap: 18px;
+  height: 40px;
+  padding: 0 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dbg-tabs .is-bad::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 2px 6px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+
+.dbg:not(.is-narrow) .dbg-tabs [data-tab="steps"] {
+  display: none;
+}
+
+.dbg-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 12px 14px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dbg-panel > .dbg-none {
+  padding: 0;
+}
+
+/* Narrow: the steps are one of the tabs */
+
+.dbg.is-narrow {
+  --dbg-names: 74px;
+}
+
+.dbg.is-narrow .dbg-below {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.dbg.is-narrow .dbg-split,
+.dbg.is-narrow .dbg-below:not(.is-at-list) .dbg-list,
+.dbg.is-narrow .is-at-list .dbg-panel {
+  display: none;
+}
+
+.dbg.is-narrow .dbg-details {
+  flex: 1 1 0;
+}
+
+.dbg.is-narrow .is-at-list .dbg-details {
+  flex: none;
+}
+
+.dbg.is-narrow .dbg-list {
+  flex: 1 1 0;
+  order: 1;
+}
+
+.dbg.is-narrow .dbg-lane-name {
+  padding-left: 10px;
+}
+
+.dbg.is-narrow .dbg-bar {
+  gap: 6px;
+  padding: 0 4px;
+}
+
+@container dbg (max-width: 470px) {
+  .dbg-tabs.dbg-tabs {
+    gap: 13px;
+    padding: 0 10px;
+  }
+
+  .dbg-bar > .dbg-time,
+  .dbg-tools > .dbg-speed,
+  .dbg-tools > .is-zoom {
+    display: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .conversation > .dbg.dbg {
+    width: calc(100% + 24px);
+    margin: -6px -12px 0;
+  }
+}
+
+/* What stands in the chat for the step at hand */
+
+.timeline .is-at-step {
+  border-radius: var(--r-2);
+  box-shadow: -8px 0 0 -6px var(--mint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbg-live.is-live::before {
+    animation: none;
+  }
+}

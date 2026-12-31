@@ -90,12 +90,12 @@ pub(crate) fn parse_repo_spec(raw: &str) -> Result<RepoSpec, String> {
     }
 
     // Local absolute or ~/ path
-    if trimmed.starts_with('/') || trimmed.starts_with("~/") {
-        let expanded = if let Some(rest) = trimmed.strip_prefix("~/") {
+    if trimmed.starts_with('/') || trimmed == "~" || trimmed.starts_with("~/") {
+        let expanded = if let Some(rest) = trimmed.strip_prefix('~') {
             let home = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .ok_or_else(|| "HOME is not set on this host.".to_owned())?;
-            home.join(rest)
+            home.join(rest.trim_start_matches('/'))
         } else {
             PathBuf::from(trimmed)
         };
@@ -103,7 +103,7 @@ pub(crate) fn parse_repo_spec(raw: &str) -> Result<RepoSpec, String> {
             .file_name()
             .and_then(|s| s.to_str())
             .and_then(sanitize_slug)
-            .ok_or_else(|| "Choose a specific project folder path.".to_owned())?;
+            .unwrap_or_else(|| "folder".to_owned());
         return Ok(RepoSpec::Local {
             path: expanded,
             slug,
@@ -199,19 +199,6 @@ fn projects_root_dir() -> Result<PathBuf, String> {
     Ok(home.join("projects"))
 }
 
-fn is_too_broad(canonical: &Path) -> bool {
-    if canonical.parent().is_none() {
-        return true;
-    }
-    if let Some(home) = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|h| std::fs::canonicalize(h).ok())
-    {
-        return canonical == home || home.starts_with(canonical);
-    }
-    false
-}
-
 fn probe_gh_auth() -> (bool, Option<String>) {
     let Ok(out) = command_with_git("gh").args(["auth", "status"]).output() else {
         return (false, None);
@@ -282,7 +269,7 @@ fn clone_into(clone_url: &str, dest: &Path, is_github: bool) -> Result<(), Strin
     }
     if dest.exists() {
         return Err(format!(
-            "Folder {} already exists and is not a Git repository.",
+            "Folder {} already exists and holds something else. To use it as it is, add it by its folder. To add this repository, move that folder away first.",
             dest.display()
         ));
     }
@@ -461,11 +448,11 @@ pub(crate) async fn add_project(
                     json!({ "error": format!("Folder does not exist: {}", path.display()) }),
                 );
             };
-            if !canon.is_dir() || is_too_broad(&canon) {
+            if !canon.is_dir() {
                 return json_response(
                     &state,
                     StatusCode::BAD_REQUEST,
-                    json!({ "error": "Choose a specific project directory (not / or your home folder)." }),
+                    json!({ "error": format!("Not a folder: {}", path.display()) }),
                 );
             }
             (canon, slug, None)
@@ -658,11 +645,11 @@ pub(crate) async fn activate_project(
             json!({ "error": format!("Project folder missing on disk: {}", bot.project_path) }),
         );
     };
-    if !canon.is_dir() || is_too_broad(&canon) {
+    if !canon.is_dir() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Invalid project directory." }),
+            json!({ "error": format!("Not a folder: {}", bot.project_path) }),
         );
     }
 

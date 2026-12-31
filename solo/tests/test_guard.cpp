@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 
 #include "check.hpp"
@@ -36,13 +37,13 @@ static std::string make_file(const std::string &path) {
   return path;
 }
 
-static int each_case(sv file, sv list, const std::function<void(Json, const std::string &)> &body) {
+static int each_case(sv file, sv list, const std::function<void(Json, const std::string &)> &body, sv cases = "cases") {
   auto text = read_file(cat({"../crates/recode-tape/tests/", file}));
   std::string held = text ? *text : "";
   auto doc = json_parse(held);
   CHECK(bool(doc));
   int seen = 0;
-  if (doc) (*doc)["cases"].each([&](Json one) {
+  if (doc) (*doc)[cases].each([&](Json one) {
     one[list].each([&](Json item) {
       body(one, item.str());
       seen++;
@@ -52,7 +53,7 @@ static int each_case(sv file, sv list, const std::function<void(Json, const std:
 }
 
 static void test_files_are_guarded_as_in_recode() {
-  int seen = each_case("recode-guarded-files-v1.json", "paths", [](Json one, const std::string &given) {
+  auto check = [](Json one, const std::string &given) {
     std::string path = placed(given), root = project;
     // The tools stay in the project, so what is elsewhere is reached only from a project there.
     if (path.starts_with(home + "/")) root = home;
@@ -61,8 +62,21 @@ static void test_files_are_guarded_as_in_recode() {
     Guard guard = relative ? guard_of(root, *relative) : Guard::none;
     bool refused = relative ? guard != Guard::none : relative.error().code == "guarded";
     CHECK_EQ(cat({given, ": ", refused ? "refuse" : "allow"}), cat({given, ": ", one["solo"].str()}));
-  });
-  CHECK(seen > 120);
+  };
+  CHECK(each_case("recode-guarded-files-v1.json", "paths", check) > 120);
+  CHECK(each_case("recode-guarded-files-v1.json", "paths", check, "home_cases") > 25);
+}
+
+// A command that names one of these is asked about, not refused: it is outside every other project.
+static void test_the_longer_list_is_for_the_tools_in_a_home_folder() {
+  std::string agent = home + "/Library/LaunchAgents/me.plist";
+  CHECK(guard_of(home, "Library/LaunchAgents/me.plist") == Guard::runs);
+  CHECK(guard_of(std::string(dir_name(home)), "home/Library/LaunchAgents/me.plist") == Guard::runs);
+  CHECK(guard_at(home, agent) == Guard::none);
+  CHECK(guard_of(home + "/Library", "LaunchAgents/me.plist") == Guard::none);
+  CHECK(kept_at_home(project).empty() && kept_at_home(home + "/code").empty());
+  auto kept = kept_at_home(home);
+  CHECK(std::find(kept.begin(), kept.end(), home + "/Library") != kept.end());
 }
 
 static void test_its_own_copies_of_a_project_are_not_guarded() {
@@ -150,6 +164,7 @@ int main() {
   setenv("HOME", home.c_str(), 1);
   for (const char *name : {"RECODE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"}) unsetenv(name);
   RUN(test_files_are_guarded_as_in_recode);
+  RUN(test_the_longer_list_is_for_the_tools_in_a_home_folder);
   RUN(test_its_own_copies_of_a_project_are_not_guarded);
   RUN(test_key_stores_are_hidden_as_in_recode);
   RUN(test_commands_are_answered_as_in_recode);

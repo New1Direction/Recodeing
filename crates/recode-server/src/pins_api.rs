@@ -127,7 +127,7 @@ fn max_pins_reached() -> Refusal {
 /// What is in the page that a pin is about, which is read as a preview shows it.
 fn page_of(project: &Path, target: &str) -> Option<String> {
     let asked = Path::new(target.trim_start_matches('/'));
-    String::from_utf8(preview_files::read(project, asked).ok()?).ok()
+    String::from_utf8(preview_files::read_for_the_person(project, asked).ok()?).ok()
 }
 
 fn extract_auto_landmarks(html: &str) -> Vec<String> {

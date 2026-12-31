@@ -101,11 +101,11 @@ fn tool_target_paths(input: &serde_json::Value) -> Vec<&str> {
 }
 
 /// It has ended, and so have the hooks that run after it.
-pub(crate) fn call_ended(rolling: &mut Option<Rolling>, effect: Effect) {
+pub(crate) fn call_ended(rolling: &mut Option<Rolling>, call: &str, effect: Effect) {
     if effect != Effect::ReadOnly
         && let Some(guard) = undo_guard(rolling)
     {
-        guard.call_ended();
+        guard.look_after(Some(call));
     }
 }
 
@@ -203,15 +203,26 @@ impl Agent {
         }
         let config = self.keep_rolling.clone();
         let want_lock = self.lock_tests || config.as_ref().is_some_and(|c| c.lock_tests);
+        // Nothing looks through all that the person has.
+        let is_wide = recode_ext::home_folder::wide(&self.root, Some(&self.home)).is_some();
         let undo_guard = if self.session.is_some() {
             let mut written = self.messages.iter().rev();
             let begins = written
                 .find(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person());
             let label = begins.map(Message::text).unwrap_or_default();
             self.undo_folder().ok().map(|folder| {
-                let guard = crate::turn_undo::TurnUndoGuard::capture(&self.root, &folder, &label);
-                match begins {
+                let look = match is_wide {
+                    true => crate::turn_undo::Look::NamedFiles,
+                    false => crate::turn_undo::Look::Project,
+                };
+                let guard =
+                    crate::turn_undo::TurnUndoGuard::capture_by(&self.root, &folder, &label, look);
+                let guard = match begins {
                     Some(message) => guard.for_message(message.id.as_str()),
+                    None => guard,
+                };
+                match &self.recorder {
+                    Some(recorder) => recorder.watch(guard),
                     None => guard,
                 }
             })
@@ -222,9 +233,15 @@ impl Agent {
             return Ok(None);
         }
         let test_lock = if want_lock {
-            let snap = crate::test_lock::TestLockSnapshot::capture(&self.root);
+            let snap = crate::test_lock::TestLockSnapshot::capture(&self.root, is_wide);
+            let only_here = match is_wide {
+                true => {
+                    " Your home folder is not looked through: files in the folders of it are not guarded."
+                }
+                false => "",
+            };
             on_update(Update::Notice(&format!(
-                "Test lock active: guarding {} existing test/verifier file(s) with SHA-256 integrity snapshots.",
+                "Test lock active: guarding {} existing test/verifier file(s) with SHA-256 integrity snapshots.{only_here}",
                 snap.locked_count()
             )));
             Some(snap)
@@ -274,13 +291,21 @@ impl Agent {
             guard.call_begins("the check");
         }
         let command = &config.command;
+        let since = self.recorder.as_ref().map(crate::recorder::Recorder::now);
         let check = if config.sandboxed {
-            let options = &self.execution;
-            check_run::in_sandbox(&self.root, command, timeout, options, Some(cancel)).await?
+            let options = recode_tools::ExecutionOptions {
+                network: self.command_network(),
+                ..self.execution.clone()
+            };
+            check_run::in_sandbox(&self.root, command, timeout, &options, Some(cancel)).await?
         } else {
             let allowed = &self.execution.env_allow;
             check_run::as_the_person(&self.root, command, timeout, allowed, Some(cancel)).await?
         };
+        if let Some(since) = since {
+            let how = (config.sandboxed, since, check.exit_code);
+            self.record(|recorder| recorder.checked(command, how));
+        }
         if let Some(guard) = &mut run.undo_guard {
             guard.call_ended();
         }

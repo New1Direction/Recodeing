@@ -19,7 +19,12 @@ pub(super) enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
     /// Show or choose how much the agent may do without asking, for the terminal and the dashboard.
-    Access { level: Option<access::Level> },
+    Access {
+        /// A level, or `network` for the commands of the folder you are in.
+        what: Option<access::What>,
+        /// With `network`: whether they may use it. They stay in the sandbox.
+        switch: Option<crate::folder_network::Switch>,
+    },
     /// Open a local, single-session browser dashboard for a normal conversation.
     Dashboard {
         /// Project to work in (defaults to the current directory).
@@ -31,7 +36,7 @@ pub(super) enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
-        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        /// Two models of two providers together (`opus+neon` or `neon+opus`).
         #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
         pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.
@@ -62,7 +67,7 @@ pub(super) enum Command {
         /// Model ID, or set RECODE_MODEL.
         #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
-        /// Cross-provider SOTA model pairing (`opus+neon` or `neon+opus`).
+        /// Two models of two providers together (`opus+neon` or `neon+opus`).
         #[arg(long, value_enum, conflicts_with_all = ["mock", "demo"])]
         pair: Option<PairPresetArg>,
         /// Use a local mock script instead of a provider.

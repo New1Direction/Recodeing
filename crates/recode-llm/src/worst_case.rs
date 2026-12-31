@@ -30,7 +30,7 @@
 //!   case can be held for it.
 
 use crate::caps::request_cost_micro_usd;
-use recode_core::{ModelCaps, ModelRequest, ServerTool, Usage};
+use recode_core::{Message, ModelCaps, ModelRequest, ServerTool, Tempo, Usage};
 
 /// The most tokens counted for one image. Providers bill images by pixel area, from a few
 /// hundred tokens to about five thousand.
@@ -43,18 +43,32 @@ pub const FRAMING_TOKENS: u64 = 16;
 /// Tokens allowed for the instructions a provider adds when tools are offered.
 pub const TOOL_PROMPT_TOKENS: u64 = 1_000;
 
+/// The cap on a reply of a run that has a limit and was given no other.
+pub const USUAL_OUTPUT: u32 = 8_192;
+
 /// The most input tokens `request` can count as: every byte of text a token, every image
 /// [`IMAGE_TOKEN_BOUND`], [`FRAMING_TOKENS`] for each system part and message, and
 /// [`TOOL_PROMPT_TOKENS`] when it offers tools.
 pub fn input_token_bound(request: &ModelRequest) -> u64 {
-    let (bytes, images) = crate::counted(request);
-    let parts = request.system.len().saturating_add(request.messages.len());
-    let framing = FRAMING_TOKENS.saturating_mul(u64::try_from(parts).unwrap_or(u64::MAX));
-    let offers_tools =
-        request.tools.iter().any(|tool| !tool.deferred) || !request.server_tools.is_empty();
+    let messages = request.messages.iter().map(message_token_bound);
+    messages.fold(frame_token_bound(request), u64::saturating_add)
+}
+
+/// What one message of a request adds to [`input_token_bound`].
+pub fn message_token_bound(message: &Message) -> u64 {
+    let (bytes, images) = crate::counted_message(message);
     bytes
         .saturating_add(images.saturating_mul(IMAGE_TOKEN_BOUND))
-        .saturating_add(framing)
+        .saturating_add(FRAMING_TOKENS)
+}
+
+/// What `request` has of [`input_token_bound`] without its messages: its instructions and its tools.
+pub fn frame_token_bound(request: &ModelRequest) -> u64 {
+    let parts = u64::try_from(request.system.len()).unwrap_or(u64::MAX);
+    let offers_tools =
+        request.tools.iter().any(|tool| !tool.deferred) || !request.server_tools.is_empty();
+    crate::counted_frame(request)
+        .saturating_add(FRAMING_TOKENS.saturating_mul(parts))
         .saturating_add(if offers_tools { TOOL_PROMPT_TOKENS } else { 0 })
 }
 
@@ -85,10 +99,35 @@ pub fn worst_case_cost_micro_usd(
         uses => uses.saturating_mul(caps.context_window?),
     };
     let input = input_token_bound(request).saturating_add(results);
+    let tokens = (input, request.max_output_tokens);
+    dearest(model, caps, tokens, uses, request.tempo)
+}
+
+/// [`worst_case_cost_micro_usd`] of a request that nobody has put together yet: at most `input` tokens, a reply that is
+/// capped at `output`, and no server tools.
+pub fn worst_case_of(
+    model: &str,
+    caps: &ModelCaps,
+    input: u64,
+    output: u32,
+    tempo: Tempo,
+) -> Option<u64> {
+    dearest(model, caps, (input, output), 0, tempo)
+}
+
+/// The price of `input` tokens at their dearest rate, of the longest reply when `output` is asked for at most, and of
+/// `uses` of server tools.
+fn dearest(
+    model: &str,
+    caps: &ModelCaps,
+    (input, output): (u64, u32),
+    uses: u64,
+    tempo: Tempo,
+) -> Option<u64> {
     let longest_reply = if caps.ignores_output_cap {
         caps.max_output_tokens?
     } else {
-        request.max_output_tokens
+        output
     };
     let output = Some(u64::from(longest_reply));
     let web_searches = Some(uses);
@@ -102,19 +141,23 @@ pub fn worst_case_cost_micro_usd(
         input: Some(0),
         output,
         cache_write: Some(input),
+        // The provider can choose the longer lifetime. Reserve it before admitting a call.
+        cache_creation: Some(recode_core::model::CacheCreation {
+            ephemeral_5m_input_tokens: 0,
+            ephemeral_1h_input_tokens: input,
+        }),
         web_searches,
         ..Usage::default()
     };
     let price_model = caps.price_lookup_model(model);
-    let price =
-        |usage: &Usage| request_cost_micro_usd(price_model, caps.price, usage, request.tempo);
+    let price = |usage: &Usage| request_cost_micro_usd(price_model, caps.price, usage, tempo);
     Some(price(&fresh)?.max(price(&written)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recode_core::content::{Block, ImageSource};
+    use recode_core::content::{Block, ImageSource, Origin};
     use recode_core::model::Price;
     use recode_core::tool::Effect;
     use recode_core::{Channel, Message, ModelCaps, Tempo, ToolSpec};
@@ -181,6 +224,14 @@ mod tests {
     }
 
     #[test]
+    fn one_hour_writes_fit_under_the_reserved_ceiling() {
+        let model = "claude-fable-5-2";
+        let req = request(10, 10, 25);
+        let worst = worst_case_cost_micro_usd(model, &crate::caps::caps(model), &req);
+        assert_eq!(worst, Some(input_token_bound(&req) * 16 + 25 * 40));
+    }
+
+    #[test]
     fn the_worst_case_prices_the_input_at_its_dearest_rate_and_the_whole_output_cap() {
         // 4,032 input tokens as cache writes at $3.75, dearer than fresh input at $3: 15,120.
         // 500 output tokens at $15: 7,500.
@@ -188,6 +239,61 @@ mod tests {
             worst_case_cost_micro_usd("no-such-model", &priced(PRICE), &request(1_000, 3_000, 500)),
             Some(22_620)
         );
+    }
+
+    #[test]
+    fn the_parts_of_a_request_count_as_much_as_all_of_it() {
+        let mut request = request(1_000, 3_000, 1);
+        request.tools.push(ToolSpec::builtin(
+            "read_file",
+            "Read a file.",
+            json!({ "type": "object" }),
+            Effect::ReadOnly,
+        ));
+        let mut reply = Message::assistant(vec![Block::text("short")]);
+        reply.origin = Some(Origin {
+            family: "anthropic".into(),
+            model: "no-such-model".into(),
+            wire: json!([{ "type": "text", "text": "what the provider gets back is longer" }]),
+        });
+        request.messages.push(reply);
+        request
+            .messages
+            .push(Message::user_blocks(vec![Block::Image {
+                source: ImageSource::Url {
+                    url: "https://example.com/picture.png".into(),
+                },
+            }]));
+        let messages: u64 = request.messages.iter().map(message_token_bound).sum();
+        assert_eq!(
+            input_token_bound(&request),
+            frame_token_bound(&request) + messages
+        );
+        let without = ModelRequest {
+            messages: Vec::new(),
+            ..request.clone()
+        };
+        assert_eq!(frame_token_bound(&request), input_token_bound(&without));
+    }
+
+    #[test]
+    fn a_request_that_is_not_there_yet_can_cost_as_much_as_one_of_its_size() {
+        let request = request(1_000, 3_000, 500);
+        let uncapped = ModelCaps {
+            max_output_tokens: Some(8_000),
+            ignores_output_cap: true,
+            ..priced(PRICE)
+        };
+        for caps in [priced(PRICE), uncapped] {
+            let whole = worst_case_cost_micro_usd("no-such-model", &caps, &request);
+            let tokens = input_token_bound(&request);
+            let planned = worst_case_of("no-such-model", &caps, tokens, 500, Tempo::Steady);
+            assert!(whole.is_some());
+            assert_eq!(planned, whole);
+        }
+        let unpriced = ModelCaps::default();
+        let planned = worst_case_of("no-such-model", &unpriced, 10, 10, Tempo::Steady);
+        assert_eq!(planned, None);
     }
 
     #[test]

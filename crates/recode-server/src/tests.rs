@@ -6,6 +6,7 @@ mod climb;
 mod commands;
 mod field;
 mod files;
+mod home_folder;
 mod models;
 mod page_files;
 mod parity;
@@ -20,8 +21,9 @@ use crate::routes::router;
 use crate::shared::{ThemeSelection, default_agent_run_semaphore, default_http_client};
 use crate::{
     DashboardConfig, SessionIntro, Shared, automations_api, changes_api, chatgpt_api,
-    claude_agent_api, cli_api, cloud_auth, field_api, gemini_agent_api, permissions_api,
-    sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run, wallpaper_api, worktree_api,
+    claude_agent_api, cli_api, cloud_auth, debugger_api, field_api, gemini_agent_api,
+    permissions_api, sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run,
+    wallpaper_api, worktree_api,
 };
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -85,6 +87,7 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         }),
         last_route: std::sync::Mutex::new(None),
         files_gate: changes_api::FilesGate::default(),
+        debugger: debugger_api::Debugger::default(),
         permission_state: std::sync::Mutex::new(permissions_api::PermissionState::at_start(
             "ask", "required",
         )),
@@ -100,9 +103,12 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
         uphill_runs: uphill_run::UphillRuns::default(),
         dirs_override: None,
+        home_override: None,
         chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+        // Off, also for a live state: no test may reach a provider. One that asks turns it on.
+        model_lists: crate::model_lists_api::ModelLists::for_mode("test"),
         trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
         agent_run_semaphore: default_agent_run_semaphore(),
         http_client: default_http_client(),
@@ -131,17 +137,26 @@ pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
 }
 
 pub(crate) async fn spawn_test_server(
-    mut state: Shared,
+    state: Shared,
 ) -> (String, String, tokio::task::JoinHandle<()>) {
+    let (_, origin, handle) = serve_test_state(state).await;
+    (origin, "secret".into(), handle)
+}
+
+/// The same for a test that looks into the dashboard while it runs.
+pub(crate) async fn serve_test_state(
+    mut state: Shared,
+) -> (Arc<Shared>, String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let host = format!("127.0.0.1:{}", addr.port());
     let origin = format!("http://{host}");
     state.host = host;
     state.origin = origin.clone();
-    let app = router(Arc::new(state));
+    let state = Arc::new(state);
+    let app = router(state.clone());
     let handle = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (origin, "secret".into(), handle)
+    (state, origin, handle)
 }

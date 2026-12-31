@@ -16,6 +16,24 @@ pub(super) const FIXED: [(&str, &str); 8] = [
     ("TERM", "dumb"),
 ];
 
+/// Without the network a package manager tries again for up to a minute, and some say nothing meanwhile. With
+/// these it stops at the first failure, and the booth's note says why (see `super::booth_hint`).
+const NO_RETRIES: [&str; 4] = [
+    "npm_config_fetch_retries",
+    "PIP_RETRIES",
+    "CARGO_NET_RETRY",
+    "UV_HTTP_RETRIES",
+];
+
+/// Have package managers stop at once, except where the person passes a number of their own.
+pub(super) fn stop_retries(env: &mut Vec<(OsString, OsString)>) {
+    for name in NO_RETRIES {
+        if !super::tool_cache::is_set(env, name) {
+            env.push((name.into(), "0".into()));
+        }
+    }
+}
+
 /// Whether the variable `name` makes the loader put code into every program that starts.
 pub(super) fn loads_code(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
@@ -111,6 +129,33 @@ fn find_executable_in_path(path_var: &std::ffi::OsStr, binary: &str) -> Option<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_managers_stop_at_once_unless_the_person_says_how_often() {
+        let mut env = vec![
+            ("PATH".into(), "/bin".into()),
+            ("PIP_RETRIES".into(), "3".into()),
+            // npm reads its variables in any case.
+            ("NPM_CONFIG_FETCH_RETRIES".into(), "2".into()),
+        ];
+
+        stop_retries(&mut env);
+
+        let env: Vec<_> = env
+            .iter()
+            .map(|(name, value)| format!("{}={}", name.display(), value.display()))
+            .collect();
+        assert_eq!(
+            env,
+            [
+                "PATH=/bin",
+                "PIP_RETRIES=3",
+                "NPM_CONFIG_FETCH_RETRIES=2",
+                "CARGO_NET_RETRY=0",
+                "UV_HTTP_RETRIES=0",
+            ]
+        );
+    }
 
     #[test]
     fn a_command_is_given_a_temp_folder_when_the_environment_names_none() {

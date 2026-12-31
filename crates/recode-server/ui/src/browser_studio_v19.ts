@@ -1,10 +1,9 @@
 /**
- * Browser Studio (`?mode=web` / `/Recodeing/app/`) interactive handlers for v1.9 Studio surfaces:
- * Zero-Repo New App + Live Blob Preview + Built-In RecodeDB, 5-Chapter File Tour, remote agents,
- * QR Phone Pairing preview, Live Multiplayer Rooms, Behavioral Pins, Bake-Off, Lessons,
- * and 1-Click Ship preflight. Zero eval, strict CSP safe.
+ * What the browser version of the page (`/Recodeing/app/`) answers for the app that is made in it: a new app with its
+ * preview and data, the walk through the changes and the checks. What needs Recodeing on a computer says so.
  */
 
+import { changedFiles } from "./browser_changes";
 import {
   getMountedFolderInfo,
   mountRealLocalFolder,
@@ -19,8 +18,8 @@ export interface StudioV19Context {
   readonly method: string;
   readonly body: Record<string, any>;
   syncOpfs(): Promise<void>;
+  replaceOpfs(): Promise<void>;
   setProjectName(name: string): void;
-  getProjectName(): string;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -40,40 +39,19 @@ const appDb: AppDbState = {
   slug: "studio-app",
   collections: {
     tasks: [
-      { id: "tsk-1", title: "Scaffold zero-repo app in Browser Studio", done: true },
-      { id: "tsk-2", title: "Try Tap-to-Edit & inspect Built-In App DB", done: false },
+      { id: "tsk-1", title: "Make a first app", done: true },
+      { id: "tsk-2", title: "Press a part of the app and say what to change", done: false },
     ],
   },
   kv: { theme: "obsidian", mode: "browser-studio" },
 };
 
 let currentPreviewBlobUrl: string | null = null;
-const orbs: Array<Record<string, any>> = [
-  {
-    id: "orb-demo-01",
-    title: "Harden TTL cache & verify regression pins",
-    driver: "fly",
-    status: "READY",
-    branch: "recode/orb-ttl-cache",
-    spend_cap_usd: 5,
-    close_laptop_safe: true,
-    logs: "[orb-demo-01] Imported dirty-tree git bundle (0 working-tree mutations)\n[orb-demo-01] Running sandboxed verification suite...\n[orb-demo-01] 14/14 checks passed · Spend $0.08 / $5.00 cap.",
-  },
-];
-const orbTriggers: Array<Record<string, any>> = [];
-let orbDefaultDriver = "auto";
-
-let phoneBridgeActive = false;
-let phoneTicketActive = false;
-let phoneDevices: Array<{ id: string; label: string; remote_ip: string }> = [];
-
-const rooms: Array<Record<string, any>> = [];
 const pins: Array<Record<string, any>> = [];
-const bakeoffs: Array<Record<string, any>> = [];
 const lessons: Array<Record<string, any>> = [
   {
     id: "les-1",
-    rule: "Keep commands inside the OS sandbox (--booth required) and verify Behavioral Pins before shipping.",
+    rule: "Run commands in the sandbox only, and look at every check before the app is published.",
     scope: "workspace",
     verified: true,
   },
@@ -157,11 +135,15 @@ function buildRecodeDbShimScript(slug: string): string {
     const id = el.id ? "#" + el.id : "";
     const cls = el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "";
     window.parent.postMessage({
-      type: "recode-tap-comment",
+      type: "recode-element-picked",
       selector: tag + id + cls,
       text: (el.textContent || "").trim().slice(0, 90)
     }, "*");
   }, true);
+  // Without the file and line: all files of the app are one page here, so the browser would name a line that is in none.
+  const tell = (kind, message) => window.parent.postMessage({ type: "recode-runtime-error", entry: { kind, message: String(message) } }, "*");
+  window.addEventListener("error", (ev) => { if (ev.message) tell("uncaught_error", ev.message); });
+  window.addEventListener("unhandledrejection", (ev) => tell("unhandled_rejection", ev.reason?.message || ev.reason));
 })();
 </script>`;
 }
@@ -171,22 +153,22 @@ function buildPreviewBlob(mod: any, slug: string): string {
   const byPath = new Map(files.map((f) => [f.path, f.content]));
   let html =
     byPath.get("index.html") ||
-    `<!doctype html><html><body style="background:#0b0c10;color:#eceef2;font-family:system-ui;padding:24px"><h1>${slug}</h1><p>Edit index.html in Files or Chat and click ↻ to preview.</p></body></html>`;
+    `<!doctype html><html><body style="background:#0b0c10;color:#eceef2;font-family:system-ui;padding:24px"><h1>${slug}</h1><p>There is no index.html yet. Write one under Files, or ask for one in the chat.</p></body></html>`;
   const css = byPath.get("styles.css") || byPath.get("style.css") || "";
   const js = byPath.get("app.js") || byPath.get("main.js") || "";
   if (css) {
     html = html.replace(/<link[^>]+href=["']\.?\/?styles?\.css["'][^>]*>/gi, "");
-    html = html.replace("</head>", `<style>${css}</style></head>`);
+    html = html.replace("</head>", () => `<style>${css}</style></head>`);
   }
-  html = html.replace(/<script[^>]+src=["']\/?recode-app-sdk\.js["'][^>]*><\/script>/gi, "");
+  // The app's scripts use its data at once, so it is there before them.
   const shim = buildRecodeDbShimScript(slug);
+  const sdk = /<script[^>]+src=["']\/?recode-app-sdk\.js["'][^>]*><\/script>/i;
+  if (sdk.test(html)) html = html.replace(sdk, () => shim);
+  else if (html.includes("<head>")) html = html.replace("<head>", () => `<head>${shim}`);
+  else html = html.replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + shim);
   if (js) {
     html = html.replace(/<script[^>]+src=["']\.?\/?(?:app|main)\.js["'][^>]*><\/script>/gi, "");
-    html = html.replace("</body>", `${shim}<script>${js}</script></body>`);
-  } else if (html.includes("</body>")) {
-    html = html.replace("</body>", `${shim}</body>`);
-  } else {
-    html += shim;
+    html = html.replace("</body>", () => `<script>${js}</script></body>`);
   }
   if (currentPreviewBlobUrl) {
     try { URL.revokeObjectURL(currentPreviewBlobUrl); } catch {}
@@ -197,7 +179,7 @@ function buildPreviewBlob(mod: any, slug: string): string {
 
 function scaffoldStarterApp(mod: any, title: string, idea: string, slug: string): void {
   const safeTitle = title.replace(/[<>&"]/g, "");
-  const safeIdea = (idea || "Full-stack app powered by RecodeDB").replace(/[<>&"]/g, "");
+  const safeIdea = (idea || "A list to start from").replace(/[<>&"]/g, "");
   const indexHtml = `<!doctype html>
 <html lang="en">
 <head>
@@ -211,15 +193,15 @@ function scaffoldStarterApp(mod: any, title: string, idea: string, slug: string)
   <main class="shell">
     <header class="top">
       <div>
-        <span class="eyebrow">Built in Recodeing App Studio · RecodeDB Live</span>
+        <span class="eyebrow">Made with Recodeing</span>
         <h1>${safeTitle}</h1>
         <p class="sub">${safeIdea}</p>
       </div>
       <span class="pill" id="count-pill">0 items</span>
     </header>
     <form id="add-form" class="bar">
-      <input id="item-input" placeholder="Add an item stored in RecodeDB…" required />
-      <button type="submit">Add Item →</button>
+      <input id="item-input" aria-label="New item" placeholder="Water the plants" required />
+      <button type="submit">Add item</button>
     </form>
     <section id="list" class="list" aria-live="polite"></section>
   </main>
@@ -260,7 +242,7 @@ async function render() {
     label.textContent = item.title;
     const toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.textContent = item.done ? "Undo" : "Complete ✓";
+    toggle.textContent = item.done ? "Not done" : "Done";
     toggle.addEventListener("click", async () => {
       await col.update(item.id, { done: !item.done });
       await render();
@@ -287,62 +269,66 @@ void render();
   mod.ws_write_file("app.js", appJs);
 }
 
-function makeQrSvgDataUrl(seed: string): string {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  const n = 25;
-  const cells: string[] = [];
-  const inFinder = (r: number, c: number, fr: number, fc: number) =>
-    r >= fr && r < fr + 7 && c >= fc && c < fc + 7;
-  const finderOn = (r: number, c: number, fr: number, fc: number) => {
-    const dr = r - fr;
-    const dc = c - fc;
-    return dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
-  };
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      let on = false;
-      if (inFinder(r, c, 0, 0)) on = finderOn(r, c, 0, 0);
-      else if (inFinder(r, c, 0, n - 7)) on = finderOn(r, c, 0, n - 7);
-      else if (inFinder(r, c, n - 7, 0)) on = finderOn(r, c, n - 7, 0);
-      else if ((r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8)) on = false;
-      else {
-        h ^= (h << 13) >>> 0;
-        h ^= h >>> 17;
-        h ^= (h << 5) >>> 0;
-        on = (h & 1) === 1;
-      }
-      if (on) cells.push(`<rect x="${(c + 2) * 8}" y="${(r + 2) * 8}" width="8" height="8" rx="1.2" fill="#0b0c10"/>`);
-    }
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 232" width="232" height="232"><rect width="232" height="232" rx="14" fill="#ffffff"/>${cells.join("")}</svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-function classifyChapter(path: string): { order: number; chapter: string } {
+/** The part of the app that a file belongs to, in the order in which a reader needs them. */
+function chapterOf(path: string): { order: number; chapter: string; narrative: string } {
   const low = path.toLowerCase();
-  if (low.includes("test") || low.includes("spec")) return { order: 4, chapter: "4. Tests & Proofs" };
+  if (low.includes("test") || low.includes("spec")) return { order: 4, chapter: "Its tests", narrative: "What is checked." };
   if (low.endsWith(".toml") || low.endsWith(".json") || low.endsWith(".yml") || low.endsWith(".md")) {
-    return { order: 5, chapter: "5. Config & Build" };
+    return { order: 5, chapter: "Settings and notes", narrative: "What is set, and what is written down." };
   }
   if (low.endsWith(".html") || low.endsWith(".css") || low.includes("ui/")) {
-    return { order: 3, chapter: "3. UI & Wiring" };
+    return { order: 3, chapter: "What it shows", narrative: "What people see of the app." };
   }
   if (low.includes("main.") || low.includes("index.") || low.includes("server.") || low.includes("api")) {
-    return { order: 1, chapter: "1. Entrypoints & Contracts" };
+    return { order: 1, chapter: "Where it starts", narrative: "What runs or opens first." };
   }
-  return { order: 2, chapter: "2. Core Logic" };
+  return { order: 2, chapter: "What it does", narrative: "What the change does." };
 }
+
+/** Looks whether a page keeps its text. No command runs here, so a check with one stays as it is: not looked at. */
+function lookAt(pin: Record<string, any>, mod: any): void {
+  if (pin.kind !== "web_dom") {
+    pin.last_passed = null;
+    pin.last_detail = "The browser version does not run this command. Recodeing on your computer does.";
+    return;
+  }
+  const page = listFiles(mod).find((f) => f.path === pin.target);
+  const missing = pin.must_contain.filter((text: string) => !page?.content.includes(text));
+  pin.last_passed = Boolean(page) && missing.length === 0;
+  pin.last_detail = !page ? `There is no ${pin.target}.` : missing.length > 0 ? `${pin.target} does not have: ${missing.join(", ")}` : `${pin.target} has what it should.`;
+}
+
+/** What the page cannot do without Recodeing on a computer, and what it says to somebody who asks for it. */
+const NEEDS_A_COMPUTER: ReadonlyArray<readonly [string, string]> = [
+  ["/api/visual/audit", "The browser version does not look through the app by itself. What goes wrong while you use the app shows under it."],
+  ["/api/visual/url-blueprint", "The browser version cannot read other pages. Recodeing on your computer can."],
+  ["/api/orbs", "Remote agents start from Recodeing on your computer. The browser version has none."],
+  ["/api/phone-pair", "A phone connects to Recodeing on your computer. The browser version has nothing to connect to."],
+  ["/api/multiplayer/rooms", "This page runs only in your browser, so others cannot open it. Share from Recodeing on your computer."],
+  ["/api/bakeoff", "Two versions side by side need Recodeing on your computer. The browser version makes one at a time."],
+  ["/api/ship/", "An app can be published from the Recodeing app, or from the page that recode dashboard opens."],
+];
+
+/** What there is of these things here: nothing. */
+const NOTHING: Readonly<Record<string, Record<string, unknown>>> = {
+  "/api/orbs/status": { active_count: 0, config: { default_driver: "auto" }, drivers: { fly: { ready: false }, ssh_docker: { ready: false }, hosted_fleet: { ready: false }, local_orb: { ready: false } } },
+  "/api/orbs": { orbs: [], triggers: [] },
+  "/api/phone-pair": { active: false, ticket_active: false, candidates: [], qr_data_urls: {}, paired_devices: [], pending_prompts: 0 },
+  "/api/phone-pair/inbox": { prompts: [] },
+  "/api/multiplayer/rooms": { rooms: [] },
+  "/api/bakeoff": { bakeoffs: [] },
+};
 
 export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<Response | null> {
   const { mod, pathname, method, body } = ctx;
 
+  if (method === "GET" && NOTHING[pathname]) return json({ ok: true, ...NOTHING[pathname] });
+  const why = NEEDS_A_COMPUTER.find(([route]) => pathname === route || pathname.startsWith(route.endsWith("/") ? route : `${route}/`))?.[1];
+  if (why) return json({ ok: false, error: "needs_a_computer", message: why }, 400);
+
   if (pathname === "/api/apps/create" && method === "POST") {
-    const rawName = String(body.name || body.idea || "Studio Web App").trim();
-    const title = rawName.slice(0, 44) || "Studio Web App";
+    const rawName = String(body.name || body.idea || "My app").trim();
+    const title = rawName.slice(0, 44) || "My app";
     const slug =
       title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "studio-app";
     appDb.slug = slug;
@@ -376,7 +362,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
         const written = await syncAllWasmToMountedDisk(mod);
         return json({ ok: true, written, ...getMountedFolderInfo() });
       }
-      const mounted = await mountRealLocalFolder(mod, ctx.syncOpfs, ctx.setProjectName);
+      const mounted = await mountRealLocalFolder(mod, ctx.replaceOpfs, ctx.setProjectName);
       return json({ ...mounted, ...getMountedFolderInfo() }, mounted.ok ? 200 : 400);
     }
     return json({ ok: true, ...getMountedFolderInfo() });
@@ -418,216 +404,38 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
     return json({ ok: true, errors: [] });
   }
 
-  if (pathname === "/api/visual/audit" && method === "POST") {
-    const files = listFiles(mod);
-    return json({
-      ok: true,
-      viewport: body.viewport || "desktop",
-      passed: true,
-      runtime_error_count: 0,
-      summary: `Verified ${files.length} Browser Studio file(s) with 0 uncaught runtime or console errors.`,
-    });
-  }
-
-  if (pathname === "/api/visual/url-blueprint" && method === "POST") {
-    const url = String(body.url || "https://example.com").trim();
-    return json({
-      ok: true,
-      url,
-      blueprint: `Visual Blueprint (${url}): Dark #0b0c10 surface, Space Grotesk headings, 2-column feature grid, and sticky glass header.`,
-    });
-  }
-
-  if (pathname === "/api/orbs/status") {
-    return json({
-      ok: true,
-      active_count: orbs.filter((o) => o.status === "RUNNING").length,
-      config: { default_driver: orbDefaultDriver },
-      drivers: {
-        fly: { ready: true },
-        ssh_docker: { ready: true },
-        hosted_fleet: { ready: false },
-        local_orb: { ready: true },
-      },
-    });
-  }
-
-  if (pathname === "/api/orbs") {
-    return json({ ok: true, orbs, triggers: orbTriggers });
-  }
-
-  if (pathname === "/api/orbs/launch" && method === "POST") {
-    const prompt = String(body.prompt || "Remote agent task").trim();
-    const id = `orb-${Math.random().toString(36).slice(2, 7)}`;
-    const slug = prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "task";
-    const driver = String(body.driver || "auto") === "auto" ? "fly" : String(body.driver);
-    const orb = {
-      id,
-      title: prompt.slice(0, 64),
-      driver,
-      status: "RUNNING",
-      branch: `recode/orb-${slug}`,
-      spend_cap_usd: Number(body.spend_cap_usd || 5),
-      close_laptop_safe: driver !== "local_orb",
-      logs: `[${id}] Exported dirty-tree git bundle from Browser Studio preview\n[${id}] Booted isolated ${driver} remote agent with $${Number(body.spend_cap_usd || 5).toFixed(2)} Spend Fuse\n[${id}] Executing task in sandboxed worktree...`,
-    };
-    orbs.unshift(orb);
-    return json({ ok: true, orb });
-  }
-
-  if (pathname.startsWith("/api/orbs/") && pathname.endsWith("/logs")) {
-    const id = decodeURIComponent(pathname.slice("/api/orbs/".length, -"/logs".length));
-    const hit = orbs.find((o) => o.id === id);
-    return json({ ok: true, logs: hit?.logs || "No logs recorded." });
-  }
-
-  if (pathname.startsWith("/api/orbs/") && pathname.endsWith("/sync") && method === "POST") {
-    const id = decodeURIComponent(pathname.slice("/api/orbs/".length, -"/sync".length));
-    const hit = orbs.find((o) => o.id === id);
-    if (hit) hit.status = "SYNCED";
-    return json({ ok: true, tour_range: "working" });
-  }
-
-  if (pathname.startsWith("/api/orbs/") && pathname.endsWith("/stop") && method === "POST") {
-    const id = decodeURIComponent(pathname.slice("/api/orbs/".length, -"/stop".length));
-    const hit = orbs.find((o) => o.id === id);
-    if (hit) hit.status = "STOPPED";
-    return json({ ok: true });
-  }
-
-  if (pathname === "/api/orbs/triggers" && method === "POST") {
-    const trig = {
-      id: `trg-${Math.random().toString(36).slice(2, 7)}`,
-      kind: String(body.kind || "github_issues"),
-      filter: String(body.filter || "label:recode"),
-      driver: String(body.driver || "fly"),
-      spend_cap_usd: Number(body.spend_cap_usd || 5),
-    };
-    orbTriggers.unshift(trig);
-    return json({ ok: true, trigger: trig });
-  }
-
-  if (pathname.startsWith("/api/orbs/triggers/") && method === "DELETE") {
-    const id = decodeURIComponent(pathname.slice("/api/orbs/triggers/".length));
-    const idx = orbTriggers.findIndex((t) => t.id === id);
-    if (idx >= 0) orbTriggers.splice(idx, 1);
-    return json({ ok: true });
-  }
-
-  if (pathname === "/api/orbs/config" && method === "POST") {
-    if (body.default_driver) orbDefaultDriver = String(body.default_driver);
-    return json({ ok: true });
-  }
-
-  if (pathname === "/api/phone-pair") {
-    if (method === "POST") {
-      phoneBridgeActive = true;
-      phoneTicketActive = true;
-    } else if (method === "DELETE") {
-      phoneBridgeActive = false;
-      phoneTicketActive = false;
-      phoneDevices = [];
-    }
-    const tsUrl = "https://macbook.tailnet.ts.net:7891/pair/browser-preview-ticket";
-    const lanUrl = "http://192.168.1.42:7891/pair/browser-preview-ticket";
-    return json({
-      ok: true,
-      active: phoneBridgeActive,
-      ticket_active: phoneTicketActive,
-      selected_url: tsUrl,
-      candidates: [
-        { kind: "tailscale", label: "Tailscale MagicDNS (Preview)", pair_url: tsUrl },
-        { kind: "lan", label: "Same Wi-Fi · LAN (Preview)", pair_url: lanUrl },
-      ],
-      qr_data_urls: {
-        [tsUrl]: makeQrSvgDataUrl(tsUrl),
-        [lanUrl]: makeQrSvgDataUrl(lanUrl),
-      },
-      paired_devices: phoneDevices,
-      pending_prompts: 0,
-    });
-  }
-
-  if (pathname === "/api/phone-pair/inbox") {
-    return json({ ok: true, prompts: [] });
-  }
-
-  if (pathname.startsWith("/api/phone-pair/devices/") && method === "DELETE") {
-    const id = decodeURIComponent(pathname.slice("/api/phone-pair/devices/".length));
-    phoneDevices = phoneDevices.filter((d) => d.id !== id);
-    return json({ ok: true });
-  }
-
   if (pathname === "/api/changes/tour/ranges") {
     return json({
       ok: true,
-      presets: [{ id: "working", label: "Working Tree (Browser OPFS)" }],
+      presets: [{ id: "working", label: "What changed here" }],
     });
   }
 
   if (pathname === "/api/changes/tour" && method === "POST") {
-    const diff = JSON.parse(mod.ws_diff_json());
-    const changed = Array.isArray(diff?.changed_files) ? diff.changed_files : [];
-    const source = changed.length > 0
-      ? changed.map((f: any) => ({
-          path: String(f.path),
-          added: Number(f.additions || 0),
-          removed: Number(f.deletions || 0),
-          diff: String(f.diff || ""),
-        }))
-      : listFiles(mod).map((f) => ({
-          path: f.path,
-          added: f.content.split("\n").length,
-          removed: 0,
-          diff: f.content.split("\n").slice(0, 28).map((l) => `+${l}`).join("\n"),
-        }));
-    const sorted = source
-      .map((item: any) => ({ ...item, ...classifyChapter(item.path) }))
-      .sort((a: any, b: any) => a.order - b.order || a.path.localeCompare(b.path));
-    const steps = sorted.map((s: any, idx: number) => ({
-      step: idx + 1,
-      total: sorted.length,
-      chapter: s.chapter,
-      path: s.path,
-      added: s.added,
-      removed: s.removed,
-      anchor_line: 1,
-      rationale: `Architectural stop in ${s.chapter} (${s.path}).`,
-      diff: s.diff,
-    }));
-    return json({
-      ok: true,
-      range: String(body.range || "working"),
-      summary: `Ordered ${steps.length} workspace file(s) into 5 architectural review chapters.`,
-      steps,
+    const changed = changedFiles(mod);
+    // Without a change there is still something to read: how each file begins, which is not shown as new.
+    const beginnings = (): typeof changed => listFiles(mod).map(({ path, content }) => {
+      const lines = content.split("\n").slice(0, 28).map((line) => ` ${line}`);
+      const header = `@@ -1,${lines.length} +1,${lines.length} @@`;
+      return { path, status: "M", added: 0, removed: 0, untracked: false, truncated: false, diff: "", hunks: [{ index: 0, header, added: 0, removed: 0, lines }] };
     });
-  }
-
-  if (pathname === "/api/multiplayer/rooms") {
-    if (method === "POST") {
-      const id = `room-${Math.random().toString(36).slice(2, 8)}`;
-      const room = {
-        id,
-        title: ctx.getProjectName(),
-        range: String(body.range || "working"),
-        permission: String(body.permission || "co_steer"),
-        peer_count: 1,
-        share_path: `${location.pathname}?mode=web#room=${id}`,
-        pending_steers: [],
-      };
-      rooms.unshift(room);
-      return json({ ok: true, room });
-    }
-    return json({ ok: true, rooms });
-  }
-
-  if (pathname.startsWith("/api/multiplayer/rooms/")) {
-    if (method === "DELETE") {
-      const id = decodeURIComponent(pathname.slice("/api/multiplayer/rooms/".length));
-      const idx = rooms.findIndex((r) => r.id === id);
-      if (idx >= 0) rooms.splice(idx, 1);
-    }
-    return json({ ok: true });
+    const steps = (changed.length > 0 ? changed : beginnings())
+      .map((file) => ({ file, ...chapterOf(file.path) }))
+      .sort((a, b) => a.order - b.order || a.file.path.localeCompare(b.file.path))
+      .map(({ file, chapter, narrative }, index) => ({
+        ...file,
+        step: index + 1,
+        chapter,
+        anchor_line: 1,
+        headline: file.path.slice(file.path.lastIndexOf("/") + 1),
+        narrative: changed.length > 0 ? narrative : "How this file begins.",
+        symbols: [],
+        risks: [],
+      }));
+    const overview = changed.length > 0
+      ? `${steps.length === 1 ? "1 file" : `${steps.length} files`} changed. They stand in the order in which the app uses them, its tests and settings last.`
+      : "Nothing has changed yet. This is how each file of the app begins.";
+    return json({ ok: true, range: "working", overview, synthesized: false, summary_error: body.synthesize ? "The browser version asks no model for it." : null, steps });
   }
 
   if (pathname === "/api/pins") {
@@ -636,12 +444,11 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       const pin = {
         id: `pin-${Math.random().toString(36).slice(2, 8)}`,
         kind: String(body.kind || "web_dom"),
-        title: String(body.title || `Verify ${target} landmarks`),
+        title: String(body.title || `The page ${target}`),
         target,
         must_contain: Array.isArray(body.must_contain) ? body.must_contain : ["<html"],
-        last_passed: true,
-        last_detail: "Verified against Browser Studio OPFS workspace",
       };
+      lookAt(pin, mod);
       pins.unshift(pin);
       return json({ ok: true, pin });
     }
@@ -649,15 +456,7 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
   }
 
   if (pathname === "/api/pins/verify" && method === "POST") {
-    const files = new Map(listFiles(mod).map((f) => [f.path, f.content]));
-    for (const p of pins) {
-      if (p.kind === "web_dom") {
-        const txt = files.get(p.target) || "";
-        p.last_passed = (p.must_contain || []).every((needle: string) => txt.includes(needle));
-      } else {
-        p.last_passed = true;
-      }
-    }
+    for (const pin of pins) lookAt(pin, mod);
     return json({ ok: true, pins });
   }
 
@@ -666,21 +465,6 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
     const idx = pins.findIndex((p) => p.id === id);
     if (idx >= 0) pins.splice(idx, 1);
     return json({ ok: true });
-  }
-
-  if (pathname === "/api/bakeoff") {
-    if (method === "POST") {
-      const item = {
-        id: `bake-${Math.random().toString(36).slice(2, 7)}`,
-        prompt: String(body.prompt || "UI Bake-Off"),
-        model_a: String(body.model_a || "claude-opus-5-5"),
-        model_b: String(body.model_b || "gemini-4-neon"),
-        status: "done",
-      };
-      bakeoffs.unshift(item);
-      return json({ ok: true, bakeoff: item });
-    }
-    return json({ ok: true, bakeoffs });
   }
 
   if (pathname === "/api/lessons") {
@@ -695,82 +479,6 @@ export async function handleBrowserStudioV19Api(ctx: StudioV19Context): Promise<
       return json({ ok: true, lesson: item, lessons });
     }
     return json({ ok: true, lessons });
-  }
-
-  if (pathname === "/api/ship/preflight") {
-    const files = listFiles(mod);
-    const diff = JSON.parse(mod.ws_diff_json());
-    const changed = Array.isArray(diff?.changed_files) ? diff.changed_files : [];
-    const hasHtml = files.some((f) => f.path === "index.html" || f.path.endsWith("/index.html"));
-    let ins = 0;
-    let del = 0;
-    for (const c of changed) {
-      ins += Number(c.additions || 0);
-      del += Number(c.deletions || 0);
-    }
-    return json({
-      ok: true,
-      secret_scan_clean: true,
-      secret_findings: [],
-      is_web_app: hasHtml,
-      project_name: ctx.getProjectName(),
-      suggested_slug: appDb.slug,
-      changed_files: changed.map((c: any) => c.path),
-      insertions: ins,
-      deletions: del,
-      branch: "browser-opfs",
-      gh_available: false,
-    });
-  }
-
-  if (pathname === "/api/ship/publish-app" && method === "POST") {
-    const slug = String(body.slug || appDb.slug || "live-app");
-    const liveUrl = buildPreviewBlob(mod, slug);
-    const files = listFiles(mod);
-    return json({
-      ok: true,
-      slug,
-      files_copied: files.length,
-      live_path: liveUrl,
-      share_url: liveUrl,
-      bundle_url: liveUrl,
-    });
-  }
-
-  if (pathname === "/api/ship/providers") {
-    return json({
-      ok: true,
-      providers: [
-        { id: "github_pages", label: "GitHub Pages (Browser Preview)", ready: true },
-        { id: "cloudflare_pages", label: "Cloudflare Pages (wrangler)", ready: false },
-        { id: "vercel", label: "Vercel Production (vercel --prod)", ready: false },
-      ],
-    });
-  }
-
-  if (pathname === "/api/ship/provision-cloud-db" && method === "POST") {
-    const slug = String(body.slug || appDb.slug || "live-app");
-    return json({
-      ok: true,
-      dry_run: true,
-      worker_name: `recode-db-${slug}`,
-      cloud_db: { kind: "recode_rest", url: `https://recode-db-${slug}.workers.dev` },
-    });
-  }
-
-  if (pathname === "/api/ship/deploy-public" && method === "POST") {
-    const slug = String(body.slug || appDb.slug || "live-app");
-    const liveUrl = buildPreviewBlob(mod, slug);
-    const files = listFiles(mod);
-    return json({
-      ok: true,
-      provider: String(body.provider || "github_pages"),
-      slug,
-      files_copied: files.length + 1,
-      portable_recode_db: true,
-      public_url: liveUrl,
-      logs: "Bundled portable RecodeDB static preview in Browser Studio.",
-    });
   }
 
   return null;

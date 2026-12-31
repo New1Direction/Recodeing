@@ -176,6 +176,7 @@ async fn open_door(state: &Arc<Shared>) -> Result<Vec<String>, String> {
         .local_addr()
         .map_err(|error| format!("the door could not be opened: {error}"))?
         .port();
+    let record = state.note_server(port).map_err(|error| error.to_string())?;
     let shut = Arc::new(Notify::new());
     {
         let mut book = locked(&BOOK);
@@ -196,6 +197,8 @@ async fn open_door(state: &Arc<Shared>) -> Result<Vec<String>, String> {
         ))
         .with_state(state.clone());
     let server = tokio::spawn(async move {
+        // Keeps commands from the door while it is open.
+        let _record = record;
         if let Err(error) = axum::serve(listener, router).await {
             tracing::warn!(%error, "the jam door stopped");
         }

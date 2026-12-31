@@ -4,7 +4,8 @@
 //! can open it. The project is its work tree, so the project's own repository is read and never written.
 //! Files are kept byte for byte: `info/attributes` outranks every other attributes file and turns off
 //! line endings, filters, `ident` and encodings, and neither the person's Git settings nor hooks apply.
-//! What the project's last commit has is not stored again but read from the project's objects.
+//! What the project's last commit has is not stored again but read from the project's objects. A folder without a
+//! repository has a store of the same kind, with all of its files ([`Store::open_plain`]).
 //!
 //! Its index lasts, so files that did not change are not read again. A few files, also those of another
 //! folder, are saved with a second one ([`Store::aside`]). One process at a time works here, held by a lock
@@ -12,7 +13,7 @@
 
 use super::SnapshotError;
 use crate::project_git::{look, os_str};
-use recode_tape::checkout::{Checkout, git_command};
+use recode_tape::checkout::{Checkout, git_command, private};
 use recode_tools::check_in_place;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -37,13 +38,15 @@ const INDEX_ASIDE: &str = "index-aside";
 const AS_IT_IS: &str = "* -text -filter -ident !eol !working-tree-encoding\n";
 /// Git older than 2.32 reads the person's settings whatever it is told, so the ones that matter are
 /// also set here. Older ones ignore those about flushing to disk.
-const SETTINGS: [&str; 14] = [
+const SETTINGS: [&str; 15] = [
     "core.bare=false",
     "core.autocrlf=false",
     "core.safecrlf=false",
     "core.fileMode=true",
     "core.symlinks=true",
     "core.ignoreCase=false",
+    // Names are as their folders list them.
+    "core.precomposeUnicode=false",
     "core.sparseCheckout=false",
     "core.hooksPath=/dev/null",
     "core.fsmonitor=",
@@ -61,11 +64,24 @@ enum Objects {
     AndTheProjects,
 }
 
+/// Who says which files belong to the project.
+#[derive(Clone, Debug)]
+pub(in crate::changes_api) enum Belonging {
+    /// Its Git.
+    Git,
+    /// Their names, in a folder without a repository ([`recode_ext::folder_files`]).
+    Names { home: Option<PathBuf> },
+}
+
 #[derive(Debug)]
 pub(in crate::changes_api) struct Store {
+    /// The work tree: the project, or another folder while its files are saved.
     project: PathBuf,
+    /// The project itself, whose repository can be asked. Another folder can have one that nobody vouches for.
+    owner: PathBuf,
     dir: PathBuf,
-    /// The project's objects, as Git takes them in its environment.
+    belonging: Belonging,
+    /// The project's objects, as Git takes them in its environment. Empty when it has none.
     borrowed: OsString,
     index: &'static str,
     /// Held for as long as this value or one made from it lives. `None` when it is only read.
@@ -75,6 +91,26 @@ pub(in crate::changes_api) struct Store {
 impl Store {
     /// The repository for `project`, made when it is not there yet, for this process alone.
     pub async fn open(data: &Path, project: &Path) -> Result<Self, SnapshotError> {
+        Self::open_as(data, project, Belonging::Git).await
+    }
+
+    /// The same for a folder that has no repository. `home` is the person's home folder, of which no copy is made.
+    pub async fn open_plain(
+        data: &Path,
+        project: &Path,
+        home: Option<PathBuf>,
+    ) -> Result<Self, SnapshotError> {
+        if !recode_tape::checkout::is_git_there() {
+            return Err(SnapshotError::NoProgram);
+        }
+        Self::open_as(data, project, Belonging::Names { home }).await
+    }
+
+    async fn open_as(
+        data: &Path,
+        project: &Path,
+        belonging: Belonging,
+    ) -> Result<Self, SnapshotError> {
         let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         private_folder(&dir).map_err(files)?;
@@ -82,9 +118,16 @@ impl Store {
         let dir = dir.canonicalize().map_err(files)?;
         let lock = lock(&dir).await?;
         let store = Self {
-            borrowed: quoted(&git_path(&project, "objects").await?),
+            borrowed: match belonging {
+                Belonging::Git => quoted(&git_path(&project, "objects").await?),
+                // What an agent did in a copy of the folder is in the repository of the copies.
+                Belonging::Names { .. } => private::objects(&project)
+                    .map_or_else(OsString::new, |objects| quoted(&objects)),
+            },
+            owner: project.clone(),
             project,
             dir,
+            belonging,
             index: INDEX,
             _lock: Some(Arc::new(lock)),
         };
@@ -108,8 +151,10 @@ impl Store {
         let project = in_place(project)?;
         let dir = folder_of(data, &project)?;
         Ok(dir.join(ATTRIBUTES).exists().then(|| Self {
+            owner: project.clone(),
             project,
             dir,
+            belonging: Belonging::Git,
             borrowed: OsString::new(),
             index: INDEX,
             _lock: None,
@@ -121,7 +166,9 @@ impl Store {
     pub fn aside(&self, folder: &Path) -> Result<Self, SnapshotError> {
         let aside = Self {
             project: in_place(folder)?,
+            owner: self.owner.clone(),
             dir: self.dir.clone(),
+            belonging: self.belonging.clone(),
             borrowed: self.borrowed.clone(),
             index: INDEX_ASIDE,
             _lock: self._lock.clone(),
@@ -132,8 +179,15 @@ impl Store {
 
     async fn make(&self) -> Result<(), SnapshotError> {
         // The project's objects can only be used in the same format. Older Git knows one format.
-        let format = in_project(&self.project, &["rev-parse", "--show-object-format"]).await;
-        let format = format.map_or_else(|_| "sha1".to_owned(), |out| first_line(&out.stdout));
+        let format = match self.belonging {
+            Belonging::Git => {
+                let asked = ["rev-parse", "--show-object-format"];
+                let said = in_project(&self.project, &asked).await.ok();
+                said.map(|out| first_line(&out.stdout))
+            }
+            Belonging::Names { .. } => None,
+        };
+        let format = format.unwrap_or_else(|| "sha1".to_owned());
         let mut command = alone(Command::from(git_command()));
         command.args(["init", "--quiet", "--bare", "--template="]);
         if format != "sha1" {
@@ -148,6 +202,10 @@ impl Store {
 
     pub fn project(&self) -> &Path {
         &self.project
+    }
+
+    pub(super) fn belonging(&self) -> &Belonging {
+        &self.belonging
     }
 
     /// The folder with the checkpoints of every project.
@@ -195,6 +253,17 @@ impl Store {
         run(command, input).await.map(|out| out.stdout)
     }
 
+    /// As [`git_with`](Self::git_with), for an input that can be too long to be held in memory.
+    pub async fn git_from(&self, args: &[&str], input: File) -> Result<Vec<u8>, SnapshotError> {
+        let command = self.command(args, Objects::AndTheProjects);
+        run_from(command, input).await.map(|out| out.stdout)
+    }
+
+    /// A file without a name, for such an input.
+    pub fn unnamed(&self) -> Result<File, SnapshotError> {
+        tempfile::tempfile_in(&self.dir).map_err(files)
+    }
+
     /// The content of the files that Git names `ids`. One that is missing is an error.
     pub(super) async fn contents(
         &self,
@@ -218,12 +287,21 @@ impl Store {
     /// Copy what `tree` borrows from the project into this repository, unless the project's last commit
     /// has it: Git deletes what was only staged or stashed there sooner or later.
     pub async fn keep(&self, tree: &str) -> Result<(), SnapshotError> {
-        let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
-        let last = in_project(&self.project, &last).await;
+        if self.borrowed.is_empty() {
+            return Ok(());
+        }
+        let last = match self.belonging {
+            Belonging::Git => {
+                let last = ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"];
+                in_project(&self.owner, &last).await.ok()
+            }
+            // Its last commit is of Recodeing, and replaced by the next one.
+            Belonging::Names { .. } => None,
+        };
         let not_last = last.map(|out| format!("^{}", first_line(&out.stdout)));
         let mut newer = vec!["rev-list", "--objects", tree];
         // A project without a commit has nothing that lasts.
-        newer.extend(not_last.as_deref().ok());
+        newer.extend(not_last.as_deref());
         let newer = ids(&self.git(&newer).await?, |_| true);
         let own = self.command(&["cat-file", "--batch-check"], Objects::Own);
         let found = run(own, newer).await?.stdout;
@@ -269,11 +347,8 @@ impl Store {
             .env("GIT_DIR", &self.dir)
             .env("GIT_WORK_TREE", &self.project)
             .env("GIT_INDEX_FILE", self.dir.join(self.index))
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("GIT_AUTHOR_NAME", "Recodeing")
-            .env("GIT_AUTHOR_EMAIL", "checkpoint@recodeing.local")
-            .env("GIT_COMMITTER_NAME", "Recodeing")
-            .env("GIT_COMMITTER_EMAIL", "checkpoint@recodeing.local");
+            .env("GIT_LITERAL_PATHSPECS", "1");
+        signed(&mut command);
         if objects == Objects::AndTheProjects {
             command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.borrowed);
         }
@@ -342,6 +417,28 @@ pub(super) async fn in_project(
     run(look(project, args).await, Vec::new()).await
 }
 
+/// As [`in_project`], for a command that reads `input` and takes the name of a file as that of one file.
+pub(in crate::changes_api) async fn ask_project(
+    project: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, SnapshotError> {
+    let mut command = look(project, args).await;
+    command.env("GIT_LITERAL_PATHSPECS", "1");
+    run(command, input).await.map(|out| out.stdout)
+}
+
+/// As [`ask_project`], with the answer in a file: it can be too long to be held in memory.
+pub(in crate::changes_api) async fn ask_project_long(
+    project: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<File, SnapshotError> {
+    let answer = tempfile::tempfile().map_err(files)?;
+    run_into(look(project, args).await, input_file(&input)?, &answer).await?;
+    Ok(answer)
+}
+
 /// `command` without anything the person or this process set for Git.
 fn alone(mut command: Command) -> Command {
     for (name, _) in std::env::vars_os() {
@@ -355,6 +452,34 @@ fn alone(mut command: Command) -> Command {
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_GLOBAL", "/dev/null");
     command
+}
+
+/// Run Git in the repository `folder/.git`, which Recodeing itself makes just now and nobody else has written to: another
+/// one could name programs that Git starts. `folder` is its work tree. Without a `.git` there, Git can make one.
+pub(in crate::changes_api) async fn ask_new(
+    folder: &Path,
+    args: &[&str],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, SnapshotError> {
+    let mut command = alone(Command::from(git_command()));
+    command.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor="]);
+    command.args(args).current_dir(folder);
+    let dir = folder.join(".git");
+    // Told of a work tree, `init` would write down where it is, and that is another folder for a copy.
+    if dir.exists() {
+        command.env("GIT_DIR", dir).env("GIT_WORK_TREE", folder);
+    }
+    signed(&mut command);
+    run(command, input).await.map(|out| out.stdout)
+}
+
+/// Commits are Recodeing's, and not the person's.
+fn signed(command: &mut Command) {
+    command
+        .env("GIT_AUTHOR_NAME", "Recodeing")
+        .env("GIT_AUTHOR_EMAIL", "checkpoint@recodeing.local")
+        .env("GIT_COMMITTER_NAME", "Recodeing")
+        .env("GIT_COMMITTER_EMAIL", "checkpoint@recodeing.local");
 }
 
 async fn run(command: Command, input: Vec<u8>) -> Result<std::process::Output, SnapshotError> {
@@ -428,6 +553,12 @@ fn folder_of(data: &Path, project: &Path) -> Result<PathBuf, SnapshotError> {
     Ok(data.join(FOLDER).join(name))
 }
 
+/// The folder with the checkpoints of every project, which may not be there yet.
+pub(super) fn all_in(data: &Path) -> Result<PathBuf, SnapshotError> {
+    let all = std::path::absolute(data).map_err(files)?.join(FOLDER);
+    Ok(all.canonicalize().unwrap_or(all))
+}
+
 fn private_folder(dir: &Path) -> std::io::Result<()> {
     if let Some(data) = dir.parent().and_then(Path::parent) {
         std::fs::create_dir_all(data)?;
@@ -457,7 +588,7 @@ async fn lock(dir: &Path) -> Result<File, SnapshotError> {
 }
 
 /// Remove `file` if it is there.
-pub(super) fn remove(file: &Path) -> Result<(), SnapshotError> {
+pub(in crate::changes_api) fn remove(file: &Path) -> Result<(), SnapshotError> {
     match std::fs::remove_file(file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(files(error)),
         _ => Ok(()),
@@ -465,17 +596,18 @@ pub(super) fn remove(file: &Path) -> Result<(), SnapshotError> {
 }
 
 /// Where `folder` is, unless a link took its place: that leads to files which are not to be saved or written over.
-fn in_place(folder: &Path) -> Result<PathBuf, SnapshotError> {
+pub(in crate::changes_api) fn in_place(folder: &Path) -> Result<PathBuf, SnapshotError> {
     check_in_place(folder).map_err(|why| SnapshotError::Files(why.to_string()))?;
     folder.canonicalize().map_err(files)
 }
 
-pub(super) fn files(error: std::io::Error) -> SnapshotError {
+pub(in crate::changes_api) fn files(error: std::io::Error) -> SnapshotError {
     SnapshotError::Files(error.to_string())
 }
 
-/// `path` for `GIT_ALTERNATE_OBJECT_DIRECTORIES`, where a `:` would otherwise end it.
-fn quoted(path: &Path) -> OsString {
+/// `path` for `GIT_ALTERNATE_OBJECT_DIRECTORIES`, where a `:` would otherwise end it, and for the file that names such
+/// folders.
+pub(in crate::changes_api) fn quoted(path: &Path) -> OsString {
     let mut bytes = vec![b'"'];
     for byte in path.as_os_str().as_encoded_bytes() {
         if matches!(byte, b'"' | b'\\') {

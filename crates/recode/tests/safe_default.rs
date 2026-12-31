@@ -229,7 +229,7 @@ fn a_walk_away_run_that_was_refused_something_has_failed_at_a_chosen_level_too()
         {"text":"Finished."}]}"#;
     let (more, full) = (
         "start it at a level that allows more",
-        "only with Full Access",
+        "only with Full access",
     );
     for (level, script, untouched, way_out) in [
         ("ask", WRITE_THEN_RUN, "marker", more),

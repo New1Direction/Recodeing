@@ -1,7 +1,6 @@
 "use strict";
-// Zero-Repo Consumer "+ New App" Creator + Live Split App Preview with Tap-to-Comment,
-// Closed-Loop Runtime Error Telemetry (console/uncaught/network), 1-Click AI Visual Check,
-// and 1-Click Ship & Publish right beside Chat. Pure DOM construction only.
+// New app: a sheet that asks for an idea and makes a folder for it. Preview: the app beside the chat, with the errors in
+// it, what its server says and the data it keeps. A click on a part of the app begins a message about that part.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -31,277 +30,99 @@
   }
 
   function btn(label, cls, onClick, title) {
-    const b = make("button", cls || "button quiet btn-xs", label);
+    const b = make("button", cls, label);
     b.type = "button";
     if (title) b.title = title;
     if (onClick) b.addEventListener("click", () => onClick(b));
     return b;
   }
 
-  let modalEl = null;
-  let splitDock = null;
+  function iconBtn(icon, name, onClick, title = name) {
+    const b = btn(globalThis.rcIcon ? null : name.slice(0, 1), "button icon-btn", onClick, title);
+    b.setAttribute("aria-label", name);
+    if (globalThis.rcIcon) b.append(globalThis.rcIcon(icon, 15));
+    return b;
+  }
+
+  const FOLDER = "/app-preview/";
+  const ERRORS = {
+    network_error: "Something did not load",
+    console_error: "The app wrote an error",
+    uncaught_error: "A script stopped",
+    unhandled_rejection: "A script stopped",
+  };
+
+  let dock = null;
   let previewFrame = null;
   let previewNote = null;
-  let devSourceSel = null;
-  let devServerBtn = null;
-  let activePreviewUrl = "/app-preview/";
+  let saidEl = null;
+  let sourceSel = null;
+  let serverBtn = null;
+  let errorsBtn = null;
+  let errorsEl = null;
+  let outputBtn = null;
+  let outputEl = null;
+  let dataEl = null;
+  let partBtn = null;
+  let activePreviewUrl = FOLDER;
   let customPorts = [];
-  let runtimeBadgeBtn = null;
-  let runtimeDrawerEl = null;
-  let serverLogsBtn = null;
-  let serverLogsDrawerEl = null;
-  let dataDrawerEl = null;
   let runtimeErrors = [];
-  let tapMode = false;
-  let mobileViewport = false;
+  let isNarrow = false;
 
-  function closeModal() {
-    if (modalEl) { modalEl.remove(); modalEl = null; }
-  }
-
-  function formatFixPrompt(errors) {
-    const lines = errors.slice(-6).map((e, idx) => {
-      const loc = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
-      const stackLine = e.stack ? `\n   Stack: ${String(e.stack).split("\n").slice(0, 3).join(" | ")}` : "";
-      return `${idx + 1}. [${e.kind}] ${e.message}${loc}${stackLine}`;
-    });
-    return `Fix the following live runtime error(s) detected in the app preview and verify the app runs cleanly with zero console or network errors:\n\n${lines.join("\n")}`;
-  }
-
-  function sendFixToChat(errors) {
-    if (!errors.length) return;
-    const promptBox = document.getElementById("prompt");
-    const composer = document.getElementById("composer");
-    if (!promptBox) return;
-    promptBox.value = formatFixPrompt(errors);
-    promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-    if (composer && !busy) {
-      composer.requestSubmit();
-    } else {
-      promptBox.focus();
-    }
-  }
-
-  function icoOnlyBtn(iconName, label, cls, onClick) {
-    const b = make("button", cls || "button quiet btn-xs rc-preview-icon-btn");
-    b.type = "button";
-    b.title = label;
-    b.setAttribute("aria-label", label);
-    if (typeof globalThis.rcIcon === "function") {
-      b.append(globalThis.rcIcon(iconName, 13));
-    } else {
-      b.textContent = label.slice(0, 1);
-    }
-    if (onClick) b.addEventListener("click", () => onClick(b));
-    return b;
-  }
-
-  function icoBtn(iconName, label, cls, onClick, title) {
-    const b = btn(label, cls, onClick, title);
-    if (typeof globalThis.rcSetIconText === "function") {
-      globalThis.rcSetIconText(b, iconName, label, 13);
-    }
-    return b;
-  }
-
-  function setIco(el, iconName, label, size = 13) {
-    if (typeof globalThis.rcSetIconText === "function") {
-      return globalThis.rcSetIconText(el, iconName, label, size);
-    }
-    el.textContent = label;
-    return el;
-  }
-
-  function renderRuntimeState() {
-    if (!runtimeBadgeBtn) return;
-    const n = runtimeErrors.length;
-    runtimeBadgeBtn.hidden = n === 0;
-    setIco(runtimeBadgeBtn, "alert", `${n} Error${n === 1 ? "" : "s"}`, 12);
-    if (!runtimeDrawerEl) return;
-    if (n === 0) {
-      runtimeDrawerEl.hidden = true;
-      runtimeDrawerEl.replaceChildren();
-      return;
-    }
-    runtimeDrawerEl.replaceChildren();
-    const head = make("div", "rc-rt-drawer-head");
-    head.append(
-      make("strong", null, `Runtime Telemetry (${n} issue${n === 1 ? "" : "s"})`),
-      make("div", "ft-nav-btns"),
-    );
-    const actions = head.lastChild;
-    actions.append(
-      icoBtn("wrench", "Fix All in Chat", "button primary btn-xs", () => {
-        sendFixToChat(runtimeErrors);
-      }),
-      btn("Clear", "button quiet btn-xs", async () => {
-        runtimeErrors = [];
-        renderRuntimeState();
-        await api("DELETE", "/api/runtime/telemetry").catch(() => {});
-      }),
-    );
-    const list = make("div", "rc-rt-drawer-list");
-    for (const item of runtimeErrors.slice(-8).reverse()) {
-      const row = make("div", "rc-rt-error-row");
-      const meta = make("div", "rc-rt-error-meta");
-      meta.append(
-        make("span", "rc-rt-kind", item.kind || "error"),
-        make("span", "rebot-card-meta", item.source ? `${item.source}${item.line ? `:${item.line}` : ""}` : ""),
-      );
-      const msg = make("code", "rc-rt-msg", item.message || "");
-      const rowBtns = make("div", "ft-nav-btns");
-      if (item.source) {
-        const cleanSrc = String(item.source).replace(/^https?:\/\/[^/]+/, "").replace(/^\/app-preview\//, "");
-        if (cleanSrc && !cleanSrc.startsWith("http")) {
-          rowBtns.append(
-            btn("↗ Editor", "button quiet btn-xs", () => {
-              globalThis.RecodeStudioHub?.openInEditor?.(cleanSrc, item.line || 1);
-            }, "Jump directly to this file and line in your editor"),
-          );
-        }
-      }
-      rowBtns.append(btn("Fix →", "button secondary btn-xs", () => sendFixToChat([item])));
-      row.append(meta, msg, rowBtns);
-      list.append(row);
-    }
-    runtimeDrawerEl.append(head, list);
-  }
-
-  async function syncStoredTelemetry() {
-    const data = await api("GET", "/api/runtime/telemetry").catch(() => null);
-    if (data && Array.isArray(data.errors)) {
-      runtimeErrors = data.errors;
-      renderRuntimeState();
-    }
-  }
+  // ---- a new app ----------------------------------------------------------------------------------------------------
 
   function openNewAppModal(prefillIdea = "") {
-    closeModal();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card orb-modal-card");
-    const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null);
-    setIco(hTitle, "new-app", "Create a New App (Zero Repo Setup)", 16);
-    head.append(
-      hTitle,
-      btn("Close", "button quiet btn-xs", closeModal, "Close"),
-    );
-
-    const form = make("form", "rebot-form");
-    form.append(make(
-      "p",
-      "rebot-card-meta",
-      "Describe what you want to make in plain English. Recodeing creates a clean project in ~/RecodeingApps, opens the live interactive app beside Chat, and builds it while you watch.",
-    ));
-
-    const ideaIn = make("textarea", "rebot-input");
-    ideaIn.rows = 3;
-    ideaIn.required = true;
-    ideaIn.value = prefillIdea;
-    ideaIn.placeholder = "e.g. A shared team habit & streak board with live multi-device sync, dark glass cards…";
-
-    // Optional URL Blueprint Cloner
-    const bpRow = make("div", "orb-form-row");
-    const urlIn = make("input", "rebot-input");
-    urlIn.placeholder = "Optional: paste any website URL to extract its colors, fonts & layout blueprint…";
-    const bpMeta = make("div", "rebot-card-meta");
-    bpMeta.hidden = true;
-    const bpBtn = btn("Extract Blueprint", "button secondary btn-xs", async (b) => {
-      const u = urlIn.value.trim();
-      if (!u) return;
+    const idea = textField({ rows: 4, required: true, value: prefillIdea, placeholder: "A board for our team, with one habit for each of us and how many days in a row we kept it" });
+    const name = textField({ value: "" });
+    const kind = choiceField([["interactive_web", "An app"], ["tool_dashboard", "A tool or an overview"], ["landing_page", "A page about a product"]]);
+    const page = textField({ value: "", inputMode: "url", placeholder: "https://example.com" });
+    const said = make("p", null);
+    said.setAttribute("role", "status");
+    said.hidden = true;
+    let taken = "";
+    const take = btn("Take its look", "button", async (b) => {
+      if (!page.value.trim()) return page.focus();
       b.disabled = true;
+      said.hidden = true;
       try {
-        const bp = await globalThis.RecodeVisualIntake?.extractUrlBlueprint?.(u, true);
-        if (bp && bp.blueprint_prompt) {
-          ideaIn.value = bp.blueprint_prompt;
-          const colors = (bp.colors || []).slice(0, 5).join(" · ");
-          bpMeta.textContent = `✓ Extracted "${bp.title}"${colors ? ` (${colors})` : ""}`;
-          bpMeta.hidden = false;
-        }
-      } catch (e) {
-        bpMeta.textContent = `Blueprint note: ${e.message}`;
-        bpMeta.hidden = false;
-      } finally { b.disabled = false; }
-    });
-    bpRow.append(urlIn, bpBtn);
-
-    const row = make("div", "orb-form-row");
-    const nameIn = make("input", "rebot-input");
-    nameIn.placeholder = "App name (optional)";
-    const tplSel = make("select", "rebot-input");
-    for (const [v, t] of [
-      ["interactive_web", "Interactive Web App (Live Preview)"],
-      ["tool_dashboard", "Dashboard / Utility Tool"],
-      ["landing_page", "Product Landing Page"],
-    ]) {
-      const o = make("option", null, t);
-      o.value = v;
-      tplSel.append(o);
-    }
-    row.append(nameIn, tplSel);
-
-    const err = make("div", "rebot-card-meta");
-    err.style.color = "var(--coral)";
-    err.hidden = true;
-    const submitB = btn("Create & Open Live Preview →", "button primary", null);
-    submitB.type = "submit";
-    form.append(bpRow, bpMeta, ideaIn, row, err, submitB);
-
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      err.hidden = true;
-      submitB.disabled = true;
-      try {
-        const res = await api("POST", "/api/apps/create", {
-          idea: ideaIn.value.trim(),
-          name: nameIn.value.trim() || undefined,
-          template: tplSel.value,
-        });
-        closeModal();
-        globalThis.recodeProjectSwitched?.();
-        runtimeErrors = [];
-        renderRuntimeState();
-        const wsLabel = document.getElementById("workspace-name");
-        if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
-        globalThis.RecodeRebotHome?.close?.();
-        document.getElementById("nav-session")?.click();
-        openLivePreviewDock(res.preview_url || "/app-preview/");
-
-        const promptBox = document.getElementById("prompt");
-        const composer = document.getElementById("composer");
-        if (promptBox && composer && res.kickoff_prompt) {
-          // What was not sent in the chats of the other project stays in the box.
-          const unsent = promptBox.value;
-          const write = (...parts) => {
-            promptBox.value = parts.filter(Boolean).join("\n\n");
-            promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-          };
-          write(res.kickoff_prompt);
-          const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-          if (!busy) {
-            composer.requestSubmit();
-            write(promptBox.value, unsent);
-          } else {
-            write(res.kickoff_prompt, unsent);
-            promptBox.focus();
-          }
-        }
-      } catch (e) {
-        err.textContent = e.message;
-        err.hidden = false;
+        const look = await globalThis.RecodeVisualIntake.extractUrlBlueprint(page.value.trim(), true);
+        // What the person wrote stays, and what an earlier page gave does not.
+        const own = taken && idea.value.endsWith(taken) ? idea.value.slice(0, -taken.length) : idea.value;
+        taken = look.blueprint_prompt || "";
+        idea.value = [own.trim(), taken].filter(Boolean).join("\n\n");
+        said.textContent = `Colors, fonts and headings of ${look.title || page.value.trim()} are in the text above.`;
+      } catch (error) {
+        said.textContent = `The page could not be read. ${error.message}`;
       } finally {
-        submitB.disabled = false;
+        said.hidden = false;
+        b.disabled = false;
       }
     });
-
-    card.append(head, form);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
-    document.body.append(wrap);
-    modalEl = wrap;
-    ideaIn.focus();
+    openSheet("New app", sheetForm([
+      sheetField("What it should do", idea),
+      partOf("div", "field-with-button", sheetField("Look like this web page", page), take),
+      said,
+      partOf("div", "orch-field-pair", sheetField("Name", name, "Empty, it is the first words of the text."), sheetField("Kind", kind)),
+      make("p", null, "It gets a folder of its own in RecodeingApps in your home folder, and opens beside the chat. The agent starts at once."),
+    ], "Create app", async () => {
+      const made = await api("POST", "/api/apps/create", {
+        idea: idea.value.trim(),
+        name: name.value.trim() || undefined,
+        template: kind.value,
+      });
+      closeSheet();
+      globalThis.recodeProjectSwitched?.();
+      showErrors([]);
+      const folder = document.getElementById("workspace-name");
+      if (folder && made.project_name) folder.textContent = made.project_name;
+      document.getElementById("nav-session")?.click();
+      openLivePreviewDock(made.preview_url || FOLDER);
+      // What was not sent in the chats of the other project stays in the box.
+      if (made.kickoff_prompt) void submitPromptText(made.kickoff_prompt);
+    }));
   }
+
+  // ---- the preview --------------------------------------------------------------------------------------------------
 
   // Points the frame at `url` on the preview origin (ui/preview-origin.js), with a fresh copy of
   // a served page. When the address cannot be loaded, the reason is shown in place of the frame.
@@ -319,404 +140,299 @@
   }
 
   function setPreviewUrl(url) {
-    activePreviewUrl = url || "/app-preview/";
-    if (devSourceSel && Array.from(devSourceSel.options).some((o) => o.value === activePreviewUrl)) {
-      devSourceSel.value = activePreviewUrl;
-    }
+    activePreviewUrl = url || FOLDER;
+    if (sourceSel && Array.from(sourceSel.options).some((o) => o.value === activePreviewUrl)) sourceSel.value = activePreviewUrl;
     loadPreviewFrame(activePreviewUrl);
   }
 
-  async function refreshDevServers(opts = {}) {
-    if (!devSourceSel || globalThis.RecodeBrowserOS?.isStandalone?.()) return;
-    try {
-      const info = await api("GET", "/api/dev-servers");
-      const servers = Array.isArray(info.servers) ? info.servers : [];
-      devSourceSel.replaceChildren();
-      const staticOpt = make("option", null, "App Preview");
-      staticOpt.value = "/app-preview/";
-      devSourceSel.append(staticOpt);
-
-      const seenUrls = new Set(["/app-preview/"]);
-      for (const srv of servers) {
-        if (!srv?.proxy_url || seenUrls.has(srv.proxy_url)) continue;
-        seenUrls.add(srv.proxy_url);
-        const opt = make("option", null, srv.hint || `Localhost (:${srv.port})`);
-        opt.value = srv.proxy_url;
-        devSourceSel.append(opt);
-      }
-      for (const port of customPorts) {
-        const proxyUrl = `/dev-proxy/${port}/`;
-        if (seenUrls.has(proxyUrl)) continue;
-        seenUrls.add(proxyUrl);
-        const opt = make("option", null, `Localhost (:${port})`);
-        opt.value = proxyUrl;
-        devSourceSel.append(opt);
-      }
-      const customOpt = make("option", null, "Attach :port...");
-      customOpt.value = "__custom__";
-      devSourceSel.append(customOpt);
-
-      if (devServerBtn) {
-        const running = Boolean(info.managed_running);
-        const canStart = Boolean(info.can_start_dev);
-        devServerBtn.hidden = !(running || canStart);
-        devServerBtn.dataset.running = running ? "1" : "0";
-        if (running) {
-          setIco(devServerBtn, "close", "Stop Dev", 12);
-          devServerBtn.title = `Stop ${info.managed_command || "dev server"}`;
-        } else {
-          setIco(devServerBtn, "bolt", "Start Dev", 12);
-          devServerBtn.title = `Start ${info.dev_command || "dev server"} and attach Live Preview`;
-        }
-      }
-
-      if (serverLogsBtn) {
-        const errLogs = Number(info.error_log_count || 0);
-        const totalLogs = Number(info.log_count || 0);
-        serverLogsBtn.hidden = !(Boolean(info.managed_running) || totalLogs > 0);
-        serverLogsBtn.classList.toggle("rc-rt-pill", errLogs > 0);
-        setIco(
-          serverLogsBtn,
-          errLogs > 0 ? "alert" : "terminal",
-          errLogs > 0 ? `Logs (${errLogs})` : "Logs",
-          12,
-        );
-      }
-
-      if (
-        servers.length > 0 &&
-        (opts.forceAttachFirst ||
-          (opts.autoAttachIfDefault &&
-            activePreviewUrl === "/app-preview/" &&
-            (info.can_start_dev || !info.has_static_index)))
-      ) {
-        setPreviewUrl(servers[0].proxy_url);
-      } else if (seenUrls.has(activePreviewUrl)) {
-        devSourceSel.value = activePreviewUrl;
-      }
-    } catch {}
+  /** What came of a press, under the bar. Without words the line is gone. */
+  function say(text = "") {
+    saidEl.textContent = text;
+    saidEl.hidden = !text;
   }
 
-  async function toggleManagedDevServer(b) {
-    if (!b) return;
+  /** Does `work` for a press on `b`: it waits meanwhile, and what went wrong is said under the bar. */
+  const act = (work) => async (b) => {
     b.disabled = true;
+    say();
+    try { await work(b); } catch (error) { say(error.message); } finally { b.disabled = false; }
+  };
+
+  async function refreshDevServers({ showsFirst = false, mayShowFirst = false } = {}) {
+    if (!sourceSel || globalThis.RecodeBrowserOS?.isStandalone?.()) return;
+    // Asked again with every reload: until then the bar stays as it is.
+    const info = await api("GET", "/api/dev-servers").catch(() => null);
+    if (!info) return;
+    const servers = (Array.isArray(info.servers) ? info.servers : []).filter((one) => one?.proxy_url);
+    const sources = new Map([[FOLDER, "This folder"]]);
+    for (const one of servers) sources.set(one.proxy_url, one.hint ? one.hint.replace(/ \(:(\d+)\)$/, ", port $1") : `Port ${one.port}`);
+    for (const port of customPorts) if (!sources.has(`/dev-proxy/${port}/`)) sources.set(`/dev-proxy/${port}/`, `Port ${port}`);
+    sourceSel.replaceChildren(...[...sources, ["__custom__", "Another port…"]].map(([value, name]) => Object.assign(make("option", null, name), { value })));
+    sourceSel.value = sources.has(activePreviewUrl) ? activePreviewUrl : FOLDER;
+
+    const isRunning = Boolean(info.managed_running);
+    serverBtn.hidden = !(isRunning || info.can_start_dev);
+    serverBtn.dataset.running = isRunning ? "1" : "0";
+    serverBtn.textContent = isRunning ? "Stop the app" : "Start the app";
+    serverBtn.title = `${isRunning ? "Stops" : "Runs"} ${(isRunning ? info.managed_command : info.dev_command) || "the program that package.json names"}`;
+
+    const wrong = Number(info.error_log_count || 0);
+    outputBtn.hidden = !(isRunning || Number(info.log_count || 0) > 0);
+    outputBtn.classList.toggle("danger", wrong > 0);
+    outputBtn.textContent = wrong > 0 ? `Output, ${wrong} error${wrong === 1 ? "" : "s"}` : "Output";
+
+    const isFolderWithout = mayShowFirst && activePreviewUrl === FOLDER && (info.can_start_dev || !info.has_static_index);
+    if (servers.length > 0 && (showsFirst || isFolderWithout)) setPreviewUrl(servers[0].proxy_url);
+  }
+
+  const toggleServer = act(async (b) => {
+    if (b.dataset.running === "1") {
+      await api("POST", "/api/dev-servers/stop", {});
+      return refreshDevServers();
+    }
+    const name = b.textContent;
+    b.textContent = "Starting…";
     try {
-      if (b.dataset.running === "1") {
-        await api("POST", "/api/dev-servers/stop", {});
-        await refreshDevServers({ autoAttachIfDefault: false });
-      } else {
-        setIco(b, "refresh", "Starting...", 12);
-        const res = await api("POST", "/api/dev-servers/start", {});
-        const first = Array.isArray(res?.servers) && res.servers[0]?.proxy_url;
-        await refreshDevServers({ forceAttachFirst: Boolean(first) });
-      }
-    } catch {} finally {
-      b.disabled = false;
+      const started = await api("POST", "/api/dev-servers/start", {});
+      await refreshDevServers({ showsFirst: Boolean(started?.servers?.[0]?.proxy_url) });
+    } finally {
+      if (b.textContent === "Starting…") b.textContent = name;
     }
+  });
+
+  function askForPort() {
+    const port = textField({ value: "5173", inputMode: "numeric" });
+    openSheet("Another port", sheetForm([
+      sheetField("Port", port, "Of a program that runs on this computer, from 1024 to 65535."),
+    ], "Show", async () => {
+      const number = Number(port.value.trim());
+      if (!Number.isInteger(number) || number < 1024 || number > 65535) throw new Error("A port is a number from 1024 to 65535.");
+      if (!customPorts.includes(number)) customPorts.push(number);
+      closeSheet();
+      setPreviewUrl(`/dev-proxy/${number}/`);
+      await refreshDevServers();
+    }));
   }
 
-  function openLivePreviewDock(url = "/app-preview/") {
-    const views = document.getElementById("workspace-views");
-    if (!views) return;
-    views.classList.add("has-live-app-dock");
+  // ---- errors in the app --------------------------------------------------------------------------------------------
 
-    if (!splitDock) {
-      splitDock = make("aside", "app-live-dock");
-      splitDock.id = "app-live-dock";
-
-      const bar = make("div", "app-live-bar");
-      const leftBar = make("div", "app-live-left");
-      const controls = make("div", "app-live-right");
-
-      const reloadBtn = icoOnlyBtn("refresh", "Reload preview", "button quiet btn-xs rc-preview-icon-btn", () => reloadPreview());
-
-      const builderAddrPill = make("span", "app-live-url-pill");
-      setIco(builderAddrPill, "globe", "Live Preview", 12);
-
-      devSourceSel = make("select", "rebot-input rc-dev-source-sel");
-      devSourceSel.id = "app-dev-source-sel";
-      devSourceSel.title = "Switch preview between /app-preview/ and live localhost dev servers (/dev-proxy/{port}/)";
-      const initOpt = make("option", null, "App Preview");
-      initOpt.value = "/app-preview/";
-      devSourceSel.append(initOpt);
-      devSourceSel.addEventListener("change", () => {
-        if (devSourceSel.value === "__custom__") {
-          const raw = globalThis.prompt?.("Attach localhost dev-server port (1024-65535):", "5173");
-          const port = Number.parseInt(String(raw || "").trim(), 10);
-          if (Number.isInteger(port) && port >= 1024 && port <= 65535) {
-            if (!customPorts.includes(port)) customPorts.push(port);
-            const targetUrl = `/dev-proxy/${port}/`;
-            setPreviewUrl(targetUrl);
-            void refreshDevServers({ autoAttachIfDefault: false });
-          } else {
-            devSourceSel.value = activePreviewUrl;
-          }
-          return;
-        }
-        setPreviewUrl(devSourceSel.value);
-      });
-
-      devServerBtn = icoBtn("bolt", "Start Dev", "button secondary btn-xs", (b) => {
-        void toggleManagedDevServer(b);
-      }, "Start or stop workspace package.json dev server");
-      devServerBtn.id = "app-dev-server-btn";
-      devServerBtn.hidden = true;
-
-      runtimeBadgeBtn = icoBtn("alert", "0 Errors", "button secondary btn-xs rc-rt-pill", () => {
-        if (runtimeDrawerEl) runtimeDrawerEl.hidden = !runtimeDrawerEl.hidden;
-      }, "Inspect live JS, console.error, and network errors captured in the preview");
-      runtimeBadgeBtn.hidden = true;
-
-      serverLogsBtn = icoBtn("terminal", "Logs", "button quiet btn-xs", async () => {
-        if (!serverLogsDrawerEl) return;
-        serverLogsDrawerEl.hidden = !serverLogsDrawerEl.hidden;
-        if (!serverLogsDrawerEl.hidden) await refreshServerLogsDrawer();
-      }, "Inspect live redacted stdout/stderr logs from the managed dev server");
-      serverLogsBtn.id = "app-server-logs-btn";
-      serverLogsBtn.hidden = true;
-
-      const devSourceHost = make("span", "rc-dev-only-ctrl rc-dev-source-host");
-      devSourceHost.append(devSourceSel);
-
-      leftBar.append(reloadBtn, builderAddrPill, devSourceHost, devServerBtn, runtimeBadgeBtn, serverLogsBtn);
-
-      const tapBtn = icoBtn("target", "Edit", "button quiet btn-xs", (b) => {
-        tapMode = !tapMode;
-        b.classList.toggle("is-open", tapMode);
-        previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: tapMode }, "*");
-      }, "Click any element in your live app to describe a change in Chat");
-      tapBtn.id = "app-tap-edit-btn";
-
-      const dataBtn = icoBtn("database", "Data", "button quiet btn-xs", async () => {
-        if (!dataDrawerEl) return;
-        dataDrawerEl.hidden = !dataDrawerEl.hidden;
-        if (!dataDrawerEl.hidden) await refreshDataDrawer();
-      }, "View live customer submissions, orders, or bookings and export CSV backups");
-      dataBtn.id = "app-records-csv-btn";
-
-      const sizeBtn = icoOnlyBtn("phone", "Toggle mobile vs desktop preview width", "button quiet btn-xs rc-preview-icon-btn", (b) => {
-        mobileViewport = !mobileViewport;
-        splitDock.classList.toggle("is-mobile-frame", mobileViewport);
-        b.replaceChildren();
-        if (typeof globalThis.rcIcon === "function") {
-          b.append(globalThis.rcIcon(mobileViewport ? "desktop" : "phone", 13));
-        }
-      });
-
-      const pinBtn = icoOnlyBtn("pin", "Pin current working UI landmarks & 0-error invariant", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", async (b) => {
-        b.disabled = true;
-        try {
-          await globalThis.RecodePins?.pinCurrentState?.();
-        } catch {
-          globalThis.RecodePins?.openModal?.();
-        } finally { b.disabled = false; }
-      });
-
-      const annotBtn = icoOnlyBtn("camera", "Snap & draw arrows/boxes over the UI", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", () => {
-        globalThis.RecodeVisualIntake?.openAnnotator?.("");
-      });
-
-      const criticBtn = icoOnlyBtn("eye", "Capture a headless screenshot + DOM & runtime error check", "button quiet btn-xs rc-preview-icon-btn rc-dev-only-ctrl", async (b) => {
-        b.disabled = true;
-        try {
-          const audit = await api("POST", "/api/visual/audit", {
-            viewport: mobileViewport ? "mobile" : "desktop",
-          });
-          globalThis.RecodeWorkReceipt?.appendVisualAuditEntry?.(audit);
-        } catch {} finally { b.disabled = false; }
-      });
-
-      const shipBtn = icoBtn("ship", "Publish", "button primary btn-xs", () => {
-        globalThis.RecodeShip?.openModal?.("app");
-      }, "Publish this live app to a shareable URL or ship a GitHub PR");
-
-      const closeBtn = icoOnlyBtn("close", "Close live preview", "button quiet btn-xs rc-preview-icon-btn", () => closeLivePreviewDock());
-
-      controls.append(tapBtn, dataBtn, sizeBtn, pinBtn, annotBtn, criticBtn, shipBtn, closeBtn);
-      bar.append(leftBar, controls);
-
-      runtimeDrawerEl = make("div", "rc-rt-drawer");
-      runtimeDrawerEl.hidden = true;
-
-      serverLogsDrawerEl = make("div", "rc-rt-drawer rc-dev-logs-drawer");
-      serverLogsDrawerEl.hidden = true;
-
-      dataDrawerEl = make("div", "rc-db-drawer");
-      dataDrawerEl.hidden = true;
-
-      const stage = make("div", "app-live-stage");
-      previewFrame = make("iframe", "app-live-iframe");
-      previewFrame.title = "Live App Preview";
-      previewFrame.setAttribute("sandbox", "");
-      previewNote = make("p", "app-live-note");
-      previewNote.hidden = true;
-      stage.append(previewFrame, previewNote);
-
-      splitDock.append(bar, runtimeDrawerEl, serverLogsDrawerEl, dataDrawerEl, stage);
-      views.append(splitDock);
-    }
-
-    splitDock.hidden = false;
-    setPreviewUrl(url);
-    void refreshDevServers({ autoAttachIfDefault: url === "/app-preview/" });
-    void syncStoredTelemetry();
+  function formatFixPrompt(errors) {
+    const lines = errors.slice(-6).map((e, idx) => {
+      const loc = e.source ? ` (${e.source}${e.line ? `:${e.line}` : ""})` : "";
+      const stackLine = e.stack ? `\n   Stack: ${String(e.stack).split("\n").slice(0, 3).join(" | ")}` : "";
+      return `${idx + 1}. [${e.kind}] ${e.message}${loc}${stackLine}`;
+    });
+    return `Fix the following live runtime error(s) detected in the app preview and verify the app runs cleanly with zero console or network errors:\n\n${lines.join("\n")}`;
   }
 
-  async function refreshServerLogsDrawer() {
-    if (!serverLogsDrawerEl) return;
-    serverLogsDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading server logs..."));
-    try {
-      const data = await api("GET", "/api/dev-servers/logs");
-      const lines = Array.isArray(data.lines) ? data.lines : [];
-      serverLogsDrawerEl.replaceChildren();
-      const head = make("div", "rc-rt-drawer-head");
-      const ttl = make("strong", null);
-      setIco(ttl, "terminal", `Dev Server Logs (${lines.length})`, 14);
-      const btns = make("div", "ft-nav-btns");
+  /** The file of this folder that `source`, an address in the preview, is served from. Empty when it is none. */
+  const fileOf = (source) => {
+    const file = String(source || "").replace(/^https?:\/\/[^/]+/, "").replace(/^\/(?:app-preview|dev-proxy\/\d+)\//, "").replace(/[?#].*$/, "");
+    return file.startsWith("/") ? "" : file;
+  };
 
-      const errLines = lines.filter((l) => l.is_error);
-      if (errLines.length > 0) {
-        btns.append(
-          icoBtn("bolt", "Fix Server Error in Chat", "button primary btn-xs", () => {
-            const tail = lines.slice(-24).map((l) => `[${l.stream}] ${l.line}`).join("\n");
-            const promptBox = document.getElementById("prompt");
-            const composer = document.getElementById("composer");
-            if (!promptBox) return;
-            promptBox.value = `Fix the following backend / dev-server error from the live server logs and verify it builds and responds cleanly:\n\n\`\`\`text\n${tail}\n\`\`\``;
-            promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-            const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-            if (composer && !busy) composer.requestSubmit();
-            else promptBox.focus();
-          }),
-        );
-      }
-      btns.append(
-        icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshServerLogsDrawer()),
-        btn("Clear", "button quiet btn-xs", async () => {
-          await api("DELETE", "/api/dev-servers/logs");
-          await refreshServerLogsDrawer();
-          await refreshDevServers({ autoAttachIfDefault: false });
-        }),
-      );
-      head.append(ttl, btns);
-      serverLogsDrawerEl.append(head);
-
-      if (lines.length === 0) {
-        serverLogsDrawerEl.append(make("div", "rebot-card-meta", "No stdout/stderr output captured yet."));
-        return;
-      }
-      const pre = make("div", "rc-dev-logs-list");
-      for (const item of lines.slice(-60)) {
-        const row = make(
-          "div",
-          item.is_error ? "rc-dev-log-line is-error" : "rc-dev-log-line",
-          `[${item.stream}] ${item.line}`,
-        );
-        pre.append(row);
-      }
-      serverLogsDrawerEl.append(pre);
-    } catch (e) {
-      serverLogsDrawerEl.replaceChildren(make("span", "rebot-card-meta", e.message));
-    }
+  function showErrors(errors) {
+    runtimeErrors = errors;
+    if (!dock) return;
+    const count = `${errors.length} error${errors.length === 1 ? "" : "s"}`;
+    errorsBtn.hidden = errors.length === 0;
+    errorsBtn.textContent = count;
+    if (errors.length === 0) errorsEl.hidden = true;
+    errorsEl.replaceChildren(panelHead(`${count} in the app`,
+      btn("Fix all", "button btn-xs", () => void submitPromptText(formatFixPrompt(runtimeErrors)), "Asks the agent in this chat"),
+      btn("Clear", "button btn-xs", act(async () => {
+        await api("DELETE", "/api/runtime/telemetry");
+        showErrors([]);
+      }))));
+    for (const one of errors.slice(-8).reverse()) errorsEl.append(errorRow(one));
   }
 
+  function errorRow(one) {
+    const file = fileOf(one.source);
+    const where = one.source ? `, in ${file || one.source}${one.line ? `, line ${one.line}` : ""}` : "";
+    const acts = make("div", "rebot-card-actions");
+    acts.append(btn("Fix", "button btn-xs", () => void submitPromptText(formatFixPrompt([one])), "Asks the agent in this chat"));
+    if (file) acts.append(btn("Open the file", "button btn-xs", () => globalThis.RecodeStudioHub?.openInEditor?.(file, one.line || 1), "In your editor, at this line"));
+    return partOf("article", "rebot-card", make("code", null, one.message || ""), make("div", "rebot-card-meta", `${ERRORS[one.kind] ?? "An error"}${where}`), acts);
+  }
+
+  async function loadErrors() {
+    const data = await api("GET", "/api/runtime/telemetry").catch(() => null);
+    if (Array.isArray(data?.errors)) showErrors(data.errors);
+  }
+
+  // ---- the preview's own panels: errors, output and data --------------------------------------------------------------
+
+  const panelHead = (name, ...actions) => partOf("div", "rebot-card-top", make("strong", null, name), partOf("div", "rebot-card-actions", ...actions));
+
+  /** Opens `panel`, or closes it when it is open. `load` fills it. */
+  const toggle = (panel, load) => async () => {
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) await load?.();
+  };
+
+  async function fillPanel(panel, fill) {
+    if (panel.children.length === 0) panel.replaceChildren(make("p", null, "Loading…"));
+    try { panel.replaceChildren(...await fill()); } catch (error) { panel.replaceChildren(make("p", "app-live-wrong", error.message)); }
+  }
+
+  const loadOutput = () => fillPanel(outputEl, async () => {
+    const data = await api("GET", "/api/dev-servers/logs");
+    const lines = Array.isArray(data.lines) ? data.lines : [];
+    const last = lines.slice(-24).map((l) => `[${l.stream}] ${l.line}`).join("\n");
+    const actions = [
+      btn("Reload", "button btn-xs", () => void loadOutput()),
+      btn("Clear", "button btn-xs", act(async () => {
+        await api("DELETE", "/api/dev-servers/logs");
+        await loadOutput();
+        await refreshDevServers();
+      })),
+    ];
+    if (lines.some((l) => l.is_error)) {
+      actions.unshift(btn("Fix", "button btn-xs", () => void submitPromptText(
+        `Fix the following backend / dev-server error from the live server logs and verify it builds and responds cleanly:\n\n\`\`\`text\n${last}\n\`\`\``,
+      ), "Asks the agent in this chat"));
+    }
+    if (lines.length === 0) return [panelHead("What the app says", ...actions), make("p", null, "It has said nothing yet.")];
+    const said = partOf("pre", "app-live-output", ...lines.slice(-60).map((l) => make("span", l.is_error ? "is-error" : null, `${l.line}\n`)));
+    return [panelHead("What the app says", ...actions), said];
+  });
+
+  /** What the app keeps in this browser, when no server runs. */
   function loadBrowserPortableDb() {
     const active = globalThis.RecodeBusinessStarters?.getCurrentBundle?.();
     const slug = active?.slug || "starter";
     try {
-      const raw = localStorage.getItem(`recode_portable_db_${slug}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") return { slug, ...parsed };
-      }
+      const kept = JSON.parse(localStorage.getItem(`recode_portable_db_${slug}`) || "null");
+      if (kept && typeof kept === "object") return { slug, ...kept };
     } catch {}
-    return {
-      slug,
-      kv: active?.seed?.kv || {},
-      collections: active?.seed?.collections || {},
-    };
+    return { slug, kv: active?.seed?.kv || {}, collections: active?.seed?.collections || {} };
   }
 
-  async function refreshDataDrawer() {
-    if (!dataDrawerEl) return;
-    dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", "Loading business records…"));
-    try {
-      let db = null;
-      if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
-        db = loadBrowserPortableDb();
-      } else {
-        db = await api("GET", "/api/app-db/export");
-      }
-      dataDrawerEl.replaceChildren();
-      const head = make("div", "rc-rt-drawer-head");
-      const dbTitle = make("strong", null);
-      setIco(
-        dbTitle,
-        "database",
-        `App Records (${db.slug})`,
-        14,
-      );
-      const barBtns = make("div", "ft-nav-btns");
-      barBtns.append(icoBtn("refresh", "Refresh", "button quiet btn-xs", () => refreshDataDrawer()));
-      head.append(dbTitle, barBtns);
-      dataDrawerEl.append(head);
+  const loadData = () => fillPanel(dataEl, async () => {
+    const db = globalThis.RecodeBrowserOS?.isStandalone?.() ? loadBrowserPortableDb() : await api("GET", "/api/app-db/export");
+    const kept = db.collections && typeof db.collections === "object" ? db.collections : {};
+    const lists = Array.isArray(kept) ? kept.map((one) => [one.name, one.sample || []]) : Object.entries(kept);
+    const settings = Object.keys(db.kv || {}).length > 0 ? [make("code", null, `Settings: ${JSON.stringify(db.kv)}`)] : [];
+    const head = panelHead("Data of the app", btn("Reload", "button btn-xs", () => void loadData()));
+    if (lists.length + settings.length === 0) return [head, make("p", null, "The app has kept nothing yet. What you write into it here is listed, and you can download it as a CSV file.")];
+    return [head, ...lists.map(([name, rows]) => dataRow(db.slug, name, Array.isArray(rows) ? rows : [])), ...settings];
+  });
 
-      const colsObj = db.collections && typeof db.collections === "object" ? db.collections : {};
-      const colEntries = Array.isArray(colsObj)
-        ? colsObj.map((c) => [c.name, c.sample || []])
-        : Object.entries(colsObj);
-      const kvKeys = Object.keys(db.kv || {});
-      if (colEntries.length === 0 && kvKeys.length === 0) {
-        dataDrawerEl.append(
-          make(
-            "div",
-            "rebot-card-meta",
-            "No records yet — entries added in your preview or live published site appear here for 1-click CSV export.",
-          ),
-        );
-        return;
-      }
-      for (const [colName, rows] of colEntries) {
-        const list = Array.isArray(rows) ? rows : [];
-        const line = make("div", "rc-db-col-row");
-        const csvBtn = icoBtn("copy", "Export CSV", "button primary btn-xs", () => {
-          globalThis.RecodeBusinessStarters?.downloadCsv?.(
-            `${db.slug}-${colName}.csv`,
-            list,
-          );
-        });
-        line.append(
-          make("strong", null, `${colName} (${list.length} record${list.length === 1 ? "" : "s"})`),
-          make("code", "rc-rt-msg", JSON.stringify(list.slice(-2))),
-          csvBtn,
-        );
-        dataDrawerEl.append(line);
-      }
-      if (kvKeys.length > 0) {
-        dataDrawerEl.append(make("code", "rc-rt-msg", `Settings KV: ${JSON.stringify(db.kv)}`));
-      }
-    } catch (e) {
-      dataDrawerEl.replaceChildren(make("span", "rebot-card-meta", e.message));
-    }
+  function dataRow(slug, name, rows) {
+    const download = btn("Download as CSV", "button btn-xs", () => globalThis.RecodeBusinessStarters?.downloadCsv?.(`${slug}-${name}.csv`, rows));
+    return partOf("article", "rebot-card",
+      partOf("div", "rebot-card-top", make("div", "rebot-card-title", `${name}, ${rows.length} ${rows.length === 1 ? "entry" : "entries"}`), download),
+      make("code", null, JSON.stringify(rows.slice(-2))));
+  }
+
+  // ---- the preview's bar --------------------------------------------------------------------------------------------
+
+  /** Whether the next click in the app picks a part of it. The page in the frame forgets it with every reload. */
+  function pickPart(on) {
+    partBtn?.setAttribute("aria-pressed", String(on));
+    previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: on }, "*");
+  }
+  const picksPart = () => partBtn?.getAttribute("aria-pressed") === "true";
+
+  async function lookAtApp() {
+    // The answer belongs to the chat that is open now, whichever is open when it comes.
+    const chat = document.getElementById("timeline");
+    const seen = await api("POST", "/api/visual/audit", { viewport: isNarrow ? "mobile" : "desktop" });
+    globalThis.RecodeWorkReceipt?.appendVisualAuditEntry?.(seen, chat);
+  }
+
+  function buildDock() {
+    const own = { left: make("div", "app-live-left"), right: make("div", "app-live-right") };
+    const panel = () => Object.assign(make("div", "app-live-panel"), { hidden: true });
+    [errorsEl, outputEl, dataEl] = [panel(), panel(), panel()];
+
+    sourceSel = choiceField([[FOLDER, "This folder"]]);
+    sourceSel.id = "app-dev-source-sel";
+    sourceSel.title = "What is shown: the files of this folder, or a program that runs on this computer";
+    sourceSel.setAttribute("aria-label", "What is shown");
+    sourceSel.addEventListener("change", () => {
+      if (sourceSel.value !== "__custom__") return setPreviewUrl(sourceSel.value);
+      sourceSel.value = activePreviewUrl;
+      askForPort();
+    });
+    serverBtn = btn("Start the app", "button btn-xs", toggleServer);
+    serverBtn.id = "app-dev-server-btn";
+    serverBtn.hidden = true;
+    errorsBtn = btn("", "button btn-xs danger", toggle(errorsEl), "What went wrong in the app");
+    errorsBtn.hidden = true;
+    outputBtn = btn("Output", "button btn-xs", toggle(outputEl, () => loadOutput()), "What the app says in a terminal");
+    outputBtn.id = "app-server-logs-btn";
+    outputBtn.hidden = true;
+    own.left.append(iconBtn("refresh", "Reload the preview", () => reloadPreview()), make("span", "app-live-name", "Preview"),
+      partOf("span", "rc-dev-source-host", sourceSel), serverBtn, errorsBtn, outputBtn);
+
+    partBtn = btn("Change a part", "button btn-xs", () => pickPart(!picksPart()), "Click a part of the app, then write what should change");
+    partBtn.id = "app-tap-edit-btn";
+    partBtn.setAttribute("aria-pressed", "false");
+    const dataBtn = btn("Data", "button btn-xs", toggle(dataEl, () => loadData()), "What the app has kept, to look at and to download");
+    dataBtn.id = "app-records-csv-btn";
+    const sizeBtn = iconBtn("phone", "As wide as a phone", (b) => {
+      isNarrow = !isNarrow;
+      dock.classList.toggle("is-mobile-frame", isNarrow);
+      b.setAttribute("aria-pressed", String(isNarrow));
+    });
+    const checkBtn = iconBtn("pin", "Keep a check of this page", act(async () => {
+      await globalThis.RecodePins.pinCurrentState();
+      say("What index.html shows now is a standing check. More, Standing checks says whether it still holds.");
+    }), "Know later when index.html loses what it shows now");
+    const drawBtn = iconBtn("camera", "Draw on a screenshot", () => globalThis.RecodeVisualIntake?.openAnnotator?.(""));
+    const lookBtn = iconBtn("eye", "Look for errors", act(lookAtApp), "Takes a picture of the app, lists what is broken and asks a model what to improve. The answer is in the chat");
+    for (const one of [checkBtn, drawBtn, lookBtn]) one.classList.add("rc-dev-only-ctrl");
+    own.right.append(partBtn, dataBtn, sizeBtn, checkBtn, drawBtn, lookBtn,
+      btn("Publish", "button primary btn-xs", () => globalThis.RecodeShip?.openModal?.("app"), "Put this app online"),
+      iconBtn("close", "Close the preview", () => closeLivePreviewDock()));
+
+    saidEl = make("p", "app-live-said");
+    saidEl.setAttribute("role", "status");
+    saidEl.hidden = true;
+    previewFrame = make("iframe", "app-live-iframe");
+    previewFrame.title = "Preview of the app";
+    previewFrame.setAttribute("sandbox", "");
+    previewFrame.addEventListener("load", () => { if (picksPart()) pickPart(true); });
+    previewNote = make("p", "app-live-note");
+    previewNote.hidden = true;
+
+    dock = partOf("aside", "app-live-dock", partOf("div", "app-live-bar", own.left, own.right), saidEl, errorsEl, outputEl, dataEl,
+      partOf("div", "app-live-stage", previewFrame, previewNote));
+    dock.id = "app-live-dock";
+    showErrors(runtimeErrors);
+    return dock;
+  }
+
+  function openLivePreviewDock(url = FOLDER) {
+    const views = document.getElementById("workspace-views");
+    if (!views) return;
+    views.classList.add("has-live-app-dock");
+    if (!dock) views.append(buildDock());
+    dock.hidden = false;
+    setPreviewUrl(url);
+    void refreshDevServers({ mayShowFirst: url === FOLDER });
+    void loadErrors();
   }
 
   function reloadPreview() {
-    if (!previewFrame || !splitDock || splitDock.hidden) return;
-    runtimeErrors = [];
-    renderRuntimeState();
+    if (!previewFrame || !dock || dock.hidden) return;
+    showErrors([]);
     void api("DELETE", "/api/runtime/telemetry").catch(() => {});
     if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
-      void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url) loadPreviewFrame(r.preview_url); }).catch(() => {});
+      void api("GET", "/api/apps/preview").then((r) => { if (r?.preview_url) loadPreviewFrame(r.preview_url); }).catch((error) => say(error.message));
       return;
     }
-    loadPreviewFrame((activePreviewUrl || "/app-preview/").split("?")[0]);
-    void refreshDevServers({ autoAttachIfDefault: false });
+    loadPreviewFrame((activePreviewUrl || FOLDER).split("?")[0]);
+    void refreshDevServers();
   }
 
   function closeLivePreviewDock() {
     document.getElementById("workspace-views")?.classList.remove("has-live-app-dock");
-    if (splitDock) splitDock.hidden = true;
-    tapMode = false;
+    if (!dock) return;
+    dock.hidden = true;
+    pickPart(false);
   }
 
   function listenPreviewMessages() {
@@ -725,28 +441,26 @@
       if (!globalThis.RecodePreviewOrigin.isFromFrame(ev, previewFrame)) return;
       if (ev.data.type === "recode-runtime-error" && ev.data.entry) {
         const entry = ev.data.entry;
-        const prev = runtimeErrors[runtimeErrors.length - 1];
-        if (!prev || prev.message !== entry.message || prev.kind !== entry.kind) {
-          runtimeErrors.push(entry);
-          if (runtimeErrors.length > 40) runtimeErrors.shift();
-          renderRuntimeState();
-        }
+        const prev = runtimeErrors.at(-1);
+        if (!prev || prev.message !== entry.message || prev.kind !== entry.kind) showErrors([...runtimeErrors, entry].slice(-40));
         return;
       }
-      if (ev.data.type !== "recode-element-picked") return;
-      tapMode = false;
-      document.getElementById("app-tap-edit-btn")?.classList.remove("is-open");
-      previewFrame?.contentWindow?.postMessage({ type: "recode-tap-mode", enabled: false }, "*");
-
-      const selector = String(ev.data.selector || "element");
-      const text = String(ev.data.text || "").trim();
-      const promptBox = document.getElementById("prompt");
-      if (promptBox) {
-        const label = text ? `\`${selector}\` ("${text}")` : `\`${selector}\``;
-        promptBox.value = `Update ${label}: `;
-        promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-        promptBox.focus();
+      // The app can say this at any time. It counts only while somebody chooses a part of it.
+      if (ev.data.type !== "recode-element-picked" || !picksPart()) return;
+      pickPart(false);
+      const inOneLine = (words) => String(words || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      const selector = inOneLine(ev.data.selector) || "element";
+      const text = inOneLine(ev.data.text);
+      const box = document.getElementById("prompt");
+      if (!box) return;
+      if (box.value.trimStart().startsWith("!")) {
+        say("There is a command in the message box. Run it or clear it, then choose the part again.");
+        return;
       }
+      // What is in the box already stays before it.
+      box.value = [box.value.trim(), `Update ${text ? `\`${selector}\` ("${text}")` : `\`${selector}\``}: `].filter(Boolean).join("\n\n");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
     });
   }
 
@@ -770,7 +484,8 @@
   function mountTopbarPreviewButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("app-new-trigger")) return;
-    const newB = icoBtn("new-app", "New App", "button quiet theme-trigger", () => openNewAppModal(), "Create a new app from an idea with live Split Preview");
+    const newB = btn("New app", "button quiet theme-trigger", () => openNewAppModal(), "From an idea, with a live preview");
+    globalThis.rcSetIconText?.(newB, "new-app", "New app", 13);
     newB.id = "app-new-trigger";
     actions.insertBefore(newB, actions.firstChild);
   }

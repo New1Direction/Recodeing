@@ -4,7 +4,11 @@ use super::exec::FixtureConfig;
 use super::git::FinishLineRequest;
 use super::handle::LaunchWalkAwayRequest;
 use super::level::Level;
-use crate::{CachedAsset, Shared, api_authenticated, asset_cached, json_response, status_response};
+use crate::worktree_api::take_over;
+use crate::{
+    CachedAsset, Shared, api_authenticated, asset_cached, folder_copies, json_response,
+    status_response,
+};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -13,12 +17,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::Stream;
+use recode_core::Coded;
 use recode_core::dollars::micro_usd;
 use recode_core::walkaway::{OverrideScope, RunEvent, WALKAWAY_CONTRACT};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -138,14 +144,30 @@ async fn launch_walkaway(
             );
         }
     };
+    if let Err(why) = state.labs.walkaway().check_store() {
+        return json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": why }));
+    }
     let project = state.current_project();
+    let named = req.project_root.as_deref().map(str::trim);
+    let folder = named.filter(|name| !name.is_empty()).map(PathBuf::from);
+    let folder = folder.unwrap_or_else(|| project.clone());
+    let note = match folder_copies::ready(&state, &folder).await {
+        Ok(start) => start.note,
+        Err(why) => {
+            let error = format!(
+                "Nothing was started: {why}. One agent at a time can work in the folder itself, from the chat."
+            );
+            let answer = json!({ "error": error, "code": why.code() });
+            return json_response(&state, StatusCode::CONFLICT, answer);
+        }
+    };
     let level = Some(Level::of(&state));
     let runs = state.labs.walkaway();
     match runs.launch_at(&project, req, level).await {
         Ok(runs) => json_response(
             &state,
             StatusCode::CREATED,
-            json!({ "contract": WALKAWAY_CONTRACT, "runs": runs }),
+            json!({ "contract": WALKAWAY_CONTRACT, "runs": runs, "note": note }),
         ),
         Err(err) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
     }
@@ -363,7 +385,7 @@ async fn finish_run(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::UNAUTHORIZED);
     }
-    let req: FinishLineRequest = if body.is_empty() {
+    let mut req: FinishLineRequest = if body.is_empty() {
         FinishLineRequest::default()
     } else {
         match serde_json::from_slice(&body) {
@@ -378,8 +400,20 @@ async fn finish_run(
         }
     };
     let mgr = state.labs.walkaway().clone();
+    // A folder without a repository has nowhere to push to. The run comes into the folder itself.
+    let folder = mgr.find_handle(&id).map(|run| run.project_root.clone());
+    let folder = folder.filter(|folder| recode_tools::folder_copies::is_kept(folder));
+    req.local_commit_only |= folder.is_some();
     match tokio::task::spawn_blocking(move || mgr.finish_run(&id, &req)).await {
-        Ok(Ok(res)) => json_response(&state, StatusCode::OK, json!(res)),
+        Ok(Ok(mut res)) => {
+            if let Some(folder) = folder.filter(|_| !res.dry_run) {
+                if let Err(refused) = take_over(&state, &folder, &res.branch).await {
+                    return json_response(&state, StatusCode::CONFLICT, refused.view());
+                }
+                res.status_message = "The changes are in your folder now.".to_owned();
+            }
+            json_response(&state, StatusCode::OK, json!(res))
+        }
         Ok(Err(err)) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": err })),
         Err(e) => json_response(
             &state,

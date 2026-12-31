@@ -59,7 +59,7 @@ done
 
 if command -v gh >/dev/null 2>&1; then
   if gh auth status >/dev/null 2>&1; then
-    echo "  [ok] GitHub CLI authenticated (private repos ready for 1-click + Add Project)"
+    echo "  [ok] GitHub CLI authenticated (private repositories are ready for Add a project)"
   else
     echo "  [--] GitHub CLI not signed in yet — run 'gh auth login' once to clone/push private repos"
   fi
@@ -135,5 +135,5 @@ if [[ -n "$ORIGIN" ]] && [[ -f "$TOKEN_FILE" ]]; then
 fi
 echo
 echo "==> Next in Rebot Home (zero SSH needed):"
-echo "    1. Tap '+ Add Project' to clone any GitHub repo with a hard spend cap"
+echo "    1. Press 'Add a project' to clone any GitHub repository, with a cap on what it may spend"
 echo "    2. Tap 'Phone Alerts' to wire iPhone/Android push pings (ntfy, Discord, or Slack)"

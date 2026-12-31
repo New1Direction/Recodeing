@@ -2,20 +2,27 @@
 
 use crate::{ApprovalRequest, require_clean};
 use recode_core::{Answer, CancellationToken, Question, QuestionKind, ToolCall};
-use recode_gate::{OPTION_ALLOW_ONCE, OPTION_DENY, outside_sandbox_option_program};
+use recode_gate::{
+    OPTION_ALLOW_NETWORK, OPTION_ALLOW_ONCE, OPTION_DENY, outside_sandbox_option_program,
+};
 use tokio::sync::{mpsc, oneshot};
 
 /// Maximum serialized size of a live approval question, including its complete call input.
 pub const MAX_APPROVAL_REVIEW_BYTES: usize = 16 * 1024;
 
 /// Whether an approval is one of the explicit answers offered by the live interface: once, no,
-/// or, for a command that asks to leave the sandbox, "always allow this program outside it".
+/// or, for a command that asks to leave the sandbox, "allow the network in this folder" and
+/// "always allow this program outside it".
 pub fn valid_approval_answer(question: &Question, value: &str) -> bool {
     let value = value.trim();
     question.kind == QuestionKind::Permission
-        && (matches!(value, OPTION_ALLOW_ONCE | OPTION_DENY)
-            || outside_sandbox_option_program(value).is_some())
+        && (matches!(value, OPTION_ALLOW_ONCE | OPTION_DENY) || is_lasting(value))
         && question.options.iter().any(|option| option == value)
+}
+
+/// The lasting answers whose scope their own text states.
+fn is_lasting(option: &str) -> bool {
+    option == OPTION_ALLOW_NETWORK || outside_sandbox_option_program(option).is_some()
 }
 
 fn safe_review_text(text: &str) -> bool {
@@ -62,14 +69,10 @@ fn review_question(original: &Question, call: &ToolCall) -> Option<Question> {
         "{}\n\nExact proposed tool call:\n{fence}json\n{invocation}\n{fence}",
         original.detail.as_deref().unwrap_or("")
     );
-    // The answers a live front end may give: once, no, and the one lasting answer whose scope
-    // its own text states, "always allow this program outside the sandbox".
-    let always = original
-        .options
-        .iter()
-        .find(|option| outside_sandbox_option_program(option).is_some());
+    // The answers a live front end may give: once, no, and the lasting ones.
+    let lasting = original.options.iter().filter(|option| is_lasting(option));
     let options = std::iter::once(OPTION_ALLOW_ONCE.to_string())
-        .chain(always.cloned())
+        .chain(lasting.cloned())
         .chain(std::iter::once(OPTION_DENY.to_string()))
         .collect();
     let question = Question {

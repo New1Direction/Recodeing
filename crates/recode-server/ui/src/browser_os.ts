@@ -2,7 +2,7 @@
  * Recodeing Standalone Browser OS Runtime (`recode-wasm` + OPFS + Unkernel Linux + ZIP export).
  * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`). Zero eval, strict CSP safe.
  */
-import { listCheckpoints, rewindTo } from "./browser_checkpoints";
+import { answerChanges } from "./browser_changes";
 import { handleBrowserStudioV19Api } from "./browser_studio_v19";
 import {
   deleteMountedDiskFile,
@@ -108,6 +108,12 @@ async function clearOpfsWorkspace(): Promise<void> {
   }
 }
 
+/** The browser keeps the files that are here now, and no others. */
+async function replaceOpfs(): Promise<void> {
+  await clearOpfsWorkspace();
+  await syncOpfsFromWasm();
+}
+
 export async function syncOpfsFromWasm(): Promise<void> {
   try {
     if (!wasmApi || !navigator.storage?.getDirectory) return;
@@ -196,24 +202,6 @@ function jsonResp(data: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
-}
-
-function formatWasmChanges(raw: any) {
-  const changed = Array.isArray(raw?.changed_files) ? raw.changed_files : [];
-  return {
-    is_git_repo: true,
-    branch: "browser-opfs",
-    files: changed.map((f: any) => ({
-      path: String(f.path || ""),
-      status: f.status === "added" ? "A" : f.status === "deleted" ? "D" : "M",
-      added: Number(f.additions || 0),
-      removed: Number(f.deletions || 0),
-      untracked: f.status === "added",
-      diff: String(f.diff || ""),
-      hunks: Array.isArray(f.hunks) ? f.hunks : [],
-    })),
-    checkpoints: listCheckpoints(raw),
-  };
 }
 
 let standalonePerm = "workspace";
@@ -322,17 +310,9 @@ async function applyImportedWorkspace(
 ): Promise<ImportWorkspaceResult> {
   const mod = await ensureWasm();
   const res = JSON.parse(mod.ws_replace_workspace(JSON.stringify(filesMap)));
-  if (!res?.ok) {
-    return {
-      ok: false,
-      filesCount: 0,
-      source: label,
-      error: res?.error || "Failed to load workspace into recode-wasm.",
-    };
-  }
+  if (!res?.ok) return { ok: false, filesCount: 0, source: label, error: res?.error || "The files could not be read." };
   activeWorkspaceLabel = label;
-  await clearOpfsWorkspace();
-  await syncOpfsFromWasm();
+  await replaceOpfs();
   return {
     ok: true,
     filesCount: Number(res.files_count || Object.keys(filesMap).length),
@@ -342,10 +322,7 @@ async function applyImportedWorkspace(
 
 export async function importLocalFolder(): Promise<ImportWorkspaceResult> {
   const mod = await ensureWasm();
-  const res = await mountRealLocalFolder(mod, async () => {
-    await clearOpfsWorkspace();
-    await syncOpfsFromWasm();
-  }, (name) => {
+  const res = await mountRealLocalFolder(mod, replaceOpfs, (name) => {
     activeWorkspaceLabel = name;
   });
   return {
@@ -567,67 +544,11 @@ export async function installStandaloneFetch(): Promise<void> {
       return jsonResp(st);
     }
 
-    // Virtual Workspace Diffs & Checkpoints via recode-wasm + OPFS
-    if (pathname === "/api/changes") {
-      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
-    }
-    if (pathname === "/api/changes/checkpoint") {
-      mod.ws_checkpoint(String(parsedBody.label || ""));
-      await syncOpfsFromWasm();
-      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
-    }
-    if (pathname === "/api/changes/revert-file") {
-      mod.ws_revert_file(String(parsedBody.path || ""));
-      await syncOpfsFromWasm();
-      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
-    }
-    if (pathname === "/api/changes/revert-hunk") {
-      const res = JSON.parse(
-        mod.ws_revert_hunk(
-          String(parsedBody.path || ""),
-          Number(parsedBody.hunk_index ?? 0),
-        ),
-      );
-      if (!res?.ok) {
-        return jsonResp(
-          { error: "revert_hunk_failed", message: res?.error || "Could not revert hunk." },
-          400,
-        );
-      }
-      await syncOpfsFromWasm();
-      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
-    }
-    if (pathname === "/api/changes/rewind") {
-      const rewind = rewindTo(mod, String(parsedBody.checkpoint_id || ""));
-      if (!rewind) {
-        return jsonResp({ error: "checkpoint_not_found", message: "Checkpoint not found." }, 404);
-      }
-      await syncOpfsFromWasm();
-      return jsonResp({ ...formatWasmChanges(JSON.parse(mod.ws_diff_json())), rewind });
-    }
-    if (pathname === "/api/changes/commit") {
-      const msg = String(parsedBody.message || "");
-      const committed = JSON.parse(mod.ws_commit(msg));
-      if (!committed?.ok) {
-        return jsonResp(
-          { error: "commit_failed", message: committed?.error || "Commit failed." },
-          400,
-        );
-      }
-      await syncOpfsFromWasm();
-      const payload: any = formatWasmChanges(JSON.parse(mod.ws_diff_json()));
-      payload.committed = true;
-      payload.commit_sha = String(committed.checkpoint?.id || "wasm");
-      return jsonResp(payload);
-    }
-    if (pathname === "/api/changes/push") {
-      return jsonResp(
-        {
-          ok: false,
-          message: "Browser OS runs locally in OPFS — export .zip or use native Recode CLI to git push.",
-        },
-        400,
-      );
+    const changes = answerChanges(mod, pathname, parsedBody);
+    if (changes) {
+      const [status, said] = changes;
+      if (method === "POST" && status === 200) await syncOpfsFromWasm();
+      return jsonResp(said, status);
     }
 
     // Virtual Files & Inline Editor via recode-wasm + OPFS
@@ -913,55 +834,6 @@ export async function installStandaloneFetch(): Promise<void> {
       }
       return jsonResp({ ok: true, exit_code: 0, stdout: String(read.content || ""), stderr: "", tool: script });
     }
-    if (pathname === "/api/changes/review") {
-      const diffRaw = JSON.parse(mod.ws_diff_json());
-      const changed = Array.isArray(diffRaw?.changed_files) ? diffRaw.changed_files : [];
-      const findings: Array<any> = [];
-      let nextId = 1;
-      for (const f of changed) {
-        const hunks = Array.isArray(f.hunks) ? f.hunks : [];
-        for (const h of hunks) {
-          const lines = Array.isArray(h.lines) ? h.lines : [];
-          for (let idx = 0; idx < lines.length; idx++) {
-            const raw = String(lines[idx] || "");
-            if (!raw.startsWith("+")) continue;
-            const text = raw.slice(1).trim();
-            if (text.includes("eval(") || text.includes("innerHTML")) {
-              findings.push({
-                id: `rev-${nextId++}`,
-                severity: "bug",
-                path: f.path,
-                line: idx + 1,
-                title: "Unsafe DOM / eval sink",
-                detail: `Remove \`${text.slice(0, 80)}\` to keep strict CSP compliance.`,
-                fix_prompt: `Fix unsafe sink in @${f.path}: ${text.slice(0, 80)}`,
-              });
-            } else if (text.includes("TODO") || text.includes("FIXME") || text.includes("console.log(") || text.includes("print(")) {
-              findings.push({
-                id: `rev-${nextId++}`,
-                severity: "suggestion",
-                path: f.path,
-                line: idx + 1,
-                title: "Debug statement or TODO",
-                detail: `Check \`${text.slice(0, 80)}\` in ${f.path}.`,
-                fix_prompt: `Clean up debug output or TODO in @${f.path}: ${text.slice(0, 80)}`,
-              });
-            }
-          }
-        }
-      }
-      return jsonResp({
-        ok: true,
-        reviewer: "Oracle Diff Reviewer",
-        files_reviewed: changed.length,
-        findings,
-        summary: changed.length === 0
-          ? "No modified OPFS files to review."
-          : findings.length === 0
-            ? `Reviewed ${changed.length} changed file(s) — zero issues flagged.`
-            : `Reviewed ${changed.length} changed file(s) and flagged ${findings.length} item(s).`,
-      });
-    }
     if (pathname === "/api/shell/exec") {
       const cmd = String(parsedBody.command || "").trim();
       if (!cmd) return jsonResp({ error: "bad_request", message: "Empty command" }, 400);
@@ -1041,9 +913,6 @@ export async function installStandaloneFetch(): Promise<void> {
           ],
         },
       });
-    }
-    if (pathname === "/api/changes/pr-status") {
-      return jsonResp({ ok: true, is_git_repo: false, gh_available: false, branch: "", has_pr: false, pr: null });
     }
     if (pathname === "/api/threads") {
       const storeKey = "__recodeBrowserThreads";
@@ -1139,9 +1008,9 @@ export async function installStandaloneFetch(): Promise<void> {
         const mins = Number(parsedBody.interval_minutes || 0);
         const created = {
           id: `auto-${Math.random().toString(16).slice(2, 10)}`,
-          name: String(parsedBody.name || "Workspace Check"),
-          prompt: String(parsedBody.prompt || "Check OPFS workspace"),
+          name: String(parsedBody.name || parsedBody.command || "Automation"),
           command: parsedBody.command ? String(parsedBody.command) : null,
+          approved: true,
           schedule_label: mins === 0 ? "Manual" : mins === 60 ? "Hourly" : mins === 1440 ? "Daily" : `Every ${mins}m`,
           interval_minutes: mins,
           enabled: parsedBody.enabled !== undefined ? Boolean(parsedBody.enabled) : true,
@@ -1156,16 +1025,17 @@ export async function installStandaloneFetch(): Promise<void> {
         const id = pathname.slice("/api/automations/".length, -"/run".length);
         const job = autos.find((a) => a.id === id);
         if (!job) return jsonResp({ error: "Not found" }, 404);
-        const files = scanWasmWorkspaceFiles(mod).map((f) => f.path);
+        const startedAt = Date.now();
+        const out = job.command && linux ? await linux.exec(job.command, mod) : null;
         const run = {
           id: `run-${Math.random().toString(16).slice(2, 10)}`,
           automation_id: job.id,
           automation_name: job.name,
-          started_at_ms: Date.now(),
+          started_at_ms: startedAt,
           finished_at_ms: Date.now(),
-          status: "ok",
-          summary: `Scanned ${files.length} Browser OS file(s) for "${job.name}".`,
-          output: `Prompt: ${job.prompt}\nFiles: ${files.join(", ")}`,
+          status: out?.ok ? "ok" : "failed",
+          summary: out ? `The command ended with ${Number(out.exit_code ?? 0)}.` : "This preview cannot run commands yet.",
+          output: [out?.stdout, out?.stderr].filter(Boolean).join("\n"),
           unread: true,
         };
         job.last_run_at_ms = run.finished_at_ms;
@@ -1191,8 +1061,7 @@ export async function installStandaloneFetch(): Promise<void> {
         runs,
         unread_count: runs.filter((r) => r.unread).length,
         presets: [
-          { id: "nightly-test-triage", name: "Nightly Test Triage", prompt: "Inspect /work Python files and run checks", command: "ls -la /work", interval_minutes: 1440, mode: "smart" },
-          { id: "repo-health-audit", name: "Workspace Diff Audit", prompt: "Review uncommitted Browser OS changes", command: "ls -la /work", interval_minutes: 360, mode: "deep" },
+          { name: "List the files", command: "ls -la /work", interval_minutes: 1440 },
         ],
       });
     }
@@ -1209,7 +1078,7 @@ export async function installStandaloneFetch(): Promise<void> {
     }
     if (pathname === "/api/takes/new") return jsonResp({ ok: true });
     const v19 = await handleBrowserStudioV19Api({
-      mod, pathname, method, body: parsedBody, syncOpfs: syncOpfsFromWasm, setProjectName: (n) => { activeWorkspaceLabel = n; }, getProjectName: () => activeWorkspaceLabel,
+      mod, pathname, method, body: parsedBody, syncOpfs: syncOpfsFromWasm, replaceOpfs, setProjectName: (n) => { activeWorkspaceLabel = n; },
     });
     return v19 || jsonResp({ ok: true, mode: "browser_os" });
   };

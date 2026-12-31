@@ -1,7 +1,6 @@
 "use strict";
-// Publish & Git PR modal (`ship.js`).
-// One Publish card (title + URL slug) with the local `.tar.gz` bundle export and the CLI deploy
-// in a `<details>` disclosure, plus the Developer Git / 5-Chapter PR tab in Pro Dev mode.
+// Publish: a sheet that puts an app online with the person's own hosting account or makes a copy of it here, and one that
+// commits the changes and opens a pull request for them.
 (() => {
   // The Worker checks no key: see `CLOUDFLARE_WORKER_KV_JS` in app_db_sdk.rs.
   const WORKER_NOTE =
@@ -38,468 +37,282 @@
   }
 
   function btn(label, cls, onClick, title) {
-    const b = make("button", cls || "button quiet btn-xs", label);
+    const b = make("button", cls, label);
     b.type = "button";
     if (title) b.title = title;
     if (onClick) b.addEventListener("click", () => onClick(b));
     return b;
   }
 
+  const HOSTS = {
+    github_pages: ["GitHub Pages", "Puts the files into a public repository of yours. Uses the gh program, signed in on this computer."],
+    cloudflare_pages: ["Cloudflare Pages", "Uses the wrangler program, signed in on this computer."],
+    vercel: ["Vercel", "Uses the vercel program, signed in on this computer."],
+  };
+  const STORES = {
+    portable: ["Each visitor's own browser", "Nobody sees what another visitor writes."],
+    recode_rest: ["A Cloudflare Worker of yours", WORKER_NOTE],
+    supabase: ["Supabase", "What a visitor can read and change is what the rules of your tables allow."],
+  };
+  const choices = (all) => Object.entries(all).map(([value, [name]]) => [value, name]);
+
+  const isSimpleView = () => Boolean(document.body?.classList?.contains("rc-mode-builder"));
+
+  /** Shows the sentence about the choice of `field` below it. */
+  function explain(field, all, label) {
+    const box = sheetField(label, field, all[field.value][1]);
+    const note = box.querySelector("small");
+    note.setAttribute("role", "status");
+    field.addEventListener("change", () => { note.textContent = all[field.value][1]; });
+    return box;
+  }
+
+  /** For a second button of `form`: one thing at a time, and what went wrong stands above the main button. */
+  const beside = (form, work) => async (b) => {
+    const [main, wrong] = [form.querySelector("[type=submit]"), form.querySelector("[role=alert]")];
+    if (main.disabled) return;
+    main.disabled = b.disabled = true;
+    wrong.hidden = true;
+    try {
+      await work();
+    } catch (error) {
+      wrong.textContent = error.message;
+      wrong.hidden = false;
+    } finally {
+      main.disabled = b.disabled = false;
+    }
+  };
+
+  /**
+   * Does `send` and shows what came of it in `out`. When all that is wrong is a key that everyone could read, a button
+   * asks for the same again with the person's word that this is meant.
+   */
+  async function sendOrAsk(form, out, body, send, show) {
+    out.replaceChildren();
+    try {
+      out.replaceChildren(...show(await send(body)));
+    } catch (error) {
+      const { error: code, confirm } = error.data || {};
+      if (code !== "public_token_unconfirmed" || !Array.isArray(confirm) || confirm.length === 0) throw error;
+      const agree = btn("Everyone may read this key: publish", "button",
+        beside(form, () => sendOrAsk(form, out, { ...body, confirm_public_keys: confirm }, send, show)));
+      out.replaceChildren(make("p", "sheet-wrong", error.message), partOf("div", "sheet-actions", agree));
+    }
+  }
+
   // What was not published, or nothing.
   function leftOut(res) {
     const lines = Array.isArray(res.left_out) ? res.left_out : [];
-    if (lines.length === 0) return [];
-    return [make("span", null, `Not published: ${lines.join("; ")}`)];
+    return lines.length > 0 ? [make("p", null, `Not published: ${lines.join("; ")}`)] : [];
   }
 
-  // What went wrong. If it is only a key that everyone could read, a button asks for the same again with
-  // the person's word that this is meant. `again` gets what the server wants to hear.
-  function showProblem(out, before, err, again) {
-    out.replaceChildren(make("span", null, `${before}${err.message}`));
-    const { error, confirm } = err.data || {};
-    if (error === "public_token_unconfirmed" && Array.isArray(confirm) && confirm.length > 0) {
-      out.append(
-        btn("Everyone may read this key: publish", "button secondary btn-xs", (b) => {
-          b.disabled = true;
-          return again(confirm);
-        }),
-      );
-    }
-    out.hidden = false;
-  }
+  /** The parts of the sheet for an app. `about` is what the project looks like now. */
+  function appParts(about) {
+    if (about.standalone_browser) return [make("p", null, "An app can be published from the Recodeing app, or from the page that recode dashboard opens.")];
+    if (!about.is_web_app) return [make("p", null, "There is no web page in this folder, so there is nothing to publish. An app has an index.html, also in public, dist or build.")];
 
-  let modalEl = null;
-
-  function setIco(el, iconName, label, size = 13) {
-    if (typeof globalThis.rcSetIconText === "function") {
-      return globalThis.rcSetIconText(el, iconName, label, size);
-    }
-    el.textContent = label;
-    return el;
-  }
-
-  function icoBtn(iconName, label, cls, onClick, title) {
-    const b = btn(label, cls, onClick, title);
-    return setIco(b, iconName, label, 13);
-  }
-
-  function closeModal() {
-    if (modalEl) { modalEl.remove(); modalEl = null; }
-  }
-
-  function isBuilderMode() {
-    return Boolean(document.body?.classList?.contains("rc-mode-builder"));
-  }
-
-  function buildSecretBadge(preflight) {
-    const clean = preflight.secret_scan_clean !== false;
-    if (clean && isBuilderMode()) return null;
-    return make(
-      "div",
-      `rc-ship-preflight ${clean ? "is-clean" : "is-warn"}`,
-      clean
-        ? `Pre-flight secret scan clean · ${preflight.changed_files?.length || 0} uncommitted file(s) (+${preflight.insertions || 0} / -${preflight.deletions || 0})`
-        : `Secret scan: ${(preflight.secret_findings || []).join("; ")}`,
-    );
-  }
-
-  function humanizeTitle(raw) {
-    const s = String(raw || "").trim();
-    if (!s) return "My Business App";
-    if (/[A-Z\s]/.test(s)) return s;
-    return s
-      .split(/[-_]+/)
-      .filter(Boolean)
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
-  }
-
-  function labeledField(labelText, inputEl) {
-    const col = make("label", "rc-ship-field");
-    col.append(make("span", "rc-ship-field-label", labelText), inputEl);
-    return col;
-  }
-
-  function renderPublishTab(host, preflight) {
-    host.replaceChildren();
-
-    const mainCard = make("div", "rebot-card rc-ship-main-card");
-    mainCard.append(
-      make(
-        "p",
-        "rebot-card-meta",
-        "Name the app, then export a snapshot of it or deploy it with your own hosting account.",
-      ),
-    );
-
-    const row = make("div", "orb-form-row");
-    const titleIn = make("input", "rebot-input");
-    titleIn.id = "rc-ship-title";
-    titleIn.value = humanizeTitle(preflight.project_name);
-    titleIn.placeholder = "App title";
-    titleIn.setAttribute("aria-label", "App title");
-
-    const slugIn = make("input", "rebot-input");
-    slugIn.id = "rc-ship-slug";
-    slugIn.value = preflight.suggested_slug || "my-business-app";
-    slugIn.placeholder = "url-slug";
-    slugIn.setAttribute("aria-label", "URL slug");
-    row.append(labeledField("App Title", titleIn), labeledField("Public URL Slug", slugIn));
-
-    mainCard.append(row);
-    host.append(mainCard);
-
-    if (preflight.standalone_browser || !preflight.is_web_app) {
-      host.append(
-        make(
-          "p",
-          "rebot-card-meta",
-          preflight.standalone_browser
-            ? "Exporting and deploying an app need the desktop app or `recode dashboard`."
-            : "This project is not a web app, so there is nothing to export or deploy.",
-        ),
-      );
-      return;
-    }
-
-    // Local .tar.gz bundle and CLI deploy targets.
-    const advDetails = make("details", "rc-ship-advanced");
-    advDetails.open = true;
-    const advSummary = make(
-      "summary",
-      "rc-ship-advanced-summary",
-      "Export and deploy (.tar.gz, GitHub Pages / Cloudflare / Vercel)",
-    );
-    const advBody = make("div", "rc-ship-advanced-body");
-
-    {
-      const snapRow = make("div", "ft-nav-btns");
-      const snapOut = make("div", "rc-ship-result");
-      snapOut.hidden = true;
-
-      const snapshot = async (b, body) => {
-        b.disabled = true;
-        snapOut.hidden = true;
-        try {
-          const res = await api("POST", "/api/ship/publish-app", body);
-          snapOut.replaceChildren(
-            make("strong", null, `Snapshot ready (${res.files_copied} files)`),
-            make("code", "rc-ship-url", res.share_url),
-            ...leftOut(res),
-          );
-          const acts = make("div", "ft-nav-btns");
-          const dlBtn = btn("Download .tar.gz", "button primary btn-xs", async () => {
-            const headers = {};
-            const tok = token();
-            if (tok) headers.Authorization = `Bearer ${tok}`;
-            const r = await fetch(res.bundle_url, { headers, credentials: "same-origin" });
-            if (!r.ok) return;
-            const blob = await r.blob();
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(blob);
-            a.download = `${res.slug}-release.tar.gz`;
-            a.click();
-          });
-          const copyBtn = icoBtn("copy", "Copy Local Link", "button quiet btn-xs", async (cb) => {
-            await navigator.clipboard?.writeText(res.share_url).catch(() => {});
-            setIco(cb, "check", "Copied", 13);
-          });
-          acts.append(dlBtn, copyBtn);
-          snapOut.append(acts);
-          snapOut.hidden = false;
-        } catch (err) {
-          showProblem(snapOut, "", err, (keys) => snapshot(b, { ...body, confirm_public_keys: keys }));
-        } finally {
-          b.disabled = false;
-        }
-      };
-      const snapBtn = icoBtn("ship", "Export Local Snapshot & .tar.gz", "button secondary btn-xs", (b) =>
-        snapshot(b, { slug: slugIn.value.trim(), title: titleIn.value.trim() }),
-      );
-      snapRow.append(snapBtn);
-      advBody.append(snapRow, snapOut);
-
-      const deployRow = make("div", "orb-form-row");
-      const provSel = make("select", "rebot-input");
-      for (const [id, label] of [
-        ["github_pages", "GitHub Pages (gh CLI)"],
-        ["cloudflare_pages", "Cloudflare Pages (wrangler)"],
-        ["vercel", "Vercel Production (vercel --prod)"],
-      ]) {
-        const o = make("option", null, label);
-        o.value = id;
-        provSel.append(o);
-      }
-      const deployBtn = icoBtn("globe", "Deploy via CLI", "button secondary btn-xs", null);
-      deployRow.append(provSel, deployBtn);
-
-      const dbModeRow = make("div", "orb-form-row");
-      const dbModeSel = make("select", "rebot-input");
-      for (const [id, label] of [
-        ["portable", "RecodeDB: Portable Browser Store"],
-        ["recode_rest", "RecodeDB: Custom Worker REST URL"],
-        ["supabase", "RecodeDB: Supabase URL + Anon Key"],
-      ]) {
-        const opt = make("option", null, label);
-        opt.value = id;
-        dbModeSel.append(opt);
-      }
-      const provisionBtn = icoBtn("bolt", "Provision Worker KV", "button quiet btn-xs", null);
-      provisionBtn.hidden = true;
-      dbModeRow.append(dbModeSel, provisionBtn);
-
-      const cloudFields = make("div", "orb-form-row");
-      cloudFields.hidden = true;
-      const cloudUrlIn = make("input", "rebot-input");
-      cloudUrlIn.placeholder = "https://your-db.workers.dev (or Supabase URL)";
-      const cloudTokenIn = make("input", "rebot-input");
-      cloudTokenIn.placeholder = "Optional anon key / token";
-      cloudFields.append(cloudUrlIn, cloudTokenIn);
-      const dbNote = make("p", "rebot-card-meta rc-ship-db-note");
-      dbNote.setAttribute("role", "status");
-      dbNote.hidden = true;
-
-      dbModeSel.addEventListener("change", () => {
-        cloudFields.hidden = dbModeSel.value === "portable";
-        provisionBtn.hidden = dbModeSel.value !== "recode_rest";
-        dbNote.hidden = provisionBtn.hidden;
-        dbNote.textContent = WORKER_NOTE;
-      });
-
-      const pubOut = make("div", "rc-ship-result");
-      pubOut.hidden = true;
-
-      provisionBtn.addEventListener("click", async () => {
-        provisionBtn.disabled = true;
-        try {
-          const res = await api("POST", "/api/ship/provision-cloud-db", {
-            slug: slugIn.value.trim(),
-            dry_run: false,
-          });
-          if (res?.cloud_db?.url) cloudUrlIn.value = res.cloud_db.url;
-          dbNote.textContent = WORKER_NOTE;
-        } catch (err) {
-          dbNote.textContent = `The database was not set up: ${err.message}`;
-        } finally {
-          provisionBtn.disabled = false;
-        }
-      });
-
-      const deploy = async (body) => {
-        deployBtn.disabled = true;
-        pubOut.hidden = true;
-        try {
-          const res = await api("POST", "/api/ship/deploy-public", body);
-          pubOut.replaceChildren(
-            make("strong", null, `Deployed via ${res.provider}`),
-            make("code", "rc-ship-url", res.public_url),
-            ...leftOut(res),
-          );
-          pubOut.hidden = false;
-        } catch (err) {
-          showProblem(pubOut, "Deploy error: ", err, (keys) => deploy({ ...body, confirm_public_keys: keys }));
-        } finally {
-          deployBtn.disabled = false;
-        }
-      };
-      deployBtn.addEventListener("click", () => {
-        const body = {
-          provider: provSel.value,
-          slug: slugIn.value.trim(),
-          title: titleIn.value.trim(),
-          include_db_seed: true,
-        };
-        if (dbModeSel.value !== "portable" && cloudUrlIn.value.trim()) {
-          body.cloud_db = {
-            kind: dbModeSel.value,
-            url: cloudUrlIn.value.trim(),
-            token: cloudTokenIn.value.trim() || undefined,
-          };
-        }
-        return deploy(body);
-      });
-
-      advBody.append(deployRow, dbModeRow, cloudFields, dbNote, pubOut);
-    }
-
-    advDetails.append(advSummary, advBody);
-    host.append(advDetails);
-  }
-
-  function renderGitPrTab(host, preflight) {
-    host.replaceChildren();
-    const form = make("form", "rebot-form");
-
-    const row = make("div", "orb-form-row");
-    const branchIn = make("input", "rebot-input");
-    branchIn.value = preflight.branch || "main";
-    branchIn.placeholder = "Branch (e.g. feat/new-flow)";
-    const commitIn = make("input", "rebot-input");
-    commitIn.required = true;
-    commitIn.value = preflight.suggested_commit_message || "Ship updates";
-    commitIn.placeholder = "Commit message";
-    row.append(branchIn, commitIn);
-
-    const prTitleIn = make("input", "rebot-input");
-    prTitleIn.value = preflight.suggested_pr_title || commitIn.value;
-    prTitleIn.placeholder = "Pull Request title";
-
-    const prBodyIn = make("textarea", "rebot-input");
-    prBodyIn.rows = 7;
-    prBodyIn.value = preflight.suggested_pr_body || "";
-
-    const resultBox = make("div", "rc-ship-result");
-    resultBox.hidden = true;
-
-    const btnRow = make("div", "ft-nav-btns");
-    const commitOnlyBtn = btn("Commit Locally", "button secondary", async (b) => {
-      b.disabled = true;
+    const title = textField({ value: titleFrom(about.project_name), id: "rc-ship-title" });
+    const slug = textField({ value: about.suggested_slug || "my-app", id: "rc-ship-slug" });
+    const host = choiceField(choices(HOSTS));
+    const store = choiceField(choices(STORES));
+    const address = textField({ value: "", inputMode: "url", placeholder: "https://db.example.com" });
+    const key = textField({ value: "", autocomplete: "off" });
+    const setUp = btn("Set up the database", "button", async () => {
+      setUp.disabled = true;
+      said.textContent = "Setting it up. This can take a minute.";
+      said.className = "";
+      said.hidden = false;
       try {
-        const res = await api("POST", "/api/ship/git-pr", {
-          branch: branchIn.value.trim(),
-          commit_message: commitIn.value.trim(),
-          pr_title: prTitleIn.value.trim(),
-          pr_body: prBodyIn.value,
-          create_pr: false,
-          push_remote: false,
-        });
-        resultBox.replaceChildren(
-          make("strong", null, res.note || `Committed on branch ${res.branch}`),
-        );
-        resultBox.hidden = false;
-      } catch (err) {
-        resultBox.replaceChildren(make("span", null, `Commit failed: ${err.message}`));
-        resultBox.hidden = false;
+        const res = await api("POST", "/api/ship/provision-cloud-db", { slug: slug.value.trim(), dry_run: false });
+        if (res?.cloud_db?.url) address.value = res.cloud_db.url;
+        said.textContent = "The database is ready, and its address is in the field.";
+      } catch (error) {
+        said.textContent = `The database was not set up. ${error.message}`;
+        said.className = "sheet-wrong";
+      } finally {
+        setUp.disabled = false;
+      }
+    });
+    const said = make("p", null);
+    said.setAttribute("role", "status");
+    said.hidden = true;
+    const online = partOf("div", "sheet-form",
+      partOf("div", "orch-field-pair", sheetField("Address of the database", address), sheetField("Its public key", key, "Not every database needs one. It is in the app, where everyone can read it.")),
+      partOf("div", "sheet-actions", setUp), said);
+    const showStore = () => {
+      online.hidden = store.value === "portable";
+      setUp.parentElement.hidden = store.value !== "recode_rest";
+      said.hidden = true;
+    };
+    store.addEventListener("change", showStore);
+    showStore();
+
+    const out = partOf("div", "sheet-form");
+    out.setAttribute("role", "status");
+    const named = () => ({ slug: slug.value.trim(), title: title.value.trim() });
+    const deploy = () => {
+      const body = { provider: host.value, ...named(), include_db_seed: true };
+      if (store.value !== "portable" && address.value.trim()) {
+        body.cloud_db = { kind: store.value, url: address.value.trim(), token: key.value.trim() || undefined };
+      }
+      return sendOrAsk(form, out, body, (sent) => api("POST", "/api/ship/deploy-public", sent), (res) => [
+        make("p", null, `The app is online at ${HOSTS[res.provider]?.[0] ?? res.provider}.`), addressOf(res.public_url), ...leftOut(res),
+      ]);
+    };
+    const copy = () => sendOrAsk(form, out, named(), (sent) => api("POST", "/api/ship/publish-app", sent), (res) => [
+      make("p", null, `A copy with ${res.files_copied} ${res.files_copied === 1 ? "file" : "files"} is on this computer. The link works here, for whoever has it.`),
+      addressOf(res.share_url), ...leftOut(res), downloadRow(res, out),
+    ]);
+    const form = sheetForm([
+      make("p", null, "This uses your own hosting account. Everyone with the address can open the app, and read the data that it has here now."),
+      ...warnings(about),
+      partOf("div", "orch-field-pair", sheetField("Name", title), sheetField("Short name for its address", slug)),
+      explain(host, HOSTS, "Goes to"),
+      explain(store, STORES, "Visitors' data is kept in"),
+      online,
+    ], "Publish", deploy);
+    form.lastElementChild.prepend(btn("Make a copy here", "button", beside(form, copy), "Puts nothing online"));
+    return [form, out];
+  }
+
+  /** What was found when the files were searched for secrets, before anything leaves this computer. */
+  function warnings(about) {
+    if (about.secret_scan_clean === false) return [make("p", "sheet-wrong", `There may be a secret in the files: ${(about.secret_findings || []).join("; ")}`)];
+    return isSimpleView() ? [] : [make("p", null, "No secret was found in the files.")];
+  }
+
+  function addressOf(url) {
+    const row = make("div", "field-with-button");
+    const link = make("a", "sheet-address", url);
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    row.append(link, copyButton("Copy", url, "button"));
+    return row;
+  }
+
+  function downloadRow(res, out) {
+    const wrong = make("p", "sheet-wrong");
+    wrong.hidden = true;
+    const get = btn("Download as .tar.gz", "button", async (b) => {
+      b.disabled = true;
+      wrong.hidden = true;
+      try {
+        const tok = token();
+        const answer = await fetch(res.bundle_url, { headers: tok ? { Authorization: `Bearer ${tok}` } : {}, credentials: "same-origin" });
+        if (!answer.ok) throw new Error(`The file could not be loaded (HTTP ${answer.status}).`);
+        const file = make("a");
+        file.href = URL.createObjectURL(await answer.blob());
+        file.download = `${res.slug}-release.tar.gz`;
+        file.click();
+      } catch (error) {
+        wrong.textContent = error.message;
+        wrong.hidden = false;
       } finally {
         b.disabled = false;
       }
     });
+    return partOf("div", "sheet-form", wrong, partOf("div", "sheet-actions", get));
+  }
 
-    const copyMdBtn = icoBtn("copy", "Copy 5-Chapter PR Body", "button quiet", async (b) => {
-      await navigator.clipboard?.writeText(prBodyIn.value).catch(() => {});
-      setIco(b, "check", "Copied PR Markdown", 13);
+  const titleFrom = (folder) => {
+    const name = String(folder || "").trim();
+    if (!name) return "My app";
+    if (/[A-Z\s]/.test(name)) return name;
+    return name.split(/[-_]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+  };
+
+  /** The parts of the sheet for the changes: a commit, and a pull request for it. */
+  function changesParts(about) {
+    const branch = textField({ value: about.branch || "main" });
+    const message = textField({ required: true, value: about.suggested_commit_message || "" });
+    const title = textField({ value: about.suggested_pr_title || about.suggested_commit_message || "" });
+    const text = textField({ rows: 7, value: about.suggested_pr_body || "" });
+    const out = partOf("div", "sheet-form");
+    out.setAttribute("role", "status");
+    const send = async (isSent) => {
+      out.replaceChildren();
+      const res = await api("POST", "/api/ship/git-pr", {
+        branch: branch.value.trim(),
+        commit_message: message.value.trim(),
+        pr_title: title.value.trim(),
+        pr_body: text.value,
+        create_pr: isSent,
+        push_remote: isSent,
+      });
+      out.replaceChildren(make("p", null, res.note || `Committed on ${res.branch}.`), ...(res.pr_url ? [addressOf(res.pr_url)] : []));
+    };
+    const form = sheetForm([
+      make("p", null, changesOf(about)),
+      ...warnings(about),
+      partOf("div", "orch-field-pair", sheetField("Branch", branch), sheetField("Message of the commit", message)),
+      sheetField("Title of the pull request", title),
+      sheetField("Its text", text),
+      make("p", null, about.has_remote
+        ? "A pull request sends the commits to GitHub. Everyone who can see the repository can read them there."
+        : "This project has no address on GitHub yet (a Git remote called origin): its changes can be committed here, and not sent."),
+    ], about.has_remote ? "Open pull request" : "Commit", () => send(Boolean(about.has_remote)));
+    const copy = btn("Copy its text", "button", async () => {
+      copy.textContent = await navigator.clipboard.writeText(text.value).then(() => "Copied", () => "Could not copy");
+      setTimeout(() => { copy.textContent = "Copy its text"; }, 1500);
     });
+    const actions = form.lastElementChild;
+    if (about.has_remote) actions.prepend(btn("Only commit", "button", beside(form, () => send(false)), "Sends nothing"));
+    actions.prepend(copy);
+    return [form, out];
+  }
 
-    const prBtn = icoBtn("ship", "Commit, Push & Open GitHub PR", "button primary", null);
-    prBtn.type = "submit";
-    if (!preflight.has_remote) {
-      prBtn.title = "Add a git origin remote to push & create a GitHub PR, or use Commit Locally";
-    }
+  function changesOf(about) {
+    if (about.is_git_repo === false) return "This folder is not a Git repository yet. The first commit makes it one.";
+    const files = about.changed_files?.length || 0;
+    if (files === 0) return "Nothing has changed since the last commit.";
+    return `${files === 1 ? "1 file has" : `${files} files have`} changes that are not committed: ${about.insertions || 0} lines added, ${about.deletions || 0} removed.`;
+  }
 
-    btnRow.append(commitOnlyBtn, copyMdBtn, prBtn);
-    form.append(row, prTitleIn, prBodyIn, btnRow, resultBox);
-
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      prBtn.disabled = true;
-      try {
-        const res = await api("POST", "/api/ship/git-pr", {
-          branch: branchIn.value.trim(),
-          commit_message: commitIn.value.trim(),
-          pr_title: prTitleIn.value.trim(),
-          pr_body: prBodyIn.value,
-          create_pr: true,
-          push_remote: true,
-        });
-        resultBox.replaceChildren();
-        resultBox.hidden = false;
-        if (res.pr_url) {
-          const a = make("a", "button primary btn-xs", `Open PR: ${res.pr_url}`);
-          a.href = res.pr_url;
-          a.target = "_blank";
-          a.rel = "noopener";
-          resultBox.append(make("strong", null, "GitHub Pull Request Created "), a);
-        } else {
-          resultBox.append(
-            make("span", null, res.note || `Committed on branch ${res.branch}`),
-          );
-        }
-      } catch (err) {
-        resultBox.replaceChildren(make("span", null, `Ship error: ${err.message}`));
-        resultBox.hidden = false;
-      } finally {
-        prBtn.disabled = false;
-      }
-    });
-
-    host.append(form);
+  /** What there is to publish. Without a server, that is the app that this browser holds. */
+  async function lookAtFolder() {
+    if (!globalThis.RecodeBrowserOS?.isStandalone?.()) return api("GET", "/api/ship/preflight");
+    return { standalone_browser: true, is_web_app: true };
   }
 
   async function openModal(preferredTab = "") {
-    closeModal();
-    const builder = isBuilderMode();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card orb-modal-card");
-    const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null);
-    setIco(hTitle, "globe", builder ? "Publish Live App" : "Publish & Ship", 16);
-    head.append(hTitle, btn("Close", "button quiet btn-xs", closeModal, "Close"));
-
-    const body = make("div", "orb-modal-body");
-    body.append(make("div", "rebot-empty", "Checking workspace…"));
-    card.append(head, body);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
-    document.body.append(wrap);
-    modalEl = wrap;
-
+    const box = partOf("div", "sheet-form", make("p", null, "Looking at the folder…"));
+    openSheet("Publish", box);
+    let about;
     try {
-      let preflight = null;
-      if (globalThis.RecodeBrowserOS?.isStandalone?.()) {
-        const active =
-          globalThis.RecodeBusinessStarters?.getCurrentBundle?.() ||
-          globalThis.RecodeBusinessStarters?.getStarterBundle?.("quotes");
-        preflight = {
-          standalone_browser: true,
-          is_web_app: true,
-          secret_scan_clean: true,
-          changed_files: [],
-          insertions: 0,
-          deletions: 0,
-          suggested_slug: active?.slug || "my-business-app",
-          project_name: active?.title || "My Business App",
-        };
-      } else {
-        preflight = await api("GET", "/api/ship/preflight");
-      }
-      body.replaceChildren();
-      const badge = buildSecretBadge(preflight);
-      if (badge) body.append(badge);
-
-      const tabContent = make("div", "rc-ship-tab-body");
-      const defaultApp = builder || preferredTab === "app" || (preferredTab !== "pr" && preflight.is_web_app);
-
-      if (!builder && !preflight.standalone_browser) {
-        const tabs = make("div", "ft-nav-btns");
-        const appTabBtn = icoBtn("globe", "Publish Live App", defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-          appTabBtn.className = "button primary btn-xs rc-ico-inline";
-          prTabBtn.className = "button quiet btn-xs rc-ico-inline";
-          renderPublishTab(tabContent, preflight);
-        });
-        const prTabBtn = icoBtn("code", "Commit & Ship PR", !defaultApp ? "button primary btn-xs" : "button quiet btn-xs", () => {
-          prTabBtn.className = "button primary btn-xs rc-ico-inline";
-          appTabBtn.className = "button quiet btn-xs rc-ico-inline";
-          renderGitPrTab(tabContent, preflight);
-        });
-        tabs.append(appTabBtn, prTabBtn);
-        body.append(tabs);
-      }
-
-      body.append(tabContent);
-      if (defaultApp) renderPublishTab(tabContent, preflight);
-      else renderGitPrTab(tabContent, preflight);
-    } catch (err) {
-      body.replaceChildren(make("div", "rebot-empty", `Pre-flight check failed: ${err.message}`));
+      about = await lookAtFolder();
+    } catch (error) {
+      box.replaceChildren(make("p", "sheet-wrong", error.message));
+      return;
     }
+    const app = partOf("div", "sheet-form", ...appParts(about));
+    if (isSimpleView() || about.standalone_browser) {
+      box.replaceChildren(app);
+      return startInSheet();
+    }
+    // Both are made once, so that nothing that was written is lost when the other one is looked at.
+    const changes = partOf("div", "sheet-form", ...changesParts(about));
+    const pages = [["An app", app], ["The changes", changes]].map(([name, page]) => [btn(name, "rebot-mode-opt", () => show(page)), page]);
+    const show = (page) => {
+      for (const [choice, one] of pages) {
+        choice.classList.toggle("is-active", one === page);
+        one.hidden = one !== page;
+      }
+    };
+    const first = preferredTab === "app" || (preferredTab !== "pr" && about.is_web_app) ? app : changes;
+    show(first);
+    // The one in sight comes first: the sheet begins in its first field.
+    box.replaceChildren(partOf("div", "rebot-mode-seg sheet-pages", ...pages.map(([choice]) => choice)), first, first === app ? changes : app);
+    startInSheet();
   }
 
   function mountTopbarButton() {
     const actions = document.querySelector(".topbar .top-actions");
     if (!actions || document.getElementById("rc-ship-trigger")) return;
-    const b = icoBtn("ship", "Ship", "button quiet theme-trigger", () => openModal(""), "Publish live shareable app or ship a verified GitHub PR");
+    const b = btn("Publish", "button quiet theme-trigger", () => openModal(""), "Put an app online, or open a pull request");
+    globalThis.rcSetIconText?.(b, "ship", "Publish", 13);
     b.id = "rc-ship-trigger";
-    const anchor = document.getElementById("rc-bakeoff-trigger")?.nextSibling || actions.firstChild;
-    actions.insertBefore(b, anchor);
+    actions.insertBefore(b, document.getElementById("rc-bakeoff-trigger")?.nextSibling || actions.firstChild);
   }
 
   function boot() {

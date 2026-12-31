@@ -159,6 +159,7 @@ pub(crate) async fn get_workspaces(
         }));
     }
 
+    let notices = recode_ext::home_folder::told(&current, state.home_folder().as_deref());
     let needs_setup = !has_provider_key && installed_clis.is_empty();
     let native_picker = cfg!(target_os = "macos")
         || which::which("zenity").is_ok()
@@ -170,6 +171,7 @@ pub(crate) async fn get_workspaces(
         json!({
             "current": current_str,
             "current_name": dir_display_name(&current),
+            "notices": notices,
             "native_picker": native_picker,
             "recent": recent,
             "onboarding": {
@@ -202,16 +204,12 @@ pub(crate) async fn pick_workspace(
         let mut c = Command::new("/usr/bin/osascript");
         c.args([
             "-e",
-            "POSIX path of (choose folder with prompt \"Choose a project folder to open in Recodeing:\")",
+            "POSIX path of (choose folder with prompt \"Choose a folder to open in Recodeing:\")",
         ]);
         c
     } else if which::which("zenity").is_ok() {
         let mut c = Command::new("zenity");
-        c.args([
-            "--file-selection",
-            "--directory",
-            "--title=Choose a project folder",
-        ]);
+        c.args(["--file-selection", "--directory", "--title=Choose a folder"]);
         c
     } else if which::which("kdialog").is_ok() {
         let mut c = Command::new("kdialog");
@@ -260,10 +258,15 @@ pub(crate) async fn pick_workspace(
     )
 }
 
-/// The dashboard's file and command endpoints are rooted at the workspace, so the filesystem
-/// root, the home directory and anything that contains the home directory are refused.
-fn is_too_broad_workspace(canonical: &Path, home: Option<&Path>) -> bool {
-    canonical.parent().is_none() || home.is_some_and(|home| home.starts_with(canonical))
+/// The folder that a person means by `path`, also when it begins with `~` for their home folder.
+fn named_folder(path: &str, dirs: Option<&Dirs>) -> PathBuf {
+    let in_home = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match (in_home, dirs) {
+        (Some(rest), Some(dirs)) => dirs.home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
 }
 
 pub(crate) async fn switch_workspace(
@@ -299,7 +302,7 @@ pub(crate) async fn switch_workspace(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Missing workspace path." }),
+            json!({ "error": "bad_request", "message": "Name a folder." }),
         );
     };
     let raw = req.path.trim();
@@ -307,36 +310,22 @@ pub(crate) async fn switch_workspace(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Invalid workspace directory path." }),
+            json!({ "error": "bad_request", "message": "This is not the path of a folder." }),
         );
     }
-    let candidate = PathBuf::from(raw);
+    let candidate = named_folder(raw, state.resolve_dirs().as_ref());
     let Ok(canonical) = std::fs::canonicalize(&candidate) else {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "not_found", "message": "Directory does not exist." }),
+            json!({ "error": "not_found", "message": "There is no such folder." }),
         );
     };
     if !canonical.is_dir() {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "not_directory", "message": "Path must be a directory." }),
-        );
-    }
-
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|h| std::fs::canonicalize(h).ok());
-    if is_too_broad_workspace(&canonical, home.as_deref()) {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "too_broad",
-                "message": "Choose a project folder, not your home directory or a folder that contains it."
-            }),
+            json!({ "error": "not_directory", "message": "This is a file, not a folder." }),
         );
     }
 
@@ -465,22 +454,25 @@ pub(crate) async fn toggle_dogu(
 
 #[cfg(test)]
 mod tests {
-    use super::is_too_broad_workspace;
-    use std::path::Path;
+    use super::{dir_display_name, named_folder};
+    use std::path::{Path, PathBuf};
 
     #[test]
-    fn root_home_and_folders_containing_home_are_refused_as_workspaces() {
-        let home = Some(Path::new("/Users/someone"));
-        assert!(is_too_broad_workspace(Path::new("/"), home));
-        assert!(is_too_broad_workspace(Path::new("/Users/someone"), home));
-        assert!(is_too_broad_workspace(Path::new("/Users"), home));
-        assert!(!is_too_broad_workspace(
-            Path::new("/Users/someone/code/app"),
-            home
-        ));
-        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), home));
-        // Without a known home directory, only the filesystem root is refused.
-        assert!(is_too_broad_workspace(Path::new("/"), None));
-        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), None));
+    fn a_folder_goes_by_its_name_and_the_root_folder_by_its_path() {
+        assert_eq!(dir_display_name(Path::new("/Users/ada/notes")), "notes");
+        assert_eq!(dir_display_name(Path::new("/Users/ada")), "ada");
+        assert_eq!(dir_display_name(Path::new("/")), "/");
+    }
+
+    #[test]
+    fn a_folder_can_be_named_from_the_home_folder() {
+        let dirs = crate::tests::temp_dirs(Path::new("/Users/ada"));
+        let named = |path| named_folder(path, Some(&dirs));
+        assert_eq!(named("~/code/shop"), PathBuf::from("/Users/ada/code/shop"));
+        assert_eq!(named("~"), PathBuf::from("/Users/ada"));
+        assert_eq!(named("~//code"), PathBuf::from("/Users/ada/code"));
+        assert_eq!(named("/work/~/shop"), PathBuf::from("/work/~/shop"));
+        assert_eq!(named("~bo/shop"), PathBuf::from("~bo/shop"));
+        assert_eq!(named_folder("~/code", None), PathBuf::from("~/code"));
     }
 }

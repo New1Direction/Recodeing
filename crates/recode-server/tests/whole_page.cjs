@@ -11,7 +11,9 @@ const assert = require("node:assert/strict");
 const { Element, Event, Node, markup, smallDocument } = require("./small_dom.cjs");
 
 const ui = (name) => fs.readFileSync(path.join(__dirname, "../ui", name), "utf8");
-const BEFORE = ["dollars.js", "receipt.js", "commands.js", "chat-activity.js", "chat-images.js", "chat-media.js", "run-choices.js"];
+const BEFORE = [
+  "dollars.js", "receipt.js", "commands.js", "change-review.js", "chat-activity.js", "chat-images.js", "chat-media.js", "changes-panel.js", "run-choices.js",
+];
 const TOKEN = "a".repeat(64);
 const nothing = () => {};
 
@@ -79,8 +81,9 @@ class Line {
   }
 }
 
-/** `kept` is what this tab remembers over a reload: pass the one of the page before. */
-exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers = {}, token = TOKEN } = {}) => {
+/** `kept` is what this tab remembers over a reload: pass the one of the page before. `before` are scripts that run before
+ *  the page's own. */
+exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers = {}, token = TOKEN, before = [] } = {}) => {
   const document = smallDocument(ui("index.html"));
   const timers = new Map();
   const asked = [];
@@ -105,15 +108,15 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
     asked.push({ what: `${method} ${where}`, headers, body: typeof body === "string" ? JSON.parse(body) : body });
     const answer = await known[`${method} ${where}`]?.(asked.at(-1));
     const is = answer ? (answer.code ?? 200) : 404;
-    return { ok: is < 400, status: is, headers: { get: () => "application/json" }, json: async () => answer ?? {} };
+    return { ok: is < 400, status: is, headers: { get: () => "application/json" }, body: answer?.stream, json: async () => answer ?? {} };
   };
 
   const listeners = new Node("#window");
   const observers = [];
   const measured = [];
   const page = vm.createContext({
-    document, Node, Element, HTMLElement: Element, Event, CustomEvent: Event, URL, URLSearchParams, TextEncoder, TextDecoder,
-    console, structuredClone, queueMicrotask, fetch, crypto,
+    document, Node, Element, HTMLElement: Element, HTMLSelectElement: Element, Event, CustomEvent: Event, URL, URLSearchParams, TextEncoder, TextDecoder,
+    console, structuredClone, queueMicrotask, fetch, crypto, AbortController, CSS: { escape: String },
     WebSocket: class extends Line {
       constructor(...asks) {
         super(...asks);
@@ -147,7 +150,7 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
   });
   page.window = page.self = page;
   if (token !== TOKEN) kept.set("recode-session-token", token);
-  for (const name of BEFORE) vm.runInContext(ui(name), page, { filename: name });
+  for (const name of [...BEFORE, ...before]) vm.runInContext(ui(name), page, { filename: name });
   vm.runInContext(dashboardScript(), page, { filename: "dashboard.js" });
   document.readyState = "complete";
   vm.runInContext(ui("composer-context.js"), page, { filename: "composer-context.js" });
@@ -195,6 +198,13 @@ exports.openPage = ({ kept = new Map([["recode-session-token", TOKEN]]), answers
     sized: (target, height) => { for (const run of measured) run([{ target, contentRect: { height } }]); },
     /** Runs another script of the page, as index.html does after the ones above. */
     load: (name) => vm.runInContext(ui(name), page, { filename: name }),
+    /** Loads these files as a browser does: each when the page asks for it, and once. */
+    loadsParts(...names) {
+      const waiting = new Set(names);
+      page.loadPart = async (name) => {
+        if (waiting.delete(name)) vm.runInContext(ui(`${name}.js`), page, { filename: `${name}.js` });
+      };
+    },
     /** All that the reader sees: the page without the list on the left and without what is hidden. */
     screen() {
       const seen = document.body.cloneNode(true);

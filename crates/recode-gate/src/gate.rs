@@ -42,13 +42,14 @@
 
 mod credentials;
 mod floor;
+mod resolve;
 
 use crate::approvals::{Approvals, CommandKey};
 use crate::command::CommandReport;
 use crate::error::{BlockCode, GateError};
 use crate::guarded::{GuardDirs, GuardedSet};
 use crate::hooks::{HookEvent, HookOutcome, HookRun, HookScene, HookSet};
-use crate::outside_sandbox::{self, Leaving, option_allow_outside_sandbox};
+use crate::outside_sandbox::{self, Leaving};
 use crate::paths::{
     NormalPath, default_case_insensitive, is_within, normalize, probe_case_insensitive,
 };
@@ -60,8 +61,7 @@ use recode_core::config::{GateMode, GateSettings, RuleAction};
 use recode_core::names::env_name;
 use recode_core::paths::Dirs;
 use recode_core::{
-    Answer, CallFacts, Effect, GateVerdict, Question, TakeId, ToolCall, ToolOutput, ToolSource,
-    ToolSpec,
+    CallFacts, Effect, GateVerdict, Question, TakeId, ToolCall, ToolOutput, ToolSource, ToolSpec,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -178,6 +178,9 @@ pub struct GateRequest<'a> {
     pub cwd: Option<&'a Path>,
     /// The take, for hooks and delegates that want to know.
     pub take: Option<&'a TakeId>,
+    /// Whether to offer "allow the network in this folder" to a command that asks to leave the sandbox. Only the
+    /// caller knows whether the network is off, and whether such an answer would count.
+    pub offers_network: bool,
     /// How to get the tool's facts for a different input. Needed only when a hook may change
     /// the input; usually `&|input| tool.facts(input, cwd)`.
     pub refacts: Option<&'a (dyn Fn(&Value) -> CallFacts + Send + Sync)>,
@@ -194,8 +197,15 @@ impl<'a> GateRequest<'a> {
             can_ask: true,
             cwd: None,
             take: None,
+            offers_network: false,
             refacts: None,
         }
+    }
+
+    /// Say whether to offer the network for the folder.
+    pub fn offers_network(mut self, offers_network: bool) -> Self {
+        self.offers_network = offers_network;
+        self
     }
 
     /// Say who is calling.
@@ -267,6 +277,9 @@ pub struct AskTicket {
     /// The program "always allow outside the sandbox" is offered for, when it is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside_sandbox_program: Option<String>,
+    /// Whether "allow the network in this folder" is among the options.
+    #[serde(default)]
+    pub offers_network: bool,
 }
 
 impl AskTicket {
@@ -360,6 +373,10 @@ pub struct Resolution {
     /// in its approvals; saving it for later sessions is the caller's job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remembered_outside_sandbox: Option<String>,
+    /// The person allowed the network in this folder. The call runs in the sandbox with the network on, and not
+    /// outside. Doing that, and keeping the answer, is the caller's job.
+    #[serde(default)]
+    pub network_in_folder: bool,
 }
 
 /// What the rules alone say about a call. See [`Gate::test_rules`].
@@ -412,16 +429,6 @@ struct World {
     /// Temporary directories from the environment that were not believed, and why.
     temps_ignored: Vec<(PathBuf, &'static str)>,
     case_insensitive: bool,
-}
-
-impl World {
-    fn inside(&self, path: &NormalPath) -> bool {
-        let fold = self.case_insensitive;
-        self.roots_resolved
-            .iter()
-            .chain(&self.temps_resolved)
-            .any(|dir| is_within(&path.resolved, dir, fold))
-    }
 }
 
 struct Inner {
@@ -696,122 +703,6 @@ impl Gate {
         self.settle(&request, verdict, changed, outcome)
     }
 
-    /// Turn the person's answer to an [`AskTicket`] into a final decision, remembering an
-    /// approval if they asked for that. Pure apart from the approvals list.
-    pub fn resolve(&self, ticket: &AskTicket, answer: &Answer) -> Resolution {
-        let allow = |choice: &str| -> Resolution {
-            let decision = match (&ticket.input, &ticket.modified_by) {
-                (Some(input), by) => Decision::AllowModified {
-                    input: input.clone(),
-                    by: by.clone().unwrap_or_else(|| "hook".to_string()),
-                },
-                (None, _) => Decision::Allow,
-            };
-            Resolution {
-                decision,
-                record: GateRecord::new(
-                    "ask.allow",
-                    RecordOutcome::Allow,
-                    format!("the person allowed `{}` ({choice})", ticket.tool),
-                    json!({"choice": choice}),
-                ),
-                remembered_outside_sandbox: None,
-            }
-        };
-        let deny = |code: BlockCode, event: &str, message: String, note: &str| -> Resolution {
-            Resolution {
-                decision: Decision::Block {
-                    code,
-                    message,
-                    by: event.to_string(),
-                },
-                record: GateRecord::block(event, code, note, Value::Null),
-                remembered_outside_sandbox: None,
-            }
-        };
-
-        match answer {
-            Answer::Chose { value } => {
-                let value = value.trim();
-                let plain_yes = [
-                    "allow once",
-                    "allow",
-                    "allow_once",
-                    "approve",
-                    "yes",
-                    "y",
-                    "ok",
-                ]
-                .iter()
-                .any(|word| value.eq_ignore_ascii_case(word));
-                if value == OPTION_ALLOW_ONCE || plain_yes {
-                    allow("once")
-                } else if value == OPTION_ALLOW_COMMAND && ticket.command.is_some() {
-                    match &ticket.command {
-                        Some(key) if ticket.leaves_sandbox() => {
-                            let approvals = &self.inner.approvals;
-                            approvals.allow_outside_sandbox_command(key.clone());
-                        }
-                        Some(key) => self.inner.approvals.allow_command(key.clone()),
-                        None => {}
-                    }
-                    allow("this exact command for the rest of the take")
-                } else if let Some(program) = ticket
-                    .outside_sandbox_program
-                    .as_deref()
-                    .filter(|program| value == option_allow_outside_sandbox(program))
-                {
-                    self.inner.approvals.allow_outside_sandbox_program(program);
-                    Resolution {
-                        remembered_outside_sandbox: Some(program.to_string()),
-                        ..allow("this program outside the sandbox from now on")
-                    }
-                } else if ticket.offers_tool && value == option_allow_tool(&ticket.tool) {
-                    self.inner.approvals.allow_tool(&ticket.tool);
-                    allow("this tool for the rest of the take")
-                } else if value == OPTION_DENY || value.is_empty() {
-                    deny(
-                        BlockCode::Denied,
-                        "ask.deny",
-                        format!(
-                            "The person was asked and said no. `{}` did not run. Do not try to get the same result another way; carry on without it or ask the person what they would like instead.",
-                            ticket.tool
-                        ),
-                        "the person said no",
-                    )
-                } else {
-                    deny(
-                        BlockCode::Denied,
-                        "ask.deny",
-                        format!(
-                            "The person was asked and did not allow `{}`; it did not run. They answered: {}",
-                            ticket.tool, value
-                        ),
-                        "the person answered in their own words instead of allowing",
-                    )
-                }
-            }
-            Answer::Dismissed => deny(
-                BlockCode::Denied,
-                "ask.deny",
-                format!(
-                    "The person closed the question without answering, which counts as no. `{}` did not run. Do not retry it unasked.",
-                    ticket.tool
-                ),
-                "the person closed the question",
-            ),
-            Answer::Unavailable => deny(
-                BlockCode::ApprovalUnavailable,
-                "ask.unavailable",
-                format!(
-                    "`{}` needs the person's approval and nobody can be asked right now, so it did not run. Do not retry it. Finish what you can without it and say plainly that this step needs approval.",
-                    ticket.tool
-                ),
-                "nobody could be asked",
-            ),
-        }
-    }
-
     /// What the rules alone say about a call, without running anything. For a "test my rules"
     /// command.
     pub fn test_rules(&self, tool: &str, input: &Value, caller: Caller) -> RuleVerdict {
@@ -915,6 +806,12 @@ impl Gate {
             .to_string(),
         );
         lines.push(format!("Project roots: {}", show(&world.roots_shown)));
+        if inner.guarded.home_folder().is_some() {
+            lines.push(
+                "The project holds your home folder. The names in it that start with a dot, Library, and the folders with your programs count as outside the project."
+                    .to_string(),
+            );
+        }
         if world.roots_shown.is_empty() {
             lines.push(
                 "With no project root, every write counts as outside the project.".to_string(),
@@ -1394,6 +1291,7 @@ impl Gate {
         // Leaving the sandbox is asked about here, after every stage, so that no mode and no
         // rule can answer it. Only the person's own "always allow this program" does.
         let mut outside_sandbox_program = None;
+        let mut offers_network = false;
         if facts.outside_sandbox {
             let allowed = approvals.outside_sandbox_programs();
             match outside_sandbox::judge(facts.command.as_deref(), &allowed) {
@@ -1408,6 +1306,7 @@ impl Gate {
                 }
                 Leaving::Ask { program } => {
                     outside_sandbox_program = program;
+                    offers_network = request.offers_network;
                     verdict.asks.push(AskReason {
                         kind: AskKind::OutsideSandbox,
                         event: outside_sandbox::ASK_EVENT.to_string(),
@@ -1437,11 +1336,7 @@ impl Gate {
                 .clone()
                 .or_else(|| request.cwd.map(Path::to_path_buf)),
         });
-        // A command allowed inside the sandbox is not thereby allowed outside it.
-        let remembered = |key: &CommandKey| match facts.outside_sandbox {
-            true => approvals.has_outside_sandbox_command(key),
-            false => approvals.has_command(key),
-        };
+        let remembered = |key: &CommandKey| approvals.remembers(key, facts.outside_sandbox);
         if key.as_ref().is_some_and(remembered) {
             outcome.records.push(GateRecord::new(
                 "approval.command",
@@ -1483,7 +1378,7 @@ impl Gate {
             };
             let message = match verdict.asks.as_slice() {
                 [only] if only.kind == AskKind::OutsideSandbox => {
-                    outside_sandbox::nobody_to_ask(tool)
+                    outside_sandbox::nobody_to_ask(tool, offers_network)
                 }
                 _ => format!(
                     "`{tool}` did not run. It needs the person's approval because {}. {who} {next}",
@@ -1522,6 +1417,7 @@ impl Gate {
             key: key.as_ref(),
             reasons: &verdict.asks,
             offers_tool: only_mode,
+            offers_network,
             outside_sandbox_program: outside_sandbox_program.as_deref(),
             modified_by: modified_by.as_deref(),
         });
@@ -1536,6 +1432,7 @@ impl Gate {
                 command: key,
                 offers_tool: only_mode,
                 outside_sandbox_program,
+                offers_network,
             }),
         };
         outcome

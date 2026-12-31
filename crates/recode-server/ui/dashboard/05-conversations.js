@@ -1,20 +1,4 @@
 
-function mergeAvailableModels(existing, incoming) {
-  const merged = [];
-  const seen = new Set();
-  for (const list of [existing, incoming]) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (!item || !item.provider || !item.model) continue;
-      const key = `${item.provider}::${item.model}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(item);
-    }
-  }
-  return merged;
-}
-
 // Group headings say who pays for a model: a plan, or an API key.
 const PROVIDER_NAMES = {
   anthropic: "Claude API key",
@@ -28,12 +12,9 @@ const PROVIDER_NAMES = {
   local: "Local server",
 };
 
-/** The model we would pick ourselves; marked in the picker. */
-const RECOMMENDED_MODEL = /(^|\/)claude-opus-5-5$|^opus$/;
-
 const WORD_SPELLINGS = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", qwen: "Qwen" };
 
-/** A model ID as people say it: `claude-opus-5-5` → `Claude Opus 5.5`. */
+/** A model ID as people say it: `gemini-4-neon` → `Gemini 4 Neon`. */
 function friendlyModelName(id) {
   const raw = String(id || "");
   if (raw === "opus") return "Claude Opus";
@@ -54,18 +35,6 @@ function friendlyModelName(id) {
   return words.join(" ");
 }
 
-// The two models that work as a pair. The picker is filled from the session's first event, which lists
-// models and not what they are to each other, so the page names them itself. `offered_models.rs` in
-// recode-llm checks every model named in this file against the list that the server reads.
-const isPairOpus = (provider, model) =>
-  (provider === "claude-agent" && model === "opus") || String(model || "").includes("opus-5-5");
-const isPairNeon = (model) => model === "gemini-4-neon";
-
-function optionsSupportFrontierPair(options) {
-  const list = Array.isArray(options) ? options : [];
-  return list.some((m) => isPairOpus(m.provider, m.model)) && list.some((m) => isPairNeon(m.model));
-}
-
 function syncModelSwitcher(provider, model, options) {
   modelInUse = { provider, model };
   if (isAway() || !ui["model-switcher"] || !ui["model-select"]) return;
@@ -73,7 +42,11 @@ function syncModelSwitcher(provider, model, options) {
     ui["model-switcher"].hidden = true;
     return;
   }
+  const isInUse = (opt) => opt.provider === provider && opt.model === model;
+  // A list that was read for another chat may not have this chat's model, or have it by another name.
+  if (provider && model && !options.some(isInUse)) options = [{ provider, model, label: "" }, ...options];
   availableModels = options;
+  const recommended = recommendedModels(options);
   ui["model-select"].replaceChildren();
   let matchedIndex = 0;
   const groups = new Map();
@@ -86,9 +59,9 @@ function syncModelSwitcher(provider, model, options) {
     const name = hasOwnLabel
       ? opt.label.replace(` (${groupName})`, "")
       : friendlyModelName(opt.model);
-    el.textContent = safe(RECOMMENDED_MODEL.test(opt.model) ? `${name} · Recommended` : name);
+    el.textContent = safe(recommended.has(`${opt.provider}::${opt.model}`) ? `${name}, recommended` : name);
     el.dataset.note = safe(opt.model);
-    if (opt.provider === provider && opt.model === model) matchedIndex = idx;
+    if (isInUse(opt)) matchedIndex = idx;
     if (!groups.has(opt.provider)) {
       const group = document.createElement("optgroup");
       group.label = safe(groupName);
@@ -98,12 +71,13 @@ function syncModelSwitcher(provider, model, options) {
     groups.get(opt.provider).append(el);
   });
   // Two models working together come last: one model is the usual choice.
-  if (optionsSupportFrontierPair(options)) {
+  const { opus, neon } = frontierPairOf(options);
+  if (opus && neon) {
     const pairGroup = document.createElement("optgroup");
     pairGroup.label = "Two models together";
     for (const [val, label] of [
-      ["pair::opus-neon", "Claude Opus 5.5 leads, Gemini 4 Neon helps"],
-      ["pair::neon-opus", "Gemini 4 Neon leads, Claude Opus 5.5 helps"],
+      ["pair::opus-neon", `Claude ${opus.name} leads, ${neon.name} helps`],
+      ["pair::neon-opus", `${neon.name} leads, Claude ${opus.name} helps`],
     ]) {
       const opt = document.createElement("option");
       opt.value = val;
@@ -113,7 +87,7 @@ function syncModelSwitcher(provider, model, options) {
     ui["model-select"].append(pairGroup);
   }
   // Grouping reorders the options, so select by value, not by position.
-  if (activeFrontierPair && optionsSupportFrontierPair(options)) {
+  if (activeFrontierPair && opus && neon) {
     ui["model-select"].value = `pair::${activeFrontierPair}`;
   } else {
     ui["model-select"].value = String(matchedIndex);
@@ -123,7 +97,6 @@ function syncModelSwitcher(provider, model, options) {
 
 async function loadSavedTakes() {
   if (sessionMode !== "live") {
-    renderTakesInto(ui["saved-sessions-full-list"], [], false);
     renderRailConversations([]);
     return;
   }
@@ -135,131 +108,38 @@ async function loadSavedTakes() {
     if (!res.ok) return;
     const data = await res.json();
     const takes = Array.isArray(data.takes) ? data.takes : [];
-    renderTakesInto(ui["saved-sessions-full-list"], takes, false);
     renderRailConversations(takes);
     updateMainChatCard(takes);
+    if (!ui["saved-sessions-view"].hidden) void globalThis.RecodeHistory?.load();
   } catch {
     // Non-fatal UI refresh failure.
   }
 }
 
-function updateMainChatCard(takes) {
-  const card = ui["main-chat-card"];
-  const meta = ui["main-chat-meta"];
-  const toggle = ui["main-chat-auto-toggle"];
-  if (toggle) {
-    try {
-      toggle.checked = window.localStorage?.getItem("recode.autoMainChat") === "1";
-    } catch {
-      toggle.checked = false;
-    }
-  }
-  const latest = Array.isArray(takes) && takes.length > 0 ? takes[0] : null;
-  latestMainTakeId = latest?.id || null;
-  if (!card) return;
-  // Only as the page is opened. An empty chat later on is one that the person began.
-  const isFirstLook = sessionMode === "live" && !autoMainChatCheckedOnce;
-  if (isFirstLook) autoMainChatCheckedOnce = true;
-  if (!latest || sessionMode !== "live" || firstSent || entries > 0) {
-    card.hidden = true;
-    return;
-  }
-  const label = safe(latest.title || latest.preview || "Previous workspace thread");
-  const statusTag = latest.verified_pass
-    ? " · ✓ Verified"
-    : latest.rl_grade === "verified_fail"
-      ? " · ✗ Check failed"
-      : "";
-  const msgCount = Number(latest.message_count || 0);
-  if (meta) meta.textContent = `${label} · ${msgCount} ${msgCount === 1 ? "message" : "messages"}${statusTag}`;
-  card.hidden = false;
-  if (isFirstLook) {
-    let shouldAuto = false;
-    try {
-      shouldAuto = window.localStorage?.getItem("recode.autoMainChat") === "1";
-    } catch {
-      shouldAuto = false;
-    }
-    if (shouldAuto && latest.id && !active) void resumeTake(latest.id);
+/** Whether the person wants the last chat to be open whenever the page is. */
+function opensLastChat() {
+  try {
+    return window.localStorage?.getItem("recode.autoMainChat") === "1";
+  } catch {
+    return false;
   }
 }
 
-function renderTakesInto(listEl, takes, compact) {
-  if (!listEl) return;
-  listEl.replaceChildren();
-  if (takes.length === 0) {
-    const li = document.createElement("li");
-    if (compact) {
-      li.className = "saved-takes-empty";
-      li.textContent = "No saved conversations yet.";
-    } else {
-      li.className = "saved-empty-card";
-      const iconWrap = document.createElement("div");
-      iconWrap.className = "saved-empty-icon";
-      iconWrap.setAttribute("aria-hidden", "true");
-      const svgNs = "http://www.w3.org/2000/svg";
-      const svg = document.createElementNS(svgNs, "svg");
-      svg.setAttribute("width", "18");
-      svg.setAttribute("height", "18");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      svg.setAttribute("fill", "none");
-      svg.setAttribute("stroke", "currentColor");
-      svg.setAttribute("stroke-width", "1.7");
-      svg.setAttribute("stroke-linecap", "round");
-      svg.setAttribute("stroke-linejoin", "round");
-      const path = document.createElementNS(svgNs, "path");
-      path.setAttribute("d", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z");
-      svg.append(path);
-      iconWrap.append(svg);
-
-      const title = document.createElement("div");
-      title.className = "saved-empty-title";
-      title.textContent = "No saved sessions yet";
-      const sub = document.createElement("div");
-      sub.className = "saved-empty-sub";
-      sub.textContent =
-        sessionMode === "live"
-          ? "Start a fresh coding conversation right from here, or type a prompt in Current thread."
-          : "Start a fresh thread from here to clear the timeline and try a new task.";
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "button saved-empty-cta";
-      btn.textContent = "+ Start new session";
-      btn.addEventListener("click", () => {
-        startNewSession();
-      });
-      li.append(iconWrap, title, sub, btn);
-    }
-    listEl.append(li);
-    return;
-  }
-  for (const take of takes) {
-    const li = document.createElement("li");
-    li.className = "saved-take-item";
-    li.dataset.takeId = take.id;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "saved-take-btn";
-    const titleSpan = document.createElement("span");
-    titleSpan.className = "saved-take-title";
-    titleSpan.textContent = safe(take.title || take.preview || "Saved conversation");
-    const metaSpan = document.createElement("span");
-    metaSpan.className = "saved-take-meta";
-    metaSpan.textContent = compact
-      ? `Resume · ${safe(take.model || "")}`
-      : `Resume · ${safe(take.model || "")} · ${Number(take.message_count || 0)} messages`;
-    if (take.verified_pass || take.rl_grade === "verified_fail") {
-      const badge = document.createElement("span");
-      badge.className = take.verified_pass ? "take-rl-badge pass" : "take-rl-badge fail";
-      badge.textContent = take.verified_pass ? "✓ Verified" : "✗ Check failed";
-      metaSpan.append(badge);
-    }
-    btn.append(titleSpan, metaSpan);
-    btn.addEventListener("click", () => void resumeTake(take.id));
-    li.append(btn);
-    listEl.append(li);
-  }
+/** Offers in an empty chat to go on with the last one, unless that is open already and stands in the list on the left. */
+function updateMainChatCard(takes) {
+  const latest = Array.isArray(takes) && takes.length > 0 ? takes[0] : null;
+  latestMainTakeId = latest?.id || null;
+  if (ui["main-chat-auto-toggle"]) ui["main-chat-auto-toggle"].checked = opensLastChat();
+  // Only as the page is opened. An empty chat later on is one that the person began.
+  const isFirstLook = sessionMode === "live" && !autoMainChatCheckedOnce;
+  if (isFirstLook) autoMainChatCheckedOnce = true;
+  const isEmpty = sessionMode === "live" && !firstSent && entries === 0;
+  if (ui["main-chat-card"]) ui["main-chat-card"].hidden = !(latest && isEmpty && !latest.open);
+  if (!latest || !isEmpty) return;
+  const age = formatRelativeAge(latest.updated_ms);
+  const name = safe(latest.title || latest.preview || "Your last chat");
+  if (ui["main-chat-meta"]) ui["main-chat-meta"].textContent = age ? `${name}, ${age} ago` : name;
+  if (isFirstLook && opensLastChat() && !active) void resumeTake(latest.id);
 }
 
 /** A new chat with an agent of its own. Where there is one agent only, its session starts again in place. */
@@ -306,7 +186,7 @@ function showConversation(data) {
   if (data.take?.id) takeId = data.take.id;
   startMissing = data.start_missing === true;
   const msgs = Array.isArray(data.messages) ? data.messages : [];
-  for (const msg of msgs) renderStoredOrLiveMessage(msg);
+  for (const msg of msgs) renderStoredOrLiveMessage(msg, true);
   if (ui["session-config"] && msgs.length > 0) ui["session-config"].open = false;
   ended = finishing = active = firstSent = false;
   switchView("session");
@@ -495,6 +375,8 @@ function showReady(event) {
       sugButtons[1].dataset.prompt = "Inspect the files in this workspace and explain the caching design.";
       sugButtons[1].textContent = "Inspect workspace files";
     }
+    // The demo's script has no answer to the others.
+    for (const other of Array.from(sugButtons).slice(2)) other.remove();
   }
   if (ui["orchestrator-wrap"]) {
     ui["orchestrator-wrap"].hidden = false;
@@ -503,8 +385,7 @@ function showReady(event) {
     typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
   void loadRunChoices();
-  // The event has the models that were known when the dashboard started.
-  syncModelSwitcher(provider, model, mergeAvailableModels(availableModels, event.available_models));
+  syncModelSwitcher(provider, model, modelsForChat(event));
   helperInUse = { provider: event.subagent_provider, model: event.subagent_model };
   drawModelMix();
   if (!isProjectShown) showProject(event);
@@ -523,7 +404,6 @@ function showProject(event) {
   }
   loadThemes();
   void loadPermissions();
-  void loadTraceVault();
   void loadProviders(true);
   scheduleIdle(() => {
     void loadCliStatus();
@@ -538,6 +418,13 @@ function showProject(event) {
     showEditorContext(event.editor_context);
 }
 
+/** What stands beside how an answer ended: a tick, a cross, or a line when it did not come to an end by itself. */
+const ENDINGS = {
+  good: ["--mint", "M7.2 10.2l2 2 3.8-4"],
+  bad: ["--coral", "M7.6 7.6l4.8 4.8M12.4 7.6l-4.8 4.8"],
+  open: ["--muted", "M7 10h6"],
+};
+
 let lastReceiptRenderKey = "";
 function renderReceipt(receipt) {
   if (!receipt || globalThis.isAway?.()) return;
@@ -549,20 +436,26 @@ function renderReceipt(receipt) {
   if (renderKey === lastReceiptRenderKey && !ui.receipt.hidden) return;
   lastReceiptRenderKey = renderKey;
   ui.receipt.hidden = false;
-  const labels = { ended: "Agent turn ended", failed: "Turn failed", cancelled: "Turn cancelled", unknown: "Outcome unknown" };
+  const labels = { ended: "Finished", failed: "Failed", cancelled: "Stopped", unknown: "Unknown how it ended" };
   const ver = receiptTracker.summarizeVerification(receipt);
   const root = workspacesState?.current_path || workspacesState?.current;
   const page = prior || standaloneBrowserOs ? null : receiptTracker.previewTarget(receipt, root);
   globalThis.RecodeAppCreator?.offerPreview?.(page);
-  let baseLabel = labels[receipt.status] || "Outcome unknown";
+  let baseLabel = labels[receipt.status] || labels.unknown;
+  const changed = ver.filesModified.length === 1 ? "1 file changed" : `${ver.filesModified.length} files changed`;
   if (ver.rlGrade === "verified_pass") {
-    baseLabel += ` · ✓ Verified (${ver.filesModified.length} files, ${ver.checksPassed} check${ver.checksPassed === 1 ? "" : "s"})`;
+    baseLabel += `, ${changed}, ${ver.checksPassed === 1 ? "1 check" : `${ver.checksPassed} checks`} passed`;
   } else if (ver.rlGrade === "verified_fail") {
-    baseLabel += ` · ✗ Check failed (${ver.filesModified.length} files)`;
+    baseLabel += `, ${changed}, a check failed`;
   } else if (ver.filesModified.length > 0) {
-    baseLabel += ` · ${ver.filesModified.length} file${ver.filesModified.length === 1 ? "" : "s"} edited`;
+    baseLabel += `, ${changed}`;
   }
   ui["receipt-status"].textContent = baseLabel;
+  const isBad = receipt.status === "failed" || (receipt.status === "ended" && ver.rlGrade === "verified_fail");
+  const [color, drawing] = ENDINGS[isBad ? "bad" : receipt.status === "ended" ? "good" : "open"];
+  const mark = ui.receipt.querySelector(".receipt-mark");
+  mark.style.color = `var(${color})`;
+  mark.querySelector("path").setAttribute("d", drawing);
   ui["receipt-description"].textContent = prior
     ? "This is the previous turn; a new turn is in progress. An ended turn does not prove the task succeeded."
     : "This is a summary of reported tool activity. An ended turn does not prove the task succeeded.";

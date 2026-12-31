@@ -12,6 +12,9 @@ class Node {
     const near = this.parentNode?.childNodes ?? [];
     return near[near.indexOf(this) + step] ?? null;
   }
+  get localName() {
+    return this.nodeName.toLowerCase();
+  }
   get nextSibling() {
     return this.near(1);
   }
@@ -47,6 +50,9 @@ class Node {
     return all.indexOf(other) > all.indexOf(this) ? Node.DOCUMENT_POSITION_FOLLOWING : 0;
   }
   remove() {
+    // As in a browser, what is taken out loses the keys, also when it is put in again somewhere else.
+    const page = topOf(this);
+    if (page !== this && page.activeElement && this.contains(page.activeElement)) page.activeElement = page.body;
     if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((one) => one !== this);
     this.parentNode = null;
   }
@@ -166,7 +172,7 @@ class Element extends Node {
     super(tag.toUpperCase());
     Object.assign(this, { className: "", dataset: {}, attributes: {}, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, clientHeight: 0 });
     this.style = { setProperty() {}, removeProperty() {} };
-    if (tag.toUpperCase() === "TEXTAREA") Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
+    if (["INPUT", "TEXTAREA"].includes(tag.toUpperCase())) Object.assign(this, { value: "", selectionStart: 0, selectionEnd: 0 });
   }
   get tagName() {
     return this.nodeName;
@@ -234,6 +240,18 @@ class Element extends Node {
   get options() {
     return this.querySelectorAll("option");
   }
+  /** Of an option: its place in its list. */
+  get index() {
+    return this.closest("select")?.options.indexOf(this) ?? -1;
+  }
+  /** Of a list: the place of the chosen option. Without a choice that is the first. */
+  get selectedIndex() {
+    const { options, value } = this;
+    return value === undefined ? Math.min(0, options.length - 1) : options.findIndex((one) => one.value === value);
+  }
+  set selectedIndex(at) {
+    this.value = this.options[at]?.value ?? "";
+  }
   insertAdjacentElement(where, node) {
     if (where === "beforebegin") this.before(node);
     else if (where === "afterend") this.after(node);
@@ -259,6 +277,10 @@ class Element extends Node {
     if (deep) copy.append(...this.childNodes.map((one) => (one instanceof Element ? one.cloneNode(true) : new Text(one.data))));
     return copy;
   }
+  setRangeText(text, from, to) {
+    this.value = this.value.slice(0, from) + text + this.value.slice(to);
+    this.setSelectionRange(from, from + text.length);
+  }
   setSelectionRange(from, to, direction = "none") {
     Object.assign(this, { selectionStart: from, selectionEnd: to, selectionDirection: direction });
   }
@@ -268,12 +290,14 @@ class Element extends Node {
     page.activeElement?.blur?.();
     page.activeElement = this;
     this.dispatchEvent(new Event("focus"));
+    this.dispatchEvent(new Event("focusin", { bubbles: true }));
   }
   blur() {
     const page = topOf(this);
     if (page.activeElement !== this) return;
     page.activeElement = page.body;
     this.dispatchEvent(new Event("blur"));
+    this.dispatchEvent(new Event("focusout", { bubbles: true }));
   }
   click() {
     if (this.disabled) return undefined;
@@ -289,6 +313,10 @@ class Element extends Node {
     this.scrollTop = top;
   }
   scrollIntoView() {}
+  /** Of a canvas: this page draws nothing. */
+  getContext() {
+    return null;
+  }
 }
 
 function topOf(node) {
@@ -299,7 +327,7 @@ function topOf(node) {
 
 // ---- selectors --------------------------------------------------------------------------------------------------------
 
-const PART = /^(?:([a-zA-Z][\w-]*|\*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]|:not\(([^)]*)\)|:(scope|checked|focus))/;
+const PART = /^(?:([a-zA-Z][\w-]*|\*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]|:not\(([^)]*)\)|:(scope|checked|focus|active))/;
 
 /** Whether `node` is what one part of a selector asks for, such as `button.active[data-x="1"]`. */
 function isOne(node, selector, scope) {
@@ -314,6 +342,7 @@ function isOne(node, selector, scope) {
       : not ? !isOne(node, not, scope)
       : state === "scope" ? node === scope
       : state === "checked" ? Boolean(node.checked)
+      : state === "active" ? node.isPressed || node.querySelectorAll("*").some((one) => one.isPressed)
       : topOf(node).activeElement === node;
     if (!is) return false;
     rest = rest.slice(whole.length);

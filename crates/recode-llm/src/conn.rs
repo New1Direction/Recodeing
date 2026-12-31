@@ -10,10 +10,14 @@
 //! program runs is not refreshed. The ChatGPT plan's token is the exception and does not pass
 //! through a spec at all: see [`crate::chatgpt`].
 
+use crate::http::{set_extra_headers, set_header};
+use crate::live_models::ListedModel;
 use recode_core::LlmError;
 use recode_core::config::ConnectionKind;
 use recode_core::model::{ModelCaps, Price};
+use reqwest::header::HeaderMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// Header names that carry a credential on the providers this crate talks to.
 const AUTH_HEADERS: [&str; 4] = ["authorization", "x-api-key", "x-goog-api-key", "api-key"];
@@ -66,6 +70,8 @@ pub struct ConnectionSpec {
     pub script: Option<String>,
     /// The price settings declare for models the price table does not know.
     pub price: Option<Price>,
+    /// What the provider's own list said about its models when it was last asked.
+    pub listed: Arc<[ListedModel]>,
 }
 
 impl ConnectionSpec {
@@ -82,15 +88,23 @@ impl ConnectionSpec {
             unset: Vec::new(),
             script: None,
             price: None,
+            listed: Arc::default(),
         }
     }
 
-    /// `caps` with this connection's declared price, when the price table has none for the
-    /// model.
-    pub fn priced(&self, mut caps: ModelCaps) -> ModelCaps {
-        if caps.price.is_none() {
-            caps.price = self.price;
-        }
+    /// `caps`, what the table knows about `model`, with what it does not know filled in: the price
+    /// that settings declare for this connection, and then the limits and the price in the provider's
+    /// own list.
+    pub fn completed(&self, model: &str, mut caps: ModelCaps) -> ModelCaps {
+        caps.price = caps.price.or(self.price);
+        let Some(listed) = self.listed.iter().find(|listed| listed.id == model) else {
+            return caps;
+        };
+        caps.price = caps.price.or(listed.price);
+        caps.context_window = caps.context_window.or(listed.context_window);
+        caps.max_output_tokens = caps.max_output_tokens.or(listed.max_output_tokens);
+        caps.vision |= listed.vision == Some(true);
+        caps.tools |= listed.tools == Some(true);
         caps
     }
 
@@ -132,6 +146,21 @@ impl ConnectionSpec {
                     .iter()
                     .any(|known| name.eq_ignore_ascii_case(known))
             })
+    }
+
+    /// The headers of every request to a server that speaks OpenAI's formats: the key when there is
+    /// one, and the ones the person set.
+    pub(crate) fn bearer_headers(&self) -> Result<HeaderMap, LlmError> {
+        self.ready()?;
+        let mut headers = HeaderMap::new();
+        if self.auth_header().is_none()
+            && let Some(key) = &self.key
+        {
+            let value = format!("Bearer {}", key.expose());
+            set_header(&mut headers, "authorization", &value, true)?;
+        }
+        set_extra_headers(&mut headers, &self.headers, &[])?;
+        Ok(headers)
     }
 
     /// Whether the connection can be used: nothing its headers need is unset, and it has a key if

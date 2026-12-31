@@ -6,6 +6,7 @@ use super::{
     MAX_BATCH_TASKS, MAX_BODY_BYTES, ThreadRunContext, WorktreeManager, WorktreeThread,
     derive_title, now_ms, random_short_id, resolve_server_pref_dir, update_thread_record,
 };
+use crate::folder_copies;
 use crate::project_fs::create_project_dir;
 use crate::run_access::RunAccess;
 use crate::worktree_commit::has_commit;
@@ -147,6 +148,7 @@ pub(super) fn starting_thread(
         output_tail: format!("Starting `{}` verified thread…", run.strategy),
         error: None,
         access_note: None,
+        copy_note: None,
     }
 }
 
@@ -199,7 +201,19 @@ async fn spawn_one_thread_from(
             "Not started: the thread would have changed your own files, because it could not get a worktree: {why}"
         )
     };
-    let base_commit = read_git_head(&project).await;
+    let mut start = folder_copies::Start::default();
+    if req.isolated_worktree {
+        start = folder_copies::ready(state, &project).await.map_err(|why| {
+            format!(
+                "Not started: {why}. Without a copy of its own, one agent at a time can work in the folder itself."
+            )
+        })?;
+    }
+    // A commit made since is of another thread that begins now.
+    let base_commit = match &start.kept {
+        Some(kept) => Some(kept.clone()),
+        None => read_git_head(&project).await,
+    };
 
     if req.isolated_worktree {
         let committed = has_commit(&project).await.map_err(no_worktree)?;
@@ -216,7 +230,7 @@ async fn spawn_one_thread_from(
             {
                 start_point
             } else {
-                "HEAD"
+                start.kept.as_deref().unwrap_or("HEAD")
             };
             work_dir = add_thread_worktree_from(
                 &project,
@@ -229,9 +243,11 @@ async fn spawn_one_thread_from(
             created_isolated = true;
         } else if require_isolation {
             return Err(
-                "Not started: isolated worktree is required, and this project has no Git commit yet."
+                "Not started: the thread needs a copy of its own, and the repository of this project has no commit yet to make one from."
                     .to_owned(),
             );
+        } else {
+            start.note = Some("Works in your project folder itself: its repository has no commit yet to make a copy from.".to_owned());
         }
     }
 
@@ -287,7 +303,8 @@ async fn spawn_one_thread_from(
         pref_dir,
         stop: Arc::default(),
     };
-    let thread = starting_thread(&run, title, mode);
+    let mut thread = starting_thread(&run, title, mode);
+    thread.copy_note = start.note;
     list_and_run(state, run, thread).await
 }
 

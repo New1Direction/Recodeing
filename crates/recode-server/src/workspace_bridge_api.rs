@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use recode_core::home_folder::Wide;
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
@@ -58,7 +59,12 @@ struct WorkspaceStamp {
     latest_mtime_ms: u64,
 }
 
-fn compute_workspace_stamp(root: &Path) -> WorkspaceStamp {
+/// How deep below the project files are looked at.
+const DEEPEST: usize = 3;
+
+/// `wide`: the project is the person's home folder or holds it, so only the files directly in it are looked at.
+fn compute_workspace_stamp(root: &Path, wide: Option<Wide>) -> WorkspaceStamp {
+    let from = if wide.is_some() { DEEPEST } else { 0 };
     let mut hash: u64 = 0xcbf29ce484222325;
     let mut count = 0usize;
     let mut latest_ms = 0u64;
@@ -66,7 +72,7 @@ fn compute_workspace_stamp(root: &Path) -> WorkspaceStamp {
     walk_stamp(
         root,
         root,
-        0,
+        from,
         &mut hash,
         &mut count,
         &mut latest_ms,
@@ -89,7 +95,7 @@ fn walk_stamp(
     latest_ms: &mut u64,
     latest_path: &mut String,
 ) {
-    if depth > 3 || *count >= MAX_SCANNED_FILES {
+    if depth > DEEPEST || *count >= MAX_SCANNED_FILES {
         return;
     }
     let Ok(entries) = fs::read_dir(cur) else {
@@ -153,7 +159,7 @@ async fn get_fingerprint(State(state): State<Arc<Shared>>, headers: HeaderMap) -
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let project = state.current_project();
-    let stamp = compute_workspace_stamp(&project);
+    let stamp = compute_workspace_stamp(&project, state.wide());
     json_response(
         &state,
         StatusCode::OK,
@@ -174,11 +180,11 @@ async fn watch_workspace_sse(
     if !watch_authorized(&headers, &state, q.token.as_deref()) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let initial = compute_workspace_stamp(&state.current_project());
+    let initial = compute_workspace_stamp(&state.current_project(), state.wide());
     let stream = futures_util::stream::unfold((state, initial), |(st, mut prev)| async move {
         loop {
             tokio::time::sleep(Duration::from_millis(380)).await;
-            let cur = compute_workspace_stamp(&st.current_project());
+            let cur = compute_workspace_stamp(&st.current_project(), st.wide());
             if cur.digest != prev.digest {
                 let payload = json!({
                     "type": "workspace_changed",

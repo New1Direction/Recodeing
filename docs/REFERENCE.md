@@ -22,7 +22,7 @@ cargo build -p recode
 To work in another project, change to that project directory and invoke the built `recode` binary
 by its absolute path. To start an interactive conversation, omit `-x` and its prompt; enter `/quit`
 to leave. `RECODE_MODEL` can supply the model instead of
-`--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-5` default; model
+`--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-6` default; model
 availability depends on the provider and account. To use OpenAI, set `OPENAI_API_KEY` and pass
 `--provider openai --model YOUR_OPENAI_MODEL`.
 
@@ -45,6 +45,8 @@ Enter `/help` in an interactive session to list its commands, `/help`, `/model`,
 `/mcp` (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)),
 `/undo`, `/redo` and `/rewind` (see [taking back a turn](#taking-back-a-turn)) and `/quit`, then the
 riffs you can run by name (see [running a riff by name](#running-a-riff-by-name)).
+In the full-screen terminal `/model` opens a list that you search by typing; `1` to `9` pick a row while
+nothing is typed. It has [what your accounts offer now](DASHBOARD.md#which-models-are-offered).
 A line that is only a slash and letters, such as a mistyped `/hlep`, is treated as a command and
 is not sent to the model, unless it names a riff, which then runs. Lines with anything else, such
 as `/src/main.rs is the entry point`, are prompts. **Limits:** there are no other slash commands in
@@ -97,6 +99,11 @@ except in a [Walk Away run](STUDIO_AND_CLOUD.md#what-a-walk-away-run-may-do), wh
 `--swarm` and `--worktree-task` with no chosen mode work in their own copies under the
 `workspace` rules.
 
+With `--full-auto`, the normal agent asks the model to summarize a verified edit in one line,
+including the files and check result. This instruction stays the same from the first request.
+**Limits.** The model can still explain failed checks, missing verification or blockers, and
+follow requests for a specific format or more detail. The CLI never cuts a reply short.
+
 **Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
 project's `.recode/settings.json` skips the question for that tool, even under the default. The
 booth still confines commands such a rule allows. A command may write inside the project's
@@ -115,14 +122,19 @@ One choice, for the terminal and the dashboard. It lasts until you make another:
 
 | Level | Questions | Commands |
 | --- | --- | --- |
-| `recode access ask` | Before every change and command | In the sandbox, without the network |
+| `recode access ask` | Before every change and command | In the sandbox, without the network unless you [allow it for the folder](#network-of-a-folder) |
 | `recode access project` | Outside the project, before changing one of the project's commands (skills), and before destructive or outward-facing commands | The same. This is what you get when you choose nothing |
 | `recode access full` | None | No sandbox: with your ordinary permissions, and the network |
 
-`recode access` alone says what is in force. `/access full` in the terminal changes the conversation you are in, and
-the page's permission menu does the same. `recode --full-access` is for one run. The choice is kept as `gate.mode` and
+`recode access` alone says what is in force. `/access full` in the terminal (or `/perm full`) changes the
+conversation you are in, and the page's permission menu does the same. `recode --full-access` is for one run. The choice is kept as `gate.mode` and
 `booth.mode` in your settings file, so `--gate` and `--booth` still win for one run, and a project's file cannot make
 it. A [spending limit](#spend-ceiling) holds at every level.
+
+<a id="network-of-a-folder"></a>`recode access network on` lets the commands of the folder you are in use the network, inside the sandbox, and
+`recode access network off` takes that back. It is the answer **Allow the network in this folder** that the agent's
+question offers, and it is kept for that folder ([what it allows, and its limits](SAFETY.md#the-network-of-a-folder)).
+`/access network on` does it for the conversation you are in as well.
 
 **Limits:** with `full`, whatever the agent reads can lead it to do anything you can do on this computer, such as
 delete files outside the project or send your files somewhere. The gate still blocks the few commands it knows to be
@@ -145,27 +157,37 @@ settings file) runs commands without it, and a run on a machine that cannot conf
 says so at the start. `--booth off` runs commands with your ordinary permissions. `--booth auto`
 reports when it falls back to an unconfined command. With a booth on, the agent can ask to run
 one command outside it (`outside_sandbox: true` on `execute_command`); you are asked first in
-every mode, and "always allow" answers are kept per project in `outside-sandbox.json` in your
-data folder ([leaving the sandbox](SAFETY.md#leaving-the-sandbox)). The booth restricts writes and network, not
+every mode, and lasting answers are kept per project in `outside-sandbox.json` and
+`sandbox-network.json` in your data folder ([leaving the sandbox](SAFETY.md#leaving-the-sandbox)). The booth restricts writes and network, not
 reads; the project and the temporary folders remain writable (`TMPDIR`, plus the per-user temp
 folder on macOS, or `/tmp` and `/dev/shm` on Linux). When a confined command's output shows a
-refused write ("Operation not permitted", "Permission denied" or "Read-only file system"), its
+refused write ("Operation not permitted", "Permission denied" or "Read-only file system", in any case), its
 result ends with a `--- booth ---` line naming the project and the temp folder, so the model puts
-build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. The line is added on those
-words alone, so a command that prints them for another reason gets it too. Review changes before
+build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. A failed name lookup or connection, and a
+server that could not start (`listen EPERM`), get a line about the network instead while it is off or
+`loopback`. The lines are added on those
+words alone, so a command that prints them for another reason gets one too. Review changes before
 using them.
 
+A command without the network fails at once instead of trying again: npm, pip, cargo and uv get
+`npm_config_fetch_retries=0`, `PIP_RETRIES=0`, `CARGO_NET_RETRY=0` and `UV_HTTP_RETRIES=0` there. Name one of them in
+`booth.env_allow` to pass on your own. **Limits:** other programs, and options that a command or a project gives
+itself, keep their retries.
+
 Commands in the booth have no network unless you choose otherwise. `--booth-network`, then
-`booth.network` in your settings, then `deny` decide what they may reach: `deny` nothing,
+[your answer for the folder](#network-of-a-folder), then `booth.network` in your settings, then `deny` decide what
+they may reach: `deny` nothing,
 `loopback` services on this machine only, `allow` the whole network, including name lookups and
 TLS certificate checks. When it is not `deny`, the line a run without the terminal UI starts with
 on stderr names it and where it came from, such as `network allow (flag)`; the terminal UI shows
 it on the welcome screen and in the prompt's label, or in the top line when the screen is too small
 for the label. A project's settings file can only make it stricter.
 `--booth-network` with the booth off is refused before anything runs, because commands outside the
-booth already have your whole network. Worktree tasks use the same network; a swarm's check and a
+booth already have your whole network. Worktree tasks and helpers use the same network, but not your answer for
+the folder; a swarm's check and a
 bot's verify command always run with it off and with no extra folders but
-[Go's cache](#go-in-the-booth). `recode acp` reads `booth.network` from your settings and has no flag.
+[Go's and npm's caches](#go-in-the-booth). `recode acp` reads your answer for the folder and `booth.network`, and has
+no flag.
 
 `booth.writable` in your settings lists more folders commands in the booth may write, besides the
 project and the temp folders, such as `["~/.cargo/registry"]`. Each entry is an absolute path or
@@ -205,10 +227,18 @@ gets its first one, and you can delete them any time. If `booth.writable` includ
 worktree has a cache of its own. A script that starts Go from a folder without a `go.mod` is not noticed;
 set `GOCACHE` to a folder in the project or the temp folder there. Downloading modules needs the network.
 
+<a id="npm-in-the-booth"></a>**npm in the booth:** npm keeps downloads in `~/.npm`, which is read-only there, and then says that the folder
+"contains root-owned files". That is not so, and nothing needs `sudo`. A command that uses `npm` or `npx`, or that runs in a
+folder with a `package.json`, gets a cache of its own for that project in `~/.cache/recode/npm`, for the same reasons
+and with the same rules as Go's. If `booth.writable` includes `~/.npm`, or `booth.env_allow` names
+`npm_config_cache`, that one is used. **Limits:** packages are downloaded once more for each project. `npm install
+--global` still needs a folder outside the project. pip, pnpm, bun and cargo need none of this.
+
 **Booth network and folder limits:** `loopback` works only on macOS. Where the booth cannot enforce
 it, as on Linux, a run that asks for it stops before anything runs (with the booth off it is not
 checked).
-Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
+On macOS, commands cannot open the ports of [Recodeing's own servers](SAFETY.md#recodeings-own-servers) under
+`loopback` or `allow`. Under `loopback`, names do not resolve through DNS (`localhost` still resolves from `/etc/hosts`),
 and a command cannot run an IP server of its own. Model requests are made by `recode` itself,
 outside the booth, and do not depend on this setting. `booth.writable` folders are read when the
 run starts; a folder created later is not added until the next run.
@@ -1514,7 +1544,7 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 
 | Keys | Untrusted project file |
 | --- | --- |
-| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
+| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode`, `debugger`, `pedals` | Never applied, trusted or not. Pedals see and can change every tool call, so they load only from your own settings, never from a folder the model can write. |
 | `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `routing.needle`, `routing.on_refusal`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `riffs.image_key_env`, `riffs.image_model`, `riffs.image_url` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.hide_credentials`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `riffs.builtin`, `riffs.web`, `web.search` (`none`), `riffs.images` (`drawn`) | Applied only when it is the safer value, or the same as yours. |
@@ -2308,6 +2338,9 @@ lower a limit, not raise it.
 and `--eval` runs have theirs. A command that waits for something by failing until it is there also counts
 as failing. A turn at its limit in version 1.29.0 or earlier cannot be continued.
 
+For one run, `recode --without-tools execute_command,patch` takes tools away: the model is not offered them, and a call of
+one is refused ([names and limits](TOOLS.md#switching-tools-off)).
+
 ## Spend ceiling
 
 To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
@@ -2412,6 +2445,10 @@ their rounded total. `micro-USD` in a message and `_micro_usd` in JSON are whole
 rounded. `orbd` writes its own amounts.
 
 ### When a cost is unknown
+
+For Claude, the meter uses the five-minute and one-hour write counts reported for each request.
+When the provider reports cache writes but their lifetime counts are missing or inconsistent,
+the list-price cost is unknown. A spend ceiling reserves the one-hour rate before the call.
 
 Under a ceiling, a request to a model with no price is not sent, since the most it could cost is
 unknown: the run stops with `spend_unpriced`. Declare a price, as above. When a request's cost

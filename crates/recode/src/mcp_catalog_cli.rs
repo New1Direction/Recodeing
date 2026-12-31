@@ -129,7 +129,7 @@ pub(crate) fn run_add(
                 stdout,
                 "Tip: store `{env_key}` in the 0600 lockbox via `recode mcp add {} --secret <TOKEN>`{}.",
                 preset.id,
-                Feature::Dashboard.advice(" or Studio → 1-Click Integrations", "")
+                Feature::Dashboard.advice(" or in the app, under More, Connected tools", "")
             )?;
         }
     }

@@ -21,7 +21,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use recode_ext::state_file::Store;
-use recode_ext::{allowed_outside, mcp_catalog, secrets, turn_undo};
+use recode_ext::{allowed_outside, folder_network, mcp_catalog, secrets, turn_undo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -55,7 +55,10 @@ fn stores(state: &Shared) -> Vec<Store> {
     if let Some(dirs) = state.resolve_dirs() {
         stores.extend(turn_undo::stores(&state.current_project(), &dirs.data));
         stores.extend([secrets::store(&dirs), mcp_catalog::store(&dirs.data)]);
-        stores.extend([allowed_outside::store(&dirs.outside_sandbox_file())]);
+        stores.extend([
+            allowed_outside::store(&dirs.outside_sandbox_file()),
+            folder_network::store(&dirs.sandbox_network_file()),
+        ]);
         stores.extend(recode_mcp::approval::stores(&dirs));
     }
     stores

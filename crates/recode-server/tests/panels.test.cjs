@@ -183,7 +183,7 @@ test("drawing Home anew leaves the panels where they are, between its two halves
   vm.runInNewContext(source, context);
   const draw = () => {
     const shell = node("rebot-shell");
-    const parts = ["rebot-composer-card", "rebot-starters", "rebot-flat-sec"].map(node);
+    const parts = ["composer", "home-rest", "home-sec"].map(node);
     shell.append(...parts);
     // As a browser does: a node that goes elsewhere leaves where it was.
     const [composer, ...later] = parts;

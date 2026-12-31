@@ -277,6 +277,28 @@ the body: the arguments are appended after a blank line. A preset file that is a
 on the secret list (the one charts use) or into the data directory is skipped
 (`preset_guarded`); a link to any other file is read.
 
+## `folder_files`, `home_folder` and `turn_undo::start`
+
+For a folder that no repository is kept in.
+
+- `folder_files::list(folder, home) -> Result<FolderFiles, FolderError>`: the files of a folder by their names and sizes,
+  for a copy of all of it. At most 10,000 files and 256 MiB together; no home folder. `MADE_AGAIN` names what is passed over.
+- `home_folder::wide(folder, home) -> Option<Wide>`: set when `folder` is the person's home folder or holds it. Nothing walks
+  such a folder. `home_folder::told` is the line that says so.
+- `turn_undo::changed_files`, `take_back` and `keep_changes`: what turns changed since the person last kept the changes,
+  against how each file was before, from the journal of undo alone.
+- `TurnUndoGuard::of_files`: the state of named files, for who writes them outside a turn.
+
+## `spelling`
+
+For disks that do not tell `Readme.md` and `README.md` apart, nor the two ways to write an accent.
+
+- `Listed::of(root)`: the names in the folders below `root`, each folder read once. `.name_of(path) -> Option<PathBuf>` is how the
+  folders list what `path` leads to, `.has(path)` whether `path` is that name. Two paths are one file when that is the same.
+- `.respell(to) -> io::Result<Option<PathBuf>>` and `respell(root, from, to)`: give a file, and the folders on the way to it,
+  another spelling. When one name cannot be changed all stay as they were.
+- `number(path)`: the disk and the number of a file there, which two hard links have in common as well.
+
 ## Warning codes
 
 | Module | Codes |

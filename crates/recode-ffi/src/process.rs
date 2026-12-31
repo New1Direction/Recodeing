@@ -72,13 +72,28 @@ struct ExitInfo {
     stderr_bytes: u64,
     stdout_dropped: u64,
     stderr_dropped: u64,
+    cpu_us: u64,
+    peak_bytes: u64,
+    has_usage: i32,
+    has_peak: i32,
 }
 
+// The native library fills all of its own struct, so it would write past the end of a smaller one here.
+const _: () = assert!(std::mem::size_of::<ExitInfo>() == 96);
+
 #[repr(C)]
-struct NativeBuf {
+pub(crate) struct NativeBuf {
     ptr: *mut u8,
     len: usize,
     cap: usize,
+}
+
+impl NativeBuf {
+    pub(crate) const EMPTY: Self = Self {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    };
 }
 
 #[repr(C)]
@@ -91,6 +106,10 @@ struct JailOpts {
     unreadable_paths: *const *const c_char,
     git_guard_root: *const c_char,
     project_root: *const c_char,
+    home_root: *const c_char,
+    home_kept: *const *const c_char,
+    refused_ports: *const u16,
+    refused_sockets: *const *const c_char,
 }
 
 #[repr(C)]
@@ -99,6 +118,7 @@ struct NativeJailCaps {
     net_deny: i32,
     net_loopback: i32,
     hide_reads: i32,
+    net_refuse: i32,
     mechanism: [c_char; 64],
     detail: [c_char; 192],
 }
@@ -184,7 +204,7 @@ fn unknown(error: NativeError) -> NativeError {
     }
 }
 
-fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
+pub(crate) fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
     if status == OK {
         return Ok(());
     }
@@ -201,7 +221,7 @@ fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
     })
 }
 
-fn c_string(value: &OsStr, field: &'static str) -> Result<CString, NativeError> {
+pub(crate) fn c_string(value: &OsStr, field: &'static str) -> Result<CString, NativeError> {
     CString::new(value.as_bytes()).map_err(|_| NativeError::Invalid(field))
 }
 
@@ -225,7 +245,18 @@ impl Drop for Process {
     }
 }
 
-struct Buffer(NativeBuf);
+pub(crate) struct Buffer(pub(crate) NativeBuf);
+
+impl Buffer {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        if self.0.ptr.is_null() {
+            return &[];
+        }
+        // SAFETY: the C API fills len bytes at ptr, and only the drop of this buffer frees them.
+        unsafe { std::slice::from_raw_parts(self.0.ptr, self.0.len) }
+    }
+}
+
 impl Drop for Buffer {
     fn drop(&mut self) {
         // SAFETY: the C API accepts both zeroed and successfully populated buffers.
@@ -269,6 +300,24 @@ pub struct ProcessResult {
     pub stdout_gap: Option<Range<usize>>,
     /// The same for `stderr`.
     pub stderr_gap: Option<Range<usize>>,
+    /// `None` when the system did not say it, because something else in this program collected the command.
+    pub usage: Option<Usage>,
+}
+
+/// What a command used, together with every process below it whose parent waited for it, such as what a shell runs in
+/// the foreground.
+///
+/// # Limits
+/// A process that nobody waited for is not in it, such as one that was left running in the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    /// Processor time, user and system, in microseconds. It is the sum over all of them, so it can be more than the
+    /// time that passed.
+    pub cpu_us: u64,
+    /// The most memory (resident) that one of them had at a time, in bytes: that of the largest, not the sum.
+    /// `None` on Linux for a command that needed no more than this program had needed until it started the command.
+    /// What the system says there is the larger of the two.
+    pub peak_bytes: Option<u64>,
 }
 
 /// Host capabilities reported by the native sandbox probe, before validating any particular path.
@@ -279,6 +328,8 @@ pub struct JailCapabilities {
     pub net_loopback: bool,
     /// Reads of chosen paths can be refused ([`JailPolicy::unreadable`]).
     pub hide_reads: bool,
+    /// Chosen servers can be refused while the network is on ([`JailPolicy::refused_ports`]).
+    pub net_refuse: bool,
     pub mechanism: String,
     pub detail: String,
 }
@@ -290,6 +341,7 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         net_deny: 0,
         net_loopback: 0,
         hide_reads: 0,
+        net_refuse: 0,
         mechanism: [0; 64],
         detail: [0; 192],
     };
@@ -308,6 +360,7 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
         net_deny: caps.net_deny == 1,
         net_loopback: caps.net_loopback == 1,
         hide_reads: caps.hide_reads == 1,
+        net_refuse: caps.net_refuse == 1,
         mechanism: text(&caps.mechanism),
         detail: text(&caps.detail),
     })
@@ -318,6 +371,13 @@ pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
 pub fn can_hide_reads() -> bool {
     static HIDES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HIDES.get_or_init(|| probe_jail().is_ok_and(|caps| caps.hide_reads))
+}
+
+/// Whether this host's booth can keep a command from chosen servers while its network is on
+/// ([`JailPolicy::refused_ports`]): Seatbelt can, Landlock cannot. Probed once.
+pub fn can_refuse_servers() -> bool {
+    static REFUSES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REFUSES.get_or_init(|| probe_jail().is_ok_and(|caps| caps.net_refuse))
 }
 
 /// SHA-256 from the native library, for redacted journal records.
@@ -470,15 +530,15 @@ fn run_inner(
         stderr_dropped: info.stderr_dropped,
         stdout_gap,
         stderr_gap,
+        usage: (info.has_usage != 0).then(|| Usage {
+            cpu_us: info.cpu_us,
+            peak_bytes: (info.has_peak != 0).then_some(info.peak_bytes),
+        }),
     })
 }
 
 fn retained(proc: &Process, stream: i32, dropped: u64) -> Result<Retained, NativeError> {
-    let mut buf = Buffer(NativeBuf {
-        ptr: ptr::null_mut(),
-        len: 0,
-        cap: 0,
-    });
+    let mut buf = Buffer(NativeBuf::EMPTY);
     checked(
         // SAFETY: proc is live and buf is a zeroed output buffer owned by this function.
         unsafe { rcn_proc_retained(proc.0.as_ptr(), stream, &mut buf.0) },
@@ -515,7 +575,11 @@ pub fn wrap_jail_with_protected(
         protected,
         unreadable: &[],
         git_guard: false,
+        home: None,
+        home_kept: &[],
         network: BoothNetwork::Deny,
+        refused_ports: &[],
+        refused_sockets: &[],
     };
     wrap_jail_with_policy(exe, &policy, argv)
 }
@@ -538,8 +602,20 @@ pub struct JailPolicy<'a> {
     /// folder of that name. Only where a protected path can be kept (macOS): elsewhere `true`
     /// is refused.
     pub git_guard: bool,
+    /// The person's home folder, when one of the writable folders is it or holds it. An entry directly in it whose name
+    /// starts with a dot stays as it is, with all that is in it. On Linux nothing new can be made beside the entries
+    /// that are there. It must exist.
+    pub home: Option<&'a Path>,
+    /// More paths in [`JailPolicy::home`] that stay as they are. One need not exist, and a link is not followed.
+    pub home_kept: &'a [PathBuf],
     /// What the command may reach over the network.
     pub network: BoothNetwork,
+    /// Ports the command may not connect to although its network is on, at any address: where a
+    /// server listens that it must not reach. Only where [`can_refuse_servers`]: elsewhere a
+    /// non-empty list is refused.
+    pub refused_ports: &'a [u16],
+    /// Unix sockets the command may not connect to, move or change, under the same condition.
+    pub refused_sockets: &'a [PathBuf],
 }
 
 /// The native `RCN_NET_*` value for a network setting.
@@ -584,6 +660,27 @@ pub fn wrap_jail_with_policy(
         .map(|path| c_string(path.as_os_str(), "unreadable path"))
         .collect::<Result<Vec<_>, _>>()?;
     let unreadable_ptrs = pointers(&unreadable_strings);
+    let home = policy
+        .home
+        .map(|home| c_string(home.as_os_str(), "home folder"))
+        .transpose()?;
+    let kept_strings = policy
+        .home_kept
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "path in the home folder"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let kept_ptrs = pointers(&kept_strings);
+    // A 0 ends the native list.
+    if policy.refused_ports.contains(&0) {
+        return Err(NativeError::Invalid("refused port"));
+    }
+    let refused_ports = [policy.refused_ports, &[0]].concat();
+    let refused_sockets = policy
+        .refused_sockets
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "refused socket"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let refused_socket_ptrs = pointers(&refused_sockets);
     let args = c_strings(argv, "argument")?;
     let args_ptrs = pointers(&args);
     let opts = JailOpts {
@@ -607,6 +704,10 @@ pub fn wrap_jail_with_policy(
             ptr::null()
         },
         project_root: root.as_ptr(),
+        home_root: home.as_ref().map_or(ptr::null(), |home| home.as_ptr()),
+        home_kept: kept_ptrs.as_ptr(),
+        refused_ports: refused_ports.as_ptr(),
+        refused_sockets: refused_socket_ptrs.as_ptr(),
     };
     let mut raw = ptr::null_mut();
     checked(

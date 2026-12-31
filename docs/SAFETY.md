@@ -68,7 +68,7 @@ redirect Recodeing's host Git operations to another repository or run attacker G
 on Linux as well as macOS; unregistered folders are refused. A command may
 write inside the project's `.git` folder, so it can commit, branch, stash and tag. On macOS the sandbox keeps what git runs or
 follows later as it is, by name, in every place a command may write: the project, folders you
-add with `booth.writable`, the temp folder, and for Go commands [a build cache of the project's
+add with `booth.writable`, the temp folder, and for Go and npm commands [a cache of the project's
 own](REFERENCE.md#go-in-the-booth). Nothing named `.git` can be made or changed: a repository
 has hooks and settings of its own, and once it is listed in the project's index a plain `git
 status` runs them. The temp folder is covered because a repository built there could be moved
@@ -112,13 +112,20 @@ fails inside the booth; the agent is told why, and can ask to run that command
 your ssh agent, so a credential kept there (the `gh` token by default, or what git's
 `osxkeychain` helper stores) is within its reach. Hard links made before the run, backups and
 synced copies of a store are not covered, and of the links in a store only those directly inside
-it that lead elsewhere in your home folder are followed (32 at most, among its first 256 entries). The network is off inside it unless you pass `--booth-network` or set
-`booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
+it that lead elsewhere in your home folder are followed (32 at most, among its first 256 entries). The network is off inside it unless you pass `--booth-network`, [allow it for
+the folder](#the-network-of-a-folder) or set `booth.network` in your own settings (see the [reference](REFERENCE.md)). `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
 commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,
 `--full-auto` or your settings file) with either MCP selection flag, because the booth cannot
 confine MCP servers. Under the default booth, the selected servers start with a notice that they
 are not confined; commands the agent runs stay confined.
+
+A command can start a program that puts itself in the background, in a session of its own, as a database
+does. It is no longer part of the command, so it goes on when the command ends, still in the sandbox and
+without anything that the sandbox refuses. In a chat it stays until it ends or you end it. The branches of a
+chat in the debugger end it with the agent or the check that started it; when their dashboard was killed,
+they do so once somebody looks at them again. Limits: a program that never was in the sandbox, such as an MCP
+server in the background, is not found, and on Linux neither is one that lowers its own limit on file locks.
 
 Swarm role agents have file tools but no shell. An explicit `--swarm-check` is separate: it runs
 in a check copy with the required OS sandbox or a configured VM. A VM adds a different boundary,
@@ -129,6 +136,36 @@ Durable goals use a workspace host, containers and a different verification mode
 [workspace guide](IMORB.md) and [runtime security limits](../orbd/docs/security-limitations.md)
 before using it; a container and passing checks are not guarantees of safety or correctness.
 
+
+### When the project is your home folder
+
+You can open any folder, your home folder too, or one that holds it. Agents can then reach everything in it, so a
+project folder is safer, and Recodeing says so in one line. What is out of reach from a project inside your home folder
+stays out of reach:
+
+| Place | Commands in the sandbox | File tools |
+| --- | --- | --- |
+| Names directly in your home folder that start with a dot, such as `~/.zshrc`, `~/.config` and `~/.local` | Cannot change them, nor add one | Ask first |
+| `~/Library`, `~/Applications`, `~/bin`, `~/go/bin`, `~/snap` | Cannot change them | Ask first |
+| What a link in one of these places leads to, such as `~/dotfiles/zshrc` | Cannot change it | Ask first |
+| Keys, shell startup files, `~/.gitconfig` and Recodeing's own folders | Cannot change them; on macOS they cannot read the credential stores above | Neither read nor write them |
+| What starts by itself (`~/Library/LaunchAgents`, `~/.config/autostart`, your systemd units), browser profiles, keychains and the folders of password managers | Cannot change them | Neither read nor write them |
+
+A folder below these places that you open as the project, such as `~/.config/nvim`, is a project like any other, and
+so is one that you name in `booth.writable`.
+
+While your home folder is open, nothing of it goes to others. There is no app preview, because a previewed page could
+read everything in it. A share link does not work, and one that is in use ends. A shared room gets nothing, and **Ship**
+publishes and commits nothing. All of that is back when you open a project. A bake-off that was made of your home folder
+has no preview then either.
+
+**Limits:** on Linux the sandbox can only grant access, so a command there cannot add a file or folder directly in your
+home folder. It can change what is there and work in the folders in it, and the file tools can add one. At most 16,384
+entries are granted; with more, the command does not run and says why. Links are looked for directly in your home folder and in `~/.config`,
+`~/.ssh`, `~/.local/bin` and `~/.local/share`, among the first 2,048 entries of each; one that lies deeper is not
+known. A home folder inside the temporary folder is not kept on Linux, because commands may write everything there. The browsers and
+password managers are the usual ones, by the names of their folders. With Full Access or `--booth off` commands run
+with your ordinary permissions, in a home folder as anywhere.
 
 ### What `--no-push` refuses
 
@@ -210,6 +247,8 @@ needs the network or a file outside the project. The agent can send such a comma
   no mode answers for you. The question shows the exact command and the folder it runs in.
 - **Allow once** runs that one call outside the booth. **Allow this exact command for the rest
   of the take** (terminal only) does what it says. **Deny** refuses it; the agent may go on.
+- **Allow the network in this folder** keeps the command inside the booth and turns the network on
+  for this folder's commands, from now on ([below](#the-network-of-a-folder)).
 - **Always allow `<program>` outside the sandbox** is offered for a plainly named program, such
   as `gh` in `gh pr list`. It is saved for this project in
   `~/.local/share/recode/outside-sandbox.json` (or under `RECODE_HOME/data`), and later commands
@@ -246,13 +285,71 @@ Limits:
 - Shells, interpreters, wrappers and launchers (`bash`, `python`, `node`, `env`, `sudo`,
   `xargs`, `npx`, `open` and the like) and the shell's own builtins are never offered as
   "always", because they run whatever they are handed. Such a name written into the saved list
-  by hand, or by a command, is ignored.
+  by hand, or by a command, is ignored. The names are a fixed list. A program that is not on it
+  is offered, also one that can start others, such as `ssh`, `docker` or `vim`: always allow
+  those only if the agent may run anything that they can.
 - The terminal question shows the first 4000 characters of a command and says so when it is
   longer. Read the whole command before you allow one that long.
 - The saved list is keyed by the project's folder path. A work copy, a swarm worker and a helper
-  do not read it.
+  do not read it, nor the answer about the network.
 - A command that asked and was approved is not undone or rolled back by the booth: review what
   it is about to do before you allow it.
+
+### The network of a folder
+
+Most commands that ask to leave the booth want the network and nothing else. **Allow the network in this
+folder** is the smaller yes: the command runs inside the booth with the network on, and so do later commands in
+this folder, without a question. They still cannot change files elsewhere. `recode access network on|off` and
+`/access network on|off` in the terminal do the same ahead of time or take it back.
+
+The answer is kept in `sandbox-network.json`, next to `outside-sandbox.json`, for the terminal, the page, single
+runs and editors. It is offered only where it would count: not when the network is on already, when
+`--booth-network` was given, or when the project's own settings ask for `deny` or `loopback`. Those stay
+stricter than your answer.
+
+While it holds, a command that asks to leave the booth runs in it first, and its result says so. When the same
+command asks again, that was not enough, and you get the question as it was, without this answer. Programs you
+always allow outside still leave.
+
+Limits:
+
+- A command with the network on can send whatever it can read to any computer: the project, and the rest of your
+  files except the credential stores that macOS hides. On Linux it can read those too. On macOS it can reach
+  the keychain and your ssh agent, as with `--booth-network allow`.
+- It is on or off. There is no list of addresses.
+- A command that ran in the booth first and then outside it has run twice.
+- A folder is its path. A folder in it, a linked worktree and a moved folder each have an answer of their own.
+- Helpers, swarm workers and worktree tasks keep the network the run was started with, without your answer.
+- An answer that you take back, wherever that is, counts for the next command of every conversation. One that you
+  give counts in another open conversation from its next start. The page starts its agents again for both.
+- A command that is at work keeps the network until it ends. **Off** in the page ends it. It does not end a program that
+  a command left running in a session of its own: that one keeps the network, and can send on what later commands
+  give it. End it yourself.
+- A file that cannot be read allows nothing and is left as it is. You are told, and an answer that cannot be saved
+  counts for its command only.
+
+### Recodeing's own servers
+
+A command with the network on could otherwise open the dashboard's port, look for its token, and give itself more
+rights than you did. On macOS the booth refuses it every port on which one of your Recodeing programs listens: the
+dashboard that started it or another one, its phone and invitation doors, its preview browser, and the
+terminal's MCP socket. Other servers on this machine can be reached as before. Each of them notes its port in
+`servers` in your data folder while it runs. Commands cannot write there, and notes of programs that are gone
+are removed. When the notes cannot be read, a command with the network on does not start.
+
+**This does not hold on Linux.** Its sandbox cannot refuse single ports, so there a command with the network on
+can reach the dashboard. Leave the network off on Linux while a dashboard is open, if that matters to you.
+
+Limits:
+
+- The ports are read when a command starts. One that is already running can reach a dashboard you open later.
+- A refused port is refused on every computer, not only this one, for as long as the dashboard runs. The
+  dashboard's port is a random high one unless you choose it.
+- Only programs of this version with the same data folder are known: not an older Recodeing, nor one started with
+  another `RECODE_HOME`.
+- A program of yours outside the booth that passes connections on, such as a local proxy or Docker, can be asked
+  to open the port for a command.
+- A command that runs outside the booth can reach everything.
 
 ## What a project cannot do on its own
 
@@ -512,8 +609,9 @@ In the first two rows it also skips the question about a public key in the app's
 Such a request needs the token of the dashboard. No page of the dashboard sends the parameter. A paired phone
 cannot: what it may ask for is a fixed list, without these requests. A command of the agent is not given the
 token, and in the sandbox with its network off it cannot reach the dashboard. With the network on
-(`loopback` or `allow`), or outside the sandbox, it could, because a program that runs as you can find the
-token, for example in the environment of Recodeing's own processes.
+(`loopback` or `allow`) it still cannot [on macOS](#recodeings-own-servers). On Linux, or outside the sandbox, it
+could, because a program that runs as you can find the token, for example in the environment of Recodeing's own
+processes.
 
 **Limits:** it knows the shapes above and those below, no others, and does not see into archives. An address
 that can only be reached with a password that you type, or through a remote helper of its own
@@ -564,6 +662,7 @@ Recodeing sends no analytics or crash reports. In interactive sessions (unless d
 | When you use | It contacts |
 | --- | --- |
 | Interactive CLI / TUI / Dashboard (at most once per 24h) | GitHub (`github.com/New1Direction/Recodeing/releases/latest` bare `HEAD` redirect only; disable via `RECODE_NO_UPDATE_CHECK=1` or `ui.check_updates = false`). |
+| The terminal or the dashboard with a connected account: at the start, after an account was connected, and when a list is opened or read ten minutes or more after the last time | Each provider whose key or sign-in you gave, at the address its requests go to, for its list of models. It gets your key or sign-in and nothing of your project or your conversations. For a Claude plan the `claude` program on your machine is started for a moment and sends no message. Disable with `RECODE_NO_MODEL_CHECK=1`; never with `--mock` or `--demo` |
 | A conversation, a swarm, a helper, `recode imorb` | The provider and model you set. With `web.search` set to `provider`, that provider runs the web search. |
 | A ChatGPT plan | OpenAI's sign-in service (`auth.openai.com`) and its API. |
 | `/oracle` or `/librarian` in the dashboard | The session's provider and model, the same as a conversation. Nothing is asked without an open conversation. |

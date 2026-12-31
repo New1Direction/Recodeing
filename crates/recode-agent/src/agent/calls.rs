@@ -69,6 +69,7 @@ impl Agent {
             let effect = self.record_tool_intent(with.run, tools, &call).await?;
             super::finish::call_begins(rolling, &call.name, &call.input, effect);
             let starts_server = tools.starts_server(&call);
+            let id = call.id.clone();
             let started = Instant::now();
             on_update(Update::ToolCall(&call));
             on_observation(TurnObservation::ToolStarted {
@@ -93,13 +94,19 @@ impl Agent {
                     ask,
                 ))
                 .await;
+                if let Err(error) = &output {
+                    self.record(|recorder| recorder.broke_off(&call.id, error));
+                }
                 // Its answer then says that nobody knows what it did.
                 if output.is_err() && self.is_stopped(with.cancel) {
                     return Err(interrupted());
                 }
                 output?
             };
-            let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let took = Took {
+                ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                times: None,
+            };
             question_closed |= call.name == "ask_choice"
                 && output.data.get("answer_dismissed").and_then(Value::as_bool) == Some(true);
             let block = self
@@ -108,13 +115,13 @@ impl Agent {
                     tools,
                     call,
                     output,
-                    duration_ms,
+                    took,
                     with.cancel,
                     &mut *on_update,
                     &mut *on_observation,
                 )
                 .await?;
-            super::finish::call_ended(rolling, effect);
+            super::finish::call_ended(rolling, &id, effect);
             results.push(block);
             // The server that just started may list its tools differently than last
             // time. If the new list cannot be taken, calls to it say why.
@@ -186,10 +193,11 @@ impl Agent {
         let limit = self.max_parallel_tools.min(prepared_batch.len());
         let total = prepared_batch.len();
         let mut slots: Vec<Option<Block>> = vec![None; total];
-        let mut completed: Vec<Option<(ToolCall, ToolOutput, u64)>> =
+        let mut completed: Vec<Option<(ToolCall, ToolOutput, Took)>> =
             (0..total).map(|_| None).collect();
+        let clock = self.recorder.as_ref().map(crate::recorder::Recorder::clock);
         let mut items: Vec<Option<ParallelItem>> = prepared_batch.into_iter().map(Some).collect();
-        let mut join_set: tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)> =
+        let mut join_set: tokio::task::JoinSet<(usize, ToolCall, ToolOutput, Took)> =
             tokio::task::JoinSet::new();
         let mut next_launch = 0usize;
         let mut next_emit = 0usize;
@@ -200,6 +208,7 @@ impl Agent {
                 launch_parallel_item(
                     next_launch,
                     item,
+                    clock.clone(),
                     &mut join_set,
                     &mut *on_update,
                     &mut *on_observation,
@@ -218,7 +227,7 @@ impl Agent {
                 joined = join_set.join_next() => joined,
             };
             in_flight -= 1;
-            let (slot_idx, call, raw_output, duration_ms) = match joined {
+            let (slot_idx, call, raw_output, took) = match joined {
                 Some(Ok(tuple)) => tuple,
                 Some(Err(_)) => {
                     join_set.abort_all();
@@ -227,10 +236,10 @@ impl Agent {
                 None => break,
             };
             let output = require_known_tool_outcome(raw_output, &call.name)?;
-            completed[slot_idx] = Some((call, output, duration_ms));
+            completed[slot_idx] = Some((call, output, took));
 
             while next_emit < total
-                && let Some((done_call, done_output, done_ms)) = completed[next_emit].take()
+                && let Some((done_call, done_output, took)) = completed[next_emit].take()
             {
                 let block = self
                     .finish_tool_call(
@@ -238,7 +247,7 @@ impl Agent {
                         tools,
                         done_call,
                         done_output,
-                        done_ms,
+                        took,
                         with.cancel,
                         &mut *on_update,
                         &mut *on_observation,
@@ -255,6 +264,7 @@ impl Agent {
                 launch_parallel_item(
                     next_launch,
                     item,
+                    clock.clone(),
                     &mut join_set,
                     &mut *on_update,
                     &mut *on_observation,

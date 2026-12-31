@@ -1,7 +1,7 @@
 use super::*;
 use crate::sanitize::display_path;
 
-fn test_status() -> StatusInfo {
+pub(crate) fn test_status() -> StatusInfo {
     StatusInfo {
         model: "claude-sonnet-5-5".into(),
         provider: "anthropic".into(),
@@ -401,12 +401,40 @@ fn a_new_level_does_not_hide_that_plan_asks() {
         };
         let mut state = AppState::new(status, Vec::new());
         let now = crate::AccessNow {
-            gate: "free".into(),
-            booth: "off".into(),
+            gate: Some("free".into()),
+            booth: Some("off".into()),
+            network: None,
             notice: "Full access.".into(),
         };
         now.show(&mut state);
         let said = &state.entries.last().unwrap().text;
         assert!(said.contains(expected), "{mode}: {said}");
+    }
+}
+
+#[test]
+fn the_network_of_the_commands_is_shown_only_where_a_sandbox_limits_it() {
+    for (booth, shown) in [("required", Some("allow")), ("off", None)] {
+        let status = StatusInfo {
+            booth: Some(booth.into()),
+            ..test_status()
+        };
+        let mut state = AppState::new(status, Vec::new());
+        let level = state.status.gate_mode.clone();
+        let now = crate::AccessNow {
+            gate: None,
+            booth: None,
+            network: Some("allow".into()),
+            notice: "It is on.".into(),
+        };
+        now.show(&mut state);
+        assert_eq!(state.status.network.as_deref(), shown);
+        assert_eq!(state.status.booth.as_deref(), Some(booth));
+        assert_eq!(state.status.gate_mode, level);
+        let said = state
+            .entries
+            .iter()
+            .any(|entry| entry.text.contains("no sandbox now"));
+        assert_eq!(said, booth == "off");
     }
 }

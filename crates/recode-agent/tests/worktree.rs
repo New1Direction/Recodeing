@@ -1,6 +1,8 @@
 use recode_agent::worktree::{
-    MergeOutcome, WorktreeConfig, WorktreeLease, WorktreeTask, run_parallel_worktrees,
+    Folders, MergeOutcome, WorktreeConfig, WorktreeLease, WorktreeTask, run_parallel_worktrees,
 };
+use recode_ext::turn_undo;
+use recode_tools::folder_copies;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,6 +68,57 @@ async fn once_interrupted_no_task_starts_and_nothing_is_merged() {
     assert!(!repo.join("a.txt").exists() && !repo.join("b.txt").exists());
     // What the first one had done is on its branch.
     assert!(results[0].on_branch);
+}
+
+/// The person wrote in it while the tasks were at work.
+#[tokio::test]
+#[ignore = "folders without Git are not copied for now (recode_tools::folder_copies)"]
+async fn tasks_in_a_folder_without_a_repository_have_copies_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    let (folder, data) = (top.join("notes"), top.join("data"));
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("list.txt"), "one\n").unwrap();
+    folder_copies::ready(&folder, Some(&data), None).unwrap();
+
+    let task = |id: &str| WorktreeTask {
+        id: id.into(),
+        prompt: format!("{id}.txt"),
+    };
+    let config = WorktreeConfig {
+        max_parallel: 2,
+        auto_merge: true,
+        folders: Some(Folders {
+            data: data.clone(),
+            home: None,
+        }),
+        ..WorktreeConfig::default()
+    };
+    let list = folder.join("list.txt");
+    let run = move |copy: PathBuf, task: WorktreeTask| {
+        let list = list.clone();
+        async move {
+            assert!(copy.join("list.txt").exists(), "it has the files");
+            fs::write(copy.join(&task.prompt), "new\n").map_err(|error| error.to_string())?;
+            fs::write(list, "mine\n").map_err(|error| error.to_string())?;
+            Ok("done".to_owned())
+        }
+    };
+    let results = run_parallel_worktrees(&folder, vec![task("a"), task("b")], config, run);
+
+    for result in results.await.unwrap() {
+        assert!(result.merged, "{:?}", result.error);
+    }
+    let entries = fs::read_dir(&folder).unwrap().flatten();
+    let mut names: Vec<_> = entries.map(|entry| entry.file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a.txt", "b.txt", "list.txt"]);
+    assert_eq!(
+        fs::read_to_string(folder.join("list.txt")).unwrap(),
+        "mine\n"
+    );
+    let changed = turn_undo::changed_files(&folder, &data.join("undo"), 10).unwrap();
+    assert_eq!(changed.files.len(), 2, "{changed:?}");
 }
 
 #[tokio::test]

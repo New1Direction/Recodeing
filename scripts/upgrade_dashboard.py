@@ -171,10 +171,13 @@ def check(start: Callable[..., subprocess.Popen], old: str, new: str, script: li
             if FEATURE_NOT_BUILT in str(reply):
                 absent.append(kind.name)
                 continue
-            seen = [dashboard.shown(kind)]
+            was = before[kind.name]
+            gone = lost(was, dashboard.shown(kind))
             if dashboard.saved(kind, kind.second) and not kind.replaced:
-                seen.append(dashboard.shown(kind))
-            faults += [f"{kind.name}{gone}" for now in seen if (gone := lost(before[kind.name], now))][:1]
+                # What the second entry says itself takes the place of what was there.
+                kept = {name: value for name, value in was.items() if name not in kind.second} if isinstance(was, dict) else was
+                gone = gone or lost(kept, dashboard.shown(kind))
+            faults += [f"{kind.name}{gone}"] if gone else []
     if faults:
         raise Failed("; ".join(faults))
 

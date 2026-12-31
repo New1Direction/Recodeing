@@ -9,7 +9,11 @@ const { dashboardScript } = require("./page_script.cjs");
 const UI_DIR = path.join(__dirname, "..", "ui");
 const NEW_FILES = [
   "rc-icons.js",
-  "file-tour.js",
+  "changes-panel.js",
+  "changes-view.js",
+  "changes-tabs.js",
+  "diff-view.js",
+  "librarian.js",
   "orb-fleet.js",
   "multiplayer.js",
   "shared-room.js",
@@ -34,7 +38,7 @@ const NEW_FILES = [
   "builder-launch.css",
 ];
 
-test("Remote agent, File Tour, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
+test("Remote agent, Changes, and Multiplayer UI assets parse cleanly with zero DOM HTML sinks or legacy names", () => {
   for (const file of NEW_FILES) {
     const src = fs.readFileSync(path.join(UI_DIR, file), "utf8");
     if (file.endsWith(".js")) {
@@ -46,48 +50,10 @@ test("Remote agent, File Tour, and Multiplayer UI assets parse cleanly with zero
   }
 });
 
-test("file-tour.js routes external owner/repo /librarian queries while preserving local symbol queries", () => {
-  const src = fs.readFileSync(path.join(UI_DIR, "file-tour.js"), "utf8");
-  const sandbox = {
-    location: { origin: "http://127.0.0.1:4190", pathname: "/" },
-    sessionStorage: { getItem: () => null },
-    document: {
-      readyState: "complete",
-      getElementById: () => null,
-      querySelector: () => null,
-      createElement: (tag) => ({
-        tagName: tag,
-        style: {},
-        classList: { add() {}, remove() {}, toggle() {} },
-        append() {},
-        replaceChildren() {},
-        addEventListener() {},
-        setAttribute() {},
-      }),
-      addEventListener() {},
-    },
-    window: {},
-    Event: class {},
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(src, sandbox, { filename: "file-tour.js" });
-
-  const parse = sandbox.RecodeFileTour.parseExternalLibrarianInput;
-  assert.deepEqual(
-    { ...parse("/librarian tokio-rs/axum how does Router::merge work?") },
-    { repo: "tokio-rs/axum", query: "how does Router::merge work?" },
-  );
-  assert.deepEqual(
-    { ...parse("/lib https://github.com/serde-rs/json Value enum") },
-    { repo: "https://github.com/serde-rs/json", query: "Value enum" },
-  );
-  assert.equal(parse("/librarian parse_line_local_symbol"), null);
-});
-
-test("rebot-home.js exposes Remote agent mode alongside Chat, Walk Away, and Swarm", () => {
+test("a task from Home runs in a chat, in the background, as a swarm or on another computer", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
-  assert.match(src, /label:\s*"Remote agent"/);
-  assert.match(src, /\["swarm",\s*"chat",\s*"walkaway",\s*"orb"\]/);
+  const ways = [...src.matchAll(/^    (\w+): \{ label: "([^"]+)", starts: /gm)].map(([, way, label]) => [way, label]);
+  assert.deepEqual(ways, [["chat", "Chat"], ["walkaway", "Background"], ["swarm", "Swarm"], ["orb", "Remote agent"]]);
 });
 
 test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", () => {
@@ -100,10 +66,10 @@ test("macOS native Menu Bar Orb and gemini-agent provider whitelist are wired", 
   assert.match(menuSwift, /UNUserNotificationCenter/);
 });
 
-test("Studio Hub wires QR Phone Pairing and RecodePhonePair", () => {
+test("the More menu connects a phone with a code to scan", () => {
   const studio = fs.readFileSync(path.join(UI_DIR, "studio-hub.js"), "utf8");
   const pair = fs.readFileSync(path.join(UI_DIR, "phone-pair.js"), "utf8");
-  assert.match(studio, /"QR Phone Pairing"/);
+  assert.match(studio, /"Connect a phone", "Try the app and steer from it"/);
   assert.match(studio, /RecodePhonePair\?\.openModal/);
   assert.match(pair, /\/api\/phone-pair\/qr\.svg/);
 });
@@ -134,8 +100,8 @@ test("Studio UI uses custom monochrome SVG icons (rc-icons.js) with zero color e
   }
   const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
   const toolsBlock = html.slice(html.indexOf('id="rail-tools-list"'));
-  assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background Runs must live inside collapsed Tools");
-  assert.ok(toolsBlock.includes("Background Runs"), "Walk Away renamed to Background Runs");
+  assert.ok(toolsBlock.includes('id="nav-walkaway"'), "Background runs must live inside collapsed Tools");
+  assert.ok(toolsBlock.includes("<span>Background runs</span>"), "Walk Away is called Background runs");
 });
 
 test("composer-context.js detects multi-line stack traces while ignoring normal prose pastes", () => {
@@ -169,7 +135,7 @@ test("composer-context.js detects multi-line stack traces while ignoring normal 
       "    at mountIndeterminateComponent (node_modules/react-dom/index.js:120:3)",
   );
   assert.ok(trace, "expected JS stack trace to be detected");
-  assert.match(trace.label, /Stack Trace · 4 lines/);
+  assert.match(trace.label, /Stack trace, 4 lines/);
   assert.match(trace.label, /List\.tsx:42/);
 
   const prose = sandbox.RecodeComposerContext.detectStackTrace(
@@ -296,7 +262,7 @@ test("Home/Topbar stay decluttered and backgrounds/themes include turbo GPU & th
 
   assert.equal(homeQs.includes("rc-home-quick-connect"), false, "Home must not inject multi-row quick-connect card");
   assert.equal(expMode.includes("rc-builder-top-actions"), false, "Topbar must not add duplicate Preview/QR/Publish buttons");
-  assert.equal(expMode.includes("rc-biz-templates"), false, "Builder templates swap .rebot-starters in-place");
+  assert.equal(expMode.includes("rc-biz-templates"), false, "The simple view changes the first steps on Home and adds nothing");
 
   assert.match(dashCss, /data-wp-blurred="true"/);
   assert.match(dashCss, /data-theme-switching="true"/);
@@ -428,100 +394,4 @@ test("live-steer.js performs zero idle HTTP polling and injects no duplicate sec
     "must not create a duplicate second text input above #composer",
   );
   assert.equal(typeof sb.RecodeLiveSteer.steerNow, "function");
-});
-
-test("provider-connect.js unifies Test button into Lead model header and embeds Ollama/CLI actions in Accounts without duplicate bar", () => {
-  const byId = new Map();
-  const mkNode = (tag) => {
-    const node = {
-      tagName: String(tag).toUpperCase(),
-      id: "",
-      className: "",
-      hidden: false,
-      textContent: "",
-      dataset: {},
-      children: [],
-      parentElement: null,
-      classList: {
-        _set: new Set(),
-        add(...cs) { cs.forEach((c) => this._set.add(c)); },
-        contains(c) { return this._set.has(c) || String(node.className).split(/\s+/).includes(c); },
-      },
-      setAttribute() {},
-      addEventListener() {},
-      append(...kids) {
-        for (const k of kids) { if (k && typeof k === "object") k.parentElement = this; this.children.push(k); if (k?.id) byId.set(k.id, k); }
-      },
-      replaceChildren(...kids) { this.children = []; this.append(...kids); },
-      insertBefore(n, ref) {
-        n.parentElement = this;
-        const idx = this.children.indexOf(ref);
-        if (idx >= 0) this.children.splice(idx, 0, n);
-        else this.children.push(n);
-        if (n?.id) byId.set(n.id, n);
-      },
-      querySelector(sel) {
-        const walk = (el) => {
-          for (const ch of el.children || []) {
-            if (sel === ".mp-row-body" && String(ch.className).includes("mp-row-body")) return ch;
-            if (sel === ".mp-hint" && String(ch.className).includes("mp-hint")) return ch;
-            if (sel === "[data-rc-cli-launch]" && ch.dataset?.rcCliLaunch) return ch;
-            if (sel === "[data-rc-ollama-box]" && ch.dataset?.rcOllamaBox) return ch;
-            const m = sel.match(/^details\[data-provider="([^"]+)"\]$/);
-            if (m && ch.tagName === "DETAILS" && ch.dataset?.provider === m[1]) return ch;
-            const sub = walk(ch);
-            if (sub) return sub;
-          }
-          return null;
-        };
-        return walk(this);
-      },
-    };
-    return node;
-  };
-
-  const leadField = mkNode("div");
-  const leadLabel = mkNode("span");
-  leadLabel.id = "orch-lead-label";
-  leadField.append(leadLabel);
-
-  const list = mkNode("div");
-  list.id = "providers-list";
-  byId.set("providers-list", list);
-
-  for (const pid of ["claude-agent", "gemini-agent", "local"]) {
-    const row = mkNode("details");
-    row.className = "mp-row acct";
-    row.dataset.provider = pid;
-    const body = mkNode("div");
-    body.className = "mp-row-body";
-    const hint = mkNode("p");
-    hint.className = "mp-hint";
-    body.append(hint);
-    row.append(body);
-    list.append(row);
-  }
-
-  const sb = {
-    sessionStorage: { getItem: () => "tok" },
-    localStorage: { getItem: () => "", setItem() {} },
-    location: { search: "", href: "http://127.0.0.1:4190/" },
-    fetch: async () => ({ ok: true, json: async () => ({ ollama_running: true, ollama_models: ["qwen3:8b"] }) }),
-    document: {
-      readyState: "complete",
-      createElement: mkNode,
-      getElementById: (id) => byId.get(id) || null,
-      querySelector: () => null,
-      addEventListener() {},
-    },
-  };
-  sb.window = sb;
-  sb.globalThis = sb;
-  vm.runInNewContext(fs.readFileSync(path.join(UI_DIR, "provider-connect.js"), "utf8"), sb);
-  assert.equal(byId.has("rc-provider-connect-bar"), false, "no duplicate setup card above Accounts");
-  assert.equal(byId.has("rc-conn-ping-btn"), true, "Test button mounted in Lead model header");
-  assert.equal(leadLabel.parentElement.className, "rc-lead-head-row");
-  assert.ok(list.querySelector('details[data-provider="claude-agent"]').querySelector("[data-rc-cli-launch]"));
-  assert.ok(list.querySelector('details[data-provider="local"]').querySelector("[data-rc-ollama-box]"));
-  assert.equal(byId.has("rc-ollama-pull-btn"), true);
 });

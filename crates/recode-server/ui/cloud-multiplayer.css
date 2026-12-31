@@ -1,247 +1,8 @@
-/* Styles for Guided Commit-Range File Tours, External-Repo Librarian Cards,
- * the Remote agents modal, and Live Multiplayer Rooms.
- */
-
-/* ---- Guided File Tour Panel inside Changes Drawer ---- */
-.ft-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 10px 0 12px;
-  padding: 13px 14px;
-  border-radius: 13px;
-  border: 1px solid color-mix(in srgb, var(--mint) 32%, var(--border));
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-}
-
-.ft-panel[hidden] {
-  display: none !important;
-}
-
-#changes-tour-btn.is-open {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.ft-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ft-range-select {
-  flex: 1;
-  min-width: 180px;
-  height: 30px;
-  font-size: 12.5px;
-}
-
-.ft-overview {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.48;
-  color: var(--muted);
-}
-
-.ft-step-pills {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 3px;
-}
-
-.ft-step-pill {
-  white-space: nowrap;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-  font: 500 11.5px/1 var(--font-ui);
-  cursor: pointer;
-}
-
-.ft-step-pill.is-active {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-  font-weight: 600;
-}
-
-.ft-stop-card {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 11px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--card) 88%, transparent);
-}
-
-.ft-stop-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ft-badges,
-.ft-nav-btns,
-.ft-symbols {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ft-chapter-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.ft-risk-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  background: rgba(251, 191, 36, 0.14);
-  color: #fbbf24;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.ft-stop-title {
-  font-size: 13.5px;
-  color: var(--text);
-}
-
-.ft-stop-narrative {
-  margin: 0;
-  font-size: 12.2px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.ft-sym {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--border-soft);
-  background: var(--panel);
-  color: var(--text);
-}
-
-.ft-loading {
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 4px 2px;
-}
-
-.ft-loading.is-err {
-  color: var(--coral);
-}
-
-/* ---- External Librarian Chat Card ---- */
-.ft-lib-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.ft-lib-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.ft-lib-summary {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.ft-lib-matches {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ft-lib-match {
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.ft-lib-snippet {
-  margin: 0;
-  padding: 7px 9px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.45;
-  overflow-x: auto;
-  color: var(--text);
-}
+/* Shared chats, comparing and publishing. */
 
 /* ---- Remote agents & Multiplayer Modals ---- */
 .orb-modal-card {
   width: min(640px, 100%);
-}
-
-.orb-tabs {
-  width: fit-content;
-}
-
-.orb-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.orb-driver-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.orb-driver-pill {
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-}
-
-.orb-driver-pill.is-ready {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
 }
 
 .orb-form-row {
@@ -261,12 +22,20 @@
   color: var(--mint);
 }
 
+/* An address that is long, and is read rather than pressed. */
+.mp-link {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
 .mp-team-box {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  justify-items: start;
   gap: 6px;
   padding: 10px 11px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   border: 1px solid var(--mint-border);
   background: color-mix(in srgb, var(--mint) 7%, var(--panel));
   font-size: 12.5px;
@@ -300,6 +69,11 @@
   border-bottom: 1px solid var(--border);
 }
 
+.mp-shared-root h2 {
+  margin: 0;
+  font: 600 16px/1.3 var(--font-display);
+}
+
 .mp-room-title {
   margin: 0 0 4px;
   font-family: var(--font-display);
@@ -330,12 +104,18 @@
 
 .mp-msg {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border-soft);
   background: var(--card);
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.mp-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .mp-msg.is-co_steer {
@@ -353,18 +133,13 @@
   white-space: pre-wrap;
 }
 
-.mp-diff-pre {
-  max-height: 280px;
-  overflow-y: auto;
-}
-
 @media (max-width: 880px) {
   .mp-room-grid {
     grid-template-columns: 1fr;
   }
 }
 
-/* ---- Live Split App Preview Dock & Tap-to-Edit ---- */
+/* ---- Preview: the app beside the chat ---- */
 .workspace-views.has-live-app-dock {
   display: grid !important;
   grid-template-columns: minmax(340px, 1fr) minmax(360px, 1fr);
@@ -379,99 +154,80 @@
   background: var(--bg);
 }
 
-.app-live-dock[hidden] {
-  display: none !important;
-}
-
 .app-live-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: nowrap;
   min-height: 42px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  background: var(--panel);
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.app-live-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.app-live-left,
-.app-live-right {
+:is(.app-live-left, .app-live-right) {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
   flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
 }
 
-.app-live-url-pill {
+.rc-dev-source-host .field-input {
+  max-width: 176px;
+}
+
+/* The simple view shows one thing only, so it has a name in place of a choice. */
+.app-live-name {
   display: none;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--bg) 52%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
+  font-size: 12.5px;
 }
 
-body.rc-mode-builder .app-live-url-pill {
-  display: inline-flex;
+body.rc-mode-builder .app-live-name {
+  display: inline;
 }
 
-.rc-dev-source-host {
-  display: inline-flex;
-  align-items: center;
-}
-
-.rc-ship-field {
-  flex: 1;
-  min-width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.rc-ship-field-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+:is(.app-live-said, .app-live-panel) {
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
   color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
-.rc-preview-icon-btn {
-  width: 27px;
-  height: 27px;
-  min-height: 27px;
-  padding: 0 !important;
-  display: inline-grid !important;
-  place-items: center;
-  border-radius: 7px;
-  flex-shrink: 0;
+.app-live-panel {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  max-height: 40%;
+  overflow-y: auto;
 }
 
-.app-live-bar .button.btn-xs:not(.rc-preview-icon-btn) {
-  height: 27px;
-  min-height: 27px;
-  padding: 0 9px;
+.app-live-panel p {
+  margin: 0;
+}
+
+.app-live-panel :is(strong, code) {
+  color: var(--text);
+}
+
+:is(.app-live-panel code, .app-live-output) {
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-#app-tap-edit-btn.is-open {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
+.app-live-output {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+:is(.app-live-wrong, .app-live-output .is-error) {
+  color: var(--coral);
 }
 
 .app-live-stage {
@@ -510,81 +266,22 @@ body.rc-mode-builder .app-live-url-pill {
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
 }
 
-/* ---- Canonical Proof-Carrying Work Receipt Card ---- */
-.wr-card {
-  margin-top: 12px;
-  padding: 11px 13px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wr-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.wr-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.wr-pill.is-ok {
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.wr-pill.is-warn {
-  border: 1px solid rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.12);
-  color: #fbbf24;
-}
-
-.wr-pill.is-bad {
-  border: 1px solid rgba(251, 113, 133, 0.42);
-  background: rgba(251, 113, 133, 0.13);
-  color: var(--coral);
-}
-
-.wr-delta {
-  font-size: 12px;
-  font-family: var(--font-mono);
-  color: var(--muted);
-}
-
-.wr-facts {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.wr-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 960px) {
   .workspace-views.has-live-app-dock {
     grid-template-columns: 1fr;
   }
 }
 
+@media (pointer: coarse) {
+  .button .rc-q-kbd {
+    display: none;
+  }
+}
+
 .rc-q-kbd {
   margin-left: 6px;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--r-1);
   border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   font-family: var(--font-ui);
   font-size: 10.5px;
@@ -592,11 +289,11 @@ body.rc-mode-builder .app-live-url-pill {
   opacity: 0.78;
 }
 
-/* Live Command Output Strip (shown only during active foreground shell commands) */
+/* The command that runs now, over the message box (live-steer.js) */
 .rc-live-steer-dock {
   margin: 0 0 6px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   backdrop-filter: blur(12px);
@@ -638,20 +335,11 @@ body.rc-mode-builder .app-live-url-pill {
   font-size: 11.5px;
   color: var(--text);
 }
-.rc-mini-btn {
-  font-size: 11.5px;
-  padding: 3px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
-}
 .rc-live-term-body {
   max-height: 150px;
   overflow-y: auto;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   background: color-mix(in srgb, var(--bg) 82%, #000);
   border: 1px solid var(--border-soft);
   font-family: var(--font-mono);
@@ -665,121 +353,16 @@ body.rc-mode-builder .app-live-url-pill {
 .rc-live-term-line.is-stderr {
   color: #fbbf24;
 }
-.rc-live-steer-bar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.rc-steer-mode-btn,
-.rc-steer-send-btn {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(74, 222, 128, 0.34);
-  background: rgba(74, 222, 128, 0.12);
-  color: #4ade80;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.rc-steer-mode-btn.is-queue {
-  border-color: rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.12);
-  color: #fbbf24;
-}
-.rc-steer-input {
-  flex: 1;
-  min-width: 140px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  font-size: 12px;
-}
-.rc-steer-chips {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.rc-steer-chip {
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: var(--card);
-  color: var(--muted);
-  cursor: pointer;
-}
-.rc-steer-chip:hover {
-  color: var(--text);
-  border-color: var(--mint-border);
-}
 
-/* Closed-Loop Runtime Error Telemetry Drawer */
-.rc-rt-pill {
-  border-color: rgba(251, 113, 133, 0.45) !important;
-  color: #fb7185 !important;
-}
-.rc-rt-drawer {
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(251, 113, 133, 0.26);
-  background: rgba(28, 12, 18, 0.88);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 210px;
-  overflow-y: auto;
-}
-.rc-rt-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.rc-rt-drawer-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.rc-rt-error-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.35);
-}
-.rc-rt-kind {
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: #fb7185;
-  margin-right: 6px;
-}
-.rc-rt-msg {
-  flex: 1;
-  font-size: 11.5px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 2x Parallel Bake-Off Arena & 1-Click Ship */
-.rc-bake-modal-card {
-  width: min(1140px, 95vw) !important;
-  max-width: 1140px !important;
-}
+/* Two results side by side, and publishing. */
 .rc-bake-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 10px;
 }
 .rc-bake-col {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--r-3);
   background: var(--card);
   display: flex;
   flex-direction: column;
@@ -795,9 +378,8 @@ body.rc-mode-builder .app-live-url-pill {
 }
 .rc-bake-stage {
   height: 310px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: #0a0d13;
+  border-block: 1px solid var(--border-soft);
+  background: var(--bg);
 }
 .rc-bake-iframe {
   width: 100%;
@@ -814,63 +396,26 @@ body.rc-mode-builder .app-live-url-pill {
   font-size: 11.5px;
   color: var(--muted);
 }
-.rc-ship-preflight,
-.rc-ship-result,
 .rc-ship-banner {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   font-size: 12.5px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin: 8px 0;
-}
-.rc-ship-preflight.is-clean,
-.rc-ship-result,
-.rc-ship-banner {
   border: 1px solid rgba(74, 222, 128, 0.34);
   background: rgba(74, 222, 128, 0.1);
 }
-.rc-ship-preflight.is-warn {
-  border: 1px solid rgba(251, 191, 36, 0.4);
-  background: rgba(251, 191, 36, 0.12);
-}
-.rc-ship-url {
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg) 68%, transparent);
-  word-break: break-all;
-}
 
-.rc-ship-main-card {
-  gap: 11px;
-}
-
-.rc-ship-advanced {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.rc-ship-advanced-summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  user-select: none;
-}
-
-.rc-ship-advanced-summary:hover {
-  color: var(--text);
-}
-
-.rc-ship-advanced-body {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding-top: 10px;
-}
 @media (max-width: 860px) {
   .rc-bake-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Connect a phone: a camera reads the code best with light around it. */
+.rc-phone-code {
+  align-self: center;
+  border-radius: var(--r-2);
 }

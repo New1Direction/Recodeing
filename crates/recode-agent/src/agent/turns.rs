@@ -324,20 +324,28 @@ impl Agent {
                 .iter()
                 .map(|message| message.id.clone())
                 .collect();
-            blocking(session.store.clone(), move |db| {
+            let before = self.recorder.take();
+            let (is_recording, root) = (self.is_recording, self.root.clone());
+            self.recorder = blocking(session.store.clone(), move |db| {
                 db.start_run(&take, &started)?;
                 let actual: Vec<_> = db.context(&take)?.into_iter().map(|stored| stored.message.id).collect();
                 if actual != expected {
                     db.end_run(&started, &RunOutcome::Failed { code: "history_changed".into(), message: "conversation changed before this turn started".into() })?;
                     return Err(AgentError::Session("the saved conversation changed in another process; reopen it before continuing".into()));
                 }
-                Ok(())
+                if !is_recording {
+                    return Ok(None);
+                }
+                Ok(crate::recorder::Recorder::begin(before, db, &take, &root, &started))
             })
             .await?;
             Some(run)
         } else {
             None
         };
+        // Until everything that belongs to the turn is done nobody else records the conversation.
+        let _held = run.as_ref().and(self.recorder.as_ref());
+        let _held = _held.map(crate::recorder::Recorder::held);
         let mut unsaid = super::stopped::Unsaid::default();
         let mut noted = |observation: TurnObservation<'_>| {
             unsaid.note(&observation);
@@ -392,6 +400,7 @@ impl Agent {
             },
         };
         let end = if let (Some(session), Some(run)) = (&self.session, run) {
+            let outcome = outcome.clone();
             blocking(session.store.clone(), move |db| {
                 db.end_run(&run, &outcome)?;
                 Ok(())
@@ -400,6 +409,10 @@ impl Agent {
         } else {
             Ok(())
         };
+        if let Some(recorder) = &mut self.recorder {
+            recorder.turn_ended(&outcome);
+        }
+        self.see_to_the_room();
         let last_context = match (result, end) {
             (Ok(ctx), Ok(())) => ctx,
             (Err(err), Ok(())) => {

@@ -21,6 +21,7 @@ recode-tape = { path = "crates/recode-tape" }
 recode-studio = { path = "crates/recode-studio" }
 recode-store = { path = "crates/recode-store" }
 recode-gate = { path = "crates/recode-gate" }
+recode-debugger = { path = "crates/recode-debugger" }
 recode-ext = { path = "crates/recode-ext" }
 recode-mcp = { path = "crates/recode-mcp" }
 recode-tools = { path = "crates/recode-tools", default-features = false }
@@ -135,7 +136,8 @@ opt-level = 3
 
 [profile.release]
 opt-level = "s"
-lto = "thin"
+# "thin" builds in about 70% of the time, and the program is 16% larger.
+lto = "fat"
 strip = "symbols"
 codegen-units = 1
 

@@ -51,7 +51,7 @@ impl Provider for OpenAiResponsesProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        self.spec.priced(caps::caps(model))
+        self.spec.completed(model, caps::caps(model))
     }
 
     async fn stream(

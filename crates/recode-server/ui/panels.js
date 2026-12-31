@@ -33,15 +33,15 @@
       return node;
     }
 
-    function button(label, onClick, className = "rebot-flat-action") {
+    function button(label, onClick, className = "pill-btn") {
       const node = make("button", className, label);
       node.type = "button";
       node.addEventListener("click", () => void onClick(node));
       return node;
     }
 
-    const head = make("div", "rebot-flat-head");
-    head.append(make("span", "rebot-flat-label", "Panels"), button("New panel…", () => compose(NEW_TEXT)));
+    const head = make("div", "home-sec-head");
+    head.append(make("h2", "", "Panels"), button("New panel…", () => compose(NEW_TEXT)));
     const note = make("p", "home-panels-note");
     note.setAttribute("role", "status");
     note.hidden = true;
@@ -220,6 +220,8 @@
   }
   let view = null;
   globalThis.RecodePanels = {
+    /** Puts the beginning of a request for a panel into the message box. */
+    begin: (compose) => compose(NEW_TEXT),
     mount(slot, deps) {
       view ||= create(slot, { document, setInterval: (...args) => globalThis.setInterval(...args), ...deps });
       return view.refresh();

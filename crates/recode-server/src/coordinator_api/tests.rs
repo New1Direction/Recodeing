@@ -207,3 +207,103 @@ async fn coordinator_board_hydrates_worktrees_aggregates_inbox_and_sends_back_co
 
     server.abort();
 }
+
+/// What the Board shows of the background runs of `project`: for each run its column and its words, and what waits.
+#[cfg(feature = "labs")]
+async fn background_runs_on_the_board(project: &str) -> (Vec<[String; 4]>, Vec<[String; 3]>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = temp_dirs(&tmp.path().join("recode-home")).data;
+    std::fs::create_dir_all(&data).unwrap();
+    let saved = recode_store::Store::open(data.join("walkaway.db")).unwrap();
+    for (id, state, error, at) in [
+        ("spent", "FUSE_BLOWN", None, 4),
+        ("done", "COMPLETED", None, 3),
+        ("broke", "FAILED", Some("The model did not answer."), 2),
+        ("stopped", "CANCELLED", None, 1),
+    ] {
+        let run = json!({
+            "id": id, "project_root": project, "title": format!("Task {id}"), "prompt": "Do it",
+            "provider": "mock", "model": "mock-1", "branch": format!("recode/{id}"),
+            "worktree_path": tmp.path().display().to_string(), "isolated_worktree": true, "state": state,
+            "spend_cap_micro_usd": 2_000_000, "spent_micro_usd": 120_000, "in_flight_estimate_micro_usd": 0,
+            "egress_profile": "offline", "egress_allowlist": [], "egress_allowed": 0, "egress_blocked": 0,
+            "gate_blocked": 0, "error_message": error, "archived": false, "created_ms": at, "updated_ms": at,
+        });
+        saved
+            .upsert_walkaway_run(&serde_json::from_value(run).unwrap())
+            .unwrap();
+    }
+    drop(saved);
+    let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+    state.labs = crate::labs::Kept::new(Some(data), std::path::Path::new("recode"), Arc::default());
+    crate::labs::open_saved_runs(&state);
+    let (cards, inbox) = super::collect_board_and_inbox(&state).await;
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    (
+        cards
+            .iter()
+            .map(|one| ["item_id", "lane", "title", "subtitle"].map(|key| text(&one[key])))
+            .collect(),
+        inbox
+            .iter()
+            .map(|one| ["target_id", "title", "detail"].map(|key| text(&one[key])))
+            .collect(),
+    )
+}
+
+/// One that waited for the person was listed under "Stopped", and so was one that was ready.
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn a_background_run_is_in_the_column_of_its_state() {
+    let (cards, inbox) = background_runs_on_the_board("/tmp/project").await;
+    let seen: Vec<[&str; 4]> = cards
+        .iter()
+        .map(|one| one.each_ref().map(String::as_str))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            [
+                "spent",
+                "needs_human",
+                "Task spent",
+                "It reached its spend limit of $2.00"
+            ],
+            ["done", "ready_review", "Task done", "mock-1, $0.12"],
+            [
+                "broke",
+                "rejected",
+                "Task broke",
+                "The model did not answer."
+            ],
+            ["stopped", "rejected", "Task stopped", "You stopped it"],
+        ]
+    );
+    assert_eq!(
+        inbox,
+        [["spent", "Task spent", "It reached its spend limit of $2.00"].map(str::to_owned)]
+    );
+}
+
+#[cfg(feature = "labs")]
+#[tokio::test]
+async fn the_board_is_about_the_open_folder() {
+    let (cards, inbox) = background_runs_on_the_board("/tmp/another-project").await;
+    assert_eq!((cards.len(), inbox.len()), (0, 0), "{cards:?}");
+}
+
+/// Names of states and of parts of the program say nothing to the person who has to decide.
+#[tokio::test]
+async fn what_waits_is_said_in_plain_words() {
+    assert_eq!(super::what_changed(25, 4, 2), "2 files, +25 -4");
+    assert_eq!(super::what_changed(1, 0, 1), "1 file, +1 -0");
+    assert_eq!(super::what_changed(0, 0, 0), "Nothing is changed");
+    assert_eq!(super::how_tests_went("passed"), "the tests pass");
+    assert_eq!(super::how_tests_went("failed"), "the tests fail");
+    assert_eq!(super::how_tests_went("skipped"), "no tests ran");
+    let wants = ["storage", "network:api.example.com"].map(str::to_owned);
+    assert_eq!(
+        super::what_it_wants(&wants),
+        "It wants to keep its own notes and data, and to reach api.example.com on the internet"
+    );
+}

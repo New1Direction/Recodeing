@@ -1,16 +1,14 @@
 "use strict";
-// Recodeing "Walk Away" Edition — Fleet Grid, Glass Composer & Run Inspector Controller.
-// Zero inline style attributes (strict style-src 'self' CSP), DOM-preserving SSE updates,
-// ⌘⏎ launch shortcut, and 16ms rAF frame-paced coalescing across 10+ concurrent streams.
+// Background runs: starts them, lists them and shows one. What changes in a run is drawn at most once for each frame.
 
 (function (root) {
   const MAX_CLIENT_LINES = 2000;
   const CAP_PRESETS = [1, 5, 10, 25];
   const EGRESS_PROFILES = [
-    { id: "offline", label: "Offline" },
-    { id: "docs_registries", label: "Docs & Regs" },
-    { id: "project_allowlist", label: "Project" },
-    { id: "custom", label: "Custom" },
+    { id: "offline", label: "Off" },
+    { id: "docs_registries", label: "Docs and packages" },
+    { id: "project_allowlist", label: "The project's list" },
+    { id: "custom", label: "Your list" },
   ];
 
   const state = {
@@ -76,8 +74,8 @@
     const launchBtn = q("#wa-launch-btn");
     if (!promptEl || !launchBtn) return;
     const n = promptEl.value.split("\n").map((s) => s.trim()).filter(Boolean).length;
-    const suffix = state.raceMode ? " (2× Race)" : n > 1 ? ` ${n} Worktrees` : "";
-    launchBtn.innerHTML = `Launch${suffix} <span class="wa-kbd">⌘⏎</span>`;
+    const what = state.raceMode ? " both" : n > 1 ? ` ${n} tasks` : "";
+    launchBtn.innerHTML = `Start${what} <span class="wa-kbd">⌘⏎</span>`;
   }
 
   async function refreshProviders(force) {
@@ -88,7 +86,7 @@
       state.providers = data;
       renderCliDots();
       renderProviderSelect();
-      if (force) showToast("Refreshed local CLI detection");
+      if (force) showToast("Looked again");
     }
   }
 
@@ -102,7 +100,6 @@
     for (const r of data.runs) state.runs.set(r.id, r);
     if (!state.selectedRunId && data.runs.length > 0) state.selectedRunId = data.runs[0].id;
     updateGlobalBadges();
-    renderCommandBarState();
     if (state.viewMode === "fleet") renderFleetGrid();
     else if (state.selectedRunId && state.runs.has(state.selectedRunId)) await selectRun(state.selectedRunId, false);
     else setViewMode("fleet");
@@ -124,7 +121,6 @@
       const diff = await apiJson(`/api/walkaway/runs/${encodeURIComponent(runId)}/diff`, { method: "GET" });
       if (diff && !diff.error) state.diffs.set(runId, diff);
     }
-    renderCommandBarState();
     renderInspector();
   }
 
@@ -255,8 +251,7 @@
       if (needResync) loadRuns();
       if (structuralChange || metricsChanged) {
         updateGlobalBadges();
-        renderCommandBarState();
-      }
+          }
       if (state.viewMode === "fleet") {
         if (structuralChange) renderFleetGrid();
         else if (metricsChanged) patchFleetGridMetrics(dirtyMetricIds);
@@ -284,7 +279,7 @@
     if (hud) {
       hud.hidden = active.length === 0;
       hud.classList.toggle("tripped", blown.length > 0);
-      const label = blown.length > 0 ? `${blown.length} Fuse Tripped` : `Background: ${active.length} running`;
+      const label = blown.length > 0 ? `${blown.length} stopped at the limit` : `${active.length} in the background`;
       if (typeof globalThis.rcSetIconText === "function") {
         globalThis.rcSetIconText(hud, blown.length > 0 ? "alert" : "layers", label, 13);
       } else {
@@ -294,12 +289,6 @@
   }
 
   function bindShellEvents() {
-    q("#wa-mode-fleet").addEventListener("click", () => setViewMode("fleet"));
-    q("#wa-mode-inspector").addEventListener("click", () => {
-      if (!state.selectedRunId && state.runs.size > 0) state.selectedRunId = state.runs.keys().next().value;
-      if (state.selectedRunId) selectRun(state.selectedRunId, true);
-      else showToast("Launch a run first to inspect it");
-    });
     q("#wa-refresh-cli").addEventListener("click", () => refreshProviders(true));
 
     const demoMenu = q("#wa-demo-menu");
@@ -315,14 +304,6 @@
         demoMenu.hidden = true;
         launchDemoPreset(btn.getAttribute("data-demo"));
       });
-    });
-
-    q("#wa-toggle-composer").addEventListener("click", () => {
-      setViewMode("fleet");
-      const canvas = q("#wa-canvas");
-      if (canvas) canvas.scrollTop = 0;
-      const prompt = q("#wa-prompt");
-      if (prompt) prompt.focus();
     });
 
     const promptEl = q("#wa-prompt");
@@ -406,31 +387,17 @@
     const inspPane = q("#wa-inspector-pane");
     if (fleetPane) fleetPane.hidden = state.viewMode !== "fleet";
     if (inspPane) inspPane.hidden = state.viewMode !== "inspector";
-    renderCommandBarState();
   }
 
-  function renderCommandBarState() {
-    const fleetBtn = q("#wa-mode-fleet");
-    const inspBtn = q("#wa-mode-inspector");
-    if (fleetBtn) {
-      fleetBtn.textContent = state.runs.size ? `Fleet (${state.runs.size})` : "Fleet";
-      fleetBtn.classList.toggle("active", state.viewMode === "fleet");
-    }
-    if (inspBtn) inspBtn.classList.toggle("active", state.viewMode === "inspector");
-  }
-
+  /** Which of the agents are on this computer. */
   function renderCliDots() {
     const el = q("#wa-cli-dots");
     if (!el || !state.providers) return;
-    const esc = D().esc;
-    const pills = state.providers.providers.map(
-      (p) =>
-        `<span class="wa-cli-pill ${p.ready ? "ready" : ""}" title="${esc(p.binary_path || "not installed")} · ${esc(p.auth_source)}"><span class="wa-dot"></span>${esc(p.id)}</span>`
-    );
-    pills.push(
-      `<span class="wa-cli-pill ${state.providers.gh_authenticated ? "ready" : ""}" title="Local git/gh auth"><span class="wa-dot"></span>gh</span>`
-    );
-    el.innerHTML = pills.join("");
+    const all = state.providers.providers.map((p) => [D().agentName({ provider: p.id }), p.ready]);
+    all.push(["GitHub", state.providers.gh_authenticated]);
+    const names = (ready) => all.filter(([, is]) => Boolean(is) === ready).map(([name]) => name).join(", ");
+    const [here, missing] = [names(true), names(false)];
+    el.textContent = [here && `Ready on this computer: ${here}.`, missing && `Not found or not signed in: ${missing}.`].filter(Boolean).join(" ");
   }
 
   function renderProviderSelect() {
@@ -441,7 +408,7 @@
     const external = state.providers?.providers || [];
     const list = [{ id: "recode", default_model: "" }, ...external.filter((p) => p.id !== "recode")];
     sel.innerHTML = list
-      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(p.id)}</option>`)
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.provider ? "selected" : ""}>${esc(D().agentName?.({ provider: p.id }) || p.id)}</option>`)
       .join("");
     if (modelInput && !modelInput.value) modelInput.value = state.model;
     sel.onchange = () => {
@@ -472,7 +439,7 @@
     const promptEl = q("#wa-prompt");
     const lines = (promptEl.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
     if (lines.length === 0) {
-      errEl.textContent = "Enter at least one task prompt to spawn an isolated worktree.";
+      errEl.textContent = "Write down what should be done.";
       return;
     }
     errEl.textContent = "";
@@ -502,8 +469,7 @@
     if (Array.isArray(res.runs) && res.runs.length > 0) {
       for (const r of res.runs) state.runs.set(r.id, r);
       updateGlobalBadges();
-      renderCommandBarState();
-      showToast(`Launched ${res.runs.length} bounded worktree run${res.runs.length > 1 ? "s" : ""}`);
+        showToast([res.runs.length > 1 ? `Started ${res.runs.length} runs` : "Started", res.note].filter(Boolean).join(". "));
       if (res.runs.length === 1) await selectRun(res.runs[0].id, true);
       else renderFleetGrid();
     }
@@ -513,14 +479,13 @@
     const body = D().DEMO_PRESETS[kind];
     if (!body) return;
     const res = await apiJson("/api/walkaway/launch", { method: "POST", body: JSON.stringify(body) });
-    if (res.error) return showToast(`Launch error: ${res.error}`);
+    if (res.error) return showToast(`Not started: ${res.error}`);
     if (Array.isArray(res.runs) && res.runs.length > 0) {
       for (const r of res.runs) state.runs.set(r.id, r);
       updateGlobalBadges();
-      renderCommandBarState();
-      if (kind === "load") {
+        if (kind === "load") {
         setViewMode("fleet");
-        showToast("Launched 10 parallel worktree streams");
+        showToast("Started 10 examples");
       } else {
         await selectRun(res.runs[0].id, true);
       }
@@ -533,6 +498,12 @@
     if (!gridEl) return;
     const all = Array.from(state.runs.values()).sort((a, b) => (b.updated_ms || 0) - (a.updated_ms || 0));
     if (statsEl) statsEl.innerHTML = D().renderFleetStatsHtml(all);
+    const head = q("#wa-fleet-head");
+    if (head) head.hidden = all.length === 0;
+    if (all.length === 0) {
+      gridEl.replaceChildren(emptyScreen("No runs yet", "Each task gets a copy of the project, a spending limit and only the network you allow. It works while the window is closed, and ends with a receipt."));
+      return;
+    }
 
     const filtered = all.filter((r) => {
       if (state.fleetFilter === "attention") return r.state === "FUSE_BLOWN" || r.state === "FAILED";
@@ -543,8 +514,7 @@
 
     if (filtered.length === 0) {
       gridEl.innerHTML = `<div class="wa-empty">
-        <strong>${all.length === 0 ? "Launch bounded agents and walk away" : "No runs match this filter"}</strong>
-        <span>${all.length === 0 ? "Each task gets an isolated Git worktree, a hard recode-kernel spend fuse, an orbd egress boundary, and a shareable Proof Card." : "Switch filters above or start a new run."}</span>
+        <strong>None of the runs is like that now</strong>
       </div>`;
       return;
     }
@@ -554,6 +524,9 @@
       card.addEventListener("click", (ev) => {
         if (ev.target.closest("button")) return;
         selectRun(card.getAttribute("data-open-run"), true);
+      });
+      card.addEventListener("keydown", (ev) => {
+        if (ev.target === card && ev.key === "Enter") selectRun(card.getAttribute("data-open-run"), true);
       });
     });
     gridEl.querySelectorAll("[data-card-audit]").forEach((btn) => {
@@ -588,7 +561,7 @@
       const barEl = card.querySelector('[data-role="card-fuse-bar"]');
       const sparkEl = card.querySelector('[data-role="card-fuse-spark"]');
       const egrEl = card.querySelector('[data-role="card-egress"]');
-      if (numEl) numEl.innerHTML = `${D().esc(D().formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">/ ${D().esc(D().formatCap(fuse.cap_micro_usd))}</span>`;
+      if (numEl) numEl.innerHTML = `${D().esc(D().formatMicroUsd(fuse.spent_micro_usd))} <span class="wa-fuse-cap">of ${D().esc(D().formatCap(fuse.cap_micro_usd))}</span>`;
       if (barEl) barEl.value = D().spendPct(fuse);
       if (sparkEl) sparkEl.innerHTML = D().renderSparklineSvg(fuse.spend_ticks_micro_usd, fuse.cap_micro_usd, blown);
       if (egrEl) {
@@ -603,7 +576,7 @@
       method: "POST",
       body: JSON.stringify(payload),
     });
-    if (res.error) return showToast(`Resume refused: ${res.error}`);
+    if (res.error) return showToast(`It did not go on: ${res.error}`);
     if (res.run) {
       const prev = state.runs.get(runId);
       if (prev) res.run.fuse = P().laterFuse(prev.fuse, res.run.fuse);
@@ -612,7 +585,7 @@
         res.run.proof_card = prev.proof_card || res.run.proof_card;
       }
       state.runs.set(runId, res.run);
-      showToast("Hard cap raised — resuming worktree from checkpoint");
+      showToast("The limit is higher now, and it goes on");
       if (state.viewMode === "fleet") renderFleetGrid();
       else renderInspector();
     }
@@ -623,7 +596,7 @@
     if (!pane) return;
     const run = state.selectedRunId ? state.runs.get(state.selectedRunId) : null;
     if (!run) {
-      pane.innerHTML = `<div class="wa-empty"><strong>No run selected</strong><button type="button" class="wa-btn" id="wa-empty-back">← Back to Fleet</button></div>`;
+      pane.innerHTML = `<div class="wa-empty"><strong>This run is gone</strong><button type="button" class="wa-btn" id="wa-empty-back">Back to all runs</button></div>`;
       pane.querySelector("#wa-empty-back").addEventListener("click", () => setViewMode("fleet"));
       return;
     }
@@ -641,7 +614,7 @@
       state.selectedRunId = state.runs.keys().next().value || null;
       updateGlobalBadges();
       setViewMode("fleet");
-      showToast("Archived run & pruned isolated Git worktree");
+      showToast("Discarded, with its copy of the project");
     });
 
     pane.querySelectorAll("[data-bump-usd]").forEach((btn) => {
@@ -708,14 +681,14 @@
             method: "POST",
           });
           if (res.run) {
-            showToast("Winner kept & losing worktree pruned");
+            showToast("Kept this one and removed the other");
             await loadRuns();
           }
         },
       });
     } else if (state.activeTab === "diff") {
       const diff = state.diffs.get(run.id);
-      const lines = diff && diff.diff_text ? diff.diff_text.split("\n") : ["No worktree diff recorded yet."];
+      const lines = diff && diff.diff_text ? diff.diff_text.split("\n") : ["It has changed nothing yet."];
       P().mountVirtualizedLines(body, lines, (line) =>
         line.startsWith("+") && !line.startsWith("+++")
           ? "diff-add"
@@ -764,7 +737,7 @@
           });
           if (res.run) {
             state.runs.set(run.id, res.run);
-            showToast(`Applied ${scope.replace(/_/g, " ")} override for ${target}`);
+            showToast(`Allowed ${target}${scope === "allow_once" ? " once" : " for this run"}`);
             await selectRun(run.id, false);
           }
         },
@@ -792,5 +765,5 @@
     loadRuns();
   }
 
-  root.RecodeWalkAwayApp = { mount, onShow, selectRun };
+  root.RecodeWalkAwayApp = { mount, onShow, selectRun, showAll: () => setViewMode("fleet") };
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -1,10 +1,23 @@
 /**
- * Live Real-Folder Mount (File System Access API `readwrite`) & BYOK / Local Ollama Control
- * for zero-install Browser Studio (`/Recodeing/app/`). Pure DOM APIs, strict CSP safe.
+ * The browser version of the page (`/Recodeing/app/`) works in a folder of the computer when somebody opens one (File
+ * System Access API), and answers with a model when somebody gives it a key. Both are set in one sheet.
  */
 
 import { FIRST_MODELS } from "./browser_key";
 import type { ByokProvider } from "./browser_key";
+
+// The sheet and its parts come from dashboard.js, which is there by the time somebody presses the button.
+declare function openSheet(title: string, content: Node): void;
+declare function closeSheet(): void;
+declare function sheetForm(fields: Node[], action: string, work: () => Promise<void>): HTMLFormElement;
+declare function sheetField(name: string, field: Node, note?: string): HTMLElement;
+declare function textField(more?: Record<string, unknown>): HTMLInputElement;
+declare function choiceField(choices: ReadonlyArray<readonly [string, string]>, chosen?: string): HTMLSelectElement;
+declare function partOf(tag: string, className: string, ...content: Array<Node | string>): HTMLElement;
+declare function showMagicToast(title: string, detail: string, tone?: string): void;
+
+const MOST_FILES = 200;
+const LARGEST_FILE = 256 * 1024;
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -23,6 +36,8 @@ let mountedHandle: any = null;
 let mountedName = "";
 let mountedFilesCount = 0;
 let lastDiskSyncAt: string | null = null;
+/** Files that are not in the folder as they are here, because the browser did not let the page write them. */
+const notWritten = new Set<string>();
 
 function isSafeRelPath(relPath: string): string[] | null {
   const clean = String(relPath || "").trim().replace(/^\/+/, "");
@@ -57,7 +72,8 @@ export function unmountLocalFolder(): void {
   mountedName = "";
   mountedFilesCount = 0;
   lastDiskSyncAt = null;
-  refreshToolbarBadge();
+  notWritten.clear();
+  nameButton();
 }
 
 export async function writeMountedDiskFile(relPath: string, content: string): Promise<boolean> {
@@ -74,10 +90,13 @@ export async function writeMountedDiskFile(relPath: string, content: string): Pr
     await writable.write(content);
     await writable.close();
     lastDiskSyncAt = new Date().toISOString();
-    refreshToolbarBadge();
+    notWritten.delete(relPath);
     return true;
   } catch {
+    notWritten.add(relPath);
     return false;
+  } finally {
+    nameButton();
   }
 }
 
@@ -92,10 +111,15 @@ export async function deleteMountedDiskFile(relPath: string): Promise<boolean> {
     }
     await dir.removeEntry(parts[parts.length - 1]);
     lastDiskSyncAt = new Date().toISOString();
-    refreshToolbarBadge();
+    notWritten.delete(relPath);
     return true;
-  } catch {
+  } catch (err: any) {
+    // A file that never was in the folder is gone from it as well.
+    if (err?.name === "NotFoundError") notWritten.delete(relPath);
+    else notWritten.add(relPath);
     return false;
+  } finally {
+    nameButton();
   }
 }
 
@@ -117,7 +141,6 @@ export async function syncAllWasmToMountedDisk(mod: any): Promise<number> {
     } catch {}
   }
   mountedFilesCount = written;
-  refreshToolbarBadge();
   return written;
 }
 
@@ -125,14 +148,10 @@ export async function mountRealLocalFolder(
   mod: any,
   syncOpfs: () => Promise<void>,
   setProjectName: (name: string) => void,
-): Promise<{ ok: boolean; name?: string; filesCount: number; error?: string }> {
+): Promise<{ ok: boolean; name?: string; filesCount: number; error?: string; cancelled?: boolean }> {
   const picker = (globalThis as any).showDirectoryPicker;
   if (typeof picker !== "function") {
-    return {
-      ok: false,
-      filesCount: 0,
-      error: "File System Access API (showDirectoryPicker) requires Chrome, Edge, or Arc.",
-    };
+    return { ok: false, filesCount: 0, error: CANNOT_OPEN };
   }
   try {
     const handle = await picker({ mode: "readwrite" });
@@ -140,14 +159,14 @@ export async function mountRealLocalFolder(
     let count = 0;
     const walk = async (dir: any, prefix: string): Promise<void> => {
       for await (const [entryName, child] of dir.entries()) {
-        if (count >= 200) break;
+        if (count >= MOST_FILES) break;
         if (child.kind === "directory") {
           if (!SKIP_DIRS.has(entryName)) {
             await walk(child, prefix ? `${prefix}/${entryName}` : entryName);
           }
         } else if (child.kind === "file") {
           const f = await child.getFile();
-          if (f.size > 256 * 1024) continue;
+          if (f.size > LARGEST_FILE) continue;
           const bytes = new Uint8Array(await f.arrayBuffer());
           if (!isLikelyText(bytes)) continue;
           const rel = prefix ? `${prefix}/${entryName}` : entryName;
@@ -157,20 +176,22 @@ export async function mountRealLocalFolder(
       }
     };
     await walk(handle, "");
-    const loaded = JSON.parse(mod.ws_import_files_json(JSON.stringify(collected)));
+    const loaded = JSON.parse(mod.ws_replace_workspace(JSON.stringify(collected)));
     if (!loaded?.ok) {
-      return { ok: false, filesCount: 0, error: loaded?.error || "Could not load folder into Wasm workspace." };
+      return { ok: false, filesCount: 0, error: loaded?.error || "The files of the folder could not be read." };
     }
     mountedHandle = handle;
     mountedName = String(handle.name || "local-folder");
     mountedFilesCount = count;
     lastDiskSyncAt = new Date().toISOString();
+    notWritten.clear();
     setProjectName(`disk:${mountedName}`);
     await syncOpfs();
-    refreshToolbarBadge();
+    nameButton();
     return { ok: true, name: mountedName, filesCount: count };
   } catch (err: any) {
-    return { ok: false, filesCount: 0, error: String(err?.message || err || "Folder mount cancelled.") };
+    const cancelled = err?.name === "AbortError";
+    return { ok: false, filesCount: 0, cancelled, error: cancelled ? "No folder was chosen." : `The folder was not opened. ${err?.message || err}` };
   }
 }
 
@@ -192,220 +213,141 @@ export async function trySynthesizeByokAppHtml(title: string, description: strin
   }
 }
 
-let toolbarBtn: HTMLButtonElement | null = null;
+const CANNOT_OPEN = "This browser cannot open a folder of the computer. Chrome, Edge and Arc can.";
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  attrs?: Record<string, string>,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  }
-  if (text !== undefined) node.textContent = text;
-  return node;
+const COMPANIES: ReadonlyArray<readonly [ByokProvider, string]> = [
+  ["gemini", "Google Gemini"],
+  ["openrouter", "OpenRouter, for the models of many companies"],
+  ["anthropic", "Anthropic"],
+  ["openai", "OpenAI"],
+  ["ollama", "Ollama on this computer"],
+];
+
+let corner: HTMLButtonElement | null = null;
+
+/** The button at the bottom says what is open and connected, and when the folder does not have all that was written. */
+function nameButton(): void {
+  if (!corner) return;
+  const gpu = (globalThis as any).RecodeWebGPU;
+  const company = gpu?.isByokActive?.() ? COMPANIES.find(([id]) => id === gpu.getByokConfig().provider)?.[1].split(",")[0] : "";
+  const count = notWritten.size;
+  const missing = count === 0 ? "" : count === 1 ? "1 file is not written" : `${count} files are not written`;
+  const state = [mountedName, company, missing].filter(Boolean).join(", ");
+  corner.textContent = state ? `Folder and model: ${state}` : "Folder and model";
 }
 
-function refreshToolbarBadge(): void {
-  if (!toolbarBtn) return;
-  const gpu = (globalThis as any).RecodeWebGPU;
-  const byok = gpu?.getByokConfig?.();
-  const aiActive = Boolean(gpu?.isByokActive?.());
-  const folderLabel = mountedHandle ? `${mountedName} (Live Disk)` : "Open Local Folder";
-  const aiLabel = aiActive ? `${byok.provider}` : "Connect AI";
-  const rcIcon = (globalThis as any).rcIcon;
-  if (typeof rcIcon === "function" && typeof toolbarBtn.replaceChildren === "function") {
-    const sep = document.createTextNode(" · ");
-    const s1 = document.createElement("span");
-    s1.textContent = folderLabel;
-    const s2 = document.createElement("span");
-    s2.textContent = aiLabel;
-    toolbarBtn.replaceChildren(rcIcon("folder", 13), s1, sep, rcIcon(aiActive ? "bolt" : "key", 13), s2);
-    toolbarBtn.style.display = "inline-flex";
-    toolbarBtn.style.alignItems = "center";
-    toolbarBtn.style.gap = "6px";
-  } else {
-    toolbarBtn.textContent = `${folderLabel} · ${aiLabel}`;
-  }
-}
-
-function openLiveBridgeModal(): void {
-  document.getElementById("recode-browser-live-modal")?.remove();
-  const backdrop = el("div", {
-    id: "recode-browser-live-modal",
-    style:
-      "position:fixed;inset:0;z-index:9999;background:rgba(4,8,6,0.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px;",
-  });
-  const card = el("div", {
-    style:
-      "width:min(540px,100%);background:#0f1512;border:1px solid rgba(110,231,183,0.28);border-radius:14px;padding:20px;color:#ecfdf5;font-family:system-ui,-apple-system,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,0.55);",
-  });
-
-  const head = el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;" });
-  head.append(
-    el("strong", { style: "font-size:16px;" }, "Zero-Install Real Folder & Live BYOK AI"),
-  );
-  const closeBtn = el("button", {
-    type: "button",
-    style: "background:transparent;border:1px solid rgba(255,255,255,0.18);color:#d1fae5;border-radius:8px;padding:4px 10px;cursor:pointer;",
-  }, "Close");
-  closeBtn.onclick = () => backdrop.remove();
-  head.append(closeBtn);
-  card.append(head);
-
-  card.append(
-    el(
-      "p",
-      { style: "margin:0 0 14px;font-size:12.5px;color:#a7f3d0;opacity:0.86;line-height:1.45;" },
-      "Mount a real folder on your laptop (read/write) and connect your own API key or local Ollama (127.0.0.1:11434). Keys stay in browser sessionStorage and never touch a Recodeing server.",
-    ),
-  );
-
-  // Section 1: Real Local Folder
-  const folderBox = el("div", {
-    style: "border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;margin-bottom:14px;background:rgba(255,255,255,0.03);",
-  });
-  const folderStatus = el("div", { style: "font-size:12.5px;margin-bottom:8px;" });
-  const renderFolderStatus = () => {
-    const info = getMountedFolderInfo();
-    folderStatus.textContent = info.mounted
-      ? `Mounted read/write folder: ${info.name} (${info.files_count} files · edits write directly to disk)`
-      : info.supported
-        ? "No local disk folder mounted yet (currently using sandboxed browser OPFS)."
-        : "Your browser hides showDirectoryPicker — use Chrome, Edge, or Arc for direct disk write-back.";
-  };
-  renderFolderStatus();
-
-  const folderBtns = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" });
-  const mountBtn = el("button", {
-    type: "button",
-    style: "background:#10b981;color:#04130c;border:none;border-radius:8px;padding:7px 12px;font-weight:600;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;",
-  }, "Mount Local Folder (Read/Write)");
-  const rcIconFn = (globalThis as any).rcIcon;
-  if (typeof rcIconFn === "function") {
-    const lbl = el("span", undefined, "Mount Local Folder (Read/Write)");
-    mountBtn.replaceChildren(rcIconFn("folder", 14), lbl);
-  }
-  mountBtn.onclick = async () => {
-    const res = await fetch("/api/browser/disk-folder", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "mount" }),
-    }).then((r) => r.json());
-    if (!res?.ok && res?.error) folderStatus.textContent = `Error: ${res.error}`;
-    else renderFolderStatus();
-  };
-  const syncBtn = el("button", {
-    type: "button",
-    style: "background:rgba(255,255,255,0.08);color:#ecfdf5;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:7px 12px;font-size:12.5px;cursor:pointer;",
-  }, "Sync Workspace → Disk");
-  syncBtn.onclick = async () => {
-    const res = await fetch("/api/browser/disk-folder", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "sync" }),
-    }).then((r) => r.json());
-    folderStatus.textContent = res?.ok
-      ? `Synced ${res.written} file(s) back to ${mountedName}.`
-      : "Mount a local folder first.";
-  };
-  folderBtns.append(mountBtn, syncBtn);
-  folderBox.append(folderStatus, folderBtns);
-  card.append(folderBox);
-
-  // Section 2: BYOK / Local Ollama
-  const gpu = (globalThis as any).RecodeWebGPU;
-  const cur = gpu?.getByokConfig?.() || { provider: "gemini", model: FIRST_MODELS.gemini, apiKey: "", persistLocal: false };
-  const aiBox = el("div", {
-    style: "border:1px solid rgba(255,255,255,0.12);border-radius:10px;padding:12px;background:rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:8px;",
-  });
-  const provSel = el("select", {
-    style: "background:#09100d;color:#ecfdf5;border:1px solid rgba(255,255,255,0.2);border-radius:7px;padding:7px;font-size:12.5px;",
-  });
-  const presets: Array<[ByokProvider, string]> = [
-    ["gemini", "Google Gemini (Direct Browser CORS)"],
-    ["openrouter", "OpenRouter (Claude / GPT / DeepSeek / Qwen)"],
-    ["anthropic", "Anthropic Claude (Direct Browser Access)"],
-    ["openai", "OpenAI API"],
-    ["ollama", "Local Ollama (http://127.0.0.1:11434 · No API Key)"],
-  ];
-  for (const [val, label] of presets) {
-    const opt = el("option", { value: val }, label);
-    if (cur.provider === val) opt.selected = true;
-    provSel.append(opt);
-  }
-  const modelIn = el("input", {
-    type: "text",
-    value: cur.model || FIRST_MODELS.gemini,
-    placeholder: `Model ID (e.g. ${FIRST_MODELS.gemini}, ${FIRST_MODELS.ollama})`,
-    style: "background:#09100d;color:#ecfdf5;border:1px solid rgba(255,255,255,0.2);border-radius:7px;padding:7px;font-size:12.5px;",
-  });
-  provSel.onchange = () => {
-    modelIn.value = FIRST_MODELS[provSel.value as ByokProvider];
-  };
-  const keyIn = el("input", {
-    type: "password",
-    value: cur.apiKey || "",
-    placeholder: "API key (stored in sessionStorage only; leave blank for Local Ollama)",
-    style: "background:#09100d;color:#ecfdf5;border:1px solid rgba(255,255,255,0.2);border-radius:7px;padding:7px;font-size:12.5px;",
-  });
-  const aiMsg = el("div", { style: "font-size:12px;color:#6ee7b7;" });
-  const aiBtns = el("div", { style: "display:flex;gap:8px;" });
-  const saveAiBtn = el("button", {
-    type: "button",
-    style: "background:#10b981;color:#04130c;border:none;border-radius:8px;padding:7px 14px;font-weight:600;font-size:12.5px;cursor:pointer;",
-  }, "Connect Live Model");
-  saveAiBtn.onclick = () => {
-    if (!gpu?.setByokConfig) return;
-    const saved = gpu.setByokConfig({
-      enabled: true,
-      provider: provSel.value,
-      model: modelIn.value.trim(),
-      apiKey: keyIn.value.trim(),
-      persistLocal: false,
+/** The folder: what is open, and what the page may do with it. `form` shows what went wrong. */
+function folderPart(form: () => HTMLFormElement): HTMLElement {
+  const about = partOf("p", "");
+  const act = (name: string, action: string) => {
+    const button = partOf("button", "button btn-xs", name) as HTMLButtonElement;
+    button.type = "button";
+    button.addEventListener("click", async () => {
+      const wrong = form().querySelector("[role=alert]") as HTMLElement;
+      wrong.hidden = true;
+      button.disabled = true;
+      try {
+        const reply = await fetch("/api/browser/disk-folder", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const said = await reply.json();
+        if (!reply.ok && !said.cancelled) throw new Error(said.error);
+      } catch (error: any) {
+        wrong.textContent = error.message;
+        wrong.hidden = false;
+      } finally {
+        button.disabled = false;
+        show();
+      }
     });
-    refreshToolbarBadge();
-    aiMsg.textContent = saved.enabled
-      ? `Connected ${saved.provider} (${saved.model}) in sessionStorage.`
-      : "Enter an API key (or choose Local Ollama).";
+    return button;
   };
-  const clearAiBtn = el("button", {
-    type: "button",
-    style: "background:transparent;color:#fca5a5;border:1px solid rgba(252,165,165,0.3);border-radius:8px;padding:7px 12px;font-size:12.5px;cursor:pointer;",
-  }, "Disconnect");
-  clearAiBtn.onclick = () => {
-    gpu?.clearByokConfig?.();
-    keyIn.value = "";
-    refreshToolbarBadge();
-    aiMsg.textContent = "Cleared sessionStorage credentials.";
+  const open = act("Open a folder", "mount");
+  const again = act("Write all files again", "sync");
+  const show = () => {
+    const info = getMountedFolderInfo();
+    open.hidden = !info.supported;
+    open.textContent = info.mounted ? "Open another folder" : "Open a folder";
+    again.hidden = !info.mounted;
+    const lost = [...notWritten].join(", ");
+    about.textContent = info.mounted
+      ? `${info.name} is open, with ${info.files_count} files. What changes here is written into the folder at once.${lost ? ` Not written to the folder: ${lost}.` : ""}`
+      : info.supported
+        ? "What you make stays in this browser. In a folder of the computer, it is written into its files at once."
+        : `${CANNOT_OPEN} What you make stays in this one.`;
   };
-  aiBtns.append(saveAiBtn, clearAiBtn);
-  aiBox.append(provSel, modelIn, keyIn, aiBtns, aiMsg);
-  card.append(aiBox);
+  show();
+  const limits = partOf("small", "", `Up to ${MOST_FILES} text files are opened, each up to ${LARGEST_FILE / 1024} KB. Folders like node_modules and .git are left out.`);
+  return partOf("div", "orch-field", partOf("span", "", "Folder"), about, limits, partOf("div", "rebot-card-actions", open, again));
+}
 
-  backdrop.append(card);
-  backdrop.addEventListener("click", (ev) => {
-    if (ev.target === backdrop) backdrop.remove();
+function openFolderAndModel(): void {
+  const gpu = (globalThis as any).RecodeWebGPU;
+  const now = gpu?.getByokConfig?.() || { provider: "gemini", model: FIRST_MODELS.gemini, apiKey: "" };
+  const company = choiceField(COMPANIES, now.provider);
+  const model = textField({ value: now.model || FIRST_MODELS.gemini });
+  const key = textField({ type: "password", value: now.apiKey || "", autocomplete: "off" });
+  const keyField = sheetField("Key", key, "It stays in this tab and is gone when you close it. It goes only to this company, which charges you for what you use.");
+  const local = partOf("small", "", `No key is needed. Ollama refuses this page until it is started with OLLAMA_ORIGINS=${location.origin}`);
+  const show = () => {
+    keyField.hidden = company.value === "ollama";
+    local.hidden = !keyField.hidden;
+  };
+  company.addEventListener("change", () => {
+    const isSame = company.value === now.provider;
+    model.value = isSame && now.model ? now.model : FIRST_MODELS[company.value as ByokProvider];
+    // The key of one company is not for another.
+    key.value = isSame ? now.apiKey || "" : "";
+    show();
   });
-  document.body.append(backdrop);
+  show();
+
+  const form = sheetForm(
+    [folderPart(() => form), sheetField("Company", company), sheetField("Model", model), keyField, local],
+    "Connect the model",
+    async () => {
+      if (!gpu?.setByokConfig) throw new Error("The part of the page that talks to models did not load. Reload the page.");
+      if (company.value !== "ollama" && !key.value.trim()) throw new Error("Paste the key of this company first.");
+      const saved = gpu.setByokConfig({
+        enabled: true,
+        provider: company.value,
+        model: model.value.trim(),
+        apiKey: key.value.trim(),
+        persistLocal: false,
+      });
+      nameButton();
+      closeSheet();
+      showMagicToast("Model connected", `${saved.model} answers in the chat now.`, "ok");
+    },
+  );
+  if (gpu?.isByokActive?.()) {
+    const end = partOf("button", "button", "Disconnect") as HTMLButtonElement;
+    end.type = "button";
+    end.addEventListener("click", () => {
+      gpu.clearByokConfig();
+      nameButton();
+      closeSheet();
+      showMagicToast("Model disconnected", "Its key is gone from this tab.", "ok");
+    });
+    form.lastElementChild!.prepend(end);
+  }
+  openSheet("Folder and model", form);
 }
 
 export function mountBrowserStudioLiveToolbar(): void {
   if (typeof document === "undefined") return;
   const attach = () => {
     if (document.getElementById("recode-browser-live-btn")) return;
-    const btn = el("button", {
-      id: "recode-browser-live-btn",
-      type: "button",
-      title: "Mount a real local folder (read/write) or connect BYOK / Local Ollama",
-      style:
-        "position:fixed;bottom:14px;right:14px;z-index:900;background:rgba(15,23,19,0.92);color:#a7f3d0;border:1px solid rgba(16,185,129,0.42);border-radius:999px;padding:6px 13px;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.38);backdrop-filter:blur(8px);",
-    });
-    btn.onclick = openLiveBridgeModal;
-    toolbarBtn = btn;
-    refreshToolbarBadge();
-    document.body.append(btn);
+    corner = document.createElement("button");
+    corner.id = "recode-browser-live-btn";
+    corner.type = "button";
+    corner.className = "button browser-setup";
+    corner.title = "Work in a folder of this computer, and connect a model with your key";
+    corner.addEventListener("click", openFolderAndModel);
+    nameButton();
+    document.body.append(corner);
   };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", attach, { once: true });

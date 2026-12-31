@@ -126,6 +126,15 @@ impl Approvals {
         self.lock().commands.contains(key)
     }
 
+    /// Whether this exact command was approved for where it wants to run. One that was allowed inside the
+    /// sandbox is not thereby allowed outside it.
+    pub(crate) fn remembers(&self, key: &CommandKey, outside_sandbox: bool) -> bool {
+        match outside_sandbox {
+            true => self.has_outside_sandbox_command(key),
+            false => self.has_command(key),
+        }
+    }
+
     /// Whether this tool was approved.
     pub fn has_tool(&self, tool: &str) -> bool {
         self.lock().tools.contains(tool)

@@ -41,6 +41,7 @@ mod claim;
 mod take_spend;
 
 pub(crate) use claim::{OpenClaim, SpendTarget, end_claim, end_journaled_claim, track};
+use recode_core::model::CacheCreation;
 use recode_core::{Coded, Usage};
 use recode_kernel::budget::{
     Budget, BumpRefusal, FinishRefusal, FuseStatus, Limits, NothingInFlight, Refusal, Reply,
@@ -195,6 +196,8 @@ pub struct RunBudget {
 /// What this run cost, apart from what its take had cost before it.
 #[derive(Clone, Copy)]
 struct RunSpend {
+    /// Lifetime detail for writes counted by the kernel, updated under the same lock.
+    cache_creation: Option<CacheCreation>,
     /// `None` once the cost of some of it is unknown.
     micro_usd: Option<u64>,
     /// The take was there before this run, and its earlier cost is in the kernel's total.
@@ -203,6 +206,7 @@ struct RunSpend {
 
 impl RunSpend {
     const NOTHING: Self = Self {
+        cache_creation: None,
         micro_usd: Some(0),
         is_continued: false,
     };
@@ -262,6 +266,8 @@ pub struct RunUsage {
     pub output_tokens: Option<u64>,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_creation: Option<CacheCreation>,
     /// Reported reasoning tokens may already be included in output tokens.
     pub reasoning_tokens: Option<u64>,
     /// What this run cost in micro-dollars, when the cost of every request in it is known. What
@@ -357,14 +363,10 @@ impl RunBudget {
             .lock()
             .map_err(|_| BudgetError::Unavailable)?;
         *elsewhere = match (*elsewhere, usage) {
-            (Some(total), Some(usage)) => Some(Usage {
-                input: add_reported(total.input, usage.input),
-                output: add_reported(total.output, usage.output),
-                cache_read: add_reported(total.cache_read, usage.cache_read),
-                cache_write: add_reported(total.cache_write, usage.cache_write),
-                reasoning: add_reported(total.reasoning, usage.reasoning),
-                web_searches: add_reported(total.web_searches, usage.web_searches),
-            }),
+            (Some(mut total), Some(usage)) => {
+                total.add(usage);
+                Some(total)
+            }
             _ => None,
         };
         Ok(())
@@ -549,6 +551,8 @@ impl RunBudget {
         let mut run = self.run.lock().map_err(|_| BudgetError::Unavailable)?;
         *state = state.finish_estimated(reply(usage, cost_micro_usd), estimate)?;
         *run = run.add(cost_micro_usd);
+        run.cache_creation =
+            CacheCreation::combine(run.cache_creation, usage.and_then(|u| u.cache_creation));
         Ok(())
     }
 
@@ -595,6 +599,12 @@ impl RunBudget {
             let other = elsewhere.as_ref()?;
             own.map(|own| own.saturating_add(field(other).unwrap_or(0)))
         };
+        let cache_write_tokens = with(usage.cache_write_tokens, |other| other.cache_write);
+        let cache_creation = CacheCreation::combine(
+            run.cache_creation,
+            elsewhere.and_then(|other| other.cache_creation),
+        )
+        .filter(|split| split.matches(cache_write_tokens));
         Ok(RunUsage {
             admitted_requests: usage.admitted_requests,
             completed_requests: usage.completed_requests,
@@ -606,7 +616,8 @@ impl RunBudget {
             input_tokens: with(usage.input_tokens, |other| other.input),
             output_tokens: with(usage.output_tokens, |other| other.output),
             cache_read_tokens: with(usage.cache_read_tokens, |other| other.cache_read),
-            cache_write_tokens: with(usage.cache_write_tokens, |other| other.cache_write),
+            cache_write_tokens,
+            cache_creation,
             reasoning_tokens: with(usage.reasoning_tokens, |other| other.reasoning),
             spent_micro_usd: run.micro_usd,
             take_spent_micro_usd: run.is_continued.then_some(usage.spent_micro_usd),
@@ -614,14 +625,6 @@ impl RunBudget {
                 .in_flight_estimate_micro_usd
                 .saturating_add(summaries),
         })
-    }
-}
-
-/// A running token count plus one more report. A figure never reported stays `None`.
-fn add_reported(total: Option<u64>, more: Option<u64>) -> Option<u64> {
-    match more {
-        Some(more) => Some(total.unwrap_or(0).saturating_add(more)),
-        None => total,
     }
 }
 

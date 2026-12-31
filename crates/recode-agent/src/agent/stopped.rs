@@ -16,7 +16,7 @@ use crate::*;
 use recode_core::MessageKind;
 
 const NOTE: &str = "The person stopped this turn here. What it was doing is not finished.";
-pub(super) const NOT_RUN: &str =
+pub(crate) const NOT_RUN: &str =
     "The person stopped this turn before this call ran, so it changed nothing.";
 
 /// What a turn has shown and the conversation does not have yet.

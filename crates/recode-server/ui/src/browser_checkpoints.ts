@@ -43,7 +43,8 @@ export function listCheckpoints(raw: any): Checkpoint[] {
   return list
     .map((cp) => ({
       id: String(cp.id || ""),
-      label: String(cp.label || "Checkpoint"),
+      // The engine calls what was kept a commit. There is no Git in a browser.
+      label: String(cp.label || "Checkpoint").replace(/^Commit: /, ""),
       changed_count: Number(cp.files_count || 0),
     }))
     .reverse();

@@ -15,6 +15,8 @@ function openWorkspacePopover() {
     ui["workspace-native-picker"].hidden =
       standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || workspacesState?.native_picker);
   }
+  // Without the Recodeing program the files are in this browser only.
+  document.getElementById("export-zip-section").hidden = !standaloneBrowserOs;
   ui["workspace-popover"].hidden = false;
   ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
   setBanner(ui["workspace-feedback"], "");
@@ -22,20 +24,38 @@ function openWorkspacePopover() {
 }
 
 function closeChangesModal() {
-  if (ui["changes-modal"]) ui["changes-modal"].hidden = true;
+  const panel = ui["changes-modal"];
+  if (!panel || panel.hidden) return;
+  if (panel.contains(document.activeElement)) ui["changes-trigger"]?.focus();
+  panel.hidden = true;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "false");
 }
 
-function openChangesModal() {
+/**
+ * Opens Changes at one of its pages: "files", "steps", "problems" or "checkpoints". `at` says where to begin there: a
+ * `path` and a `line` of a file, or the `range` of the steps.
+ */
+async function openChangesModal(page = "files", at = {}) {
   closeTransientPopovers("changes-modal");
   if (!ui["changes-modal"]) return;
   ui["changes-modal"].hidden = false;
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
-  setBanner(ui["changes-feedback"], "");
-  void loadChanges(true);
-  void loadChangesPrStatus();
-  renderChangesCommentsBar();
+  const isRead = loadChanges(true);
+  try {
+    await Promise.all([loadPart("diff-view", { hasStyle: true }), loadPart("changes-view", { hasStyle: true })]);
+    await globalThis.RecodeChanges.open(page, at, isRead);
+  } catch (error) {
+    closeChangesModal();
+    showMagicToast("Changes could not be opened", error.message, "error");
+  }
 }
+
+/** Opens the changes at the file `path`. */
+function showChange(path) {
+  void openChangesModal("files", { path });
+}
+
+const cliName = (cli) => ({ claude: "Claude Code", codex: "Codex", pi: "Pi" })[cli] ?? cli;
 
 function renderOnboarding(data) {
   const card = ui["onboarding-card"];
@@ -56,15 +76,14 @@ function renderOnboarding(data) {
   if (hasCli) {
     if (ui["onboarding-desc"]) {
       ui["onboarding-desc"].textContent = safe(
-        `Detected ${ob.installed_clis.join(" / ")} on this machine — start immediately using your existing subscription or connect an API key.`,
+        `${ob.installed_clis.map(cliName).join(" and ")} ${ob.installed_clis.length === 1 ? "is" : "are"} on this computer. Start with the plan you have there, or connect a model.`,
       );
     }
     for (const cli of ob.installed_clis) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "button primary btn-xs";
-      const cliNames = { claude: "Claude Code", codex: "Codex CLI", pi: "Pi" };
-      btn.textContent = `Use ${cliNames[cli] || cli}`;
+      btn.textContent = `Use ${cliName(cli)}`;
       btn.addEventListener("click", () => {
         if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;
         pendingAction = saveOrchestratorConfig();
@@ -79,7 +98,7 @@ function renderWorkspacesUi(data) {
   if (!data) return;
   workspacesState = data;
   if (ui["workspace-name"]) ui["workspace-name"].textContent = safe(data.current_name || "Project");
-  if (data.current_name) document.title = `Recodeing — ${safe(data.current_name)}`;
+  if (data.current_name) document.title = `${safe(data.current_name)}, Recodeing`;
   if (ui["workspace-native-picker"]) {
     ui["workspace-native-picker"].hidden =
       standaloneBrowserOs || !(document.documentElement.dataset.shell === "mac-app" || data.native_picker);
@@ -88,6 +107,12 @@ function renderWorkspacesUi(data) {
   if (ui.project && currentPath) {
     ui.project.textContent = shortProjectLabel(currentPath);
     ui.project.title = safe(currentPath);
+  }
+  // Such as that it is the home folder, or read-only.
+  const notice = document.getElementById("folder-notice");
+  if (notice) {
+    notice.textContent = (Array.isArray(data.notices) ? data.notices : []).map(safe).join(" ");
+    notice.hidden = notice.textContent === "";
   }
   const list = ui["workspace-recent-list"];
   if (list) {
@@ -104,7 +129,7 @@ function renderWorkspacesUi(data) {
       const pathSpan = document.createElement("span");
       pathSpan.className = "saved-take-meta";
       pathSpan.textContent = safe(
-        item.current ? `Active · ${item.path}` : missing ? `Missing · ${item.path}` : item.path,
+        item.current ? `Open now, ${item.path}` : missing ? `Not there any more, ${item.path}` : item.path,
       );
       btn.append(nameSpan, pathSpan);
       btn.addEventListener("click", () => {
@@ -117,14 +142,14 @@ function renderWorkspacesUi(data) {
 
   const dogu = data.dogu || {};
   if (ui["dogu-status-badge"]) {
-    ui["dogu-status-badge"].textContent = dogu.enabled ? "Enabled" : dogu.installed ? "Installed" : "Not installed";
+    ui["dogu-status-badge"].textContent = dogu.enabled ? "On" : dogu.installed ? "Off" : "Not installed";
     ui["dogu-status-badge"].className = dogu.enabled ? "provider-badge connected" : "provider-badge";
   }
-  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
+  if (ui["dogu-toggle-btn"]) ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Turn off" : "Turn on";
   if (ui["dogu-hint"]) {
     ui["dogu-hint"].textContent = dogu.installed
-      ? "Run MCP servers as TypeScript code-mode tools via dogu serve (74% cheaper)."
-      : `Not found in PATH. Install: ${dogu.install_cmd || "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh"}`;
+      ? "With dogu, agents call your MCP servers as code, so the tools take less room in a chat."
+      : `dogu is not on this computer yet. Install it with ${dogu.install_cmd || "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh"}`;
   }
   renderOnboarding(data);
 }
@@ -136,10 +161,19 @@ async function loadWorkspaces() {
   } catch {}
 }
 
+/** Opens the folder at `path`, and says whether it is open now. Why not stands in the panel, or in a note when that is closed. */
 async function switchWorkspacePath(path) {
+  // The dashboard ends the chats of the folder that is left.
+  if (openChats.some((chat) => stateOf(chat).active)
+    && !confirm(`An agent is still working in ${safe(workspacesState?.current_name || "this folder")}. It stops when you open another folder.\n\nOpen the other folder?`)) return false;
   const go = globalThis.holdMessages?.();
+  const wrong = (why) => {
+    if (ui["workspace-popover"]?.hidden === false) setBanner(ui["workspace-feedback"], safe(why), "error");
+    else showMagicToast("The folder did not open", why, "error");
+    return false;
+  };
   try {
-    setBanner(ui["workspace-feedback"], "Switching workspace...");
+    setBanner(ui["workspace-feedback"], "Opening…");
     const res = await fetch("/api/workspaces/switch", {
       method: "POST",
       credentials: "same-origin",
@@ -147,18 +181,16 @@ async function switchWorkspacePath(path) {
       body: JSON.stringify({ path }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setBanner(ui["workspace-feedback"], data.message || "Could not open directory.", "error");
-      return;
-    }
+    if (!res.ok) return wrong(data.message || `It could not be opened (HTTP ${res.status}).`);
     renderWorkspacesUi(data);
     clearTimelineEntries();
     if (ui["workspace-path-input"]) ui["workspace-path-input"].value = "";
-    setBanner(ui["workspace-feedback"], `Switched to ${data.current_name}.`, "ok");
+    setBanner(ui["workspace-feedback"], `${data.current_name} is open.`, "ok");
     postMacShellMessage({ action: "syncWorkspace", path: data.current });
     globalThis.recodeProjectSwitched();
+    return true;
   } catch {
-    setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
+    return wrong("The dashboard did not answer.");
   } finally {
     pendingAction = null;
     go?.();
@@ -167,11 +199,12 @@ async function switchWorkspacePath(path) {
 // Loads again what the page shows of a project, for the one that is open now. Its models replace the other's.
 globalThis.recodeProjectSwitched = () => {
   globalThis.recodeForgetOtherChats?.();
+  leaveFolder();
   if (sandboxRunning) appendSandboxOutput("[project switched: the sandbox above stays with the other project]");
   setSandboxBanner("", false);
-  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, () => loadProviders(true, [])]) void load();
+  for (const load of [loadChanges, loadSavedTakes, loadLearnSuggestions, loadSandboxStatus, loadThemes, loadOrchestratorConfig, loadFilesList, () => loadProviders(true)]) void load();
 };
-globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : undefined);
+globalThis.recodeSwitchWorkspace = (p) => (p ? (pendingAction = switchWorkspacePath(p)) : Promise.resolve(false));
 
 async function toggleDoguMcp() {
   const currentlyEnabled = Boolean(workspacesState?.dogu?.enabled);
@@ -184,92 +217,40 @@ async function toggleDoguMcp() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setModelsFeedback(data.message || "Could not update dogu MCP setting.", "error");
+      setModelsFeedback(data.message || "dogu was not changed.", "error");
       return;
     }
     renderWorkspacesUi(data);
     setModelsFeedback(
       !currentlyEnabled
-        ? "Enabled dogu MCP Code Mode (`dogu serve`) in settings.json."
-        : "Disabled dogu MCP Code Mode.",
+        ? "dogu is on, from the next chat on."
+        : "dogu is off, from the next chat on.",
       "ok",
     );
   } catch {
-    setModelsFeedback("Network error while toggling dogu MCP.", "error");
+    setModelsFeedback("The dashboard did not answer, so dogu was not changed.", "error");
   } finally {
     pendingAction = null;
   }
 }
 
-// renderChangesUi, which draws the Changes panel and the chat's changes bar, is in changes-panel.js.
-
+/** Reads what is different in the files. changes-panel.js shows it. */
 async function loadChanges(showErrors = false) {
+  const turn = (changesAsked += 1);
+  let wrong = "The dashboard did not answer, so the changes could not be read.";
   try {
-    const res = await fetch("/api/changes", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) return;
-    const data = await res.json();
-    renderChangesUi(data);
-  } catch {
-    if (showErrors) {
-      setBanner(ui["changes-feedback"], "Could not inspect workspace changes.", "error");
-    }
-  }
-}
-
-async function pushChangesUi() {
-  try {
-    setBanner(ui["changes-feedback"], "Pushing to remote...");
-    const res = await fetch("/api/changes/push", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-    });
+    const res = await fetch("/api/changes", { credentials: "same-origin", headers: apiHeaders(false) });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setBanner(ui["changes-feedback"], safe(data.message || "git push failed."), "error");
+    if (res.ok) {
+      renderChangesUi(data, turn);
       return;
     }
-    setBanner(ui["changes-feedback"], safe(data.output || "Pushed to remote."), "ok");
+    wrong = data.message || "The changes could not be read.";
   } catch {
-    setBanner(ui["changes-feedback"], "Network error while pushing.", "error");
-  } finally {
-    pendingAction = null;
+    // The line is down: `wrong` says so.
   }
+  if (showErrors) sayOfChanges(wrong, "error");
 }
-
-ui["changes-commit-btn"]?.addEventListener("click", () => {
-  pendingAction = commitChangesUi();
-});
-// Asks the agent to split the uncommitted changes into a few clean commits. It runs as a
-// normal task in the chat, under the same permission mode; it never pushes.
-const TIDY_COMMITS_PROMPT = [
-  "Tidy my uncommitted changes into a few clean commits.",
-  "Group related changes into one commit each, in an order that builds up logically.",
-  "When one file mixes unrelated changes, stage only part of it (for example `git apply --cached` with a partial patch).",
-  "Write short, clear messages in this project's style (look at `git log` first).",
-  "Only commit what is already changed: do not edit any file, push, or rewrite existing commits.",
-  "When you are done, show the new commits with `git log --oneline` and say if anything was left uncommitted.",
-].join(" ");
-ui["changes-tidy-btn"]?.addEventListener("click", () => {
-  if (active) {
-    setBanner(ui["changes-feedback"], "The agent is working. Tidy the commits when it finishes.", "error");
-    return;
-  }
-  if (typeof closeChangesModal === "function") closeChangesModal();
-  void submitPromptText(TIDY_COMMITS_PROMPT);
-});
-ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    pendingAction = commitChangesUi();
-  }
-});
-ui["changes-push-btn"]?.addEventListener("click", () => {
-  pendingAction = pushChangesUi();
-});
 
 function setRoleStatus(role, badgeText, running, detail) {
   const badge = ui[`role-badge-${role}`];
@@ -283,7 +264,7 @@ function setRoleStatus(role, badgeText, running, detail) {
   }
 }
 
-function pushLiveFeed(text, meta) {
+function pushLiveFeed(text, meta = "") {
   const feed = ui["orch-live-feed"];
   if (!feed) return;
   if (!liveFeedInitialized) {
@@ -311,12 +292,12 @@ function observeOrchestrationEvent(event) {
   if (kind === "tool_started") {
     const name = String(event.name || "");
     if (name === "delegate_investigation" || name === "delegate_investigations") {
-      setRoleStatus("investigator", "Running", true, "Exploring codebase snapshot read-only...");
-      setRoleStatus("scout", "Active", true, "Inspecting tests and fixtures...");
-      pushLiveFeed(`Scouts dispatched (${name})`, "running");
+      setRoleStatus("investigator", "Working", true);
+      setRoleStatus("scout", "Working", true);
+      pushLiveFeed("Helpers look around in the project");
     } else if (name === "delegate_edit" || name === "delegate_edit_batch") {
-      setRoleStatus("builder", "Editing", true, "Implementing changes in isolated copy...");
-      pushLiveFeed(`Builder active (${name})`, "editing");
+      setRoleStatus("builder", "Working", true);
+      pushLiveFeed("A helper makes changes in a copy");
     }
   } else if (kind === "user" && Array.isArray(event.message?.content)) {
     for (const block of event.message.content) {
@@ -327,21 +308,17 @@ function observeOrchestrationEvent(event) {
             const v = parsed.verification;
             setRoleStatus(
               "reviewer",
-              v.passed ? "Verified" : "Check failed",
+              v.passed ? "Passed" : "Failed",
               false,
-              v.escalated
-                ? `${v.command} (${v.attempts} tries · escalated to ${v.model_used})`
-                : `${v.command} (${v.attempts} tries)`,
+              `${v.command}, ${v.attempts === 1 ? "1 try" : `${v.attempts} tries`}${v.escalated ? `, the last with ${v.model_used}` : ""}`,
             );
             pushLiveFeed(
-              v.passed
-                ? `Post-condition passed: ${v.command}`
-                : `Post-condition failed: ${v.command}`,
-              v.escalated ? `escalated → ${v.model_used}` : v.model_used || "done",
+              `${v.command} ${v.passed ? "passed" : "failed"}`,
+              v.model_used,
             );
           } else if (parsed?.worker_runtime && parsed.worker_runtime !== "native") {
             pushLiveFeed(
-              `External CLI worker finished (${parsed.changed_path_count || 0} files)`,
+              `A helper finished. Files changed: ${parsed.changed_path_count || 0}`,
               parsed.worker_runtime,
             );
           }
@@ -355,11 +332,11 @@ function observeOrchestrationEvent(event) {
     for (const r of ["investigator", "scout", "builder", "reviewer"]) {
       const badge = ui[`role-badge-${r}`];
       if (badge?.classList.contains("running")) {
-        setRoleStatus(r, isStopped ? "Stopped" : "Standby", false);
+        setRoleStatus(r, isStopped ? "Stopped" : "Idle", false);
       }
     }
     if (kind === "turn_finished" && !isStopped) {
-      pushLiveFeed("Turn completed cleanly", "ready");
+      pushLiveFeed("The turn is finished");
     }
   }
 }
@@ -373,6 +350,7 @@ function switchOrchSubtab(tab) {
   const labsGroup = {
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
     automations: { tab: ui["orch-tab-automations"], panel: ui["orch-panel-automations"] },
+    shared: { tab: ui["orch-tab-shared"], panel: ui["orch-panel-shared"] },
   };
   const targetGroup = Object.hasOwn(labsGroup, tab) ? labsGroup : rulesGroup;
   for (const [k, item] of Object.entries(targetGroup)) {
@@ -380,6 +358,7 @@ function switchOrchSubtab(tab) {
     if (item.tab) {
       item.tab.classList.toggle("active", activeTab);
       item.tab.setAttribute("aria-selected", activeTab ? "true" : "false");
+      if (activeTab) item.tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     if (item.panel) item.panel.hidden = !activeTab;
   }
@@ -420,7 +399,7 @@ function syncArenaMixSelects(models) {
 async function runArenaComparison() {
   const task = ui["arena-task-input"]?.value?.trim() || "";
   if (!task) {
-    setBanner(ui["arena-feedback"], "Enter a benchmark task prompt first.", "error");
+    setBanner(ui["arena-feedback"], "Write down a task first.", "error");
     return;
   }
   // The lists hold the server's models, so they are empty until it has answered.
@@ -428,11 +407,11 @@ async function runArenaComparison() {
   const [pA, mA] = (ui["arena-mix-a"]?.value || "").split("::");
   const [pB, mB] = (ui["arena-mix-b"]?.value || "").split("::");
   if (!mA || !mB) {
-    setBanner(ui["arena-feedback"], "Choose a model for Mix A and for Mix B first.", "error");
+    setBanner(ui["arena-feedback"], "Choose two models first.", "error");
     return;
   }
   try {
-    setBanner(ui["arena-feedback"], "Running side-by-side comparison...");
+    setBanner(ui["arena-feedback"], "Both are at work…");
     const res = await fetch("/api/arena/run", {
       method: "POST",
       credentials: "same-origin",
@@ -446,25 +425,25 @@ async function runArenaComparison() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["arena-feedback"], data.message || "Arena run failed.", "error");
+      setBanner(ui["arena-feedback"], data.message || "The comparison did not run.", "error");
       return;
     }
     const container = ui["arena-results"];
     if (container) {
       container.replaceChildren();
       for (const [title, arm] of [
-        ["Mix A", data.arm_a],
-        ["Mix B", data.arm_b],
+        ["First model", data.arm_a],
+        ["Second model", data.arm_b],
       ]) {
         if (!arm) continue;
         const card = document.createElement("section");
         card.className = "swarm-card";
         const head = document.createElement("div");
-        head.className = "card-label";
+        head.className = "orch-config-sub";
         head.textContent = safe(
           arm.elapsed_ms !== null && arm.elapsed_ms !== undefined
-            ? `${title} · ${arm.ok ? "PASS" : "FAIL"} (${arm.elapsed_ms}ms)`
-            : `${title} · Preview`,
+            ? `${title}, ${arm.ok ? "finished" : "failed"} after ${(arm.elapsed_ms / 1000).toFixed(1)} s`
+            : `${title}, not run`,
         );
         const h = document.createElement("h2");
         h.textContent = safe(arm.label || title);
@@ -476,11 +455,11 @@ async function runArenaComparison() {
     }
     setBanner(
       ui["arena-feedback"],
-      data.note || "Comparison completed.",
+      data.note || "Both are finished.",
       data.mode === "live" ? "ok" : "",
     );
   } catch {
-    setBanner(ui["arena-feedback"], "Network error while running Arena comparison.", "error");
+    setBanner(ui["arena-feedback"], "The dashboard did not answer.", "error");
   } finally {
     pendingAction = null;
   }
@@ -488,19 +467,15 @@ async function runArenaComparison() {
 
 function renderLearnSuggestions(data) {
   if (!data) return;
-  if (ui["learn-takes-badge"]) {
-    ui["learn-takes-badge"].textContent = safe(
-      `${Number(data.inspected_takes || 0)} sessions scanned`,
-    );
-  }
+  showCount(ui["learn-takes-badge"], data.inspected_takes, `From ${data.inspected_takes === 1 ? "1 chat" : `${data.inspected_takes} chats`}`);
   const list = ui["learn-suggestions-list"];
   if (!list) return;
   list.replaceChildren();
   const sugs = Array.isArray(data.suggestions) ? data.suggestions : [];
   if (sugs.length === 0) {
     const p = document.createElement("p");
-    p.className = "orch-config-sub";
-    p.textContent = "All recommended rules are already present in .recode/rules.md.";
+    p.className = "toolbox-empty";
+    p.textContent = "Nothing to suggest now.";
     list.append(p);
     return;
   }
@@ -545,11 +520,11 @@ async function applySelectedLearnRules() {
     .map((cb) => cb.dataset.ruleMarkdown || "")
     .filter(Boolean);
   if (selected.length === 0) {
-    setBanner(ui["learn-feedback"], "Select at least one rule to apply.", "error");
+    setBanner(ui["learn-feedback"], "Choose at least one.", "error");
     return;
   }
   try {
-    setBanner(ui["learn-feedback"], "Writing rules to .recode/rules.md...");
+    setBanner(ui["learn-feedback"], "Adding…");
     const res = await fetch("/api/learn/apply", {
       method: "POST",
       credentials: "same-origin",
@@ -558,17 +533,17 @@ async function applySelectedLearnRules() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["learn-feedback"], data.message || "Could not write rules.", "error");
+      setBanner(ui["learn-feedback"], data.message || "Nothing was added.", "error");
       return;
     }
     setBanner(
       ui["learn-feedback"],
-      `Applied ${Number(data.applied || 0)} rule(s) to ${data.rules_file || ".recode/rules.md"}.`,
+      `Added ${Number(data.applied || 0)} to ${data.rules_file || ".recode/rules.md"}.`,
       "ok",
     );
     void loadLearnSuggestions();
   } catch {
-    setBanner(ui["learn-feedback"], "Network error while saving rules.", "error");
+    setBanner(ui["learn-feedback"], "Nothing was added: the dashboard did not answer.", "error");
   } finally {
     pendingAction = null;
   }
@@ -605,22 +580,16 @@ ui["dogu-toggle-btn"]?.addEventListener("click", () => {
 
 ui["changes-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (ui["changes-modal"]?.hidden) openChangesModal();
+  if (ui["changes-modal"]?.hidden) void openChangesModal();
   else closeChangesModal();
 });
 ui["changes-close"]?.addEventListener("click", closeChangesModal);
-ui["changes-refresh-btn"]?.addEventListener("click", () => void loadChanges(true));
-ui["checkpoint-save-btn"]?.addEventListener("click", () => {
-  pendingAction = createCheckpoint();
-});
-ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
-  pendingAction = rewindToCheckpoint();
-});
 
 ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
 ui["orch-tab-hooks"]?.addEventListener("click", () => switchOrchSubtab("hooks"));
 ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
 ui["orch-tab-automations"]?.addEventListener("click", () => switchOrchSubtab("automations"));
+ui["orch-tab-shared"]?.addEventListener("click", () => switchOrchSubtab("shared"));
 ui["orch-tab-toolbox"]?.addEventListener("click", () => switchOrchSubtab("toolbox"));
 ui["arena-run-btn"]?.addEventListener("click", () => {
   pendingAction = runArenaComparison();

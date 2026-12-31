@@ -14,7 +14,7 @@ const DRAWN_AT_MOST = 4;
 /** The page's own functions that draw and export messages. */
 const NAMES = [
   "safe", "displayText", "asWritten", "roleOf", "keepWritten", "showBrowserAnswer", "submitPromptText", "showConversation", "appendAddressText", "parseInlineFileRef", "appendInlineMarkdown", "renderMarkdown", "writeReply",
-  "createEntryElement", "entry", "trimOldestEntry", "clearTimelineEntries", "updateLiveStreamingEntry", "flushStreamingNow",
+  "timeOf", "createEntryElement", "entry", "trimOldestEntry", "clearTimelineEntries", "updateLiveStreamingEntry", "flushStreamingNow",
   "resetStreaming", "textBlocks", "renderStoredOrLiveMessage", "messageOf", "collectTimelineMessages", "escapeDocHtml", "exportThread",
 ];
 
@@ -72,7 +72,7 @@ function page() {
     createTextNode: (text) => Object.assign(make("text"), { own: text }),
   };
   const context = vm.createContext({
-    ui, document, streaming: idle, entries: 0, trimmed: false, MAX_TIMELINE_ENTRIES: DRAWN_AT_MOST, EXCERPT_CHARS: 1200,
+    ui, document, streaming: idle, catchingUp: false, entries: 0, trimmed: false, MAX_TIMELINE_ENTRIES: DRAWN_AT_MOST, EXCERPT_CHARS: 1200,
     writtenText: new WeakMap(), olderMessages: [], timelineFollowing: true, activeThreadTitle: "", currentView: "", openActivity: null, ralphState: {}, toolRowMap: new Map(), swarmChatCardMap: new Map(),
     startMissing: false, standaloneBrowserOs: false, sessionMode: "browser", providersState: null, pendingAttachments: [], active: false, firstSent: false,
     ended: false, finishing: false, recordPromptHistory: nothing, hideAtPalette: nothing, syncBangShellState: nothing, renderComposerAttachments: nothing,
@@ -173,7 +173,7 @@ test("a shared room gets the cards that other parts of the page add to the conve
   const shown = page();
   shown.say("user", "Hello");
   const card = new Element("article");
-  card.className = "entry assistant ft-lib-entry";
+  card.className = "entry assistant librarian-answer";
   card.textContent = "Librarian: three files";
   shown.ui.timeline.append(card);
   assert.deepEqual(sharedWithARoom(shown), [["user", "Hello"], ["assistant", "Librarian: three files"]]);

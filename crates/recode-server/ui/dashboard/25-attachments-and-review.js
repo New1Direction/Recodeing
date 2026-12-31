@@ -1,11 +1,9 @@
 
 // ---------- Leapfrog Upgrades: Toasts/Notifications, !Shell, Vision, Plan Gate, Diff Comments & PR/CI, Worktree Command Center, Hooks & Gates, Automations ----------
 let desktopNotifyEnabled = false;
-let pendingDiffComments = [];
 let threadsState = [];
 let threadsPollTimer = null;
 let lastKnownRunningThreads = new Set();
-let activeThreadsFilter = "all";
 let gateConfigState = { hooks: [], rules: [], presets: {} };
 let automationsData = { automations: [], runs: [], presets: [] };
 
@@ -281,7 +279,7 @@ function resolvePlanExecutionPartner() {
       partnerModel: subM,
     };
   }
-  const { opus, neon } = findFrontierPairingChoices(providersState?.models);
+  const { opus, neon } = frontierPairOf(usableModels(providersState));
   if (opus && neon) {
     const isCurrentlyOpus =
       leadProvider === opus.provider &&
@@ -352,16 +350,12 @@ function maybeAppendPlanApproveBar() {
         if (res.ok) {
           const data = await res.json();
           here(() => {
-            renderProvidersModal(data);
+            showProviders({
+              ...data,
+              orchestrator_provider: partnerInfo.partnerProvider,
+              orchestrator_model: partnerInfo.partnerModel,
+            });
             showNotSaved(data);
-            const merged = mergeAvailableModels(availableModels, data.available_models);
-            if (merged.length > 0) {
-              syncModelSwitcher(
-                partnerInfo.partnerProvider,
-                partnerInfo.partnerModel,
-                merged,
-              );
-            }
             if (ui.model) {
               ui.model.textContent = safe(
                 `${partnerInfo.partnerProvider} / ${partnerInfo.partnerModel}`,
@@ -408,185 +402,3 @@ function maybeAppendPlanApproveBar() {
   bar.append(lbl, actions);
   main.append(bar);
 }
-
-// Inline Diff Line Comments & PR/CI Bar
-function getDiffCommentsForLine(path, line) {
-  return pendingDiffComments.filter((c) => c.path === path && c.line === line);
-}
-
-function removeDiffComment(id) {
-  pendingDiffComments = pendingDiffComments.filter((c) => c.id !== id);
-  renderChangesCommentsBar();
-}
-
-function renderChangesCommentsBar() {
-  const bar = ui["changes-comments-bar"];
-  const count = ui["changes-comments-count"];
-  if (!bar) return;
-  if (pendingDiffComments.length === 0) {
-    bar.hidden = true;
-    return;
-  }
-  bar.hidden = false;
-  if (count) {
-    count.textContent = `${pendingDiffComments.length} review comment${pendingDiffComments.length === 1 ? "" : "s"}`;
-  }
-}
-
-function openInlineDiffCommentEditor(container, afterRow, path, line, codeLine) {
-  const existing = container.querySelector(".diff-inline-editor");
-  if (existing) existing.remove();
-  const editor = document.createElement("div");
-  editor.className = "diff-inline-editor";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.placeholder = `Review note on ${path}:${line}…`;
-  const saveBtn = document.createElement("button");
-  saveBtn.type = "button";
-  saveBtn.className = "button primary tiny";
-  saveBtn.textContent = "Save";
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "button quiet tiny";
-  cancelBtn.textContent = "Cancel";
-  const commit = () => {
-    const note = input.value.trim();
-    if (!note) return;
-    pendingDiffComments.push({
-      id: `dcmt-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-      path,
-      line,
-      code: String(codeLine || "").slice(0, 120),
-      note,
-    });
-    renderChangesCommentsBar();
-    renderChangesUi(changesState);
-  };
-  saveBtn.addEventListener("click", commit);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      commit();
-    } else if (e.key === "Escape") {
-      editor.remove();
-    }
-  });
-  cancelBtn.addEventListener("click", () => editor.remove());
-  editor.append(input, saveBtn, cancelBtn);
-  afterRow.after(editor);
-  input.focus();
-}
-
-ui["changes-comments-clear-btn"]?.addEventListener("click", () => {
-  pendingDiffComments = [];
-  renderChangesCommentsBar();
-  renderChangesUi(changesState);
-});
-
-ui["changes-comments-send-btn"]?.addEventListener("click", async () => {
-  if (pendingDiffComments.length === 0) return;
-  const formatted = pendingDiffComments
-    .map((c) => `- \`${c.path}:${c.line}\` (\`${c.code.trim()}\`): ${c.note}`)
-    .join("\n");
-  pendingDiffComments = [];
-  renderChangesCommentsBar();
-  closeChangesModal();
-  switchView("session");
-  await submitPromptText(`Please address these inline diff review comments:\n${formatted}`);
-});
-
-async function loadChangesPrStatus() {
-  const bar = ui["changes-pr-bar"];
-  if (!bar) return;
-  try {
-    const res = await fetch("/api/changes/pr-status", {
-      credentials: "same-origin",
-      headers: apiHeaders(false),
-    });
-    if (!res.ok) {
-      bar.hidden = true;
-      return;
-    }
-    const data = await res.json();
-    if (!data.is_git_repo || !data.gh_available) {
-      bar.hidden = true;
-      return;
-    }
-    bar.hidden = false;
-    const checksWrap = ui["changes-pr-checks"];
-    checksWrap?.replaceChildren();
-    if (data.has_pr && data.pr) {
-      if (ui["changes-pr-info"]) {
-        ui["changes-pr-info"].textContent = `PR #${data.pr.number} · ${safe(data.pr.state)}`;
-      }
-      if (ui["changes-pr-create-btn"]) ui["changes-pr-create-btn"].hidden = true;
-      let anyFail = false;
-      for (const ch of Array.isArray(data.pr.checks) ? data.pr.checks.slice(0, 8) : []) {
-        const conc = String(ch.conclusion || ch.state || "").toUpperCase();
-        const isFail = conc === "FAILURE" || conc === "ERROR" || conc === "TIMED_OUT";
-        const isPass = conc === "SUCCESS";
-        if (isFail) anyFail = true;
-        const p = document.createElement("span");
-        p.className = isFail ? "ci-check-pill fail" : isPass ? "ci-check-pill pass" : "ci-check-pill pending";
-        p.textContent = `${isFail ? "✗" : isPass ? "✓" : "•"} ${safe(ch.name || "check")}`;
-        checksWrap?.append(p);
-      }
-      if (ui["changes-ci-fix-btn"]) ui["changes-ci-fix-btn"].hidden = !anyFail;
-    } else {
-      if (ui["changes-pr-info"]) {
-        ui["changes-pr-info"].textContent = data.branch ? `Branch: ${safe(data.branch)} (no open PR)` : "No open PR";
-      }
-      if (ui["changes-pr-create-btn"]) {
-        ui["changes-pr-create-btn"].hidden = !data.branch || data.branch === "main" || data.branch === "master";
-      }
-      if (ui["changes-ci-fix-btn"]) ui["changes-ci-fix-btn"].hidden = true;
-    }
-  } catch {
-    if (bar) bar.hidden = true;
-  }
-}
-
-ui["changes-pr-create-btn"]?.addEventListener("click", async () => {
-  const msg = ui["changes-commit-msg"]?.value?.trim() || "feat: update workspace changes";
-  setBanner(ui["changes-feedback"], "Creating GitHub Pull Request…");
-  try {
-    const res = await fetch("/api/changes/pr-create", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ title: msg }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setBanner(ui["changes-feedback"], safe(data.url || data.message || "PR created."), "ok");
-      void loadChangesPrStatus();
-    } else {
-      setBanner(ui["changes-feedback"], safe(data.error || "Could not create PR."), "error");
-    }
-  } catch {
-    setBanner(ui["changes-feedback"], "Network error creating PR.", "error");
-  }
-});
-
-ui["changes-ci-fix-btn"]?.addEventListener("click", async () => {
-  const here = stayHere();
-  setBanner(ui["changes-feedback"], "Fetching failing CI logs…");
-  try {
-    const res = await fetch("/api/changes/ci-logs", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.log) {
-      closeChangesModal();
-      switchView("session");
-      await here(() => submitPromptText(`Fix the failing CI workflow (${safe(data.name || "CI")}, run ${safe(data.run_id || "")}):\n\`\`\`\n${String(data.log).slice(-3200)}\n\`\`\``));
-    } else {
-      setBanner(ui["changes-feedback"], safe(data.error || "Could not load CI logs."), "error");
-    }
-  } catch {
-    setBanner(ui["changes-feedback"], "Network error fetching CI logs.", "error");
-  }
-});

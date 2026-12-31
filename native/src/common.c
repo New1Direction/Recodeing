@@ -1,10 +1,12 @@
-/* Shared helpers for the native layer: status strings, last errno, buffers, the clock. */
+/* Shared helpers for the native layer: status strings, last errno, buffers, the clock, small text files. */
 #include "rcn_internal.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static _Thread_local int32_t rcn_tls_errno = 0;
 
@@ -97,4 +99,42 @@ uint64_t rcn_now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+bool rcn_read_text(const char *path, char *text, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  size_t used = 0;
+  while (used < cap - 1) {
+    ssize_t got = read(fd, text + used, cap - 1 - used);
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) break;
+    used += (size_t)got;
+  }
+  close(fd);
+  text[used] = '\0';
+  return used > 0;
+}
+
+const char *rcn_after(const char *text, const char *label) {
+  size_t len = strlen(label);
+  while (strncmp(text, label, len) != 0) {
+    text = strchr(text, '\n');
+    if (text == NULL) return NULL;
+    text++;
+  }
+  return text + len;
+}
+
+bool rcn_number_after(const char *text, const char *label, uint64_t *out) {
+  const char *at = rcn_after(text, label);
+  if (at == NULL) return false;
+  while (*at == ' ' || *at == '\t') at++;
+  if (*at < '0' || *at > '9') return false;
+  char *end;
+  errno = 0;
+  unsigned long long value = strtoull(at, &end, 10);
+  if (errno != 0 || *end == '\0') return false;
+  *out = value;
+  return true;
 }

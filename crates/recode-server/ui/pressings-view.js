@@ -31,8 +31,6 @@
   };
   /** The dashboard surface whose material the gallery's panels copy: the side panel. */
   const PANEL_SURFACE = "inspector";
-  const NOT_RUNNING =
-    "Pressings isn't running on this Mac. Run `recode press serve` in a terminal, then open this view again.";
 
   /**
    * What the gallery is sent: the theme's values, each on one line, and the panel material as
@@ -83,11 +81,16 @@
       if (event.data?.type === "recode:pressings:ask") ask();
     }
 
-    function say(panel, text) {
-      const note = document.createElement("p");
-      note.className = "pressings-note";
-      note.textContent = text;
-      panel.replaceChildren(note);
+    /** The screen while there is no gallery: what it is for, and what is in the way. */
+    function say(panel, title, text = "") {
+      panel.classList.toggle("has-gallery", false);
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "button";
+      again.textContent = "Look again";
+      again.addEventListener("click", () => void open(panel));
+      const nothing = deps.emptyScreen(title, text, ...(text ? [again] : []));
+      panel.replaceChildren(deps.screenHead("Pressings", "Pages that your agents published on this computer. Open one, or ask for a new one."), nothing);
     }
 
     async function session() {
@@ -105,16 +108,17 @@
         return;
       }
       state.panel = panel;
-      say(panel, "Opening Pressings…");
+      say(panel, "Opening the pages…");
       let body;
       try {
         body = await session();
       } catch (error) {
-        say(panel, `Pressings did not open: ${error.message}`);
+        say(panel, "Pressings did not open", `${error.message}.`);
         return;
       }
       if (typeof body?.origin !== "string" || typeof body.token !== "string") {
-        say(panel, typeof body?.message === "string" ? body.message : NOT_RUNNING);
+        if (typeof body?.message === "string") say(panel, "Pressings did not open", body.message);
+        else say(panel, "Pressings is not running", "It did not start together with Recodeing. Close Recodeing and open it again.");
         return;
       }
       state.origin = body.origin;
@@ -124,6 +128,7 @@
       frame.src = `${body.origin}/#token=${body.token}`;
       frame.addEventListener("load", postTheme);
       state.frame = frame;
+      panel.classList.toggle("has-gallery", true);
       panel.replaceChildren(frame);
       if (!state.observing) {
         state.observing = true;
@@ -154,6 +159,8 @@
         getComputedStyle: (node) => globalThis.getComputedStyle(node),
         MutationObserver: globalThis.MutationObserver,
         flatSurface: (surface) => globalThis.RecodeMaterial?.flat?.(surface) || null,
+        screenHead,
+        emptyScreen,
         ...deps,
       });
       return view.open(panel);

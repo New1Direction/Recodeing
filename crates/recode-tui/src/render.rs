@@ -454,7 +454,8 @@ const MODAL_FRAME_COLS: u16 = 4;
 const MODAL_KEYS: &str = "Enter confirm │ ↑↓ select │ Esc deny";
 
 /// The popup's rows, wrapped to `text_width` and fitted into `max_rows`. When they do not fit,
-/// the detail gives way first, so the title, every option and the keys always show.
+/// the detail gives way first, so the title, every option and the keys always show. Options that
+/// are too many even then scroll, and leave the detail's first rows in sight.
 fn modal_lines(
     modal: &ModalPrompt,
     p: &Palette,
@@ -493,6 +494,7 @@ fn modal_lines(
     let total_opts = question.options.len();
     let max_opt_rows = max_rows.saturating_sub(title.len() + keys.len() + 2).max(1);
     let (win_start, win_end) = if total_opts > max_opt_rows {
+        let max_opt_rows = max_opt_rows - detail.len().min(max_opt_rows / 5);
         let half = max_opt_rows / 2;
         let start = modal
             .selected

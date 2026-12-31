@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const {
   atWork, dashboard, entryOf, messages, openPage, piece, reply, say, show, system, takes, withSecond,
 } = require("./whole_page.cjs");
+const { IN_GIT } = require("./changes_page.cjs");
 const { Event } = require("./small_dom.cjs");
 
 /** An answer of the dashboard that comes when the test gives it. */
@@ -100,7 +101,13 @@ test("helpers that were asked in a chat answer there", async () => {
     ["/oracle why", "POST /api/agents/oracle", { code: 500, message: "No model." }, "No model."],
     ["/librarian limiter", "POST /api/agents/librarian", { code: 500, message: "No index." }, "No index."],
   ]) {
-    const { page } = await endsInItsChat({ where, answer, begin: (page) => say(page, command) });
+    const { page } = await endsInItsChat({
+      where, answer,
+      begin: (page) => {
+        page.loadsParts("librarian");
+        return say(page, command);
+      },
+    });
     show(page, "Fix the limiter");
     assert.ok(page.thread().includes(words), `${command}: ${words}`);
     assert.equal(page.$("state").textContent, "Ready");
@@ -260,7 +267,7 @@ test("a team that was sent for in a chat reports to its agent", async () => {
 
 test("the receipt and the steps of a plan stand under the reply of their own chat", async () => {
   const { page, a } = await atWork("Plan it", {
-    answers: { "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }) },
+    answers: { "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }), "GET /api/undo": () => ({ newest: { files: ["src/limit.mjs"] } }) },
   });
   page.load("plan-card.js");
   page.load("work-receipt.js");
@@ -272,7 +279,7 @@ test("the receipt and the steps of a plan stand under the reply of their own cha
   assert.ok(page.screen() === before, "they are not in the other chat");
   show(page, "Plan it");
   await page.pass(500);
-  const receipts = page.rows(".wr-card").filter((one) => one.textContent.includes("1 file changed (+4 / -4)"));
+  const receipts = page.rows(".wr-card").filter((one) => one.textContent.includes("src/limit.mjs+4 -4"));
   assert.equal(receipts.length, 1, "the receipt");
   assert.equal(page.rows(".rc-plan-card").length, 1, "the steps");
 });
@@ -280,7 +287,7 @@ test("the receipt and the steps of a plan stand under the reply of their own cha
 test("Undo and Redo on a receipt are for a turn of the chat on the screen", async () => {
   const { page, a } = await atWork("Fix it", {
     answers: {
-      "GET /api/changes": () => ({ files: [{ path: "src/limit.mjs", added: 4, removed: 4 }] }),
+      "GET /api/undo": () => ({ newest: { files: ["src/limit.mjs"] } }),
       "POST /api/undo/apply": () => ({
         ok: true, left: ["notes.md"], outcome: { id: "turn-1", files_changed: ["src/limit.mjs"], missed: ["big.bin"] },
       }),
@@ -294,11 +301,11 @@ test("Undo and Redo on a receipt are for a turn of the chat on the screen", asyn
   await page.pass(500);
   show(page, "Fix it");
   await page.pass(500);
-  buttons(page, "Undo Turn")[0].click();
+  buttons(page, "Undo")[0].click();
   await page.pass(50);
   const [stays] = page.rows(".wr-stays");
   assert.match(stays.textContent, /there is no copy: big\.bin\. Changed by another chat, .*: notes\.md$/);
-  buttons(page, "Redo Turn")[0].click();
+  buttons(page, "Redo")[0].click();
   await page.pass(50);
   assert.equal(stays.textContent, "");
   const asked = page.asked.filter((one) => one.what.startsWith("POST /api/undo"));
@@ -316,7 +323,7 @@ test("the steps of a plan go to the agent of their own chat, however soon the re
   a.keep(reply("# Plan\n\n1. Change the limiter\n2. Run the tests\n3. Look at the diff"), ...ended);
   await page.pass(500);
   show(page, "Plan it");
-  buttons(page, "Approve & Build Checked Steps")[0].click();
+  buttons(page, "Build these steps")[0].click();
   show(page, "New chat");
   await page.pass(500);
   assert.deepEqual(messages(b), [], "the other agent got nothing");
@@ -337,8 +344,8 @@ test("the page names the models of the chat on the screen", async () => {
     "POST /api/orchestrator/models": ({ headers }) => mixes[headers["x-recode-chat"]],
   });
   const says = () => [page.$("model-select").value, page.$("insp-orch-models").textContent];
-  const first = ["0", "Lead: claude-opus-5-5 · Helpers: Same as Lead"];
-  const second = ["1", "Lead: claude-sonnet-5-6 · Helpers: gemini-4-neon"];
+  const first = ["0", "Lead: claude-opus-5-5, helpers: the same"];
+  const second = ["1", "Lead: claude-sonnet-5-6, helpers: gemini-4-neon"];
   assert.deepEqual(says(), first);
   await openAnother(page);
   assert.deepEqual(says(), first, "a new chat has the models of the one it was opened from");
@@ -374,7 +381,7 @@ test("the output of a running command stands above the box of its own chat", asy
   };
   await look();
   assert.equal(dock().hidden, false);
-  assert.match(dock().textContent, /npm test · 0\.9s.*npm test says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm test.*npm test says/);
 
   const b = await openAnother(page);
   await say(page, "How do I run it?");
@@ -385,12 +392,12 @@ test("the output of a running command stands above the box of its own chat", asy
   assert.equal(dock().hidden, true, "the agent on the screen runs nothing");
   runs["chat-1"] = run("npm start", 1);
   await look();
-  assert.match(dock().textContent, /npm start · 0\.9s.*npm start says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm start.*npm start says/);
   assert.ok(!dock().textContent.includes("npm test"));
 
   show(page, "Test it");
   await look();
-  assert.match(dock().textContent, /npm test · 0\.9s.*npm test says/);
+  assert.match(dock().textContent, /Running for 0\.9 s\$ npm test.*npm test says/);
   assert.ok(!dock().textContent.includes("npm start"));
 });
 
@@ -506,10 +513,10 @@ test("an empty chat that was never used goes when a saved one is opened from it"
 test("what another repository says about a question stands in the chat where it was asked", async () => {
   const later = held();
   const { page, a } = await atWork("Fix the limiter", { answers: { "POST /api/librarian/external": later.answer } });
-  page.load("file-tour.js");
+  page.loadsParts("librarian");
   await say(page, "/librarian tokio-rs/axum how does merge work?");
   await page.settle();
-  assert.match(page.$("state").textContent, /^Cloning tokio-rs\/axum/);
+  assert.match(page.$("state").textContent, /^Reading tokio-rs\/axum/);
   await openAnother(page);
   const before = page.screen();
   later.give({ repo: "tokio-rs/axum", commit: "1a2b3c", files_indexed: 40, engine: "llm", summary: "It joins the routes.", matches: [] });
@@ -614,7 +621,7 @@ test("a chat that holds only what another repository says is not taken for an em
   await page.settle();
   page.line().open({ chat: "chat-a" }, dashboard("caught_up", { working: false }));
   await page.pass(50);
-  page.load("file-tour.js");
+  page.loadsParts("librarian");
   await say(page, "/librarian a/b how does it parse?");
   await page.pass(50);
   page.page.recodeResumeTake("take-9");
@@ -628,7 +635,7 @@ test("the card of a team stands in the chat that sent for it", async () => {
   const later = held();
   const swarm = { id: "sw-1", title: "Build the page", goal: "build the page", status: "running", members: [], tasks: [], posts: [] };
   const { page } = await atRest({ "POST /api/swarms": later.answer, "GET /api/swarms": () => ({ swarms: [], active_id: null }) });
-  page.load("swarms.js");
+  page.page.loadPart = async (name) => page.load(`${name}.js`);
   page.load("project-tools.js");
   await say(page, "/swarm build the page");
   await openAnother(page);
@@ -690,29 +697,23 @@ test("a model that was found after the start can be chosen in a new chat, and in
   assert.equal(a.readyState, 1);
 });
 
-test("Pause Agent is about the agent of the chat on the screen", async () => {
+test("a pause is about the agent of the chat on the screen", async () => {
   const { page, a, b } = await withSecond();
   await say(page, "Write the docs");
   takes(b);
   page.load("coop-browser.js");
   await page.settle();
-  const button = () => page.$("rc-coop-bar").querySelector('[data-coop="pause"]');
   const press = async () => {
-    button().click();
+    page.page.RecodeCoopBrowser.toggleAgentPause();
     await page.settle();
   };
   const told = (line) => line.got.map((one) => one.type).filter((type) => type === "pause" || type === "resume");
   await press();
   assert.deepEqual([told(a), told(b)], [[], ["pause"]]);
-  assert.equal(button().textContent, "Resume Agent");
   show(page, "Fix the limiter");
-  page.changed(page.$("state"));
-  assert.equal(button().textContent, "Pause Agent", "this one goes on");
   await press();
   assert.deepEqual([told(a), told(b)], [["pause"], ["pause"]]);
   show(page, "Write the docs");
-  page.changed(page.$("state"));
-  assert.equal(button().textContent, "Resume Agent");
   await press();
   assert.deepEqual([told(a), told(b)], [["pause"], ["pause", "resume"]]);
 });
@@ -733,13 +734,17 @@ test("the model of an account that was connected is used in the chat where that 
 
 test("what is slow in one chat does not hold up a message or a command in another", async () => {
   const push = held();
-  const { page, a, b } = await withSecond({ answers: { "POST /api/changes/push": push.answer } });
+  const { page, a, b } = await withSecond({ answers: { "GET /api/changes": () => IN_GIT, "POST /api/changes/push": push.answer } });
+  page.loadsParts("diff-view", "changes-view");
   show(page, "Fix the limiter");
-  page.$("changes-push-btn").click();
+  page.page.openChangesModal();
   await page.settle();
+  buttons(page, "Push")[0].click();
+  await page.settle();
+  page.page.closeChangesModal();
   show(page, "New chat");
   await say(page, "/perm nobody");
-  assert.match(page.thread(), /Unknown permission tier/);
+  assert.match(page.thread(), /No such level/);
   await say(page, "How do I run it?");
   assert.deepEqual(messages(b), ["How do I run it?"]);
   show(page, "Fix the limiter");

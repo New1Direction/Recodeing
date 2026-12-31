@@ -70,37 +70,24 @@
   gap: 6px;
 }
 
-.rc-studio-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: var(--muted);
-  margin-top: 1px;
-}
-
-.rc-studio-item:hover .rc-studio-icon {
-  color: var(--text);
-}
-
 .rc-studio-wrap {
   position: relative;
   display: inline-flex;
 }
 
 .rc-studio-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  position: relative;
 }
 
+/* Something in the menu is at work. */
 .rc-studio-dot {
-  width: 7px;
-  height: 7px;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--mint);
-  box-shadow: 0 0 8px var(--mint);
 }
 
 .rc-studio-popover {
@@ -108,115 +95,48 @@
   top: calc(100% + 8px);
   right: 0;
   z-index: 1200;
-  width: 340px;
-  padding: 10px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--modal-glass, color-mix(in srgb, var(--panel) 96%, transparent));
-  color: var(--text);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.32);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  width: 300px;
+  max-height: calc(100vh - 68px);
+  overflow-y: auto;
 }
 
-.rc-studio-section {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.rc-studio-heading {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  padding: 4px 8px 2px;
+.rc-studio-section + .rc-studio-section {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .rc-studio-item {
-  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-
-.rc-studio-item:hover {
-  background: var(--surface-hover);
 }
 
 .rc-studio-item-left {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .rc-studio-icon {
-  font-size: 15px;
-  line-height: 1.25;
+  display: grid;
+  flex: 0 0 16px;
+  place-items: center;
+  color: var(--muted);
 }
 
 .rc-studio-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rc-studio-copy strong {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.rc-studio-copy span {
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.35;
+  display: grid;
+  min-width: 0;
 }
 
 .rc-studio-badge {
-  font-size: 10.5px;
-  font-family: var(--font-mono);
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
+  flex: 0 0 auto;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-/* Built-In Full-Stack App DB Inspector Drawer */
-.rc-db-drawer {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-height: 190px;
-  overflow-y: auto;
-}
-
-.rc-db-col-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  background: var(--card);
-  border: 1px solid var(--border-soft);
-  font-size: 12px;
 }
 
 /* Behavioral Pins Receipt Badges */
@@ -230,90 +150,66 @@
   font-weight: 600;
 }
 
-/* Snap & Draw-Over Visual Studio */
+/* Draw on a screenshot */
 .rc-annot-toolbar {
   display: flex;
-  align-items: center;
-  gap: 7px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  align-items: center;
+  gap: 8px;
 }
 
 .rc-annot-canvas {
   width: 100%;
   max-height: 58vh;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #0e121a;
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
   cursor: crosshair;
-  margin-bottom: 10px;
+  touch-action: none;
 }
 
 .rc-color-swatches {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 4px;
+  gap: 6px;
+  margin-right: auto;
 }
 
+/* The colors that are drawn (COLORS in visual-intake.js). The chosen one has a ring. */
 .rc-color-dot {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--panel);
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.55);
+  background: var(--dot);
   cursor: pointer;
 }
 
-/* 1-Click Self-Update Topbar Pill & Status Toast */
+.rc-color-dot.is-active {
+  outline: 2px solid var(--dot);
+}
+
+.rc-color-dot.is-red {
+  --dot: #fb7185;
+}
+
+.rc-color-dot.is-green {
+  --dot: #4ade80;
+}
+
+.rc-color-dot.is-yellow {
+  --dot: #fbbf24;
+}
+
+.rc-color-dot.is-blue {
+  --dot: #60a5fa;
+}
+
+/* A newer release: the notice in the top bar, and how the update goes (studio-hub.js) */
 .rc-update-pill-wrap {
   display: inline-flex;
   align-items: center;
-  border-radius: 999px;
-  border: 1px solid rgba(74, 222, 128, 0.45);
-  background: linear-gradient(135deg, rgba(22, 101, 52, 0.42), rgba(16, 185, 129, 0.2));
-  box-shadow: 0 0 16px rgba(74, 222, 128, 0.16);
-  overflow: hidden;
-}
-
-.rc-update-btn {
-  border: 0;
-  background: transparent;
-  color: #86efac;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 5px 11px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.rc-update-btn:hover:not(:disabled) {
-  background: rgba(74, 222, 128, 0.16);
-  color: #bbf7d0;
-}
-
-.rc-update-btn:disabled {
-  cursor: wait;
-  opacity: 0.92;
-}
-
-.rc-update-dismiss {
-  border: 0;
-  border-left: 1px solid rgba(74, 222, 128, 0.28);
-  background: transparent;
-  color: rgba(187, 247, 208, 0.72);
-  font-size: 12px;
-  line-height: 1;
-  padding: 5px 8px;
-  cursor: pointer;
-}
-
-.rc-update-dismiss:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  gap: 2px;
 }
 
 .rc-update-toast {
@@ -323,7 +219,7 @@
   z-index: 2200;
   max-width: 360px;
   padding: 11px 14px;
-  border-radius: 12px;
+  border-radius: var(--r-3);
   border: 1px solid var(--mint-border);
   background: var(--modal-glass, color-mix(in srgb, var(--panel) 96%, transparent));
   backdrop-filter: blur(16px);
@@ -341,152 +237,7 @@
   border-color: color-mix(in srgb, var(--coral) 50%, var(--border));
 }
 
-/* 1-Click MCP Integrations Modal */
-.rc-mcp-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 2100;
-  background: rgba(5, 8, 13, 0.56);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.rc-mcp-backdrop[hidden] {
-  display: none !important;
-}
-
-.rc-mcp-modal {
-  width: min(680px, 96vw);
-  max-height: 84vh;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.42);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.rc-mcp-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 16px 18px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.rc-mcp-header-copy h3 {
-  margin: 0 0 4px;
-  font-size: 16px;
-}
-
-.rc-mcp-header-copy p {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.4;
-}
-
-.rc-mcp-list {
-  padding: 14px 18px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.rc-mcp-card {
-  border: 1px solid var(--border-soft);
-  border-radius: 11px;
-  padding: 11px 13px;
-  background: var(--card);
-}
-
-.rc-mcp-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.rc-mcp-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.rc-mcp-title-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
-.rc-mcp-cat,
-.rc-mcp-pill {
-  font-size: 10.5px;
-  font-family: var(--font-mono);
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-
-.rc-mcp-pill.ok {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-  color: var(--mint);
-}
-
-.rc-mcp-pill.warn {
-  border-color: rgba(251, 191, 36, 0.4);
-  background: rgba(251, 191, 36, 0.12);
-  color: #fbbf24;
-}
-
-.rc-mcp-desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.4;
-}
-
-.rc-mcp-secret-input {
-  width: 100%;
-  max-width: 400px;
-  padding: 6px 9px;
-  font-size: 11.5px;
-  font-family: var(--font-mono);
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 65%, var(--panel));
-  color: var(--text);
-}
-
-.rc-mcp-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.rc-dev-source-sel {
-  width: auto;
-  max-width: 176px;
-  height: 26px;
-  padding: 2px 24px 2px 8px;
-  font-size: 11.5px;
-  border-radius: 7px;
-}
-
+/* Who leads the team, with a test of the connection (provider-connect.js) */
 .rc-lead-head-row {
   display: flex;
   align-items: center;
@@ -498,58 +249,13 @@
   margin-right: auto;
 }
 
-.rc-lead-ping-btn {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 11px;
-}
-
 .rc-local-ollama-row {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border-soft);
-}
-
-.rc-conn-quick-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.rc-ollama-select {
-  width: auto;
-  min-width: 152px;
-  max-width: 210px;
-  height: 28px;
-  padding: 2px 8px;
-  font-size: 11.5px;
-}
-
-.rc-diff-hunk-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.diff-line-row {
-  position: relative;
-}
-
-.rc-diff-line-actions {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 110ms ease;
-  padding-right: 6px;
-  flex-shrink: 0;
-}
-
-.diff-line-row:hover .rc-diff-line-actions,
-.diff-line-row:focus-within .rc-diff-line-actions {
-  opacity: 1;
 }
 
 .rc-ctx-item {
@@ -592,7 +298,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid rgba(251, 191, 36, 0.35);
   background: rgba(251, 191, 36, 0.09);
   color: var(--text);
@@ -606,41 +312,9 @@
   white-space: nowrap;
 }
 
-.rc-dev-logs-list {
-  max-height: 190px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.35);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.rc-dev-log-line {
-  color: var(--muted);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.rc-dev-log-line.is-error {
-  color: #fca5a5;
-}
-
+/* The plan under a reply (plan-card.js) */
 .rc-plan-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.rc-plan-head {
-  align-items: center;
-}
-
-.rc-plan-title {
-  margin-right: auto;
+  margin-top: 10px;
 }
 
 .rc-plan-steps {
@@ -655,57 +329,44 @@
   gap: 8px;
 }
 
+.rc-plan-row > .tick {
+  flex: none;
+}
+
+.rc-plan-row > .field-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .rc-plan-row.is-unchecked {
   opacity: 0.52;
 }
 
-.rc-plan-num {
-  font-size: 11.5px;
-  font-family: var(--font-mono);
-  color: var(--muted);
-  min-width: 18px;
-}
-
-.rc-plan-step-input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 8px;
-  font-size: 12.5px;
-  border-radius: 7px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--bg) 55%, var(--card));
-  color: var(--text);
-}
-
-.rc-blueprint-card {
+/* A field with a button at its side. */
+.field-with-button {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 11px 13px;
-  border-radius: 12px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--panel) 78%, transparent);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  align-items: flex-end;
+  gap: 8px;
 }
 
-.rc-blueprint-card:hover {
-  background: var(--card);
-  border-color: var(--border);
+.field-with-button > .orch-field {
+  flex: 1 1 auto;
 }
 
-.rc-blueprint-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+/* An address to go to or to copy: it is long, so it breaks. */
+.sheet-address {
+  flex: 1 1 auto;
+  align-self: center;
+  color: var(--mint);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
-.rc-blueprint-meta {
-  font-size: 11.5px;
-  color: var(--muted);
-  line-height: 1.35;
+/* The browser version: its folder and its model, at the edge of the page and under a sheet that is open. */
+.browser-setup {
+  position: fixed;
+  right: 14px;
+  bottom: calc(var(--mobile-tabbar-h, 0px) + 14px);
+  z-index: 900;
+  max-width: calc(100vw - 28px);
 }

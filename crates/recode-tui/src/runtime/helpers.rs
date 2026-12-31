@@ -21,7 +21,7 @@ pub(super) fn apply_model_switch(
     target: &str,
 ) {
     let current_provider = state.status.provider.clone();
-    let Some(outcome) = switcher.switch(target, &current_provider, &state.available_models) else {
+    let Some(outcome) = switcher.switch(target, &current_provider, &state.models.rows) else {
         state.push_notice(
             "Model switching is unavailable in this session configuration.",
             true,
@@ -124,10 +124,21 @@ pub(super) fn apply_web_teleport(state: &mut AppState, teleporter: &WebTeleportH
     }
 }
 
-pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> Vec<String> {
+/// How many folders are looked into for files to offer. A folder can hold very many without a file.
+const MOST_FOLDERS: usize = 2_000;
+
+/// Up to `limit` files to offer by name. Of a folder that takes in all that the person has (`is_wide`) only those
+/// directly in it, because looking through it takes long, and macOS would ask for access to the photos and the desktop.
+pub(super) fn collect_workspace_files(
+    root: &std::path::Path,
+    limit: usize,
+    is_wide: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut folders = 0;
+    while let Some(dir) = stack.pop().filter(|_| folders < MOST_FOLDERS) {
+        folders += 1;
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -143,6 +154,10 @@ pub(super) fn collect_workspace_files(root: &std::path::Path, limit: usize) -> V
                 continue;
             }
             let path = entry.path();
+            // Asked of the entry first: a look at `Desktop` itself can be a question to the person.
+            if is_wide && !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if path.is_file()

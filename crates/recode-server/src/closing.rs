@@ -58,6 +58,7 @@ pub(crate) async fn close(state: &Arc<Shared>, bots: Option<JoinHandle<()>>) {
     let parts = async {
         tokio::join!(
             chat,
+            state.debugger.close(),
             state.cli_manager.stop(),
             state.field_manager.stop(),
             dev_proxy_api::stop_managed(),

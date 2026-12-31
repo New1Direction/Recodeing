@@ -22,14 +22,21 @@ use crate::tool_support::require_clean;
 use crate::{AgentError, checked_json};
 use recode_core::{Message, ModelRequest};
 
-type Digest = [u8; 32];
+pub(crate) type Digest = [u8; 32];
+
+/// The hash and the length of the JSON of a message.
+#[derive(Clone, Copy)]
+pub(crate) struct Seen {
+    pub(crate) digest: Digest,
+    pub(crate) bytes: u64,
+}
 
 /// The parts of the last request, each clean, with its hash.
 #[derive(Default)]
 pub(crate) struct CheckedHistory {
     /// The request without its messages.
     rest: Option<(ModelRequest, Digest)>,
-    messages: Vec<(Message, Digest)>,
+    messages: Vec<(Message, Seen)>,
 }
 
 impl CheckedHistory {
@@ -41,8 +48,8 @@ impl CheckedHistory {
         request.messages = messages;
         let mut whole = rest?.to_vec();
         self.check_messages(&request.messages)?;
-        for (_, digest) in &self.messages {
-            whole.extend_from_slice(digest);
+        for (_, seen) in &self.messages {
+            whole.extend_from_slice(&seen.digest);
         }
         Ok(hex::encode(recode_ffi::sha256(&whole)))
     }
@@ -65,10 +72,24 @@ impl CheckedHistory {
         for message in &messages[same..] {
             let value = serde_json::to_value(message)?;
             require_clean(&value)?;
-            let digest = recode_ffi::sha256(&serde_json::to_vec(&value)?);
-            self.messages.push((message.clone(), digest));
+            let text = serde_json::to_vec(&value)?;
+            let seen = Seen {
+                digest: recode_ffi::sha256(&text),
+                bytes: text.len() as u64,
+            };
+            self.messages.push((message.clone(), seen));
         }
         Ok(())
+    }
+
+    /// The messages of the last request.
+    pub(crate) fn messages(&self) -> &[(Message, Seen)] {
+        &self.messages
+    }
+
+    /// The hash of everything else in it.
+    pub(crate) fn rest(&self) -> Option<&Digest> {
+        self.rest.as_ref().map(|(_, digest)| digest)
     }
 }
 

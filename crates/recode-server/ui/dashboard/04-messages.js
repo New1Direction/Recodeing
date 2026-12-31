@@ -351,6 +351,19 @@ function scrollIfFollowing(follow) {
   if (follow) ui.timeline.scrollTop = ui.timeline.scrollHeight;
 }
 
+/** Says in `at` when something was written: the time, with the day when that is not today. Nothing when nobody knows. */
+function timeOf(ms, at = document.createElement("time")) {
+  at.className = "entry-time";
+  at.textContent = at.title = "";
+  if (!Number.isSafeInteger(ms) || ms <= 0) return at;
+  const when = new Date(ms);
+  const clock = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const isToday = when.toDateString() === new Date().toDateString();
+  at.textContent = isToday ? clock : `${when.toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock}`;
+  at.title = when.toLocaleString();
+  return at;
+}
+
 function createEntryElement(kind, title, tag, text, detail, options = {}) {
   ui["empty-state"].hidden = true;
   const row = document.createElement("article");
@@ -475,12 +488,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     editBtn.textContent = "Edit";
     editBtn.title = "Load prompt into composer to edit and resend";
     editBtn.addEventListener("click", () => {
-      if (!ui.prompt) return;
-      ui.prompt.value = String(text);
-      syncBangShellState();
-      syncPromptRows();
-      ui.prompt.focus();
-      ui.prompt.setSelectionRange(ui.prompt.value.length, ui.prompt.value.length);
+      putInBox(String(text));
     });
     footer.append(copyBtn, editBtn);
     body.append(footer);
@@ -509,7 +517,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
       const promptText = prev?.dataset?.userPrompt || "";
       if (!promptText) return;
       if (!active) void submitPromptText(promptText);
-      else if (ui.prompt) { ui.prompt.value = promptText; syncPromptRows(); ui.prompt.focus(); }
+      else putInBox(promptText);
     });
     const forkBtn = document.createElement("button");
     forkBtn.type = "button";
@@ -523,10 +531,7 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     reportBtn.textContent = "Report a mistake";
     reportBtn.title = "Keep a note of what was wrong with this reply";
     reportBtn.addEventListener("click", () => void reportMistake(row));
-    const timeSpan = document.createElement("span");
-    timeSpan.className = "entry-time";
-    timeSpan.textContent = "just now";
-    footer.append(copyBtn, retryBtn, forkBtn, reportBtn, timeSpan);
+    footer.append(copyBtn, retryBtn, forkBtn, reportBtn, timeOf("at" in options ? options.at : Date.now()));
     body.append(footer);
   }
 

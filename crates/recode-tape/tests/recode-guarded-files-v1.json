@@ -19,5 +19,12 @@
     {"name": "One more template of an environment file", "rust": "allow", "solo": "refuse", "why": "Solo takes .env.example, .env.sample and .env.template for templates, not .env.dist.", "paths": [".env.dist"]},
     {"name": "The rest of a .git folder, and a file that says where one is", "rust": "refuse", "solo": "refuse", "paths": [".git/HEAD", ".git/commondir", ".git/config.worktree", ".git/worktrees/w/gitdir", ".git/modules/lib/HEAD", "vendor/lib/.git/info/exclude", "sub/.GIT/HEAD", ".git", "vendor/lib/.git"]},
     {"name": "Solo's own settings and hooks", "rust": "allow", "solo": "refuse", "why": "They decide what Solo may run. Rust does not know these files.", "paths": ["{config}/solo/solo.json", "{config}/solo/hooks.json"]}
+  ],
+  "home_note": "Only when the project is the home folder, or holds it: from any other project the file tools do not get to these. The folders of browsers and password managers are more than are named here.",
+  "home_cases": [
+    {"name": "What the system starts by itself", "rust": "refuse", "solo": "refuse", "paths": ["~/Library/LaunchAgents/me.plist", "~/.config/autostart/me.desktop", "~/.config/systemd/user/me.service", "~/.local/share/systemd/user/me.service", "~/.config/environment.d/me.conf", "~/.xprofile"]},
+    {"name": "Browser profiles", "rust": "refuse", "solo": "refuse", "paths": ["~/Library/Application Support/Google/Chrome/Default/Cookies", "~/Library/Application Support/Firefox/Profiles/me/logins.json", "~/Library/Application Support/Microsoft Edge/Default/Login Data", "~/Library/Safari/History.db", "~/Library/Cookies/Cookies.binarycookies", "~/.mozilla/firefox/me/logins.json", "~/.config/google-chrome/Default/Cookies", "~/.config/google-chrome-beta/Default/Cookies", "~/.config/chromium/Default/Cookies", "~/snap/firefox/common/.mozilla/firefox/me/logins.json", "~/.var/app/org.mozilla.firefox/x"]},
+    {"name": "Password stores", "rust": "refuse", "solo": "refuse", "paths": ["~/Library/Keychains/login.keychain-db", "~/Library/Application Support/Bitwarden/data.json", "~/.password-store/me.gpg", "~/.local/share/keyrings/login.keyring", "~/.config/keepassxc/keepassxc.ini", "~/.config/op/config"]},
+    {"name": "The person's other files, and settings that hold no keys", "rust": "allow", "solo": "allow", "paths": ["~/Documents/letter.txt", "~/code/app/src/main.rs", "~/.vimrc", "~/.config/editor/init.lua", "~/Library/Preferences/x.plist", "~/snap/notes/x", "~/code/Library/Keychains/x"]}
   ]
 }

@@ -82,10 +82,11 @@ async fn a_folder_of_a_repository_gets_no_repository_of_its_own() {
 
 /// The name would be on everything that the person commits there later.
 #[tokio::test]
-async fn a_repository_that_a_bakeoff_makes_does_not_commit_under_the_name_of_recodeing() {
+async fn a_repository_that_a_bakeoff_commits_to_does_not_commit_under_the_name_of_recodeing() {
     let project = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("page.txt"), "old\n").unwrap();
+    git(project.path(), &["init", "-q"]);
 
     let base = ensure_git_base_sha(project.path(), work.path(), "bake_new").await;
 

@@ -1,4 +1,10 @@
-/* Home panels (panels.js): the row under Home's own cards. */
+/* Home panels (panels.js), between what is in progress and the lists. Without any there is only the offer to make one,
+   at the foot of Home. */
+.home-panels:has(> .home-panels-note[hidden]):has(> .home-panels-offers:empty):has(> .home-panels-grid:empty),
+.home-panels:has(:is(.home-panel, .home-panel-offer)) ~ .is-rest .home-new-panel {
+  display: none;
+}
+
 .home-panels {
   width: 100%;
   max-width: 680px;
@@ -18,6 +24,10 @@
 }
 
 #home-view > .rebot-shell.is-rest {
+  margin-top: 30px;
+}
+
+#home-view > .home-panels:has(:is(.home-panel, .home-panel-offer)) ~ .rebot-shell.is-rest {
   margin-top: 0;
 }
 

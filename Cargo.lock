@@ -2929,6 +2929,7 @@ dependencies = [
  "hex",
  "ignore",
  "recode-core",
+ "recode-debugger",
  "recode-ext",
  "recode-ffi",
  "recode-gate",
@@ -2981,6 +2982,24 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio-util",
+]
+
+[[package]]
+name = "recode-debugger"
+version = "1.36.0"
+dependencies = [
+ "hex",
+ "recode-core",
+ "recode-ext",
+ "recode-ffi",
+ "recode-store",
+ "recode-tape",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3154,6 +3173,7 @@ dependencies = [
  "hex",
  "recode-bots",
  "recode-core",
+ "recode-debugger",
  "recode-decider",
  "recode-ext",
  "recode-ffi",

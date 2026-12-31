@@ -46,7 +46,7 @@
     <script src="/appearance-sections.js" defer></script>
     <script src="/appearance-hover-panel.js" defer></script>
     <script src="/rc-icons.js" defer></script>
-    <script src="/models-panel.js" defer></script>
+    <script src="/dropdown.js" defer></script><script src="/models-panel.js" defer></script>
     <script src="/provider-connect.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
@@ -73,7 +73,6 @@
     <script src="/project-tools.js" defer></script>
     <script src="/rebot-home.js" defer></script>
     <script src="/agent-ready.js" defer></script>
-    <script src="/file-tour.js" defer></script>
     <script src="/orb-fleet.js" defer></script>
     <script src="/multiplayer.js" defer></script>
     <script src="/preview-origin.js" defer></script>
@@ -90,7 +89,7 @@
     <script src="/home-quickstart.js" defer></script>
     <script src="/business-starters.js" defer></script>
     <script src="/experience-mode.js" defer></script>
-    <script src="/studio-hub.js" defer></script><script src="/plugins.js" defer></script><script src="/coop-browser.js" defer></script><script src="/coordinator.js" defer></script><script src="/voice-orb.js" defer></script>
+    <script src="/studio-hub.js" defer></script><script src="/coop-browser.js" defer></script><script src="/coordinator.js" defer></script><script src="/voice-orb.js" defer></script>
     <script src="/state-files.js" defer></script>
   </head>
   <body>
@@ -105,28 +104,22 @@
           <span class="brand-logo" aria-hidden="true">
             <img class="brand-orb-img" src="/orb.png" width="28" height="28" alt="" />
           </span>
-          <span class="brand-text">Recodeing<small id="brand-subtitle">Local</small></span>
+          <span class="brand-text">Recodeing<small id="brand-subtitle" hidden>Local</small></span>
         </div>
 
-        <button
-          type="button"
-          class="rail-cmdk-btn"
-          id="rail-cmdk-btn"
-          title="Search commands and panes (⌘K)"
-        >
-          <span>Search…</span>
-          <kbd>⌘K</kbd>
-        </button>
 
-        <button
-          type="button"
-          class="rail-new-chat-btn"
-          id="rail-new-chat-btn"
-          title="Start a fresh conversation"
-        >
-          <svg class="rail-glyph rail-new-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
-          <span>New Conversation</span>
-        </button>
+
+        <div class="rail-start">
+          <button type="button" class="rail-item" id="rail-new-chat-btn" title="Start a new chat">
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
+            <span>New chat</span>
+          </button>
+          <button type="button" class="rail-item" id="rail-cmdk-btn" title="Search chats, files and actions (⌘K)">
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+            <span>Search</span>
+            <kbd>⌘K</kbd>
+          </button>
+        </div>
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <button
@@ -137,12 +130,28 @@
             aria-selected="false"
             aria-controls="home-view"
             aria-label="Home"
-            title="Home: what needs you, running work, preview links and always-on apps"
+            title="What needs you, what is running and your last chats"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5L12 4.5l7.5 6v8a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.5 20v-6h5v6"/></svg>
             <span>Home</span>
             <span class="rail-count-badge" id="rail-home-badge" hidden>0</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-board"
+            role="tab"
+            aria-selected="false"
+            aria-controls="board-view"
+            aria-label="Board"
+            title="Everything that runs on its own, and what waits for you"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1"/><rect x="9.5" y="4.5" width="5" height="11" rx="1"/><rect x="15.5" y="4.5" width="5" height="13" rx="1"/></svg>
+            <span>Board</span>
+            <span class="rail-count-badge" id="rail-board-badge" hidden>0</span>
+          </button>
+          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
 
           <button
             type="button"
@@ -166,7 +175,7 @@
             aria-selected="false"
             aria-controls="bots-view"
             aria-label="Bots"
-            title="Projects and settings"
+            title="Agents that keep working on a project"
             hidden
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9.5 12.5v1.5M14.5 12.5v1.5M3 12.5v2.5M21 12.5v2.5"/></svg>
@@ -208,11 +217,11 @@
               role="tab"
               aria-selected="false"
               aria-controls="walkaway-view"
-              aria-label="Background Runs"
-              title="Background Runs: parallel isolated git worktrees with hard spend caps &amp; Proof Cards"
+              aria-label="Background runs"
+              title="Work that goes on while you do something else"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.3 6.3 0 0 0 9.7 9.7z"/></svg>
-              <span>Background Runs</span>
+              <span>Background runs</span>
               <span class="rail-count-badge" id="rail-walkaway-badge" hidden>0</span>
             </button>
             <button
@@ -223,7 +232,7 @@
               aria-selected="false"
               aria-controls="swarms-view"
               aria-label="Swarms"
-              title="Swarms: multi-agent board, roster &amp; live graph"
+              title="Several agents on one task"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12,4.4 15.6,6.5 15.6,10.7 12,12.8 8.4,10.7 8.4,6.5" fill="currentColor" fill-opacity="0.18"/><polygon points="8.4,10.7 12,12.8 12,17 8.4,19.1 4.8,17 4.8,12.8"/><polygon points="15.6,10.7 19.2,12.8 19.2,17 15.6,19.1 12,17 12,12.8"/><circle cx="12" cy="12.8" r="1.4" fill="currentColor" stroke="none"/></svg>
               <span>Swarms</span>
@@ -238,10 +247,24 @@
               aria-selected="false"
               aria-controls="pressings-view"
               aria-label="Pressings"
-              title="Pressings: pages agents publish"
+              title="Pages that agents published for you"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="15" rx="2"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>
               <span>Pressings</span>
+            </button>
+
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-plugins"
+              role="tab"
+              aria-selected="false"
+              aria-controls="plugins-view"
+              aria-label="Plugins"
+              title="Small apps, each with only the rights you give it"
+            >
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></svg>
+              <span>Plugins</span>
             </button>
 
             <button
@@ -251,11 +274,11 @@
               role="tab"
               aria-selected="false"
               aria-controls="swarm-view"
-              aria-label="Rules &amp; Tools (Swarm)"
-              title="Rules &amp; Tools"
+              aria-label="Rules and tools"
+              title="AGENTS.md, skills, tools and which model does what"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h9.5M18.5 7.5H20M4 16.5h2.5M11.5 16.5H20"/><circle cx="16" cy="7.5" r="2.3"/><circle cx="9" cy="16.5" r="2.3"/></svg>
-              <span>Rules &amp; Tools</span>
+              <span>Rules and tools</span>
             </button>
 
             <button
@@ -279,7 +302,7 @@
               role="tab"
               aria-selected="false"
               aria-controls="field-view"
-              aria-label="Browser (Field)"
+              aria-label="Browser"
               title="Browser"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.800 2.600 2.800 14.400 0 17M12 3.5c-2.800 2.600-2.800 14.400 0 17"/></svg>
@@ -293,7 +316,7 @@
               role="tab"
               aria-selected="false"
               aria-controls="cli-view"
-              aria-label="Claude &amp; Codex CLI"
+              aria-label="CLI"
               title="CLI"
             >
               <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9.5l3 2.5-3 2.5M13 14.5h3.5"/></svg>
@@ -302,33 +325,18 @@
 
             <button
               type="button"
-              class="rail-labs-toggle"
-              id="rail-labs-toggle"
-              aria-expanded="false"
-              aria-controls="rail-labs-list"
+              class="rail-item"
+              id="nav-labs"
+              role="tab"
+              aria-selected="false"
+              aria-controls="labs-view"
+              aria-label="Labs"
+              title="Labs"
             >
-              <svg class="rail-glyph rail-labs-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
+              <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.800l-4.700 8.3A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.700-2.900L14 9.3V3.5"/><path d="M7.600 15h8.800"/></svg>
               <span>Labs</span>
-              <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
-              <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
+              <span class="rail-unread-dot" id="rail-labs-unread" title="An automation has run" hidden></span>
             </button>
-
-            <div class="rail-labs-list" id="rail-labs-list" hidden>
-              <button
-                type="button"
-                class="rail-item"
-                id="nav-labs"
-                role="tab"
-                aria-selected="false"
-                aria-controls="labs-view"
-                aria-label="Arena &amp; Automations"
-                title="Arena &amp; Automations"
-              >
-                <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1.5a3 3 0 0 0 3 3M16 6h3v1.5a3 3 0 0 1-3 3"/><path d="M12 13.5V19M8.500 19.5h7"/></svg>
-                <span>Arena &amp; Automations</span>
-              </button>
-
-            </div>
           </div>
 
           <button
@@ -338,43 +346,58 @@
             role="tab"
             aria-selected="false"
             aria-controls="saved-sessions-view"
-            aria-label="Saved sessions"
+            aria-label="History"
             title="History"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
             <span>History</span>
-            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
           </button>
-          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
           <div class="rail-convs-list" id="rail-convs-list" hidden></div>
         </nav>
 
-        <button
-          type="button"
-          class="rail-guard-pill rail-vault-pill"
-          id="vault-trigger"
-          aria-haspopup="dialog"
-          aria-expanded="false"
-          title="Saved sessions: auto-save conversations and export them as a redacted .zip"
-        >
-          <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M3 4.5h18v3H3z"/><path d="M9.5 12h5"/></svg>
-          <span id="vault-label">Saved sessions</span>
-          <span class="vault-pill-state" id="vault-pill-state">Off</span>
-        </button>
 
-        <button
-          type="button"
-          class="rail-guard-pill"
-          id="perm-trigger"
-          aria-haspopup="dialog"
-          aria-expanded="false"
-          title="Click to switch permission level (Guarded Ask, Workspace Auto, or Full Access)"
-        >
-          <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.800v5.2c0 4.3-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.3z"/></svg>
-          <span id="perm-label">Workspace Auto</span>
-        </button>
 
         <div class="rail-footer">
+          <button
+            type="button"
+            class="rail-item"
+            id="models-trigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            title="Connect plans and keys, and choose models"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="2" /><rect x="4" y="13.5" width="16" height="6" rx="2" /><path d="M8 7.5h.01M8 16.5h.01" /></svg>
+            <span>Models</span>
+          </button>
+          <button
+            type="button"
+            class="button icon-btn"
+            id="theme-trigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-label="Appearance"
+            title="Appearance"
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
+                <path d="M10 2.7a7.3 7.3 0 1 0 0 14.6c1.2 0 1.9-.7 1.9-1.6 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.1 0-.9.7-1.5 1.7-1.5h1.8a3.2 3.2 0 0 0 3.2-3.2c0-3.4-3.4-5.9-7.7-5.9z" fill="currentColor" fill-opacity="0.14" />
+                <circle cx="6.7" cy="9.2" r="1" fill="currentColor" />
+                <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
+                <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
+              </svg>
+          </button>
+          <button
+            type="button"
+            class="button icon-btn"
+            id="shortcuts-trigger"
+            aria-haspopup="dialog"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" />
+                <path d="M8.1 7.6a2 2 0 0 1 3.7.8c0 1.4-1.8 1.8-1.8 3.1M10 14.3h.01" />
+              </svg>
+          </button>
           <span class="connection" id="connection"
             ><span class="status-dot" aria-hidden="true"></span
             ><span id="connection-text">Connecting</span></span
@@ -438,7 +461,7 @@
               type="button"
               aria-haspopup="dialog"
               aria-expanded="false"
-              title="Switch project workspace folder"
+              title="Open another folder"
             >
               <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                 <path d="M2.8 5.2h4.7l1.8 1.9h7.9v8.2a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4V5.2z" fill="currentColor" fill-opacity="0.14" />
@@ -447,7 +470,7 @@
             </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state is-idle" id="state">Starting</span>
-            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open parallel background worktree runs">Background Runs</button>
+            <button type="button" class="wa-topbar-hud" id="wa-topbar-hud" hidden title="Open the background runs">Background runs</button>
                 <span
                   class="session-state live-ui-pill"
                   id="live-ui-pill"
@@ -464,7 +487,7 @@
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded="false"
-                title="Open a workspace tab side-by-side (⌘\)"
+                title="Open a second screen beside this one (⌘\)"
               >
                 <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                   <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
@@ -476,7 +499,7 @@
                 class="split-menu"
                 id="split-menu"
                 role="menu"
-                aria-label="Split workspace side-by-side"
+                aria-label="Open a second screen beside this one"
                 hidden
               >
                 <button
@@ -485,8 +508,8 @@
                   role="menuitem"
                   data-split-target="files"
                 >
-                  <strong>Files &amp; Editor</strong>
-                  <span>Browse and edit files side-by-side</span>
+                  <strong>Files</strong>
+                  <span>Browse and edit files next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -494,8 +517,8 @@
                   role="menuitem"
                   data-split-target="field"
                 >
-                  <strong>Live Browser</strong>
-                  <span>Open a live preview alongside chat</span>
+                  <strong>Browser</strong>
+                  <span>A page that you and the agent can use, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -503,8 +526,8 @@
                   role="menuitem"
                   data-split-target="sandbox"
                 >
-                  <strong>Sandbox Terminal</strong>
-                  <span>Run isolated Linux commands side-by-side</span>
+                  <strong>Sandbox</strong>
+                  <span>A Linux machine in this page, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -513,7 +536,7 @@
                   data-split-target="swarms"
                 >
                   <strong>Swarms</strong>
-                  <span>Multi-agent board, roster &amp; live graph beside chat</span>
+                  <span>Agents working side by side, next to the chat</span>
                 </button>
                 <button
                   type="button"
@@ -523,8 +546,8 @@
                   data-split-target="swap"
                   hidden
                 >
-                  <strong>Swap left / right</strong>
-                  <span>Flip primary and split panes</span>
+                  <strong>Swap sides</strong>
+                  <span>The chat on the other side</span>
                 </button>
                 <button
                   type="button"
@@ -534,8 +557,8 @@
                   data-split-target="off"
                   hidden
                 >
-                  <strong>Close split pane</strong>
-                  <span>Return to single full-width workspace</span>
+                  <strong>Close the split view</strong>
+                  <span>Back to one screen</span>
                 </button>
               </div>
             </div>
@@ -545,69 +568,26 @@
               type="button"
               aria-haspopup="dialog"
               aria-expanded="false"
-              title="Review uncommitted diffs, revert files & restore checkpoints"
+              title="See what changed, and take it back"
             >
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 3.6v6.8M6.6 7h6.8M6.6 15.6h6.8" />
+              </svg>
               <span>Changes</span>
               <span class="changes-badge" id="changes-count-badge" hidden>0</span>
             </button>
             <button
-              class="button quiet theme-trigger"
-              id="models-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              title="Connect Claude, OpenAI, OpenRouter, custom models & mixed sub-agents"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
-                <rect x="3" y="3.5" width="14" height="5.2" rx="1.8" fill="currentColor" fill-opacity="0.14" />
-                <rect x="3" y="11.3" width="14" height="5.2" rx="1.8" />
-                <circle cx="6.2" cy="6.1" r=".8" fill="currentColor" />
-                <circle cx="6.2" cy="13.9" r=".8" fill="currentColor" />
-              </svg>
-              <span>Models</span>
-            </button>
-            <button
-              class="button quiet icon-btn theme-trigger"
-              id="theme-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-label="Themes, typography & mods"
-              title="Themes, typography & mods"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
-                <path d="M10 2.7a7.3 7.3 0 1 0 0 14.6c1.2 0 1.9-.7 1.9-1.6 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.1 0-.9.7-1.5 1.7-1.5h1.8a3.2 3.2 0 0 0 3.2-3.2c0-3.4-3.4-5.9-7.7-5.9z" fill="currentColor" fill-opacity="0.14" />
-                <circle cx="6.7" cy="9.2" r="1" fill="currentColor" />
-                <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
-                <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
-              </svg>
-            </button>
-            <button
-              class="button quiet icon-btn"
-              id="shortcuts-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-label="Keyboard shortcuts & quick guide"
-              title="Keyboard shortcuts & quick guide (?)"
-            >
-              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="10" cy="10" r="7.5" />
-                <path d="M8.1 7.6a2 2 0 0 1 3.7.8c0 1.4-1.8 1.8-1.8 3.1M10 14.3h.01" />
-              </svg>
-            </button>
-            <button
-              class="button quiet"
+              class="button icon-btn"
               id="inspector-toggle"
               type="button"
               aria-expanded="false"
-              title="Show or hide session details drawer"
+              aria-label="Details of this chat"
+              title="Details of this chat"
             >
               <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                 <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
                 <path d="M12.4 3.8v12.4" />
               </svg>
-              <span>Details</span>
             </button>
           </div>
         </header>
@@ -621,25 +601,25 @@
                   type="button"
                   class="button quiet tiny"
                   id="split-equal-btn"
-                  title="Reset split panes to 50 / 50"
+                  title="Make both sides the same width"
                 >
-                  50/50
+                  Same width
                 </button>
                 <button
                   type="button"
                   class="button quiet tiny"
                   id="split-swap-btn"
-                  title="Swap left and right panes"
+                  title="The chat on the other side"
                 >
-                  Swap
+                  Swap sides
                 </button>
                 <button
                   type="button"
                   class="button quiet tiny"
                   id="split-close-btn"
-                  title="Close split pane (⌘\)"
+                  title="Close the split view (⌘\)"
                 >
-                  ✕ Close
+                  Close
                 </button>
               </div>
             </div>
@@ -694,46 +674,8 @@
               <section class="demo-note" id="demo-note" hidden>
                 <strong>Demo mode</strong>
                 <p>
-                  No AI provider is contacted. Scripted multi-file Git showcase — click “Build TTL cache &amp; rate limiter” to try it.
+                  No AI provider is contacted. The answers are a script with several files: click “Build TTL cache &amp; rate limiter” to see it.
                 </p>
-              </section>
-
-              <section
-                class="review-card"
-                id="question"
-                aria-label="Decision required"
-                aria-live="polite"
-                hidden
-              >
-                <div class="review-header">
-                  <span class="review-icon" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" >
-                      <path d="M10 2.5L16.2 5v4.8c0 3.9-2.6 6.7-6.2 7.8C6.4 16.5 3.8 13.7 3.8 9.8V5L10 2.5z" fill="currentColor" fill-opacity="0.16" />
-                      <path d="M10 7.5v3.5M10 13.8h.01" />
-                    </svg>
-                  </span>
-                  <div>
-                    <span class="eyebrow" id="question-kind"
-                      >DECISION REQUIRED</span
-                    >
-                    <h2 id="question-title"></h2>
-                  </div>
-                </div>
-                <pre id="question-detail" class="review-detail" hidden></pre>
-                <p class="review-hint" id="question-hint"></p>
-                <div class="review-actions" id="question-options"></div>
-                <form class="other-answer" id="other-answer" hidden>
-                  <label for="other-value">Another answer</label>
-                  <div>
-                    <input
-                      id="other-value"
-                      maxlength="2048"
-                      autocomplete="off"
-                    /><button class="button secondary" type="submit">
-                      Answer
-                    </button>
-                  </div>
-                </form>
               </section>
 
               <details
@@ -751,8 +693,8 @@
                         <path d="M7.2 10.2l2 2 3.8-4" />
                       </svg>
                     </span>
-                    <span>Latest turn:</span>
-                    <strong id="receipt-status">Outcome unknown</strong>
+                    <span>Last answer:</span>
+                    <strong id="receipt-status">Unknown how it ended</strong>
                   </div>
                   <button type="button" class="button primary btn-xs" id="receipt-preview" hidden>
                     Open preview
@@ -805,18 +747,13 @@
                     </p>
                     <div class="main-chat-card" id="main-chat-card" hidden>
                       <div class="main-chat-info">
-                        <strong>Previous session</strong>
-                        <small id="main-chat-meta">Latest continuous conversation in this workspace</small>
+                        <strong>Go on with your last chat</strong>
+                        <small id="main-chat-meta"></small>
                       </div>
-                      <div class="main-chat-controls">
-                        <label class="main-chat-auto" for="main-chat-auto-toggle">
-                          <input type="checkbox" id="main-chat-auto-toggle" />
-                          <span>Auto-resume</span>
-                        </label>
-                        <button type="button" class="button secondary btn-xs" id="main-chat-resume-btn">
-                          Resume →
-                        </button>
-                      </div>
+                      <label class="tick" title="Open the last chat whenever Recodeing starts"><input type="checkbox" id="main-chat-auto-toggle" /> At every start</label>
+                      <button type="button" class="button secondary" id="main-chat-resume-btn">
+                        Open
+                      </button>
                     </div>
                     <div class="suggestions" id="suggestions">
                       <button
@@ -824,14 +761,21 @@
                         class="suggestion"
                         data-prompt="Explain the structure of this project."
                       >
-                        Explore codebase
+                        Explain this project
+                      </button>
+                      <button
+                        type="button"
+                        class="suggestion"
+                        data-prompt="Run the tests of this project, find out why any of them fail, and fix that."
+                      >
+                        Run the tests and fix what fails
                       </button>
                       <button
                         type="button"
                         class="suggestion"
                         data-prompt="Review this project and suggest the most valuable next improvement."
                       >
-                        Suggest next step
+                        Suggest what to do next
                       </button>
                     </div>
                     <div class="onboarding-card" id="onboarding-card" hidden>
@@ -859,6 +803,29 @@
                 </div>
               </div>
 
+              <section class="review-card" id="question" aria-label="The agent asks" aria-live="polite" hidden>
+                <h2 id="question-title"></h2>
+                <pre id="question-detail" class="review-detail" hidden></pre>
+                <p class="review-hint" id="question-hint"></p>
+                <div class="review-foot">
+                  <div class="review-actions" id="question-options"></div>
+                  <button type="button" class="pill-btn" id="question-ways" title="Choose what the agent may do without asking" hidden>
+                    Ask less often…
+                  </button>
+                  <form class="other-answer" id="other-answer" hidden>
+                    <input
+                      id="other-value"
+                      maxlength="2048"
+                      autocomplete="off"
+                      placeholder="Another answer"
+                      aria-label="Another answer"
+                    /><button class="button secondary" type="submit">
+                      Answer
+                    </button>
+                  </form>
+                </div>
+              </section>
+
               <section
                 class="editor-context"
                 id="editor-context"
@@ -867,7 +834,7 @@
               >
                 <div class="editor-context-heading">
                   <div>
-                    <span class="eyebrow">FROM YOUR EDITOR</span>
+                    <span class="eyebrow">From your editor</span>
                     <h2 id="editor-path"></h2>
                   </div>
                   <button type="button" class="button quiet" id="editor-dismiss">
@@ -908,6 +875,7 @@
                 title="Unplugged mode's meter after the last step: the same line the model reads"
                 hidden
               ></p>
+              <p class="saved-takes-empty" id="folder-notice" hidden></p>
               <form class="composer" id="composer">
                 <div
                   class="slash-palette"
@@ -920,20 +888,20 @@
                   class="slash-palette at-palette"
                   id="at-palette"
                   role="listbox"
-                  aria-label="Mention workspace files"
+                  aria-label="Files to mention"
                   hidden
                 ></div>
                 <div class="composer-attachments" id="composer-attachments" hidden></div>
                 <div class="composer-bang-pill" id="composer-bang-pill" hidden>
-                  ! Shell · runs locally (Enter to execute)
+                  A command of your shell: Enter runs it on this computer
                 </div>
                 <div class="composer-ralph-pill" id="composer-ralph-pill" hidden>
                   <span id="composer-ralph-label">Ralph 1/5</span>
                   <button type="button" class="button quiet tiny" id="composer-ralph-stop-btn">Stop loop</button>
                 </div>
                 <div class="composer-offline-bar" id="composer-offline-bar" hidden>
-                  <span id="composer-offline-msg">Session link expired or missing.</span>
-                  <button type="button" class="button quiet tiny" id="composer-browser-os-btn">Use Browser OS</button>
+                  <span id="composer-offline-msg">This page has no session.</span>
+                  <button type="button" class="button quiet tiny" id="composer-browser-os-btn">Work in the browser</button>
                 </div>
                 <textarea
                   id="prompt"
@@ -1022,7 +990,7 @@
                     </p>
                   </button>
                   <div class="orch-menu-divider" role="separator"></div>
-                  <div class="orch-menu-title">Model orchestration</div>
+                  <div class="orch-menu-title">Two models together</div>
                   <button
                     type="button"
                     class="orch-pair-choice"
@@ -1032,11 +1000,10 @@
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Opus 5.5 + Gemini 4 Neon</strong>
-                      <span>SOTA</span>
+                      <strong>Opus + Gemini Neon</strong>
                     </div>
                     <p>
-                      Opus 5.5 leads · Neon helps, steps in when stuck, and
+                      Opus leads. Neon helps, steps in when it is stuck, and
                       reviews the changes.
                     </p>
                   </button>
@@ -1049,11 +1016,10 @@
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Gemini 4 Neon + Opus 5.5</strong>
-                      <span>SOTA</span>
+                      <strong>Gemini Neon + Opus</strong>
                     </div>
                     <p>
-                      Gemini 4 Neon leads · Opus 5.5 helps, steps in when stuck,
+                      Gemini Neon leads. Opus helps, steps in when it is stuck,
                       and reviews the changes.
                     </p>
                   </button>
@@ -1062,7 +1028,7 @@
                     class="orch-config-btn"
                     id="orch-open-models"
                   >
-                    Mix lead &amp; helper models →
+                    Choose other models
                   </button>
                 </div>
 
@@ -1073,7 +1039,7 @@
                   aria-label="Select effort"
                   hidden
                 >
-                  <div class="orch-menu-title">Effort: how hard the model thinks on each step</div>
+                  <div class="orch-menu-title">How hard the model thinks</div>
                   <button
                     type="button"
                     class="orch-choice"
@@ -1173,15 +1139,9 @@
                     Time limit, minutes
                     <input type="number" id="keep-rolling-min" min="1" max="1440" value="120" />
                   </label>
-                  <label class="keep-rolling-field keep-rolling-field-check">
-                    <input type="checkbox" id="keep-rolling-lock-tests" />
-                    <span>Lock existing tests (SHA-256 anti-tamper)</span>
-                  </label>
-                  <label class="keep-rolling-field keep-rolling-field-check">
-                    <input type="checkbox" id="keep-rolling-sandboxed" />
-                    <span>Run check inside OS sandbox booth</span>
-                  </label>
-                  <p class="keep-rolling-hint">Unchecked checks run as you outside the sandbox.</p>
+                  <label class="tick" title="The run fails when a test that was there is changed"><input type="checkbox" id="keep-rolling-lock-tests" /> The tests that are there stay as they are</label>
+                  <label class="tick"><input type="checkbox" id="keep-rolling-sandboxed" /> Run the check in the sandbox</label>
+                  <p class="keep-rolling-hint">Otherwise the check runs with your permissions, outside the sandbox.</p>
                   <div class="keep-rolling-actions">
                     <button type="button" class="button quiet tiny" id="keep-rolling-off" hidden>
                       Turn off
@@ -1190,18 +1150,55 @@
                   </div>
                 </div>
 
+                <div class="orch-menu plus-menu" id="composer-plus-menu" role="menu" aria-label="Add to the message" hidden>
+                  <button type="button" class="plus-choice" id="composer-attach-btn" role="menuitem" title="You can also paste or drop one">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.4" /><path d="m5 17 4.5-4 3 2.5L16 12l4 4" /></svg>
+                    <span>Attach a picture</span>
+                    <kbd>⌘V</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-at-btn" role="menuitem" title="Choose a file of this folder">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4h7L18 8.5V20H6.5zM13.5 4v4.5H18" /></svg>
+                    <span>Mention a file</span>
+                    <kbd>@</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-slash-btn" role="menuitem" title="Everything Recodeing can be told with a slash">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5 9.5 19" /></svg>
+                    <span>Run a command</span>
+                    <kbd>/</kbd>
+                  </button>
+                  <button type="button" class="plus-choice" id="composer-keep-rolling" role="menuitem" title="Runs your check after each reply, and goes on while it fails">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v3.5h-3.5" /></svg>
+                    <span>Keep going until a check passes</span>
+                  </button>
+                </div>
+
                 <div class="compose-bottom">
                   <div class="compose-controls">
                     <button
                       type="button"
                       class="pill-btn attach-pill"
-                      id="composer-attach-btn"
-                      aria-label="Attach screenshot or image"
-                      title="Attach image (⌘V or drag & drop)"
+                      id="composer-plus-btn"
+                      aria-haspopup="menu"
+                      aria-expanded="false"
+                      aria-controls="composer-plus-menu"
+                      aria-label="Add to the message"
+                      title="Add a picture, a file or a command"
                     >
                       <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                         <path d="M10 4.2v11.6M4.2 10h11.6" />
                       </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn perm-pill"
+                      id="perm-trigger"
+                      aria-haspopup="dialog"
+                      aria-expanded="false"
+                      title="What the agent may do without asking"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 2.800v5.2c0 4.3-2.900 7.600-7 9-4.100-1.400-7-4.700-7-9V6.3z"/></svg>
+                      <span id="perm-label">This project</span>
+                      <svg class="caret-svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>
                     </button>
                     <div class="orch-wrap" id="orchestrator-wrap">
                       <button
@@ -1225,6 +1222,7 @@
                       aria-expanded="false"
                       title="Effort: the connection's default. Click to choose."
                     >
+                      <span class="pill-name">Effort</span>
                       <span id="effort-label">Auto</span>
                     </button>
                     <button
@@ -1247,37 +1245,6 @@
                     >
                       Unplugged
                     </button>
-                    <button
-                      type="button"
-                      class="pill-btn composer-quick-pill"
-                      id="composer-at-btn"
-                      aria-label="Mention workspace file"
-                      title="Mention workspace file (@)"
-                    >
-                      @
-                    </button>
-                    <button
-                      type="button"
-                      class="pill-btn composer-quick-pill"
-                      id="composer-slash-btn"
-                      aria-label="Browse slash commands"
-                      title="Browse slash commands (/)"
-                    >
-                      /
-                    </button>
-                    <button
-                      type="button"
-                      class="pill-btn mic-pill"
-                      id="composer-mic-btn"
-                      aria-label="Voice dictation"
-                      aria-pressed="false"
-                      title="Voice dictation (click to start/stop)"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="7" y="2.5" width="6" height="10" rx="3" />
-                        <path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5v2.5M7.5 18h5" />
-                      </svg>
-                    </button>
                     <input
                       type="file"
                       id="composer-file-input"
@@ -1286,12 +1253,6 @@
                       hidden
                     />
 
-                    <div class="model-switcher" id="model-switcher" hidden>
-                      <select
-                        id="model-select"
-                        aria-label="Provider and model"
-                      ></select>
-                    </div>
 
                     <select id="delivery" aria-label="Message delivery" hidden>
                       <option value="line_up">Queue</option>
@@ -1300,6 +1261,25 @@
                   </div>
 
                   <div class="compose-actions">
+                    <div class="model-switcher" id="model-switcher" hidden>
+                      <select
+                        id="model-select"
+                        aria-label="Provider and model"
+                      ></select>
+                    </div>
+                    <button
+                      type="button"
+                      class="pill-btn mic-pill"
+                      id="composer-mic-btn"
+                      aria-label="Dictate"
+                      aria-pressed="false"
+                      title="Speak instead of typing. Press again to stop"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="7" y="2.5" width="6" height="10" rx="3" />
+                        <path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5v2.5M7.5 18h5" />
+                      </svg>
+                    </button>
                     <span id="compose-hint" class="compose-hint"
                       >⌘/Ctrl+Enter</span
                     >
@@ -1324,8 +1304,8 @@
                       type="submit"
                       class="button primary composer-send-btn"
                       id="send"
-                      aria-label="Send task"
-                      title="Send (⌘/Ctrl+Enter)"
+                      aria-label="Send"
+                      title="Send (Enter)"
                       disabled
                     >
                       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
@@ -1338,7 +1318,109 @@
             </section>
 
             <section
-              class="bots-view"
+              class="conversation secondary-view is-wide"
+              id="board-view"
+              role="tabpanel"
+              aria-labelledby="board-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="board-title">Board</h1>
+                  <p>Everything that runs on its own, and what waits for you.</p>
+                </div>
+              </div>
+              <div class="models-banner" id="thread-feedback" role="status" hidden></div>
+              <div id="board-overview">
+                <div class="threads-composer" id="threads-panel">
+                  <input
+                    type="text"
+                    id="thread-prompt-input"
+                    class="threads-prompt-input"
+                    maxlength="2000"
+                    placeholder="What should be done? It works on its own and is tested before you see it."
+                    aria-label="What should be done?"
+                  />
+                  <textarea
+                    id="thread-batch-input"
+                    class="threads-batch-input"
+                    rows="4"
+                    maxlength="8000"
+                    placeholder="One task on each line, up to 8. They run at the same time."
+                    aria-label="Several tasks, one on each line"
+                    hidden
+                  ></textarea>
+                  <div class="threads-composer-bar">
+                    <div class="threads-composer-meta">
+                      <select id="thread-strategy-select" class="threads-strategy-select" aria-label="How it is tried">
+                        <option value="cascade" selected>A fast model first, then a stronger one</option>
+                        <option value="single">One try</option>
+                        <option value="best_of_n">Several tries, the best is kept</option>
+                      </select>
+                      <input
+                        type="text"
+                        id="thread-verify-input"
+                        class="threads-verify-input"
+                        maxlength="200"
+                        placeholder="Test command (found if empty)"
+                        aria-label="Test command"
+                      />
+                      <label class="threads-branch-field">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="4" cy="3.5" r="1.5" />
+                          <circle cx="4" cy="12.5" r="1.5" />
+                          <circle cx="12" cy="5.5" r="1.5" />
+                          <path d="M4 5v6M12 7a4 4 0 0 1-4 4H4" />
+                        </svg>
+                        <input
+                          type="text"
+                          id="thread-branch-input"
+                          class="threads-branch-input"
+                          maxlength="48"
+                          placeholder="Branch name"
+                          aria-label="Branch name, if you want your own"
+                        />
+                      </label>
+                      <label class="tick" title="Your own files stay as they are until you merge"><input type="checkbox" id="thread-worktree-toggle" checked /> In its own copy</label>
+                      <label class="tick"><input type="checkbox" id="thread-batch-toggle" /> Several tasks</label>
+                    </div>
+                    <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">Start</button>
+                  </div>
+                </div>
+                <div class="board-waiting" id="board-waiting"></div>
+                <div class="board-kinds" id="board-kinds" role="group" aria-label="What to show" hidden></div>
+                <div class="board-lanes" id="board-lanes"></div>
+              </div>
+              <div id="board-task" hidden>
+                <button type="button" class="button" id="board-back">Back to the board</button>
+                <div class="threads-list" id="threads-list"></div>
+                <div class="board-changes" id="board-changes"></div>
+              </div>
+            </section>
+
+            <section
+              class="conversation secondary-view is-wide"
+              id="plugins-view"
+              role="tabpanel"
+              aria-labelledby="plugins-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="plugins-title">Plugins</h1>
+                  <p>Small apps that agents make or you add. Each has only the rights that you give it.</p>
+                </div>
+                <form class="secondary-actions" id="plugins-add">
+                  <input type="text" id="plugins-folder" placeholder="Folder of a plugin" aria-label="Folder of a plugin" />
+                  <button type="submit" class="button">Add</button>
+                </form>
+              </div>
+              <div class="models-banner" id="plugins-problem" role="alert" hidden></div>
+              <div id="plugins-body"></div>
+            </section>
+
+            <section
+              class="secondary-view is-wide"
               id="bots-view"
               role="tabpanel"
               aria-labelledby="nav-bots"
@@ -1346,7 +1428,7 @@
             ></section>
 
             <section
-              class="swarms-view"
+              class="secondary-view is-wide"
               id="swarms-view"
               role="tabpanel"
               aria-labelledby="nav-swarms"
@@ -1354,7 +1436,7 @@
             ></section>
 
             <section
-              class="walkaway-view"
+              class="secondary-view is-wide"
               id="walkaway-view"
               role="tabpanel"
               aria-labelledby="nav-walkaway"
@@ -1362,7 +1444,7 @@
             ></section>
 
             <section
-              class="pressings-view"
+              class="secondary-view is-wide"
               id="pressings-view"
               role="tabpanel"
               aria-labelledby="nav-pressings"
@@ -1379,124 +1461,26 @@
               <div class="secondary-head">
                 <div>
                   <h1 id="saved-sessions-title">History</h1>
-                  <p>Resume a past conversation or start a new chat.</p>
+                  <p>Your past chats. Open one to go on with it.</p>
                 </div>
                 <div class="secondary-actions">
-                  <button
-                    type="button"
-                    class="button history-action-pill"
-                    id="saved-sessions-new"
-                  >
-                    + New chat
-                  </button>
-                  <button
-                    type="button"
-                    class="button history-ghost-btn"
-                    id="saved-sessions-refresh"
-                  >
-                    Refresh
-                  </button>
+                  <button type="button" class="button" id="history-export" aria-haspopup="dialog">Export chats</button>
+                  <button type="button" class="button" id="saved-sessions-new">New chat</button>
                 </div>
               </div>
-              <div class="threads-section" id="threads-panel">
-                <div class="threads-section-head">
-                  <div>
-                    <h3>Verified PR Inbox</h3>
-                    <p class="threads-section-sub">
-                      Speculative Cascade &amp; Best-of-N threads in isolated Git worktrees with deterministic test + diff hygiene gates.
-                    </p>
-                  </div>
-                  <span class="threads-count-pill" id="threads-count-badge">0 running · 0 total</span>
-                </div>
-                <div class="threads-composer">
-                  <input
-                    type="text"
-                    id="thread-prompt-input"
-                    class="threads-prompt-input"
-                    maxlength="2000"
-                    placeholder="Spawn a verified task (e.g. Fix parser edge case and run cargo test)"
-                    aria-label="Spawn a verified task"
-                  />
-                  <textarea
-                    id="thread-batch-input"
-                    class="threads-batch-input"
-                    rows="4"
-                    maxlength="8000"
-                    placeholder="Batch Queue: paste one task spec per line (up to 8 parallel isolated worktrees)…"
-                    aria-label="Batch task queue"
-                    hidden
-                  ></textarea>
-                  <div class="threads-composer-bar">
-                    <div class="threads-composer-meta">
-                      <select
-                        id="thread-strategy-select"
-                        class="threads-strategy-select"
-                        aria-label="Execution strategy"
-                      >
-                        <option value="cascade" selected>Cascade (Fast → Strong)</option>
-                        <option value="single">Single Pass</option>
-                        <option value="best_of_n">Best-of-N (Parallel)</option>
-                      </select>
-                      <input
-                        type="text"
-                        id="thread-verify-input"
-                        class="threads-verify-input"
-                        maxlength="200"
-                        placeholder="Verify cmd (auto-detect)"
-                        aria-label="Verification command"
-                      />
-                      <label class="threads-branch-field">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <circle cx="4" cy="3.5" r="1.5" />
-                          <circle cx="4" cy="12.5" r="1.5" />
-                          <circle cx="12" cy="5.5" r="1.5" />
-                          <path d="M4 5v6M12 7a4 4 0 0 1-4 4H4" />
-                        </svg>
-                        <input
-                          type="text"
-                          id="thread-branch-input"
-                          class="threads-branch-input"
-                          maxlength="48"
-                          placeholder="Branch slug"
-                          aria-label="Optional branch slug"
-                        />
-                      </label>
-                      <label class="threads-wt-pill">
-                        <input type="checkbox" id="thread-worktree-toggle" class="threads-wt-input" checked />
-                        <span class="threads-wt-dot" aria-hidden="true"></span>
-                        <span>Worktree</span>
-                      </label>
-                      <label class="threads-wt-pill">
-                        <input type="checkbox" id="thread-batch-toggle" class="threads-wt-input" />
-                        <span class="threads-wt-dot" aria-hidden="true"></span>
-                        <span>Batch</span>
-                      </label>
-                    </div>
-                    <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">
-                      Spawn Verified
-                    </button>
-                  </div>
-                </div>
-                <div class="threads-filter-bar" id="threads-filter-bar" role="tablist" aria-label="Filter verified threads">
-                  <button type="button" class="threads-filter-btn active" data-filter="all">All</button>
-                  <button type="button" class="threads-filter-btn" data-filter="verified">Verified Ready</button>
-                  <button type="button" class="threads-filter-btn" data-filter="running">Running</button>
-                  <button type="button" class="threads-filter-btn" data-filter="flagged">Flagged / Review</button>
-                  <button type="button" class="threads-filter-btn" data-filter="merged">Merged</button>
-                </div>
-                <div class="models-banner" id="thread-feedback" hidden></div>
-                <div class="threads-list" id="threads-list"></div>
+              <div class="history-find" role="search">
+                <input
+                  type="search"
+                  class="field-input"
+                  id="history-words"
+                  aria-label="Search in your chats"
+                  placeholder="Search in your chats: words, &quot;a phrase&quot; or /a pattern/"
+                  autocomplete="off"
+                />
+                <label class="tick"><input type="checkbox" id="history-everywhere" /> <span>All folders</span></label>
               </div>
-
-              <div class="saved-sessions-section">
-                <div class="saved-sessions-section-head">
-                  <span>Saved Sessions</span>
-                </div>
-                <ul
-                  id="saved-sessions-full-list"
-                  class="saved-sessions-full-list"
-                ></ul>
-              </div>
+              <p class="history-note" id="history-note" role="status" hidden></p>
+              <ul class="history-list" id="history-list"></ul>
             </section>
 
             <section
@@ -1508,12 +1492,12 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="swarm-title">Rules &amp; Tools</h1>
+                  <h1 id="swarm-title">Rules and tools</h1>
                   <p>
-                    Manage AGENTS.md, scoped rules, skills, toolbox scripts, and agent routing.
+                    What every agent in this folder is told, may use and has to pass.
                   </p>
                 </div>
-                <span class="session-state">Standby</span>
+                
               </div>
 
               <div class="orch-subtabs" role="tablist" aria-label="Rules and tools tabs">
@@ -1525,7 +1509,7 @@
                   role="tab"
                   aria-selected="true"
                 >
-                  Rules &amp; Tools
+                  Instructions and skills
                 </button>
                 <button
                   type="button"
@@ -1535,7 +1519,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  Routing &amp; Checks
+                  Models and checks
                 </button>
                 <button
                   type="button"
@@ -1545,7 +1529,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  Hooks &amp; Gates
+                  Permissions and hooks
                 </button>
               </div>
 
@@ -1553,85 +1537,80 @@
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>AGENTS.md &amp; Scoped Rules</h3>
-                      <span class="provider-badge" id="toolbox-rules-count">0 active</span>
+                      <h3>Instructions</h3>
+                      <span class="provider-badge" id="toolbox-rules-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Auto-loaded workspace instructions and path-scoped Markdown rules.
+                      Read at the start of every chat in this folder: AGENTS.md, and rules that hold for some files only.
                     </p>
                     <ul class="toolbox-list" id="toolbox-rules-list"></ul>
                     <div class="toolbox-actions">
                       <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
-                        + AGENTS.md
+                        Write AGENTS.md
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-add-design-btn">
-                        + DESIGN.md
+                        Write DESIGN.md
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
-                        + Glob Rule
+                        Add a rule for some files
                       </button>
                     </div>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Workspace Skills</h3>
-                      <span class="provider-badge" id="toolbox-skills-count">0 found</span>
+                      <h3>Skills</h3>
+                      <span class="provider-badge" id="toolbox-skills-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
+                      Step-by-step help that an agent reads when a task needs it.
                     </p>
                     <ul class="toolbox-list" id="toolbox-skills-list"></ul>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>.recode/toolbox</h3>
-                      <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
+                      <h3>Scripts</h3>
+                      <span class="provider-badge" id="toolbox-tools-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Scripts this project ships. Run shows a script you have not trusted and asks
-                      first; a trusted script runs with your permissions, outside the sandbox.
+                      Programs of this project, in <code>.recode/toolbox</code>. One that you have not trusted is shown first. A trusted one runs with your permissions, outside the sandbox.
                     </p>
                     <ul class="toolbox-list" id="toolbox-tools-list"></ul>
                     <div class="toolbox-actions">
                       <button type="button" class="button secondary btn-xs" id="toolbox-add-script-btn">
-                        + Starter Tool
+                        Add an example
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-refresh-btn">
-                        Refresh
-                      </button>
+                        Look again </button>
                     </div>
                     <div class="toolbox-review" id="toolbox-review" role="region" aria-label="Review a toolbox script" hidden></div>
                     <pre class="toolbox-output" id="toolbox-output" hidden></pre>
                   </section>
                 </div>
 
-                <div class="orch-config-card orch-panel-card">
+                <div class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
-                    <span class="provider-badge" id="learn-takes-badge"
-                      >0 sessions scanned</span
-                    >
+                    <h3>Suggestions</h3>
+                    <span class="provider-badge" id="learn-takes-badge" hidden></span>
                   </div>
                   <p class="orch-config-sub">
-                    Suggests reusable project rules based on your stack and past runs.
+                    Rules that would have helped in your last chats. The ones that you choose go into <code>.recode/rules.md</code>.
                   </p>
                   <div class="learn-list" id="learn-suggestions-list"></div>
                   <div class="orch-save-bar">
                     <button
                       type="button"
-                      class="button primary"
-                      id="learn-apply-btn"
+                      class="button" id="learn-apply-btn"
                     >
-                      Apply selected rules
+                      Add the chosen ones
                     </button>
                     <button
                       type="button"
                       class="button quiet"
                       id="learn-refresh-btn"
                     >
-                      Refresh suggestions
+                      Look again
                     </button>
                     <div
                       class="models-banner"
@@ -1646,16 +1625,16 @@
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Mode picker</h3>
+                    <h3>Auto mode</h3>
                     <span class="provider-badge" id="decider-status-pill"
-                      >Heuristic fallback</span
+                      >Simple rules</span
                     >
                   </div>
                   <p class="orch-config-sub">
-                    When set to <strong>Auto</strong>, picks <strong>Fast</strong>, <strong>Plan</strong>, or <strong>Team</strong> per request.
+                    In Auto, each message goes to Fast, Plan or Team. Simple rules choose, or a router of your own.
                   </p>
                   <label class="orch-field">
-                    <span>Router URL (optional)</span>
+                    <span>Address of a router (optional)</span>
                     <input
                       id="decider-url-input"
                       type="url"
@@ -1665,32 +1644,25 @@
                   </label>
                   <label class="orch-field">
                     <span>
-                      Confidence threshold:
+                      How sure the router has to be:
                       <strong id="decider-threshold-value">75%</strong>
                     </span>
-                    <div class="orch-range-row">
-                      <input
-                        id="decider-threshold-input"
+                    <input id="decider-threshold-input"
                         type="range"
                         min="0.50"
                         max="0.95"
-                        step="0.05"
-                        value="0.75"
-                      />
-                    </div>
+                        step="0.05" value="0.75" />
                   </label>
-                  <div class="orch-route-meta" id="last-route-summary">
-                    Last route: waiting for an Auto turn.
-                  </div>
+                  <p class="orch-config-sub" id="last-route-summary">Nothing was sent in Auto yet.</p>
                 </section>
 
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>Test Check &amp; Fallback Model</h3>
-                    <span class="provider-badge">Test &amp; retry</span>
+                    <h3>Tests</h3>
+                    
                   </div>
                   <p class="orch-config-sub">
-                    Runs your check command on changes before returning a diff, retrying on a stronger model if needed.
+                    Runs on what a helper changed, before you see it. When it fails, the helper tries again, with a stronger model if you choose one.
                   </p>
                   <div class="verify-presets" id="verify-presets">
                     <button
@@ -1705,7 +1677,7 @@
                       class="button secondary tiny"
                       data-verify-cmd="auto"
                     >
-                      Auto-detect
+                      Find it
                     </button>
                     <button
                       type="button"
@@ -1730,17 +1702,17 @@
                     </button>
                   </div>
                   <label class="orch-field">
-                    <span>Verification check command</span>
+                    <span>Command</span>
                     <input
                       id="verify-cmd-input"
                       type="text"
                       maxlength="256"
-                      placeholder="Off (or auto / cargo test --quiet)"
+                      placeholder="None. For example: cargo test"
                     />
                   </label>
                   <div class="orch-field-inline">
                     <label class="orch-field">
-                      <span>Max tries</span>
+                      <span>Tries</span>
                       <select id="verify-retries-select">
                         <option value="1">1</option>
                         <option value="2" selected>2</option>
@@ -1748,38 +1720,81 @@
                       </select>
                     </label>
                     <label class="orch-field">
-                      <span>Escalate on failure to</span>
+                      <span>After a failed try, go on with</span>
                       <select id="escalation-model-select"></select>
                     </label>
                   </div>
-                  <label class="threads-wt-pill swarm-sandbox-pill">
-                    <input type="checkbox" id="verify-sandbox-toggle" class="threads-wt-input" />
-                    <span class="threads-wt-dot" aria-hidden="true"></span>
-                    <span>Run the check in the sandbox</span>
-                  </label>
+                  <label class="tick"><input type="checkbox" id="verify-sandbox-toggle" /> Run it in the sandbox</label>
                 </section>
 
                 <section class="orch-config-card">
                   <div class="swarm-section-head">
-                    <h3>External CLI Workers</h3>
-                    <span class="provider-badge">Local CLIs</span>
+                    <h3>Helpers</h3>
+                    
                   </div>
                   <p class="orch-config-sub">
-                    Run helper tasks with your local Claude or Codex CLI in isolated workspace copies.
+                    Which program does the work of helpers. Each helper works in a copy of the project.
                   </p>
-                  <div class="cli-worker-pills" id="cli-workers-list"></div>
+                  
                   <label class="orch-field">
-                    <span>Sub-Agent Runtime</span>
+                    <span>Program</span>
                     <select id="cli-worker-select">
-                      <option value="">Built-in API agents (default)</option>
+                      <option value="">Recodeing</option>
                       <option value="claude">
-                        Claude Code CLI
+                        Claude Code
                       </option>
                       <option value="codex">
-                        Codex CLI
+                        Codex
                       </option>
                     </select>
                   </label>
+                </section>
+
+                <section class="orch-config-card">
+                  <div class="swarm-section-head"><h3>Who works in Plan and Team</h3></div>
+                  <div class="swarm-pipeline-strip">
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Investigator</span>
+                        <span class="swarm-badge" id="role-badge-investigator">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-investigator">
+                        Reads before anything is planned, and changes nothing.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Test scout</span>
+                        <span class="swarm-badge" id="role-badge-scout">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-scout">
+                        Finds the tests that matter.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Builder</span>
+                        <span class="swarm-badge" id="role-badge-builder">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-builder">
+                        Makes the changes in a copy.
+                      </p>
+                    </div>
+                    <div class="swarm-role-item">
+                      <div class="swarm-role-top">
+                        <span class="swarm-role-name">Reviewer</span>
+                        <span class="swarm-badge" id="role-badge-reviewer">Idle</span>
+                      </div>
+                      <p class="swarm-role-desc" id="role-status-reviewer">
+                        Checks the changes before you get them.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="orch-live-feed" id="orch-live-feed">
+                    <div class="orch-live-feed-item">
+                      <span>What they do is listed here.</span>
+                    </div>
+                  </div>
                 </section>
               </div>
 
@@ -1789,7 +1804,7 @@
                   class="button primary"
                   id="orch-config-save"
                 >
-                  Save settings
+                  Save
                 </button>
                 <div
                   class="models-banner"
@@ -1803,122 +1818,53 @@
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Pre / Post Tool &amp; Turn Hooks</h3>
-                      <span class="provider-badge" id="gate-hooks-count">0 hooks</span>
+                      <h3>Permissions</h3>
+                      <span class="provider-badge" id="gate-rules-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Shell commands for UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
-                      <strong>Not enforced yet:</strong> hooks and rules saved here are stored in
-                      the project settings file, but this build's agent does not run or apply them.
-                      Do not rely on them to block anything.
+                      What runs without a question, what asks first and what is refused in this folder. The first
+                      that fits decides. They hold in every chat that starts after you add them.
                     </p>
-                    <div class="toolbox-actions" id="gate-hook-presets">
-                      <button type="button" class="button secondary btn-xs" data-preset="format">
-                        + Auto-format on edit
-                      </button>
-                      <button type="button" class="button quiet btn-xs" data-preset="check">
-                        + Run check on Stop
-                      </button>
-                    </div>
-                    <ul class="toolbox-list" id="gate-hooks-list"></ul>
+                    <ul class="toolbox-list" id="gate-rules-list"></ul>
                     <div class="gate-form-row">
-                      <select id="gate-hook-event" aria-label="Hook event">
-                        <option value="PreToolUse">PreToolUse</option>
-                        <option value="PostToolUse">PostToolUse</option>
-                        <option value="Stop">Stop</option>
-                        <option value="UserPromptSubmit">UserPromptSubmit</option>
+                      <select id="gate-rule-action" aria-label="What happens">
+                        <option value="allow">Allow</option>
+                        <option value="ask">Ask first</option>
+                        <option value="reject">Refuse</option>
                       </select>
-                      <input type="text" id="gate-hook-matcher" placeholder="Tool regex (optional)" />
-                      <input type="text" id="gate-hook-cmd" placeholder="Shell command (e.g. cargo check)" />
-                      <button type="button" class="button primary btn-xs" id="gate-hook-add-btn">
-                        + Add Hook
-                      </button>
+                      <input type="text" id="gate-rule-cmd" aria-label="Which command" placeholder="A command, for example cargo test*" />
+                      <input type="text" id="gate-rule-tool" aria-label="Which tool" value="execute_command" placeholder="The tool, for example execute_command" />
+                      <button type="button" class="button" id="gate-rule-add-btn">Add</button>
                     </div>
+                    <div class="toolbox-actions" id="gate-rule-presets"></div>
                   </section>
 
                   <section class="orch-config-card">
                     <div class="swarm-section-head">
-                      <h3>Allow / Ask / Block Patterns</h3>
-                      <span class="provider-badge" id="gate-rules-count">0 rules</span>
+                      <h3>Hooks</h3>
+                      <span class="provider-badge" id="gate-hooks-count" hidden></span>
                     </div>
                     <p class="orch-config-sub">
-                      Fine-grained per-tool allowlists and guardrails saved into .recode/settings.json.
+                      Commands of yours that run at a fixed moment, outside the sandbox. One that ends with status 2
+                      says no, and the agent is told why.
                     </p>
-                    <div class="toolbox-actions" id="gate-rule-presets">
-                      <button type="button" class="button secondary btn-xs" data-preset="allow-test">
-                        + Allow cargo test
-                      </button>
-                      <button type="button" class="button quiet btn-xs" data-preset="block-rm">
-                        + Block rm -rf
-                      </button>
-                    </div>
-                    <ul class="toolbox-list" id="gate-rules-list"></ul>
+                    <ul class="toolbox-list" id="gate-hooks-list"></ul>
                     <div class="gate-form-row">
-                      <select id="gate-rule-action" aria-label="Rule action">
-                        <option value="allow">Allow</option>
-                        <option value="ask">Ask</option>
-                        <option value="reject">Reject</option>
+                      <select id="gate-hook-event" aria-label="When it runs">
+                        <option value="Stop">Before the agent ends</option>
+                        <option value="PostToolUse">After a tool</option>
+                        <option value="PreToolUse">Before a tool</option>
+                        <option value="UserPromptSubmit">When you send a message</option>
                       </select>
-                      <input type="text" id="gate-rule-tool" value="execute_command" placeholder="Tool glob (e.g. execute_command)" />
-                      <input type="text" id="gate-rule-cmd" placeholder="Command glob (e.g. cargo test*)" />
-                      <button type="button" class="button primary btn-xs" id="gate-rule-add-btn">
-                        + Add Rule
-                      </button>
+                      <input type="text" id="gate-hook-cmd" aria-label="Which command" placeholder="A command, for example cargo check" />
+                      <input type="text" id="gate-hook-matcher" aria-label="For which tools" placeholder="For which tools (optional)" />
+                      <button type="button" class="button" id="gate-hook-add-btn">Add</button>
                     </div>
+                    <div class="toolbox-actions" id="gate-hook-presets"></div>
                   </section>
                 </div>
                 <div class="models-banner" id="gate-config-feedback" hidden></div>
                 <div class="models-banner" id="gate-config-trust" role="status" hidden></div>
-              </div>
-
-              <div class="swarm-pipeline-section">
-                <div class="saved-sessions-section-head">
-                  <span>Agent Pipeline</span>
-                </div>
-                <div class="swarm-pipeline-strip">
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Investigator</span>
-                      <span class="swarm-badge" id="role-badge-investigator">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-investigator">
-                      Explores files read-only before planning.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Test Scout</span>
-                      <span class="swarm-badge" id="role-badge-scout">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-scout">
-                      Finds relevant tests and project checks.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Builder</span>
-                      <span class="swarm-badge" id="role-badge-builder">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-builder">
-                      Makes focused edits in an isolated copy.
-                    </p>
-                  </div>
-                  <div class="swarm-role-item">
-                    <div class="swarm-role-top">
-                      <span class="swarm-role-name">Reviewer</span>
-                      <span class="swarm-badge" id="role-badge-reviewer">Idle</span>
-                    </div>
-                    <p class="swarm-role-desc" id="role-status-reviewer">
-                      Verifies diffs and checks before apply.
-                    </p>
-                  </div>
-                </div>
-                <div class="orch-live-feed" id="orch-live-feed">
-                  <div class="orch-live-feed-item">
-                    <span>Waiting for a Plan or Team task.</span>
-                    <span class="orch-live-feed-meta">Standby</span>
-                  </div>
-                </div>
               </div>
             </section>
 
@@ -1931,31 +1877,13 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="labs-title">Arena &amp; Automations</h1>
+                  <h1 id="labs-title">Labs</h1>
                   <p>
-                    Compare models side-by-side and run scheduled background jobs.
+                    What is still being tried out.
                   </p>
                 </div>
-                <span class="session-state">Labs</span>
+                
               </div>
-
-              <section class="orch-config-card labs-switch-card" aria-labelledby="labs-switch-title">
-                <div class="swarm-section-head">
-                  <h3 id="labs-switch-title">Labs features</h3>
-                  <span class="provider-badge" id="labs-switch-state">Off</span>
-                </div>
-                <p>
-                  These features open something to other people or machines, so they are off until you turn them on
-                  here:
-                </p>
-                <ul id="labs-switch-list"></ul>
-                <label class="threads-wt-pill">
-                  <input type="checkbox" id="labs-switch" class="threads-wt-input" />
-                  <span class="threads-wt-dot" aria-hidden="true"></span>
-                  <span>Turn on labs features</span>
-                </label>
-                <p id="labs-switch-note" role="status" hidden></p>
-              </section>
 
               <div class="orch-subtabs" role="tablist" aria-label="Labs tools">
                 <button
@@ -1966,7 +1894,7 @@
                   role="tab"
                   aria-selected="true"
                 >
-                  Model Arena
+                  Compare models
                 </button>
                 <button
                   type="button"
@@ -1978,34 +1906,40 @@
                 >
                   Automations
                 </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-shared"
+                  data-orch-tab="shared"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Shared features
+                </button>
               </div>
 
               <div id="orch-panel-arena">
-                <div class="orch-config-card orch-panel-card">
-                  <div class="card-label">
-                    <span>Model Comparison</span>
-                    <span class="provider-badge">Side-by-side</span>
-                  </div>
-                  <h3>Compare Two Models Side-by-Side</h3>
+                <div class="orch-config-card">
+                  <h3>One task, two models</h3>
                   <p class="orch-config-sub">
-                    Run the same prompt on Model A and Model B to compare speed, quality, and test results.
+                    You see what each one answers and how long it took.
                   </p>
                   <label class="orch-field">
-                    <span>Task prompt</span>
+                    <span>Task</span>
                     <input
                       id="arena-task-input"
                       type="text"
                       maxlength="2048"
-                      placeholder="e.g. Find the bug in auth middleware and suggest a minimal fix"
+                      placeholder="For example: find the bug in the login and suggest a small fix"
                     />
                   </label>
-                  <div class="routing-grid">
+                  <div class="orch-field-pair">
                     <label class="orch-field">
-                      <span>Model A</span>
+                      <span>First model</span>
                       <select id="arena-mix-a"></select>
                     </label>
                     <label class="orch-field">
-                      <span>Model B</span>
+                      <span>Second model</span>
                       <select id="arena-mix-b"></select>
                     </label>
                   </div>
@@ -2030,47 +1964,53 @@
               <div id="orch-panel-automations" hidden>
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Scheduled Jobs</span>
-                      <span class="provider-badge" id="automations-count-badge">0 jobs</span>
+                    <div class="swarm-section-head">
+                      <h3>Automations</h3>
+                      <span class="provider-badge" id="automations-count-badge" hidden></span>
                     </div>
-                    <h3>Background Automations</h3>
                     <p class="orch-config-sub">
-                      Schedule recurring repo checks, triage passes, and digest runs into your Inbox.
+                      Commands that run in this folder at set times while Recodeing is open: in the sandbox, without
+                      internet, for 10 minutes at most.
                     </p>
-                    <div class="toolbox-actions" id="automations-presets"></div>
-                    <div class="auto-form-grid">
-                      <input type="text" id="auto-name-input" maxlength="80" placeholder="Automation name" />
-                      <input type="text" id="auto-prompt-input" maxlength="400" placeholder="Prompt or goal" />
-                      <input type="text" id="auto-cmd-input" maxlength="256" placeholder="Optional shell command (e.g. git status -sb)" />
-                      <div class="gate-form-row">
-                        <select id="auto-interval-select" aria-label="Schedule interval">
-                          <option value="0">Manual only</option>
-                          <option value="60">Hourly</option>
-                          <option value="360">Every 6h</option>
-                          <option value="1440">Daily</option>
-                        </select>
-                        <button type="button" class="button primary btn-xs" id="auto-create-btn">
-                          + Create Job
-                        </button>
-                      </div>
-                    </div>
                     <ul class="toolbox-list" id="automations-list"></ul>
+                    <div class="gate-form-row">
+                      <input type="text" id="auto-cmd-input" maxlength="256" aria-label="Which command" placeholder="A command, for example npm test" />
+                      <input type="text" id="auto-name-input" maxlength="80" aria-label="Name" placeholder="Name (optional)" />
+                      <select id="auto-interval-select" aria-label="How often">
+                        <option value="1440">Every day</option>
+                        <option value="360">Every 6 hours</option>
+                        <option value="60">Every hour</option>
+                        <option value="0">When I press Run now</option>
+                      </select>
+                      <button type="button" class="button" id="auto-create-btn">Add</button>
+                    </div>
+                    <div class="toolbox-actions" id="automations-presets"></div>
                   </section>
 
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Inbox</span>
-                      <span class="provider-badge" id="automations-unread-badge">0 unread</span>
-                    </div>
-                    <h3>Automation Run Results</h3>
+                    <div class="swarm-section-head"><h3>What came out</h3><span class="provider-badge" id="automations-unread-badge" hidden></span></div>
                     <p class="orch-config-sub">
-                      Review outputs from scheduled runs or send any finding into main Chat.
+                      Put one into a chat to go on with it.
                     </p>
                     <ul class="toolbox-list" id="automations-runs-list"></ul>
                   </section>
                 </div>
                 <div class="models-banner" id="automations-feedback" hidden></div>
+              </div>
+
+              <div id="orch-panel-shared" hidden>
+                <section class="orch-config-card labs-switch-card" aria-labelledby="labs-switch-title">
+                  <div class="swarm-section-head">
+                    <h3 id="labs-switch-title">Shared features</h3>
+                    <span class="provider-badge" id="labs-switch-state">Off</span>
+                  </div>
+                  <p class="orch-config-sub">
+                    These open something to other people or other computers, so they are off until you turn them on.
+                  </p>
+                  <ul id="labs-switch-list"></ul>
+                  <label class="tick"><input type="checkbox" id="labs-switch" /> Turn them on</label>
+                  <p class="orch-config-sub" id="labs-switch-note" role="status" hidden></p>
+                </section>
               </div>
             </section>
 
@@ -2085,7 +2025,7 @@
                 <div>
                   <h1 id="sandbox-title">Sandbox</h1>
                   <p>
-                    Run commands and tests in an isolated copy of your project.
+                    A small Linux computer to try things out in. It gets a copy, so your project stays as it is.
                   </p>
                 </div>
                 <span class="session-state" id="sandbox-status-pill">Off</span>
@@ -2096,18 +2036,35 @@
               <div class="sandbox-presets" id="sandbox-presets"></div>
 
               <div class="sandbox-controls">
-                <label class="threads-wt-pill sandbox-net-pill">
-                  <input type="checkbox" id="sandbox-net-toggle" class="threads-wt-input" />
-                  <span class="threads-wt-dot" aria-hidden="true"></span>
-                  <span>Allow internet access</span>
-                </label>
+                <label class="tick"><input type="checkbox" id="sandbox-net-toggle" /> Internet</label>
+                <details class="sandbox-advanced" id="sandbox-advanced">
+                <summary>Other settings</summary>
+                <div class="sandbox-advanced-grid">
+                  <label class="orch-field">
+                    <span>Address of a Linux image of your own (optional)</span>
+                    <input
+                      id="sandbox-distro-url"
+                      type="url"
+                      placeholder="https://.../alpine.erofs"
+                    />
+                  </label>
+                  <label class="orch-field">
+                    <span>Address of a Wisp server for the internet connection (optional)</span>
+                    <input
+                      id="sandbox-wisp-url"
+                      type="url"
+                      placeholder="wss://wisp.example/"
+                    />
+                  </label>
+                </div>
+              </details>
                 <div class="sandbox-btn-group">
                   <button
                     type="button"
                     class="button primary"
                     id="sandbox-start-btn"
                   >
-                    Start Sandbox
+                    Start
                   </button>
                   <button
                     type="button"
@@ -2115,7 +2072,7 @@
                     id="sandbox-reset-btn"
                     hidden
                   >
-                    Reset fresh
+                    Start over
                   </button>
                   <button
                     type="button"
@@ -2128,31 +2085,9 @@
                 </div>
               </div>
 
-              <details class="sandbox-advanced" id="sandbox-advanced">
-                <summary>Network &amp; image settings</summary>
-                <div class="sandbox-advanced-grid">
-                  <label class="orch-field">
-                    <span>Custom rootfs URL (optional)</span>
-                    <input
-                      id="sandbox-distro-url"
-                      type="url"
-                      placeholder="https://.../alpine.erofs"
-                    />
-                  </label>
-                  <label class="orch-field">
-                    <span>Wisp proxy URL (optional)</span>
-                    <input
-                      id="sandbox-wisp-url"
-                      type="url"
-                      placeholder="wss://wisp.example/"
-                    />
-                  </label>
-                </div>
-              </details>
-
               <div class="sandbox-console-card">
                 <div class="sandbox-console-bar">
-                  <span class="sandbox-console-label">Workspace: <code>/work</code></span>
+                  <span class="sandbox-console-label">Your copy is in <code>/work</code></span>
                   <div class="sandbox-quick-cmds" id="sandbox-quick-cmds">
                     <button
                       type="button"
@@ -2180,8 +2115,7 @@
                       class="sandbox-quick-btn"
                       data-sb-cmd="which sh python3 node apk apt-get 2>/dev/null || true"
                     >
-                      Tools
-                    </button>
+                      What is installed </button>
                     <button
                       type="button"
                       class="button quiet btn-xs"
@@ -2191,7 +2125,7 @@
                     </button>
                   </div>
                 </div>
-                <pre class="sandbox-output" id="sandbox-output">Start the sandbox or click a quick command to open a Linux terminal.</pre>
+                <pre class="sandbox-output" id="sandbox-output">Start it, or press one of the commands above.</pre>
                 <form class="sandbox-cmd-form" id="sandbox-cmd-form">
                   <span class="sandbox-prompt-mark mono" aria-hidden="true">$</span>
                   <input
@@ -2199,7 +2133,7 @@
                     type="text"
                     maxlength="8192"
                     autocomplete="off"
-                    placeholder="Run a command (ls, python3 main.py, node -e …)"
+                    placeholder="A command, for example python3 main.py"
                     disabled
                   />
                   <button
@@ -2225,12 +2159,12 @@
                 <div>
                   <h1 id="cli-title">CLI</h1>
                   <p>
-                    Run local <code>claude</code> or <code>codex</code> in your workspace.
+                    Use Claude Code, Codex or Pi in this folder, without leaving Recodeing.
                   </p>
                 </div>
                 <div class="secondary-actions">
-                  <span class="session-state" id="cli-perm-badge">Ask</span>
-                  <span class="session-state" id="cli-status-pill">Idle</span>
+                  
+                  <span class="session-state" id="cli-status-pill">Not running</span>
                 </div>
               </div>
 
@@ -2250,8 +2184,7 @@
                     id="cli-tool-codex"
                     data-cli-tool="codex"
                   >
-                    Codex CLI
-                  </button>
+                    Codex </button>
                   <button
                     type="button"
                     class="font-pill"
@@ -2268,15 +2201,14 @@
                     class="font-pill active"
                     data-cli-mode="turn"
                   >
-                    Prompt turn
+                    One task
                   </button>
                   <button
                     type="button"
                     class="font-pill"
                     data-cli-mode="interactive"
                   >
-                    Interactive PTY
-                  </button>
+                    Terminal </button>
                 </div>
 
                 <div class="cli-toolbar-actions">
@@ -2308,7 +2240,7 @@
                     class="button secondary btn-xs"
                     id="cli-send-thread-btn"
                   >
-                    Send to thread
+                    Send to chat
                   </button>
                 </div>
               </div>
@@ -2317,10 +2249,11 @@
 
               <div class="sandbox-console-card cli-console-card">
                 <div class="sandbox-console-bar">
-                  <span class="sandbox-console-label" id="cli-cwd-label">Workspace ready</span>
-                  <span class="theme-pop-hint" id="cli-detected-hint">Checking local CLIs…</span>
+                  <span class="sandbox-console-label" id="cli-cwd-label">This folder</span>
+                  <span class="sandbox-console-label" id="cli-detected-hint"></span>
+                  <span class="sandbox-console-label" id="cli-perm-badge"></span>
                 </div>
-                <pre class="sandbox-output cli-console" id="cli-console">Choose Claude Code or Codex CLI above, type a prompt (or switch to Interactive PTY and click Start), and run directly in your active project.</pre>
+                <pre class="sandbox-output cli-console" id="cli-console">Write below what it should do. In Terminal it runs as in your own terminal, and what you write goes to it.</pre>
                 <form class="sandbox-cmd-form cli-input-form" id="cli-form">
                   <span class="sandbox-prompt-mark mono" aria-hidden="true">&gt;</span>
                   <input
@@ -2328,7 +2261,7 @@
                     type="text"
                     maxlength="16000"
                     autocomplete="off"
-                    placeholder="Ask Claude/Codex a task, or press Run in Interactive PTY mode…"
+                    placeholder="What should it do?"
                   />
                   <button
                     type="submit"
@@ -2352,26 +2285,20 @@
                 <div>
                   <h1 id="field-title">Browser</h1>
                   <p>
-                    Isolated browser tab with Take Over and per-site permissions.
+                    A browser of its own for the agent. Watch it, take over, and decide which sites it may use.
                   </p>
                 </div>
                 <div class="secondary-actions">
-                  <label class="field-launch-opt" title="Open a visible desktop Chrome window for interactive sign-ins">
-                    <input type="checkbox" id="field-visible-toggle" />
-                    <span>Visible</span>
-                  </label>
-                  <label class="field-launch-opt" title="Persist cookies & sessions in .recode/field/chrome-profile">
-                    <input type="checkbox" id="field-persist-toggle" />
-                    <span>Keep session</span>
-                  </label>
-                  <span class="session-state" id="field-control-pill">Standby</span>
-                  <span class="session-state mono" id="field-origin-badge">No origin</span>
+                  <label class="tick" title="Opens a window of Chrome that you can use yourself, for example to sign in"><input type="checkbox" id="field-visible-toggle" /> In its own window</label>
+                  <label class="tick" title="Keeps its cookies in this folder, in .recode/field/chrome-profile"><input type="checkbox" id="field-persist-toggle" /> Stay signed in</label>
+                  <span class="session-state" id="field-control-pill">Not started</span>
+                  <span class="session-state mono" id="field-origin-badge" hidden></span>
                   <button
                     type="button"
                     class="button primary btn-xs"
                     id="field-start-btn"
                   >
-                    Launch Browser
+                    Start
                   </button>
                   <button
                     type="button"
@@ -2393,7 +2320,7 @@
                     aria-label="Back"
                     disabled
                   >
-                    ←
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l-5 5 5 5" /></svg>
                   </button>
                   <button
                     type="button"
@@ -2402,7 +2329,7 @@
                     aria-label="Forward"
                     disabled
                   >
-                    →
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5l5 5-5 5" /></svg>
                   </button>
                   <button
                     type="button"
@@ -2411,7 +2338,7 @@
                     aria-label="Reload"
                     disabled
                   >
-                    ↻
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M14 3v3.2h-3.2" /></svg>
                   </button>
                 </div>
                 <form class="field-url-form" id="field-url-form">
@@ -2420,7 +2347,7 @@
                     type="text"
                     maxlength="2048"
                     autocomplete="off"
-                    placeholder="Enter http:// or https:// URL (e.g. localhost:3000)…"
+                    placeholder="An address, for example localhost:3000"
                   />
                   <button type="submit" class="button primary btn-xs" id="field-go-btn">
                     Go
@@ -2433,8 +2360,7 @@
                     id="field-takeover-btn"
                     disabled
                   >
-                    Take Over
-                  </button>
+                    Take over </button>
                   <button
                     type="button"
                     class="button quiet btn-xs"
@@ -2449,7 +2375,7 @@
                     id="field-send-thread-btn"
                     disabled
                   >
-                    Send to thread
+                    Send to chat
                   </button>
                 </div>
               </div>
@@ -2458,15 +2384,14 @@
 
               <div class="field-blocker-banner" id="field-blocker-banner" hidden>
                 <div class="field-blocker-copy">
-                  <strong id="field-blocker-title">Human action needed</strong>
-                  <span id="field-blocker-text">Complete sign-in or verification directly, then resume.</span>
+                  <strong id="field-blocker-title">It needs you</strong>
+                  <span id="field-blocker-text">Take over and do this step yourself, then let it go on.</span>
                 </div>
                 <div class="secondary-actions">
                   <button type="button" class="button secondary btn-xs" id="field-blocker-takeover-btn">
-                    Take Over
-                  </button>
+                    Take over </button>
                   <button type="button" class="button primary btn-xs" id="field-blocker-resume-btn">
-                    I'm Done · Resume
+                    Done, go on
                   </button>
                 </div>
               </div>
@@ -2476,21 +2401,20 @@
                   <div class="field-tabs-bar" id="field-tabs-bar">
                     <div class="field-tabs-list" id="field-tabs-list" role="tablist" aria-label="Browser tabs"></div>
                     <button type="button" class="button quiet tiny" id="field-new-tab-btn" disabled>
-                      + Tab
+                      New tab
                     </button>
                   </div>
                   <div class="field-viewport-wrap" id="field-viewport-wrap">
                     <img
                       id="field-viewport"
                       class="field-viewport"
-                      alt="Field live browser viewport"
+                      alt="What the agent's browser shows"
                       hidden
                     />
                     <div class="field-empty-stage" id="field-empty-stage">
-                      <strong>No active Agent Tab</strong>
+                      <strong>No page open</strong>
                       <p>
-                        Enter any URL above and press Go (or run <code>/browser &lt;url&gt;</code>)
-                        to spin up an isolated browser tab. Your personal logins never leak to the model.
+                        Write an address above, or <code>/browser</code> and an address in the chat. It is not your own browser: it knows none of the sites that you are signed in to there.
                       </p>
                     </div>
                   </div>
@@ -2501,30 +2425,27 @@
                         type="text"
                         maxlength="2048"
                         autocomplete="off"
-                        placeholder="Type text into focused page element & press Enter…"
+                        placeholder="Text for the field that is selected on the page"
                         disabled
                       />
                     </form>
-                    <div class="field-quick-bar" role="group" aria-label="Page quick actions">
+                    <div class="field-quick-bar" role="group" aria-label="Keys and scrolling">
                       <button type="button" class="button quiet tiny" id="field-key-enter" disabled>Enter</button>
                       <button type="button" class="button quiet tiny" id="field-key-esc" disabled>Esc</button>
                       <button type="button" class="button quiet tiny" id="field-key-tab" disabled>Tab</button>
                       <button type="button" class="button quiet tiny" id="field-scroll-up" disabled>Up</button>
                       <button type="button" class="button quiet tiny" id="field-scroll-down" disabled>Down</button>
-                      <button type="button" class="button secondary tiny" id="field-extract-btn" disabled>Extract</button>
+                      <button type="button" class="button secondary tiny" id="field-extract-btn" disabled>Read the page</button>
                     </div>
                     <div class="field-policy-bar">
-                      <span class="theme-pop-hint">Origin policy</span>
+                      <span class="theme-pop-hint">A new site</span>
                       <div class="font-pills field-policy-pills" id="field-origin-policy-pills">
                         <button type="button" class="font-pill active" data-origin-policy="ask">
-                          Ask
-                        </button>
+                          Ask first </button>
                         <button type="button" class="font-pill" data-origin-policy="allow">
                           Allow
                         </button>
-                        <button type="button" class="font-pill" data-origin-policy="deny">
-                          Deny
-                        </button>
+                        <button type="button" class="font-pill" data-origin-policy="deny"> Refuse </button>
                       </div>
                     </div>
                   </div>
@@ -2535,12 +2456,12 @@
                   id="splitter-field"
                   role="separator"
                   aria-orientation="vertical"
-                  aria-label="Resize browser viewport and tools drawer"
+                  aria-label="Resize the page and the tools"
                   tabindex="0"
-                  title="Drag to resize · Double-click to reset"
+                  title="Drag to resize, double-click to reset"
                 ></div>
 
-                <aside class="field-drawer-card" aria-label="Field tools and memory">
+                <aside class="field-drawer-card" aria-label="Tools of the browser">
                   <div class="orch-subtabs field-subtabs" role="tablist">
                     <button
                       type="button"
@@ -2549,8 +2470,7 @@
                       role="tab"
                       aria-selected="true"
                     >
-                      WebMCP
-                    </button>
+                      Page tools </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2558,8 +2478,7 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Inspect
-                    </button>
+                      Elements </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2567,8 +2486,7 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Memory
-                    </button>
+                      Notes </button>
                     <button
                       type="button"
                       class="orch-subtab"
@@ -2576,13 +2494,12 @@
                       role="tab"
                       aria-selected="false"
                     >
-                      Routines
-                    </button>
+                      Saved </button>
                   </div>
 
                   <div id="field-panel-inspect" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Interactive Elements (@ref)</span>
+                      <span>What can be pressed or filled in</span>
                       <span class="theme-pop-hint" id="field-elem-count">0</span>
                     </div>
                     <input
@@ -2590,88 +2507,85 @@
                       class="field-inline-input"
                       type="text"
                       maxlength="120"
-                      placeholder="Filter @e1, button, input, label…"
+                      placeholder="Find one"
                     />
                     <div class="field-tools-list field-elements-list" id="field-elements-list">
-                      <p class="mods-empty">Open a page to index interactive DOM, Shadow DOM, and iframe elements.</p>
+                      <p class="mods-empty">Open a page first.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Diagnostics <span class="mono" id="field-diag-count">0</span></span>
+                      <span>What went wrong <span id="field-diag-count">0</span></span>
                       <button type="button" class="button quiet tiny" id="field-diag-clear">Clear</button>
                     </div>
                     <div class="field-tools-list" id="field-diagnostics-list">
-                      <p class="mods-empty">No console, network, or dialog events recorded.</p>
+                      <p class="mods-empty">Nothing so far.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Extracted Structure</span>
-                      <button type="button" class="button secondary tiny" id="field-extract-send-btn" disabled>Send to Chat</button>
+                      <span>What the page says</span>
+                      <button type="button" class="button secondary tiny" id="field-extract-send-btn" disabled>Send to chat</button>
                     </div>
-                    <pre class="field-extract-preview mono" id="field-extract-preview">Click Extract to capture structured headings, links, tables, forms, and text.</pre>
+                    <pre class="field-extract-preview mono" id="field-extract-preview">Press Read the page to get its text, headings, links and tables.</pre>
                   </div>
 
                   <div id="field-panel-webmcp" class="field-drawer-panel">
                     <div class="perm-confirm-bar" id="field-approval-banner" hidden>
-                      <p id="field-approval-text">Approve running WebMCP tool?</p>
+                      <p id="field-approval-text">May this tool of the page run?</p>
                       <div class="secondary-actions">
                         <button type="button" class="button primary btn-xs" id="field-approval-confirm">
-                          Approve &amp; Run
+                          Allow
                         </button>
                         <button type="button" class="button quiet btn-xs" id="field-approval-cancel">
-                          Deny
-                        </button>
+                          Refuse </button>
                       </div>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Active Page WebMCP Tools</span>
+                      <span>Tools that this page offers</span>
                       <button type="button" class="button quiet tiny" id="field-webmcp-refresh">
-                        Scan
-                      </button>
+                        Look again </button>
                     </div>
                     <div class="field-tools-list" id="field-page-tools-list">
-                      <p class="mods-empty">Navigate to a site to discover <code>navigator.modelContext</code> or <code>toolname</code> forms.</p>
+                      <p class="mods-empty">Some pages offer tools to agents (WebMCP). They are listed here.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Recodeing Dashboard WebMCP Server</span>
-                      <span class="theme-pop-hint">Live</span>
+                      <span>Tools that Recodeing offers</span>
                     </div>
                     <div class="field-tools-list" id="field-dashboard-tools-list"></div>
                   </div>
 
                   <div id="field-panel-memory" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Local Field Memory</span>
+                      <span>Notes for the agent</span>
                       <button type="button" class="button secondary tiny" id="field-memory-capture-btn">
-                        + Capture page
+                        Note this page
                       </button>
                     </div>
                     <textarea
                       id="field-memory-text"
                       class="field-memory-text"
                       rows="10"
-                      placeholder="Stored in .recode/field/memory.md — notes about local apps, docs, and workflows…"
+                      placeholder="What the agent should know about your sites and apps. Kept in .recode/field/memory.md."
                     ></textarea>
                     <button type="button" class="button primary btn-xs" id="field-memory-save-btn">
-                      Save memory.md
+                      Save
                     </button>
                   </div>
 
                   <div id="field-panel-routines" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Saved Browser Routines</span>
+                      <span>Pages to come back to</span>
                     </div>
                     <form class="field-routine-form" id="field-routine-form">
                       <input
                         id="field-routine-name"
                         type="text"
                         maxlength="80"
-                        placeholder="Routine name (e.g. Open Staging Docs)"
+                        placeholder="A name for this page"
                       />
                       <button type="submit" class="button secondary btn-xs" id="field-routine-save-btn">
-                        + Save page
+                        Save this page
                       </button>
                     </form>
                     <div class="field-tools-list" id="field-routines-list"></div>
@@ -2692,8 +2606,7 @@
                 <div class="files-import-bar" id="files-import-bar" hidden>
                   <div class="files-import-actions">
                     <button type="button" class="button secondary btn-xs" id="import-folder-btn">
-                      Open Folder
-                    </button>
+                      Open a folder… </button>
                     <button type="button" class="button secondary btn-xs" id="import-zip-btn">
                       Import .zip
                     </button>
@@ -2706,8 +2619,7 @@
                         aria-label="GitHub repository owner/repo"
                       />
                       <button type="button" class="button primary btn-xs" id="import-gh-btn">
-                        Load Repo
-                      </button>
+                        Get it </button>
                     </div>
                   </div>
                   <div class="files-import-status" id="files-import-status">
@@ -2781,9 +2693,9 @@
                           type="button"
                           class="files-chip-btn"
                           id="files-changed-only-btn"
-                          title="Show only modified or untracked Git files"
+                          title="Show only the files that changed"
                         >
-                          Git
+                          Changed
                         </button>
                         <button
                           type="button"
@@ -2868,7 +2780,7 @@
                           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M3 3.5h10a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H6.5L3 14v-2.5A1.5 1.5 0 0 1 1.5 10V5A1.5 1.5 0 0 1 3 3.5z" />
                           </svg>
-                          <span>Ask Chat</span>
+                          <span>Ask in the chat</span>
                         </button>
                         <div class="editor-more-wrap" id="editor-more-wrap">
                           <button
@@ -2888,31 +2800,31 @@
                           </button>
                           <div class="editor-more-menu" id="editor-more-menu" role="menu" hidden>
                             <button type="button" class="editor-menu-item" id="editor-find-btn" role="menuitem" disabled>
-                              <span>Find &amp; Replace</span>
+                              <span>Find and replace</span>
                               <kbd>⌘F</kbd>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-run-btn" role="menuitem" disabled>
-                              <span>Run in Sandbox</span>
+                              <span>Run in the sandbox</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-rename-btn" role="menuitem" disabled>
-                              <span>Rename or Move…</span>
+                              <span>Rename or move…</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-duplicate-btn" role="menuitem" disabled>
-                              <span>Duplicate File</span>
+                              <span>Duplicate</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="editor-copy-path-btn" role="menuitem" disabled>
-                              <span>Copy Relative Path</span>
+                              <span>Copy its path</span>
                             </button>
                             <div class="editor-menu-sep" id="editor-browser-sep" hidden></div>
                             <button type="button" class="editor-menu-item" id="files-import-toggle" role="menuitem" hidden>
-                              <span>Import Folder or Repo…</span>
+                              <span>Bring in a folder or repository…</span>
                             </button>
                             <button type="button" class="editor-menu-item" id="files-export-btn" role="menuitem" hidden>
-                              <span>Export Workspace .zip</span>
+                              <span>Download everything as .zip</span>
                             </button>
                             <div class="editor-menu-sep"></div>
                             <button type="button" class="editor-menu-item is-danger" id="editor-delete-btn" role="menuitem" disabled>
-                              <span>Delete File…</span>
+                              <span>Delete…</span>
                             </button>
                           </div>
                         </div>
@@ -2942,7 +2854,7 @@
 
                     <div class="editor-inline-bar is-danger" id="editor-delete-confirm" hidden>
                       <span class="editor-inline-label" id="editor-delete-label">Delete current file?</span>
-                      <button type="button" class="button primary tiny" id="editor-delete-yes-btn">Confirm Delete</button>
+                      <button type="button" class="button primary tiny" id="editor-delete-yes-btn">Delete</button>
                       <button type="button" class="button quiet tiny" id="editor-delete-no-btn">Cancel</button>
                     </div>
 
@@ -2999,7 +2911,7 @@
                         <button type="button" class="editor-status-btn" id="editor-wrap-btn" aria-pressed="false" title="Toggle word wrap">
                           Wrap
                         </button>
-                        <span class="editor-shortcuts-hint">⌘S · ⌘F · ⌘/ · ⌘L</span>
+                        <span class="editor-shortcuts-hint">⌘S saves, ⌘F finds, ⌘L sends to the chat</span>
                       </div>
                     </div>
                   </div>
@@ -3037,8 +2949,8 @@
                   class="button quiet icon-btn tiny"
                   id="notify-toggle-btn"
                   aria-pressed="false"
-                  aria-label="Toggle desktop notifications"
-                  title="Notify when long tasks finish"
+                  aria-label="Tell me when an agent is done"
+                  title="A notification when a long task is done"
                 >
                   <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                     <path d="M15 8a5 5 0 0 0-10 0c0 4.5-2 5.8-2 5.8h14S15 12.5 15 8z" />
@@ -3175,7 +3087,7 @@
       <div class="theme-pop-head">
         <div>
           <strong>Appearance</strong>
-          <small id="theme-active-summary">Prism Craft · Clean Sans</small>
+          <small id="theme-active-summary"></small>
         </div>
         <div class="theme-pop-actions">
           <button type="button" class="button quiet btn-xs" id="theme-reload">
@@ -3185,7 +3097,7 @@
             type="button"
             class="button quiet btn-xs"
             id="theme-close"
-            aria-label="Close appearance menu"
+            aria-label="Close appearance"
           >
             ✕
           </button>
@@ -3225,7 +3137,7 @@
 
           <div class="theme-pop-section" id="backdrop-controls">
             <div class="theme-pop-label">
-              <span>Backdrop &amp; Lighting</span>
+              <span>Backdrop and light</span>
             </div>
             <label class="ascii-toggle-row">
               <input type="checkbox" id="backdrop-toggle" checked />
@@ -3256,7 +3168,7 @@
             </div>
             <div class="font-pills" id="font-pills">
               <button type="button" class="font-pill active" data-font="clean-sans">
-                Clean Sans
+                Clean sans
               </button>
               <button type="button" class="font-pill" data-font="geometric">
                 Geometric
@@ -3265,14 +3177,14 @@
                 Editorial
               </button>
               <button type="button" class="font-pill" data-font="studio-mono">
-                Studio Mono
+                Studio mono
               </button>
             </div>
           </div>
 
           <label class="ascii-toggle-row">
             <input type="checkbox" id="ascii-toggle" checked />
-            <span>Show custom ASCII banner when idle</span>
+            <span>Show the banner of the theme in an empty chat</span>
           </label>
         </details>
         <details class="theme-pop-group" name="appearance-customize">
@@ -3340,10 +3252,10 @@
           </div>
         </div>
         <div class="mp-pairings" id="mp-pairings">
-          <span class="mp-pairings-label">SOTA pairing</span>
+          <span class="mp-pairings-label">Two models together</span>
           <div class="mp-pairings-btns">
-            <button type="button" class="mp-pair-btn" id="pair-opus-neon">Opus 5.5 + Gemini 4 Neon</button>
-            <button type="button" class="mp-pair-btn" id="pair-neon-opus">Gemini 4 Neon + Opus 5.5</button>
+            <button type="button" class="mp-pair-btn" id="pair-opus-neon">Opus + Gemini Neon</button>
+            <button type="button" class="mp-pair-btn" id="pair-neon-opus">Gemini Neon + Opus</button>
           </div>
         </div>
       </section>
@@ -3403,16 +3315,16 @@
             </summary>
             <div class="mp-row-body">
               <p class="mp-hint" id="webgpu-adapter-info">
-                Checking WebGPU support and the local browser runtime…
+                Looking for a graphics card that the browser can use…
               </p>
               <div class="webgpu-meta-row">
                 <select id="webgpu-model-select" data-dropdown aria-label="Model to run in the browser"></select>
-                <span class="provider-badge" id="wasm-runtime-badge">Standby</span>
+                <span class="provider-badge" id="wasm-runtime-badge" data-mode="web">Not started</span>
               </div>
               <div class="mp-actions">
                 <button type="button" class="mp-btn is-primary" id="webgpu-load-btn">Load model</button>
-                <button type="button" class="mp-btn" id="webgpu-bench-btn">Check GPU</button>
-                <button type="button" class="mp-btn" id="wasm-check-btn">Check runtime</button>
+                <button type="button" class="mp-btn" id="webgpu-bench-btn">Test the graphics card</button>
+                <button type="button" class="mp-btn" id="wasm-check-btn" data-mode="web">Check the page's own code</button>
               </div>
               <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
                 <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
@@ -3428,8 +3340,8 @@
             </summary>
             <div class="mp-row-body">
               <p class="mp-hint">
-                For the web version with no Recodeing program behind it. The browser talks to the
-                provider directly and the key never leaves this device.
+                For the page without the Recodeing program. The browser asks the company of the model
+                directly, and the key goes only there.
               </p>
               <div class="byok-grid">
                 <select id="byok-provider" data-dropdown aria-label="Provider for the browser key">
@@ -3454,15 +3366,15 @@
               </div>
               <div class="mp-actions">
                 <button type="button" class="mp-btn is-primary" id="byok-save-btn">Save key</button>
-                <button type="button" class="mp-btn" id="byok-clear-btn">Clear</button>
+                <button type="button" class="mp-btn" id="byok-clear-btn">Forget key</button>
                 <label class="byok-remember-label">
                   <input type="checkbox" id="byok-persist" />
-                  <span>Remember key</span>
+                  <span>Keep it in this browser</span>
                 </label>
               </div>
               <div class="native-install-row">
                 <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
-                <button type="button" class="mp-btn" id="copy-install-cmd-btn">Copy install</button>
+                <button type="button" class="mp-btn" id="copy-install-cmd-btn">Copy</button>
               </div>
             </div>
           </details>
@@ -3473,11 +3385,9 @@
               <span class="provider-badge" id="dogu-status-badge">Checking</span>
             </summary>
             <div class="mp-row-body">
-              <p class="mp-hint" id="dogu-hint">
-                Run MCP servers through dogu code-mode to reduce context overhead.
-              </p>
+              <p class="mp-hint" id="dogu-hint">With dogu, agents call your MCP servers as code, so the tools take less room in a chat.</p>
               <div class="mp-actions">
-                <button type="button" class="mp-btn" id="dogu-toggle-btn">Enable dogu MCP</button>
+                <button type="button" class="mp-btn" id="dogu-toggle-btn">Turn on</button>
               </div>
             </div>
           </details>
@@ -3489,33 +3399,21 @@
       class="models-modal"
       id="workspace-popover"
       role="dialog"
-      aria-label="Workspace switcher"
+      aria-label="Folders"
       hidden
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Workspace</strong>
-          <small>Switch project folder or export your workspace.</small>
+          <strong>Folders</strong>
+          <small>Any folder on this computer can be open. It needs no Git repository.</small>
         </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="workspace-close"
-          aria-label="Close workspace switcher"
-        >
-          ✕
-        </button>
+        <button type="button" class="button quiet btn-xs" id="workspace-close" aria-label="Close folders">✕</button>
       </div>
       <div class="models-banner" id="workspace-feedback" hidden></div>
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Recent Projects</span>
-        </div>
-        <ul class="workspace-list" id="workspace-recent-list"></ul>
-      </div>
+      <ul class="workspace-list" id="workspace-recent-list" aria-label="Folders that were open"></ul>
       <div class="workspace-native-picker" id="workspace-native-picker" hidden>
         <button type="button" class="button primary btn-xs workspace-choose-btn" id="workspace-choose-folder-btn">
-          <span>Choose folder…</span>
+          <span>Choose a folder…</span>
           <kbd>⌘O</kbd>
         </button>
       </div>
@@ -3524,141 +3422,20 @@
           id="workspace-path-input"
           type="text"
           maxlength="1024"
-          placeholder="/path/to/your/project"
+          aria-label="Path of a folder"
+          placeholder="Or its path, such as ~/code/shop"
           required
         />
-        <button type="submit" class="button primary btn-xs">Open folder</button>
+        <button type="submit" class="button btn-xs">Open</button>
       </form>
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Export</span>
-          <span class="theme-pop-hint">Archive</span>
-        </div>
-        <div class="workspace-bridge-row">
-          <button type="button" class="button secondary btn-xs" id="export-zip-btn">
-            Export .zip
-          </button>
-          <span class="theme-pop-hint">CLI: <code>recode dashboard</code></span>
-        </div>
+      <div class="workspace-bridge-row" id="export-zip-section" hidden>
+        <button type="button" class="button btn-xs" id="export-zip-btn">Download these files as a .zip</button>
       </div>
     </aside>
 
-    <aside
-      class="models-modal changes-modal"
-      id="changes-modal"
-      role="dialog"
-      aria-label="Review changes and checkpoints"
-      hidden
-    >
-      <div class="theme-pop-head">
-        <div>
-          <strong>Changes</strong>
-          <small>Review diffs, commit, or rewind to a checkpoint.</small>
-        </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="changes-close"
-          aria-label="Close review changes"
-        >
-          ✕
-        </button>
-      </div>
-      <div class="models-banner" id="changes-feedback" hidden></div>
-      <div class="changes-toolbar">
-        <div class="secondary-actions">
-          <button
-            type="button"
-            class="button primary btn-xs"
-            id="checkpoint-save-btn"
-          >
-            + Save checkpoint
-          </button>
-          <button
-            type="button"
-            class="button secondary btn-xs"
-            id="changes-review-btn"
-          >
-            Review diff
-          </button>
-          <button
-            type="button"
-            class="button quiet btn-xs"
-            id="changes-refresh-btn"
-          >
-            Refresh
-          </button>
-        </div>
-        <div class="changes-checkpoint-bar">
-          <select id="checkpoint-select" aria-label="Saved checkpoints"></select>
-          <button
-            type="button"
-            class="button secondary btn-xs"
-            id="checkpoint-rewind-btn"
-          >
-            Rewind
-          </button>
-        </div>
-      </div>
-      <div class="changes-commit-bar" id="changes-commit-bar">
-        <span class="session-state changes-branch-pill" id="changes-branch-pill">main</span>
-        <input
-          type="text"
-          id="changes-commit-msg"
-          maxlength="200"
-          placeholder="Commit message…"
-          aria-label="Git commit message"
-        />
-        <button type="button" class="button primary btn-xs" id="changes-commit-btn">
-          Commit
-        </button>
-        <button type="button" class="button secondary btn-xs" id="changes-push-btn">
-          Push
-        </button>
-        <button
-          type="button"
-          class="button secondary btn-xs"
-          id="changes-tidy-btn"
-          title="Ask the agent to group these changes into a few clean commits. It does not push."
-        >
-          Tidy into commits
-        </button>
-      </div>
-      <div class="changes-pr-bar" id="changes-pr-bar" hidden>
-        <div class="changes-pr-meta">
-          <span class="session-state" id="changes-pr-info">Checking PR…</span>
-          <div class="changes-pr-checks" id="changes-pr-checks"></div>
-        </div>
-        <div class="secondary-actions">
-          <button type="button" class="button secondary btn-xs" id="changes-pr-create-btn" hidden>
-            Create PR
-          </button>
-          <button type="button" class="button secondary btn-xs" id="changes-ci-fix-btn" hidden>
-            Fix failing CI
-          </button>
-        </div>
-      </div>
-      <div class="changes-review-panel" id="changes-review-panel" hidden>
-        <div class="changes-review-head">
-          <strong id="changes-review-summary">Reviewing diff…</strong>
-        </div>
-        <ul class="changes-review-list" id="changes-review-list"></ul>
-      </div>
-      <div class="changes-layout">
-        <ul class="changes-file-list" id="changes-file-list"></ul>
-        <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to view its diff.</div>
-      </div>
-      <div class="changes-comments-bar" id="changes-comments-bar" hidden>
-        <strong id="changes-comments-count">0 review comments</strong>
-        <div class="secondary-actions">
-          <button type="button" class="button primary btn-xs" id="changes-comments-send-btn">
-            Address all in Chat
-          </button>
-          <button type="button" class="button quiet btn-xs" id="changes-comments-clear-btn">
-            Clear
-          </button>
-        </div>
-      </div>
+    <!-- Changes. changes-view.js fills it when it is opened for the first time. -->
+    <aside class="changes-modal" id="changes-modal" role="dialog" aria-label="Changes" hidden>
+      <button type="button" class="button icon-btn" id="changes-close" title="Close" aria-label="Close">✕</button>
     </aside>
 
     <aside
@@ -3719,8 +3496,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Permissions</strong>
-          <small>Control approvals for edits, commands, and browser actions.</small>
+          <strong>What the agent may do</strong>
+          <small>Without asking you first.</small>
         </div>
         <button
           type="button"
@@ -3735,340 +3512,91 @@
       <div class="models-banner" id="perm-feedback" hidden></div>
 
       <div class="perm-options" id="perm-options">
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="ask"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Guarded (Ask)</strong>
-            <span class="perm-tier-tag">Careful</span>
-          </div>
-          <span>Require approval before editing files, running commands, or changing pages.</span>
+        <button type="button" class="perm-option" data-gate="ask" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Ask first</strong>
+          </span>
+          <span>Asks before every change and every command.</span>
         </button>
-
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="dev"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Dev Allowlist</strong>
-            <span class="perm-tier-tag">Safe Dev</span>
-          </div>
-          <span>Auto-approve workspace edits &amp; safe dev commands; hard-deny secret reads.</span>
-        </button>
-
-        <button
-          type="button"
-          class="perm-option active"
-          data-gate="workspace"
-          aria-pressed="true"
-        >
-          <div class="perm-option-head">
-            <strong>Workspace Auto</strong>
+        <button type="button" class="perm-option active" data-gate="workspace" aria-pressed="true">
+          <span class="perm-option-head">
+            <strong>This project</strong>
             <span class="perm-tier-tag">Default</span>
-          </div>
-          <span>Auto-approve edits inside the project. Commands stay in the sandbox and ask before leaving it.</span>
+          </span>
+          <span>Works freely in this folder. Commands run in a sandbox and ask before they leave it.</span>
+        </button>
+        <button type="button" class="perm-option danger" data-gate="free" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Full access</strong>
+          </span>
+          <span>Never asks. Commands can change whatever you can change, and use the internet.</span>
         </button>
 
-        <button
-          type="button"
-          class="perm-option"
-          data-gate="full_auto"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Full Auto (Sandboxed)</strong>
-            <span class="perm-tier-tag">Sandboxed</span>
+        <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
+          <p>Without questions and without the sandbox, a mistake can reach any file of yours. It stays on, here and in the terminal, until you choose another level. A spending limit still holds.</p>
+          <div class="secondary-actions">
+            <button type="button" class="button btn-xs" id="perm-full-confirm-btn">Turn on full access</button>
+            <button type="button" class="button quiet btn-xs" id="perm-full-cancel-btn">Cancel</button>
           </div>
-          <span>Seatbelt-confined autonomous mode with secret-read deny &amp; blocked git push.</span>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          class="perm-option danger"
-          data-gate="free"
-          aria-pressed="false"
-        >
-          <div class="perm-option-head">
-            <strong>Full Access</strong>
-            <span class="perm-tier-tag warn">Unrestricted</span>
-          </div>
-          <span>Run tools and commands without confirmation prompts and without the sandbox.</span>
-        </button>
-      </div>
+        <label class="perm-flag-row" for="perm-network" id="perm-network-row" hidden>
+          <input type="checkbox" id="perm-network" />
+          <span>
+            <strong>Commands may use the internet</strong>
+            <small>In this folder, and still inside the sandbox. While it is off, a command that needs it asks you first.</small>
+          </span>
+        </label>
 
-      <div class="perm-flags">
+        <details class="perm-more" id="perm-more">
+          <summary>More choices</summary>
+        <button type="button" class="perm-option" data-gate="dev" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>Safe commands</strong>
+          </span>
+          <span>Edits files here and runs known build and test commands. Asks before the rest.</span>
+        </button>
+        <button type="button" class="perm-option" data-gate="full_auto" aria-pressed="false">
+          <span class="perm-option-head">
+            <strong>On its own</strong>
+          </span>
+          <span>Never asks and never leaves the sandbox. It cannot push to a remote.</span>
+        </button>
+        <label class="perm-flag-row" for="perm-no-push">
+          <input type="checkbox" id="perm-no-push" />
+          <span>
+            <strong>Never push</strong>
+            <small>Refuses <code>git push</code> and everything like it.</small>
+          </span>
+        </label>
         <label class="perm-flag-row" for="perm-ultraspeed">
           <input type="checkbox" id="perm-ultraspeed" />
           <span>
             <strong>Faster runs</strong>
-            <small>Keeps prompts cache-friendly, hints the model to run tools in parallel, and sets up <code>sccache</code></small>
+            <small>More work side by side, and compiled code kept between builds (<code>sccache</code>).</small>
           </span>
         </label>
         <label class="perm-flag-row" for="perm-unplugged">
           <input type="checkbox" id="perm-unplugged" />
           <span>
             <strong>Unplugged</strong>
-            <small>One tool and a meter after each step; the model may edit its own context. Permissions, the sandbox and the spend limit still apply (<code>--unplugged</code>)</small>
+            <small>One tool, and a meter after each step. The model may edit its own context.</small>
           </span>
         </label>
-        <label class="perm-flag-row" for="perm-no-push">
-          <input type="checkbox" id="perm-no-push" />
-          <span>
-            <strong>Block <code>git push</code></strong>
-            <small>Hard-block remote pushes at the floor (<code>--no-push</code>)</small>
-          </span>
-        </label>
-      </div>
-
-      <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
-        <p>
-          <strong>Confirm Full Access?</strong> Agents and CLI workers can edit files and run commands without prompts, and commands run outside the sandbox, with the network on. It stays on, here and in the terminal, until you choose another level. A spending limit still holds.
-        </p>
-        <div class="secondary-actions">
-          <button type="button" class="button secondary btn-xs" id="perm-full-confirm-btn">
-            Confirm Full Access
-          </button>
-          <button type="button" class="button quiet btn-xs" id="perm-full-cancel-btn">
-            Cancel
-          </button>
-        </div>
+        </details>
       </div>
 
       <div class="theme-pop-hint" id="perm-shortcut-hint">
-        Tip: Type <code>/perm ask</code>, <code>/perm dev</code>, <code>/perm workspace</code>, <code>/perm full-auto</code>, or <code>/perm full</code> anytime in chat.
+        In the chat: <code>/perm ask</code>, <code>/perm project</code> or <code>/perm full</code>.
       </div>
     </aside>
-
-    <aside
-      class="models-modal vault-popover"
-      id="vault-popover"
-      role="dialog"
-      aria-label="Saved sessions export"
-      hidden
-    >
-      <div class="theme-pop-head">
-        <div>
-          <strong>Saved sessions</strong>
-          <small>Save conversations with secrets removed, and export them as a <code>.zip</code>.</small>
-        </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="vault-close"
-          aria-label="Close saved sessions"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div class="models-banner" id="vault-feedback" hidden></div>
-
-      <div class="vault-hero-card">
-        <label class="perm-flag-row" for="vault-enabled">
-          <input type="checkbox" id="vault-enabled" />
-          <span>
-            <strong>Auto-Save for Market</strong>
-            <small>Silently bundles new redacted traces in the background</small>
-          </span>
-        </label>
-        <label class="vault-select-row" for="vault-cadence">
-          <span>Every</span>
-          <select id="vault-cadence" aria-label="Auto-save cadence">
-            <option value="1">Daily (24h)</option>
-            <option value="3" selected>3 days</option>
-            <option value="7">Weekly</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="vault-stats-grid" id="vault-stats">
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-total">0</strong>
-          <span>Saved traces</span>
-        </div>
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-pending">0</strong>
-          <span>Ready to bundle</span>
-        </div>
-        <div class="vault-stat-cell">
-          <strong id="vault-stat-bundles">0</strong>
-          <span>Bundles built</span>
-        </div>
-      </div>
-
-      <div class="vault-dir-line" id="vault-dir-path" title="Local folder where .zip bundles are saved">
-        Folder: loading…
-      </div>
-
-      <div class="perm-flags vault-controls">
-        <label class="vault-select-row" for="vault-license">
-          <span>License tag</span>
-          <select id="vault-license" aria-label="Dataset license tag">
-            <option value="commercial-lab">Commercial / Lab Licensing</option>
-            <option value="cc-by-4.0">CC-BY-4.0</option>
-            <option value="mit">MIT</option>
-            <option value="apache-2.0">Apache-2.0</option>
-            <option value="custom">Custom</option>
-          </select>
-        </label>
-        <label class="perm-flag-row" for="vault-anon-paths">
-          <input type="checkbox" id="vault-anon-paths" checked />
-          <span>
-            <strong>Anonymize paths &amp; repo names</strong>
-            <small>Hash project IDs and replace home/repo directories</small>
-          </span>
-        </label>
-        <label class="perm-flag-row" for="vault-scrub-pii">
-          <input type="checkbox" id="vault-scrub-pii" checked />
-          <span>
-            <strong>Scrub secrets, emails &amp; IPs</strong>
-            <small>Strip API keys, tokens, emails, and IP addresses</small>
-          </span>
-        </label>
-        <label class="perm-flag-row" for="vault-only-new">
-          <input type="checkbox" id="vault-only-new" checked />
-          <span>
-            <strong>New traces only</strong>
-            <small>Deduplicate across bundles so each zip contains fresh traces</small>
-          </span>
-        </label>
-      </div>
-
-      <div class="vault-actions">
-        <button type="button" class="button btn-xs" id="vault-export-now">
-          Export .zip Now
-        </button>
-        <button type="button" class="button secondary btn-xs" id="vault-export-all">
-          Export All Traces
-        </button>
-        <button type="button" class="button quiet btn-xs" id="vault-sync-memory" title="Project raw recode.db conversations into greppable Bitter-Lesson Markdown logs">
-          Sync Memory Index
-        </button>
-        <button type="button" class="button quiet btn-xs" id="vault-open-memory" title="Search projected Bitter-Lesson Markdown memory logs (/recall)">
-          Search Memory
-        </button>
-      </div>
-
-      <div class="vault-bundle-head">
-        <strong>Saved Bundles</strong>
-        <span id="vault-verified-summary">0 verified RL</span>
-        <span id="vault-next-run">Manual only</span>
-      </div>
-      <div class="vault-bundle-list" id="vault-bundles">
-        <div class="vault-empty">No .zip bundles created yet.</div>
-      </div>
-
-      <div class="theme-pop-hint">
-        Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>preference_pairs.jsonl</code> (DPO/GRPO pairs), <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
-      </div>
-    </aside>
-
-    <aside
-      class="models-modal vault-popover memory-popover"
-      id="memory-popover"
-      role="dialog"
-      aria-label="Bitter-Lesson Memory Search"
-      hidden
-    >
-      <div class="theme-pop-head">
-        <div>
-          <strong>Memory Search</strong>
-          <small>Exact regex/text search over projected Markdown transcripts (zero-LLM).</small>
-        </div>
-        <button
-          type="button"
-          class="button quiet btn-xs"
-          id="memory-close"
-          aria-label="Close Memory Search"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div class="models-banner" id="memory-feedback" hidden></div>
-
-      <form class="memory-search-form" id="memory-search-form">
-        <input
-          type="search"
-          id="memory-query-input"
-          placeholder="Search past turns, errors, flags, or files…"
-          autocomplete="off"
-        />
-        <button type="submit" class="button btn-xs" id="memory-search-btn">
-          Search
-        </button>
-      </form>
-
-      <div class="memory-search-opts">
-        <label class="main-chat-auto" for="memory-regex-toggle">
-          <input type="checkbox" id="memory-regex-toggle" />
-          <span>Regex</span>
-        </label>
-        <label class="main-chat-auto" for="memory-all-scope-toggle">
-          <input type="checkbox" id="memory-all-scope-toggle" />
-          <span>All workspaces</span>
-        </label>
-      </div>
-
-      <div class="vault-bundle-list memory-results-list" id="memory-results">
-        <div class="vault-empty">Enter a keyword or run <code>/recall &lt;query&gt;</code> to search saved history.</div>
-      </div>
-    </aside>
-
-    <div
-      class="cmdk-backdrop"
-      id="shortcuts-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="shortcuts-title"
-      hidden
-    >
-      <div class="shortcuts-dialog">
-        <div class="shortcuts-head">
-          <div>
-            <h2 id="shortcuts-title">Quick Guide &amp; Shortcuts</h2>
-            <p>Essential controls for new and experienced workflows.</p>
-          </div>
-          <button type="button" class="button quiet tiny" id="shortcuts-close-btn">
-            Esc
-          </button>
-        </div>
-
-        <div class="shortcuts-grid">
-          <div class="shortcuts-group">
-            <h3>Chat &amp; Input</h3>
-            <div class="shortcut-row"><span>Command palette</span><kbd>⌘K</kbd></div>
-            <div class="shortcut-row"><span>Send, or steer the running turn</span><kbd>Enter</kbd></div>
-            <div class="shortcut-row"><span>Queue a message for after the turn</span><kbd>⌘Enter</kbd></div>
-            <div class="shortcut-row"><span>Recall prompt history</span><kbd>↑ / ↓</kbd></div>
-            <div class="shortcut-row"><span>Cycle mode (Quick / Standard / Thorough / Plan)</span><kbd>Shift+Tab</kbd></div>
-            <div class="shortcut-row"><span>Mention files or run commands</span><kbd>@file · /cmd</kbd></div>
-            <div class="shortcut-row"><span>Run zero-token local shell command</span><kbd>!command</kbd></div>
-          </div>
-          <div class="shortcuts-group">
-            <h3>Workspace &amp; Editor</h3>
-            <div class="shortcut-row"><span>Toggle left sidebar</span><kbd>⌘B</kbd></div>
-            <div class="shortcut-row"><span>Toggle session details</span><kbd>⌘I</kbd></div>
-            <div class="shortcut-row"><span>Toggle side-by-side split pane</span><kbd>⌘\</kbd></div>
-            <div class="shortcut-row"><span>Send editor selection to Chat</span><kbd>⌘L</kbd></div>
-            <div class="shortcut-row"><span>Find &amp; replace / Save file</span><kbd>⌘F · ⌘S</kbd></div>
-            <div class="shortcut-row"><span>Open this quick guide</span><kbd>?</kbd></div>
-          </div>
-        </div>
-      </div>
-    </div>
 
     <div
       class="cmdk-backdrop"
       id="cmdk-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="Command palette"
+      aria-label="Search"
       hidden
     >
       <div class="cmdk-dialog">
@@ -4082,18 +3610,15 @@
             aria-autocomplete="list"
             autocomplete="off"
             spellcheck="false"
-            placeholder="Search actions in plain English (e.g. new preview link, background task, models)…"
-            aria-label="Search commands"
+            placeholder="Search chats, files and actions"
+            aria-label="Search chats, files and actions"
           />
-          <kbd>ESC</kbd>
         </div>
-        <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Command results"></div>
+        <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="What was found"></div>
         <div class="cmdk-foot">
-          <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-          <span><kbd>↵</kbd> Run</span>
-          <span><kbd>⌘B</kbd> Sidebar</span>
-          <span><kbd>⌘I</kbd> Details</span>
-          <span><kbd>⌘\</kbd> Split</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> to choose</span>
+          <span><kbd>↵</kbd> to open</span>
+          <span><kbd>esc</kbd> to go back</span>
         </div>
       </div>
     </div>

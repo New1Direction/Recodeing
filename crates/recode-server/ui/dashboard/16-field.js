@@ -7,7 +7,7 @@ function renderDashboardWebMcpTools() {
   if (tools.length === 0) {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
-    empty.textContent = "Dashboard WebMCP registry initializing…";
+    empty.textContent = "None yet.";
     box.append(empty);
     return;
   }
@@ -37,9 +37,7 @@ function renderFieldPageWebMcpTools(tools) {
   if (!Array.isArray(tools) || tools.length === 0) {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
-    empty.textContent = fieldState?.running
-      ? "No WebMCP tools declared on this page yet (navigator.modelContext or form[toolname])."
-      : "Launch Field and visit any page to discover WebMCP tools.";
+    empty.textContent = fieldState?.running ? "This page offers none." : "Some pages offer tools to agents (WebMCP). They are listed here.";
     box.append(empty);
     return;
   }
@@ -58,18 +56,18 @@ function renderFieldPageWebMcpTools(tools) {
 
     const desc = document.createElement("p");
     desc.className = "webmcp-tool-desc";
-    desc.textContent = safe(tool.description || "Schema-described page tool");
+    desc.textContent = safe(tool.description || "The page does not say what it does.");
 
     const row = document.createElement("form");
     row.className = "webmcp-tool-invoke";
     const argsInput = document.createElement("input");
     argsInput.type = "text";
     argsInput.value = "{}";
-    argsInput.setAttribute("aria-label", `JSON arguments for ${safe(tool.name)}`);
+    argsInput.setAttribute("aria-label", `What to give ${safe(tool.name)}, as JSON`);
     const callBtn = document.createElement("button");
     callBtn.type = "submit";
     callBtn.className = "button secondary tiny";
-    callBtn.textContent = "Invoke";
+    callBtn.textContent = "Run";
     row.append(argsInput, callBtn);
 
     row.addEventListener("submit", (event) => {
@@ -78,7 +76,7 @@ function renderFieldPageWebMcpTools(tools) {
       try {
         parsedArgs = JSON.parse(argsInput.value || "{}");
       } catch {
-        setBanner(ui["field-feedback"], "Invalid JSON arguments for WebMCP tool.", "error");
+        setBanner(ui["field-feedback"], "That is not valid JSON.", "error");
         return;
       }
       void invokeFieldWebMcp(tool.name, parsedArgs, false);
@@ -96,7 +94,7 @@ function renderFieldTabs(tabs) {
   if (!Array.isArray(tabs) || tabs.length === 0) {
     const span = document.createElement("span");
     span.className = "theme-pop-hint";
-    span.textContent = "No active tabs";
+    span.textContent = "No tabs";
     bar.append(span);
     return;
   }
@@ -142,12 +140,12 @@ function renderFieldBlocker(data) {
   if (ui["field-blocker-title"]) {
     ui["field-blocker-title"].textContent =
       blocker.kind === "human_verification"
-        ? "Human verification detected"
-        : "Sign-in detected on page";
+        ? "The page wants to know that you are a person"
+        : "The page asks to sign in";
   }
   if (ui["field-blocker-text"]) {
     ui["field-blocker-text"].textContent = safe(
-      blocker.action_hint || blocker.reason || "Use Take Over to handle this directly, then resume.",
+      blocker.action_hint || blocker.reason || "Take over and do this step yourself, then let it go on.",
     );
   }
 }
@@ -170,8 +168,8 @@ function renderFieldElements() {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
     empty.textContent = fieldState?.running
-      ? "No matching interactive elements on this page."
-      : "Open a page to index interactive DOM, Shadow DOM, and iframe elements.";
+      ? "Nothing on this page is like that."
+      : "Open a page first.";
     box.append(empty);
     return;
   }
@@ -211,12 +209,12 @@ function renderFieldElements() {
       const valInput = document.createElement("input");
       valInput.type = typeAttr === "password" ? "password" : "text";
       valInput.className = "field-inline-input";
-      valInput.placeholder = tag === "select" ? "Option value…" : safe(el.placeholder || "Value…");
+      valInput.placeholder = tag === "select" ? "Which one" : safe(el.placeholder || "Text");
       if (typeof el.value === "string" && el.value) valInput.value = el.value;
       const fillBtn = document.createElement("button");
       fillBtn.type = "button";
       fillBtn.className = "button primary tiny";
-      fillBtn.textContent = tag === "select" ? "Select" : "Fill";
+      fillBtn.textContent = tag === "select" ? "Choose" : "Fill in";
       fillBtn.addEventListener("click", () => {
         void performFieldAction({
           action: tag === "select" ? "select" : "fill",
@@ -244,28 +242,28 @@ function renderFieldDiagnostics(data) {
   if (total === 0) {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
-    empty.textContent = "No console, network, or dialog events recorded.";
+    empty.textContent = "Nothing so far.";
     box.append(empty);
     return;
   }
   for (const d of dialogs.slice(-6).reverse()) {
     const row = document.createElement("div");
     row.className = "field-diag-row mono";
-    row.textContent = `[dialog:${safe(d.type)}] ${safe(d.handled)} — ${safe(d.message)}`;
+    row.textContent = `A ${safe(d.type)} of the page (${safe(d.handled)}): ${safe(d.message)}`;
     box.append(row);
   }
   for (const n of netErrs.slice(-10).reverse()) {
     const row = document.createElement("div");
     row.className = "field-diag-row mono";
     row.textContent = n.status
-      ? `[HTTP ${safe(n.status)}] ${safe(n.url || "")}`
-      : `[net] ${safe(n.error || "failed")}`;
+      ? `Status ${safe(n.status)}: ${safe(n.url || "")}`
+      : `Not loaded: ${safe(n.error || "no reason given")}`;
     box.append(row);
   }
   for (const c of consoleErrs.slice(-10).reverse()) {
     const row = document.createElement("div");
     row.className = "field-diag-row mono";
-    row.textContent = `[${safe(c.level || "error")}] ${safe(c.text || "")}`;
+    row.textContent = `${safe(c.level || "error")}: ${safe(c.text || "")}`;
     box.append(row);
   }
 }
@@ -275,7 +273,7 @@ function renderFieldExtract(extract) {
   const sendBtn = ui["field-extract-send-btn"];
   if (!box) return;
   if (!extract || typeof extract !== "object" || (!extract.text && !extract.headings?.length)) {
-    box.textContent = "Click Extract to capture structured headings, links, tables, forms, and text.";
+    box.textContent = "Press Read the page to get its text, headings, links and tables.";
     if (sendBtn) sendBtn.disabled = true;
     return;
   }
@@ -285,7 +283,7 @@ function renderFieldExtract(extract) {
   const tCount = Array.isArray(extract.tables) ? extract.tables.length : 0;
   const summary = [
     `${safe(extract.title || extract.url || "")}`,
-    `Headings: ${hCount} · Links: ${lCount} · Tables: ${tCount}`,
+    `${hCount} headings, ${lCount} links, ${tCount} tables`,
     "",
     safe(String(extract.text || "").slice(0, 1400)),
   ].join("\n");
@@ -306,12 +304,12 @@ function renderFieldState(data) {
   if (ui["field-takeover-btn"]) {
     ui["field-takeover-btn"].disabled = !running;
     ui["field-takeover-btn"].textContent =
-      data.control_mode === "takeover" ? "Release Takeover" : "Take Over";
+      data.control_mode === "takeover" ? "Give it back" : "Take over";
   }
   if (ui["field-pause-btn"]) {
     ui["field-pause-btn"].disabled = !running;
     ui["field-pause-btn"].textContent =
-      data.control_mode === "paused" || data.control_mode === "needs_human" ? "Resume" : "Pause";
+      data.control_mode === "paused" || data.control_mode === "needs_human" ? "Go on" : "Pause";
   }
   if (ui["field-send-thread-btn"]) ui["field-send-thread-btn"].disabled = !running;
   if (ui["field-type-input"]) ui["field-type-input"].disabled = !running;
@@ -327,14 +325,15 @@ function renderFieldState(data) {
   }
 
   const badge = window.RecodeField?.formatControlBadge(data.control_mode || "idle") || {
-    label: running ? "Agent Active" : "Standby",
+    label: running ? "The agent is in control" : "Not started",
     tone: running ? "agent" : "idle",
   };
   if (ui["field-control-pill"]) {
     ui["field-control-pill"].textContent = badge.label;
   }
   if (ui["field-origin-badge"]) {
-    ui["field-origin-badge"].textContent = safe(data.origin || "No origin");
+    ui["field-origin-badge"].textContent = safe(data.origin || "");
+    ui["field-origin-badge"].hidden = !data.origin;
   }
   if (ui["field-url-input"] && document.activeElement !== ui["field-url-input"]) {
     if (typeof data.url === "string" && data.url !== "about:blank") {
@@ -391,12 +390,12 @@ async function startFieldBrowser(initialUrl = "") {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Could not start browser."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The browser did not start."), "error");
       return;
     }
     renderFieldState(data);
   } catch {
-    setBanner(ui["field-feedback"], "Could not launch the Field browser.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so the browser was not started.", "error");
   }
 }
 
@@ -411,13 +410,13 @@ async function manageFieldTabs(payload) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Tab operation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The tab did not change."), "error");
       return null;
     }
     renderFieldState(data);
     return data;
   } catch {
-    setBanner(ui["field-feedback"], "Could not update browser tabs.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so the tabs are as they were.", "error");
     return null;
   }
 }
@@ -441,7 +440,7 @@ async function navigateField(rawUrl) {
   if (!normalized) {
     setBanner(
       ui["field-feedback"],
-      "Blocked or invalid URL — only http:// and https:// URLs are permitted.",
+      "Only addresses that begin with http:// or https:// can be opened.",
       "error",
     );
     return;
@@ -456,12 +455,12 @@ async function navigateField(rawUrl) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Navigation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The page did not open."), "error");
       return;
     }
     renderFieldState(data);
   } catch {
-    setBanner(ui["field-feedback"], "Could not navigate the Field browser.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so the page was not opened.", "error");
   }
 }
 
@@ -476,12 +475,12 @@ async function performFieldAction(payload) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Browser action failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "That did not work."), "error");
       return;
     }
     renderFieldState(data);
   } catch {
-    setBanner(ui["field-feedback"], "Could not perform browser action.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so nothing was done.", "error");
   }
 }
 
@@ -509,14 +508,14 @@ async function invokeFieldWebMcp(toolName, args, approved) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "WebMCP invocation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The tool did not run."), "error");
       return;
     }
     if (data.requires_approval) {
       fieldPendingWebMcpCall = { tool: toolName, args };
       if (ui["field-approval-text"]) {
         ui["field-approval-text"].textContent = safe(
-          data.message || `Approve WebMCP call ${toolName}?`,
+          data.message || `May the page's tool ${toolName} run?`,
         );
       }
       if (ui["field-approval-banner"]) ui["field-approval-banner"].hidden = false;
@@ -526,12 +525,12 @@ async function invokeFieldWebMcp(toolName, args, approved) {
     fieldPendingWebMcpCall = null;
     setBanner(
       ui["field-feedback"],
-      `WebMCP \`${safe(toolName)}\`: ${safe(JSON.stringify(data.result ?? data))}`,
+      `${safe(toolName)} said: ${safe(JSON.stringify(data.result ?? data))}`,
       "ok",
     );
     await scanFieldWebMcp();
   } catch {
-    setBanner(ui["field-feedback"], "WebMCP invocation error.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so the tool did not run.", "error");
   }
 }
 
@@ -543,7 +542,7 @@ async function loadFieldMemory() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Field's memory could not be read."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The notes could not be read."), "error");
       return;
     }
     if (ui["field-memory-text"]) {
@@ -564,13 +563,13 @@ async function saveFieldMemory(content, append = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["field-feedback"], safe(data.error || "Failed saving memory."), "error");
+      setBanner(ui["field-feedback"], safe(data.message || data.error || "The notes were not saved."), "error");
       return;
     }
     if (ui["field-memory-text"]) ui["field-memory-text"].value = safe(data.content || "");
-    setBanner(ui["field-feedback"], "Saved Field memory.md.", "ok");
+    setBanner(ui["field-feedback"], "Saved.", "ok");
   } catch {
-    setBanner(ui["field-feedback"], "Failed saving memory.md.", "error");
+    setBanner(ui["field-feedback"], "The dashboard did not answer, so the notes were not saved.", "error");
   }
 }
 
@@ -595,7 +594,7 @@ function renderFieldRoutines(routines) {
   if (!Array.isArray(routines) || routines.length === 0) {
     const p = document.createElement("p");
     p.className = "mods-empty";
-    p.textContent = "No saved routines yet. Open a page and save a reusable routine above.";
+    p.textContent = "None yet. Open a page, give it a name and save it.";
     box.append(p);
     return;
   }
@@ -622,9 +621,9 @@ function renderFieldRoutines(routines) {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         renderFieldState(data);
-        setBanner(ui["field-feedback"], `Ran routine: ${safe(r.name)}`, "ok");
+        setBanner(ui["field-feedback"], `Opened ${safe(r.name)}.`, "ok");
       } else {
-        setBanner(ui["field-feedback"], safe(data.message || data.error || "Routine failed."), "error");
+        setBanner(ui["field-feedback"], safe(data.message || data.error || "That did not work."), "error");
       }
     });
     const delBtn = document.createElement("button");
@@ -640,7 +639,7 @@ function renderFieldRoutines(routines) {
       });
       const d = await res.json().catch(() => ({}));
       if (res.ok) renderFieldRoutines(d.routines || []);
-      else setBanner(ui["field-feedback"], safe(d.message || d.error || "Could not delete the routine."), "error");
+      else setBanner(ui["field-feedback"], safe(d.message || d.error || "It was not deleted."), "error");
     });
     acts.append(runBtn, delBtn);
     head.append(title, acts);

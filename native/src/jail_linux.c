@@ -8,7 +8,9 @@
  *
  * What Linux can and cannot do here:
  *   - Landlock only grants. It cannot take a path back out of a directory it has made writable,
- *     so a protected path that overlaps a writable area is refused as unsupported.
+ *     so a protected path that overlaps a writable area is refused as unsupported. What stays as it
+ *     is in a home folder is left out instead: each other entry is granted by itself (grant_around),
+ *     and nothing can be added beside them.
  *   - seccomp sees system call numbers and integer arguments, not socket addresses, so it can
  *     turn the network off but cannot limit it to loopback. RCN_NET_LOOPBACK is unsupported.
  *   - Before Landlock ABI 3 (Linux 6.2) truncate(2) is not confined; before ABI 2 (5.19) no file
@@ -24,6 +26,7 @@
 
 #include "jail_internal.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -232,10 +235,10 @@ static const char *unprotectable(const rcn_jail_plan *plan, const rcn_strlist *t
 
 /* Open a path that was resolved, with no link on the way. Landlock cannot keep a directory where it
  * is, so a command that still runs could have put one there since. */
-static int open_resolved(const char *path) {
+static int open_resolved(const char *path, uint64_t flags) {
   struct {
     uint64_t flags, mode, resolve;
-  } how = {.flags = O_PATH | O_CLOEXEC, .mode = 0, .resolve = LL_RESOLVE_NO_SYMLINKS};
+  } how = {.flags = flags | O_CLOEXEC, .mode = 0, .resolve = LL_RESOLVE_NO_SYMLINKS};
   return (int)syscall(__NR_openat2, AT_FDCWD, path, &how, sizeof how);
 }
 
@@ -258,18 +261,88 @@ static int allow_writes(int ruleset_fd, int fd, const char *path, uint64_t right
   return rc == 0 ? 0 : -1;
 }
 
+/* Most entries granted one by one. Each is a rule that the kernel keeps for as long as the command runs. */
+#define JAIL_MAX_ENTRIES 16384u
+
+/* What grant_around needs at every directory it comes to. */
+typedef struct around {
+  int ruleset_fd;
+  const rcn_jail_plan *plan;
+  const char *home;
+  uint64_t rights;
+  unsigned entries; /* looked at so far */
+  char *why;
+  size_t why_cap;
+} around;
+
+/* 1 when something that stays as it is lies somewhere in `path`. */
+static int holds_kept(const around *at, const char *path) {
+  if (rcn_jail_path_within(at->home, path)) return 1;
+  for (size_t i = 0; i < at->plan->kept.len; i++) {
+    if (rcn_jail_path_within(at->plan->kept.items[i], path)) return 1;
+  }
+  return 0;
+}
+
+/* Grant the entry `name` of the open directory, unless it is a link: what that leads to has a rule of its own, or none. */
+static int grant_entry(const around *at, int dir_fd, const char *name, const char *path) {
+  int fd = openat(dir_fd, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  struct stat st;
+  if (fd >= 0 && fstat(fd, &st) == 0 && S_ISLNK(st.st_mode)) {
+    close(fd);
+    return 0;
+  }
+  return allow_writes(at->ruleset_fd, fd, path, at->rights, 1, at->why, at->why_cap);
+}
+
+/* Grant what is in the directory `dir`, one entry at a time, except what stays as it is in the home folder. */
+static int grant_around(around *at, const char *dir) {
+  int fd = open_resolved(dir, O_RDONLY | O_DIRECTORY);
+  DIR *listing = fd >= 0 ? fdopendir(fd) : NULL;
+  if (listing == NULL) {
+    snprintf(at->why, at->why_cap, "cannot list %s: %s", dir, strerror(errno));
+    if (fd >= 0) close(fd);
+    return -1;
+  }
+  int rc = 0;
+  int is_home = strcmp(dir, at->home) == 0;
+  const struct dirent *entry;
+  while (rc == 0 && (entry = readdir(listing)) != NULL) {
+    const char *name = entry->d_name;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || (is_home && name[0] == '.')) continue;
+    rcn_buf path = {0};
+    if (++at->entries > JAIL_MAX_ENTRIES) {
+      snprintf(at->why, at->why_cap, "more than %u entries around what stays as it is in %s", JAIL_MAX_ENTRIES, at->home);
+      rc = -1;
+    } else if (rcn_buf_printf(&path, "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, name) != 0) {
+      snprintf(at->why, at->why_cap, "out of memory");
+      rc = -1;
+    } else if (!rcn_jail_within_any((const char *)path.ptr, &at->plan->kept)) {
+      const char *there = (const char *)path.ptr;
+      rc = holds_kept(at, there) ? grant_around(at, there) : grant_entry(at, dirfd(listing), name, there);
+    }
+    rcn_buf_free(&path);
+  }
+  closedir(listing);
+  return rc;
+}
+
 static int add_rules(int ruleset_fd, const rcn_jail_plan *plan, const rcn_strlist *temps, uint64_t rights, char *why,
                      size_t why_cap) {
   static const char *const devices[] = {"/dev/null", "/dev/tty", "/dev/ptmx", "/dev/pts"};
   int rc = 0;
   if (plan->mode == RCN_JAIL_WORKSPACE_WRITE) {
+    const char *home = rcn_jail_home_in_a_root(plan);
+    around at = {.ruleset_fd = ruleset_fd, .plan = plan, .home = home, .rights = rights, .why = why, .why_cap = why_cap};
     for (size_t i = 0; rc == 0 && i < plan->roots.len; i++) {
       const char *root = plan->roots.items[i];
-      rc = allow_writes(ruleset_fd, open_resolved(root), root, rights, 0, why, why_cap);
+      rc = home != NULL && rcn_jail_path_within(home, root)
+               ? grant_around(&at, root)
+               : allow_writes(ruleset_fd, open_resolved(root, O_PATH), root, rights, 0, why, why_cap);
     }
   }
   for (size_t i = 0; rc == 0 && i < temps->len; i++) {
-    rc = allow_writes(ruleset_fd, open_resolved(temps->items[i]), temps->items[i], rights, 1, why, why_cap);
+    rc = allow_writes(ruleset_fd, open_resolved(temps->items[i], O_PATH), temps->items[i], rights, 1, why, why_cap);
   }
   for (size_t i = 0; rc == 0 && i < sizeof devices / sizeof devices[0]; i++) {
     int fd = open(devices[i], O_PATH | O_CLOEXEC); /* the name of a device can be a link */
@@ -314,6 +387,9 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->net_loopback = 0;
   /* Landlock grants reads by place, beneath a directory, and has no way to take one back. */
   caps->hide_reads = 0;
+  /* Landlock can only list the ports a command may connect to, not one that it may not, and says
+   * nothing about Unix sockets by name. */
+  caps->net_refuse = 0;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s",
            landlock && seccomp ? "landlock+seccomp" : landlock ? "landlock" : seccomp ? "seccomp" : "none");
   if (landlock) {
@@ -329,7 +405,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
 
 rcn_status rcn_jail_os_check(const rcn_jail_plan *plan) {
   /* An early answer for the caller. The launcher checks again, with the command's TMPDIR. */
-  if (plan->hidden.len > 0 || plan->git.len > 0) return RCN_E_UNSUPPORTED;
+  if (plan->hidden.len > 0 || plan->git.len > 0 || plan->ports.len > 0 || plan->sockets.len > 0) return RCN_E_UNSUPPORTED;
   rcn_strlist temps = {0};
   rcn_status status = RCN_OK;
   if (collect_temp_dirs(plan, &temps, 0) != 0) {
@@ -352,6 +428,10 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   }
   if (plan->git.len > 0) {
     snprintf(why, why_cap, "Landlock cannot keep `.git` read-only inside a writable area");
+    return -1;
+  }
+  if (plan->ports.len > 0 || plan->sockets.len > 0) {
+    snprintf(why, why_cap, "Landlock cannot refuse one port or socket while the network is on");
     return -1;
   }
   rcn_strlist temps = {0};

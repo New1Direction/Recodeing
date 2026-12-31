@@ -30,8 +30,8 @@
 //!   before a file is written.
 
 use super::{
-    APP_DB, Earlier, Missed, Moment, Opened, TurnFileDelta, TurnUndoEntry, TurnUndoGuard,
-    TurnUndoJournal, blob_name, create_private_dir, now_ms, order, read_blob, scan_workspace_files,
+    APP_DB, Earlier, Look, Missed, Moment, Opened, TurnFileDelta, TurnUndoEntry, TurnUndoGuard,
+    TurnUndoJournal, blob_name, create_private_dir, now_ms, order, read_blob, watch,
 };
 use crate::state_file::StateFileError;
 use serde::{Deserialize, Serialize};
@@ -286,6 +286,9 @@ impl TurnUndoGuard {
     /// `tool` is about to run and may change files. If this process is killed, the turn can be undone
     /// up to here.
     pub fn call_begins(&mut self, tool: &str) {
+        self.tell_before_the_first();
+        let names_a_file = std::mem::take(&mut self.names_a_file);
+        self.is_in_doubt |= self.look == Look::NamedFiles && !names_a_file;
         let turn = Turn {
             label: self.label.clone(),
             message: self.message.clone(),
@@ -300,21 +303,29 @@ impl TurnUndoGuard {
 
     /// The call has ended. What it changed is looked up while the turn goes on.
     pub fn call_ended(&mut self) {
+        self.look_after(None);
+    }
+
+    /// Like [`Self::call_ended`], with the id of the call for whoever watches the turn.
+    pub fn look_after(&mut self, call: Option<&str>) {
         let Some(record) = self.record.as_mut().filter(|record| record.calls > 0) else {
             return;
         };
         let (root, before) = (self.project_root.clone(), Arc::clone(&self.before));
-        let targeted = self.targeted.clone();
+        let (named, how, in_doubt) = (self.named.clone(), self.look, self.is_in_doubt);
         let (bucket, path) = (self.bucket_dir.clone(), record.path.clone());
         let calls = record.calls;
+        let call = call.map(str::to_owned);
+        let watching = self.watching.as_mut();
+        let watching = watching.map(|watching| (Arc::clone(&watching.who), watching.begins.take()));
         let look = move || {
             let blobs = bucket.join("blobs");
             let after = path.with_extension(AFTER);
-            let mut now = scan_workspace_files(&root, Earlier::Unwritten(&before));
+            let mut now = how.at(&root, Earlier::Unwritten(&before));
             let (files, mut missed) =
-                before.diff_with_targeted(&targeted, &mut now, &root, &blobs, &after);
+                before.diff_with_targeted(&named, &mut now, &root, &blobs, &after);
             // Doubt alone is no change.
-            if !(files.is_empty() && missed.is_empty()) {
+            if in_doubt || !(files.is_empty() && missed.is_empty()) {
                 missed.extend(before.in_doubt(&now));
             }
             let seen = Seen {
@@ -326,6 +337,13 @@ impl TurnUndoGuard {
             };
             if save_seen(&path, &seen).is_ok() {
                 drop_older(&after, &seen.files);
+            }
+            if let Some((who, begins)) = watching {
+                // It hears how the project was before it hears what changed.
+                let _ = begins.map(JoinHandle::join);
+                let looks = (&*root, &*before, &named, &now);
+                let found = (&*seen.files, &*seen.missed);
+                watch::tell(&*who, call.as_deref(), found, looks);
             }
         };
         record.look = Builder::new().name("undo-look".into()).spawn(look).ok();

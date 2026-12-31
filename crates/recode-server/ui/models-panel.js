@@ -1,312 +1,14 @@
 "use strict";
-// Models panel pieces.
-// RecodeDropdown: a listbox that drives a hidden native <select>, so code that reads or sets
-//   `select.value` and listens for `change` keeps working.
-// RecodeModelsPanel: the accounts list, including the ChatGPT plan sign-in.
+// RecodeModelsPanel: the accounts list, including the ChatGPT plan sign-in, and the line that says when
+// the models were asked for.
 (() => {
-  const TYPEAHEAD_RESET_MS = 600;
-  const LIST_GAP_PX = 4;
-  const LIST_MAX_HEIGHT_PX = 288;
-  const LIST_MIN_HEIGHT_PX = 120;
-  const LIST_MIN_WIDTH_PX = 264;
-  const VIEWPORT_MARGIN_PX = 8;
   const SIGN_IN_POLL_MS = 1500;
-  const SELECT_QUERY = "select:not([multiple]):not([data-native])";
 
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
-  };
-
-  // ---- Dropdown ---------------------------------------------------------------------------
-
-  const enhanced = new WeakMap();
-  let listCounter = 0;
-  let openDropdown = null;
-
-  function enhance(select) {
-    if (!select) return null;
-    const existing = enhanced.get(select);
-    if (existing) return existing;
-
-    const wrap = make("div", "dd");
-    const button = make("button", "dd-btn");
-    button.type = "button";
-    button.setAttribute("aria-haspopup", "listbox");
-    button.setAttribute("aria-expanded", "false");
-    const labelledBy = select.getAttribute("aria-labelledby");
-    const ariaLabel = select.getAttribute("aria-label");
-    if (labelledBy) button.setAttribute("aria-labelledby", labelledBy);
-    else if (ariaLabel) button.setAttribute("aria-label", ariaLabel);
-    const label = make("span", "dd-label");
-    const note = make("span", "dd-note");
-    button.append(label, note, make("span", "dd-chev"));
-    wrap.append(button);
-    select.after(wrap);
-    select.classList.add("dd-native");
-    select.tabIndex = -1;
-    select.setAttribute("aria-hidden", "true");
-
-    const listId = `dd-list-${++listCounter}`;
-    let list = null;
-    let activeIndex = -1;
-    let typed = "";
-    let typedAt = 0;
-
-    const options = () => Array.from(select.options);
-
-    const refresh = () => {
-      const all = options();
-      const chosen = all[select.selectedIndex];
-      label.textContent = chosen
-        ? chosen.textContent
-        : select.dataset.placeholder || "Nothing to choose yet";
-      note.textContent = chosen?.dataset.note || "";
-      button.disabled = select.disabled || all.length === 0;
-      wrap.hidden = select.hidden;
-    };
-
-    const optionNodes = () => (list ? Array.from(list.querySelectorAll(".dd-opt")) : []);
-
-    const setActive = (index) => {
-      activeIndex = index;
-      for (const node of optionNodes()) {
-        const isActive = Number(node.dataset.index) === index;
-        node.dataset.active = isActive ? "true" : "false";
-        if (isActive) {
-          button.setAttribute("aria-activedescendant", node.id);
-          node.scrollIntoView({ block: "nearest" });
-        }
-      }
-    };
-
-    const step = (from, direction) => {
-      const all = options();
-      let index = from;
-      for (let i = 0; i < all.length; i += 1) {
-        index = (index + direction + all.length) % all.length;
-        if (!all[index].disabled) return index;
-      }
-      return from;
-    };
-
-    const place = () => {
-      const rect = button.getBoundingClientRect();
-      const width = Math.min(
-        Math.max(rect.width, LIST_MIN_WIDTH_PX),
-        window.innerWidth - 2 * VIEWPORT_MARGIN_PX,
-      );
-      const left = Math.min(
-        Math.max(VIEWPORT_MARGIN_PX, rect.left),
-        window.innerWidth - width - VIEWPORT_MARGIN_PX,
-      );
-      // Width first: it decides how the rows wrap, and so how tall the list is.
-      list.style.width = `${width}px`;
-      list.style.left = `${left}px`;
-      const height = Math.min(list.scrollHeight + 2, LIST_MAX_HEIGHT_PX);
-      const below = window.innerHeight - rect.bottom - VIEWPORT_MARGIN_PX - LIST_GAP_PX;
-      const above = rect.top - VIEWPORT_MARGIN_PX - LIST_GAP_PX;
-      const goesUp = below < height && above > below;
-      list.dataset.side = goesUp ? "top" : "bottom";
-      list.style.maxHeight = `${Math.max(LIST_MIN_HEIGHT_PX, Math.min(height, goesUp ? above : below))}px`;
-      if (goesUp) {
-        list.style.top = "";
-        list.style.bottom = `${window.innerHeight - rect.top + LIST_GAP_PX}px`;
-      } else {
-        list.style.bottom = "";
-        list.style.top = `${rect.bottom + LIST_GAP_PX}px`;
-      }
-    };
-
-    const addOption = (option) => {
-      const node = make("div", "dd-opt");
-      node.id = `${listId}-o${option.index}`;
-      node.setAttribute("role", "option");
-      node.dataset.index = String(option.index);
-      node.setAttribute("aria-selected", option.index === select.selectedIndex ? "true" : "false");
-      if (option.disabled) node.setAttribute("aria-disabled", "true");
-      node.append(make("span", "dd-opt-label", option.textContent));
-      if (option.dataset.note) node.append(make("span", "dd-note", option.dataset.note));
-      node.append(make("span", "dd-check"));
-      list.append(node);
-    };
-
-    const onOutsidePointer = (event) => {
-      if (!list || list.contains(event.target) || wrap.contains(event.target)) return;
-      close(false);
-    };
-    const onViewportChange = (event) => {
-      if (list && event.target instanceof Node && list.contains(event.target)) return;
-      close(false);
-    };
-
-    function close(returnFocus) {
-      if (!list) return;
-      list.remove();
-      list = null;
-      activeIndex = -1;
-      openDropdown = null;
-      button.setAttribute("aria-expanded", "false");
-      button.removeAttribute("aria-activedescendant");
-      button.removeAttribute("aria-controls");
-      document.removeEventListener("pointerdown", onOutsidePointer, true);
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange, true);
-      if (returnFocus) button.focus();
-    }
-
-    function open() {
-      if (list || button.disabled) return;
-      if (openDropdown) openDropdown(false);
-      list = make("div", "dd-list");
-      list.id = listId;
-      list.setAttribute("role", "listbox");
-      for (const child of select.children) {
-        if (child.tagName === "OPTGROUP") {
-          list.append(make("div", "dd-group", child.label));
-          for (const option of child.children) addOption(option);
-        } else if (child.tagName === "OPTION") {
-          addOption(child);
-        }
-      }
-      if (!list.querySelector(".dd-opt")) {
-        list.append(make("div", "dd-empty", select.dataset.placeholder || "Nothing to choose yet"));
-      }
-      // The panel closes on any click outside it, and this list lives outside it.
-      list.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const node = event.target.closest?.(".dd-opt");
-        if (node && node.getAttribute("aria-disabled") !== "true") choose(Number(node.dataset.index));
-      });
-      list.addEventListener("pointermove", (event) => {
-        const node = event.target.closest?.(".dd-opt");
-        if (node && node.getAttribute("aria-disabled") !== "true") {
-          const index = Number(node.dataset.index);
-          if (index !== activeIndex) setActive(index);
-        }
-      });
-      document.body.append(list);
-      place();
-      button.setAttribute("aria-expanded", "true");
-      button.setAttribute("aria-controls", listId);
-      openDropdown = close;
-      setActive(select.selectedIndex >= 0 ? select.selectedIndex : step(-1, 1));
-      document.addEventListener("pointerdown", onOutsidePointer, true);
-      window.addEventListener("resize", onViewportChange);
-      window.addEventListener("scroll", onViewportChange, true);
-    }
-
-    function choose(index) {
-      const changed = index !== select.selectedIndex;
-      select.selectedIndex = index;
-      refresh();
-      close(true);
-      if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-
-    const typeahead = (char) => {
-      const now = Date.now();
-      typed = now - typedAt > TYPEAHEAD_RESET_MS ? char : typed + char;
-      typedAt = now;
-      const match = options().find(
-        (option) => !option.disabled && option.textContent.toLowerCase().startsWith(typed),
-      );
-      if (!match) return;
-      if (list) setActive(match.index);
-      else choose(match.index);
-    };
-
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (list) close(false);
-      else open();
-    });
-
-    button.addEventListener("keydown", (event) => {
-      const { key } = event;
-      if (key === "Escape") {
-        if (!list) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close(true);
-        return;
-      }
-      if (key === "Tab") {
-        close(false);
-        return;
-      }
-      if (key === "ArrowDown" || key === "ArrowUp") {
-        event.preventDefault();
-        if (!list) open();
-        else setActive(step(activeIndex, key === "ArrowDown" ? 1 : -1));
-        return;
-      }
-      if (key === "Home" || key === "End") {
-        if (!list) return;
-        event.preventDefault();
-        setActive(key === "Home" ? step(-1, 1) : step(options().length, -1));
-        return;
-      }
-      if (key === "Enter" || key === " ") {
-        event.preventDefault();
-        if (!list) open();
-        else if (activeIndex >= 0) choose(activeIndex);
-        return;
-      }
-      if (key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        typeahead(key.toLowerCase());
-      }
-    });
-
-    // Code elsewhere sets `select.value` directly, which fires no event.
-    const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
-    if (nativeValue?.get && nativeValue.set) {
-      Object.defineProperty(select, "value", {
-        configurable: true,
-        get() {
-          return nativeValue.get.call(select);
-        },
-        set(next) {
-          nativeValue.set.call(select, next);
-          refresh();
-        },
-      });
-    }
-    select.addEventListener("change", refresh);
-    new MutationObserver(() => {
-      close(false);
-      refresh();
-    }).observe(select, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["disabled", "label", "hidden"],
-    });
-
-    refresh();
-    const api = { refresh, open, close: () => close(false), button };
-    enhanced.set(select, api);
-    return api;
-  }
-
-  globalThis.RecodeDropdown = {
-    enhance,
-    // Every single-choice <select> in the app, now and when one is added later.
-    enhanceEverywhere() {
-      const each = (r) => {
-        if (r.tagName === "SELECT") { if (r.matches?.(SELECT_QUERY)) enhance(r); return; }
-        for (const s of r.getElementsByTagName?.("select") || []) if (s.matches?.(SELECT_QUERY)) enhance(s);
-      };
-      each(document);
-      new MutationObserver((rs) => {
-        for (const r of rs) for (const n of r.addedNodes) if (n.nodeType === 1 && (n.tagName === "SELECT" || n.firstElementChild)) each(n);
-      }).observe(document.body, { childList: true, subtree: true });
-    },
-    closeAll() {
-      if (openDropdown) openDropdown(false);
-    },
   };
 
   // ---- Accounts ---------------------------------------------------------------------------
@@ -359,6 +61,11 @@
   let geminiCli = { state: "idle", errorState: null, errorCode: null, message: null };
   let pollTimer = null;
   let planModelsError = null;
+  /** The row of each account and what it shows. */
+  const drawn = new Map();
+  /** The line that says when the models were asked for. */
+  let checked = null;
+  let isRefreshing = false;
 
   const copyFor = (provider) =>
     PROVIDER_COPY[provider.id] || { mark: "··", idle: "", placeholder: "", hint: "" };
@@ -407,7 +114,7 @@
         input.focus();
         return;
       }
-      deps.connect({ provider: provider.id, auth_mode: "api_key", token });
+      void drawAgainWhenSaved(provider.id, deps.connect({ provider: provider.id, auth_mode: "api_key", token }));
     });
     body.append(form, make("p", "mp-hint", copy.hint));
     if (provider.connected) body.append(removeAction(provider, "Remove key"));
@@ -747,9 +454,87 @@
     return row;
   }
 
+  /** What a row shows. Its list of models is not in it: that is asked for again and again. */
+  function rowState(provider) {
+    const state = { sign_in: [signIn, planModelsError], claude_cli: claudeCli, gemini_cli: geminiCli };
+    return JSON.stringify([{ ...provider, list: null }, state[provider.method]]);
+  }
+
+  /** Draws the rows that changed. The others stay as they are, with what is being typed in them. */
   function draw() {
     if (!listEl) return;
-    listEl.replaceChildren(...providers.map(accountRow));
+    const nodes = providers.map((provider) => {
+      const state = rowState(provider);
+      if (drawn.get(provider.id)?.state !== state) drawn.set(provider.id, { state, node: accountRow(provider) });
+      return drawn.get(provider.id).node;
+    });
+    const before = Array.from(listEl.children);
+    if (before.length !== nodes.length) listEl.replaceChildren(...nodes);
+    else nodes.forEach((node, at) => { if (before[at] !== node) before[at].replaceWith(node); });
+  }
+
+  /** A key that was saved does not stay in its box. One that could not be saved does. */
+  async function drawAgainWhenSaved(id, saving) {
+    if (!(await saving)) return;
+    drawn.delete(id);
+    draw();
+  }
+
+  // ---- When the models were asked for -------------------------------------------------------
+
+  /** `just now`, `5 min ago`, `3 h ago` or `2 days ago`, for a time in seconds since 1970. */
+  function ago(seconds) {
+    const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+    const days = Math.floor(minutes / (24 * 60));
+    return days === 1 ? "yesterday" : `${days} days ago`;
+  }
+
+  function drawChecked() {
+    if (!checked) return;
+    const lists = providers.filter((provider) => provider.connected && provider.list);
+    const times = lists.map(({ list }) => list.answered_at).filter(Boolean);
+    const isAsking = isRefreshing || lists.some(({ list }) => list.asking);
+    checked.box.hidden = lists.length === 0;
+    checked.refresh.disabled = isAsking;
+    const known = times.length > 0 ? `Checked ${ago(Math.max(...times))}` : "Not checked yet";
+    checked.when.textContent = isAsking ? "Checking for new models…" : known;
+    const failed = lists.filter(({ list }) => list.problem && !list.asking);
+    checked.why.replaceChildren(
+      ...failed.map(({ name, id, list }) => make("p", "mp-hint", `Could not check ${name || id}: ${list.problem.message}`)),
+    );
+  }
+
+  /** Puts the line under the models in use. */
+  function addChecked(above) {
+    if (!above) return;
+    const [box, line, when, refresh, why] = [
+      make("div", "mp-checked"), make("div", "mp-checked-line"), make("span"), make("button", "mp-link", "Refresh"), make("div"),
+    ];
+    Object.entries({ "": box, "-when": when, "-refresh": refresh, "-why": why }).forEach(([part, node]) => {
+      node.id = `models-checked${part}`;
+    });
+    box.hidden = true;
+    when.setAttribute("role", "status");
+    refresh.type = "button";
+    refresh.addEventListener("click", () => void refreshLists());
+    line.append(when, refresh);
+    box.append(line, why);
+    above.after(box);
+    checked = { box, when, refresh, why };
+  }
+
+  async function refreshLists() {
+    isRefreshing = true;
+    drawChecked();
+    try {
+      await deps.refresh();
+    } finally {
+      isRefreshing = false;
+      drawChecked();
+    }
   }
 
   // ---- ChatGPT plan sign-in ---------------------------------------------------------------
@@ -880,12 +665,14 @@
     init(options) {
       deps = options;
       listEl = options.list;
+      addChecked(document.getElementById("mp-pairings"));
     },
     render(nextProviders, notes) {
       providers = Array.isArray(nextProviders) ? nextProviders : [];
       planModelsError =
         typeof notes?.chatgptModelsError === "string" ? notes.chatgptModelsError : null;
       draw();
+      drawChecked();
     },
     opened() {
       void syncSignIn();

@@ -22,7 +22,6 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
-#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -460,8 +459,7 @@ static int await_exec(pr_mux *mux, int *fds, pid_t pid, bool *exit_seen) {
 static void discard_child(pid_t pid) {
   int status;
   (void)kill(pid, SIGKILL);
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-  }
+  (void)pr_reap(pid, &status, 0, NULL);
 }
 
 #ifdef PR_BORROW_MEMORY

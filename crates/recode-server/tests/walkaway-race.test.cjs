@@ -54,3 +54,22 @@ test("a model that a person typed is not replaced when the agents are looked for
   all.lookAgain();
   assert.equal(all["#wa-race-model-b"].value, "my-model");
 });
+
+test("a launch says what is not in the copy", async () => {
+  const source = ui("walkaway-app.js");
+  const launch = source.slice(source.indexOf("  async function submitLaunch()"), source.indexOf("  async function launchDemoPreset("));
+  const said = [];
+  const nothing = () => {};
+  const page = vm.createContext({
+    q: () => ({ value: "Tidy the notes" }),
+    state: { runs: new Map() },
+    apiJson: async () => ({ runs: [{ id: "wa_1" }], note: "Not in the copy: 1 file over 8 MB." }),
+    showToast: (text) => said.push(text),
+    updateLaunchButtonLabel: nothing,
+    updateGlobalBadges: nothing,
+    renderCommandBarState: nothing,
+    selectRun: nothing,
+  });
+  await vm.runInContext(`${launch}\nsubmitLaunch();`, page);
+  assert.deepEqual(said, ["Started. Not in the copy: 1 file over 8 MB."]);
+});

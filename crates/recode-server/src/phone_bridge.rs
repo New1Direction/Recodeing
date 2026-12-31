@@ -13,6 +13,7 @@ use axum::extract::{ConnectInfo, Path as AxumPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
+use recode_ext::own_servers::Record;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -29,8 +30,9 @@ struct BridgeAppState {
     key: String,
 }
 
+/// The record keeps commands from the listener for as long as the bridge runs.
 pub(super) fn spawn_bridge_server(
-    listener: TcpListener,
+    (listener, record): (TcpListener, Option<Record>),
     dashboard: Arc<Shared>,
     key: String,
     shutdown: Arc<StopSignal>,
@@ -58,6 +60,7 @@ pub(super) fn spawn_bridge_server(
         .with_state(app_state);
 
     tokio::spawn(async move {
+        let _record = record;
         let svc = router.into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, svc)
             .with_graceful_shutdown(async move {
@@ -138,7 +141,7 @@ async fn bridge_root(State(st): State<BridgeAppState>, headers: HeaderMap) -> Re
     } else {
         (
             StatusCode::FORBIDDEN,
-            "Scan a fresh QR code from Recodeing Studio -> Pair Phone.",
+            "This phone is not connected. Scan a new code: in Recodeing, open More, then Connect a phone.",
         )
             .into_response()
     }
@@ -202,7 +205,7 @@ async fn serve_mobile_shell(State(st): State<BridgeAppState>, headers: HeaderMap
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"/>",
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:\"/>",
         "<meta name=\"theme-color\" content=\"#0b0c10\"/>",
-        "<title>Recodeing Pocket Remote</title>",
+        "<title>Recodeing</title>",
         "<style>",
         "*{box-sizing:border-box}body{margin:0;background:#0b0c10;color:#eceef2;font-family:-apple-system,BlinkMacSystemFont,'Space Grotesk',system-ui,sans-serif;padding:env(safe-area-inset-top,16px) 16px calc(env(safe-area-inset-bottom,16px) + 24px)}",
         ".top{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.09)}",
@@ -518,7 +521,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(StopSignal::default());
         let state = crate::tests::test_state("demo", None);
-        spawn_bridge_server(listener, state, "key".into(), Arc::clone(&stop));
+        spawn_bridge_server((listener, None), state, "key".into(), Arc::clone(&stop));
 
         // The server has not had its turn yet.
         stop.stop();

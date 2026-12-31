@@ -21,9 +21,11 @@
 //!
 //! # Limits
 //!
-//! - It is a starting point and not what an account can use: nothing here asks a provider. A plan's
-//!   own list, a person's custom models and `--model NAME` all work without a row here.
-//! - A name goes stale when its provider retires it. No test can see that by itself:
+//! - It is a starting point and not what an account can use. What the providers themselves list is
+//!   asked for by [`live_models`](crate::live_models) and shown after these rows; a person's custom
+//!   models and `--model NAME` work without a row in either.
+//! - A name goes stale when its provider retires it. A row goes when the provider's own list says
+//!   that it did, which only Anthropic's does. No test can see the others by itself:
 //!   `tests/it/current_models.rs` knows the names that were shut down by the day written there.
 
 use crate::connect::Choice;
@@ -53,10 +55,12 @@ pub const OFFERS: &[Offer] = &[
     offer(Choice::Anthropic, "claude-opus-5-5", "Claude Opus 5.5"),
     offer(Choice::Anthropic, "claude-sonnet-5-5", "Claude Sonnet 5.5"),
     offer(Choice::Anthropic, "claude-haiku-5-5", "Claude Haiku 5.5"),
+    offer(Choice::Anthropic, "claude-fable-5-2", "Claude Fable 5.2"),
     // For a plan whose `claude` program named no models. The names are the program's own.
     offer(Choice::ClaudeAgent, "opus", "Claude Opus (plan)"),
     offer(Choice::ClaudeAgent, "sonnet", "Claude Sonnet (plan)"),
     offer(Choice::ClaudeAgent, "haiku", "Claude Haiku (plan)"),
+    offer(Choice::ClaudeAgent, "fable", "Claude Fable (plan)"),
     // The terminal's rows for a ChatGPT plan. The dashboard reads the plan's own list instead.
     offer(Choice::Chatgpt, "gpt-6.2-sol", "GPT-6.2 Sol (ChatGPT plan)"),
     offer(
@@ -109,10 +113,19 @@ pub const OFFERS: &[Offer] = &[
     ),
     offer(
         Choice::Openrouter,
+        "anthropic/claude-opus-5.6",
+        "Claude Opus 5.6 (OpenRouter)",
+    ),
+    offer(
+        Choice::Openrouter,
         "openai/gpt-6.2-sol",
         "GPT-6.2 Sol (OpenRouter)",
     ),
-    offer(Choice::Openrouter, "openai/gpt-5", "GPT-5 (OpenRouter)"),
+    offer(
+        Choice::Openrouter,
+        "openai/gpt-6.3-astra",
+        "GPT-6.3 Astra (OpenRouter)",
+    ),
     offer(
         Choice::Openrouter,
         "deepseek/deepseek-v4.1-flash-1214",
@@ -141,7 +154,7 @@ pub fn offers(connection: Choice) -> impl Iterator<Item = &'static Offer> {
 /// ChatGPT plan, OpenRouter or a local server serves is not known here.
 pub const fn default_model(connection: Choice) -> Option<&'static str> {
     match connection {
-        Choice::Anthropic => Some("claude-sonnet-5-5"),
+        Choice::Anthropic => Some("claude-sonnet-5-6"),
         Choice::ClaudeAgent => Some("opus"),
         Choice::Openai => Some("gpt-6-sol"),
         Choice::Gemini => Some("gemini-4-hydrogen"),
@@ -152,9 +165,11 @@ pub const fn default_model(connection: Choice) -> Option<&'static str> {
 }
 
 /// What `recode bench --provider NAME` runs when nobody names a model. It names one for every
-/// connection, so it differs from [`default_model`] where that has none, and with a Claude plan.
+/// connection, so it differs from [`default_model`] where that has none, and with a Claude plan. With
+/// an Anthropic key it stays at the model of the published runs, so that a new one compares with them.
 pub const fn bench_model(connection: Choice) -> Option<&'static str> {
     match connection {
+        Choice::Anthropic => Some("claude-sonnet-5-5"),
         Choice::ClaudeAgent => Some("sonnet"),
         Choice::Chatgpt => Some("gpt-6.3-astra"),
         Choice::Openrouter => Some("anthropic/claude-sonnet-5.6"),
@@ -179,10 +194,21 @@ pub const fn pick_first(connection: Choice) -> &'static [&'static str] {
     }
 }
 
+/// The model a short name of the `claude` program stands for, for a program that did not say.
+pub fn claude_plan_name(short: &str) -> Option<&'static str> {
+    match short.to_ascii_lowercase().as_str() {
+        "opus" | "default" => Some("claude-opus-5-6"),
+        "sonnet" => Some("claude-sonnet-5-6"),
+        "haiku" => Some("claude-haiku-5-5"),
+        "fable" => Some("claude-fable-5-2"),
+        _ => None,
+    }
+}
+
 /// The two models that work as a pair, one leading and one helping: Claude's id with a key, its name
 /// with a Claude plan, and Gemini's id with either.
 pub const LEAD_PAIR: LeadPair = LeadPair {
-    claude: "claude-opus-5-5",
+    claude: "claude-opus-5-6",
     claude_plan: "opus",
     gemini: "gemini-4-neon",
 };
@@ -193,6 +219,18 @@ pub struct LeadPair {
     pub claude: &'static str,
     pub claude_plan: &'static str,
     pub gemini: &'static str,
+}
+
+impl LeadPair {
+    /// Both names for people: `Claude Opus 5.6 and Gemini 4 Neon`.
+    pub fn names(&self) -> String {
+        let name = |connection, model| {
+            let row = offers(connection).find(|offer| offer.model == model);
+            row.map_or(model, |offer| offer.label)
+        };
+        let claude = name(Choice::Anthropic, self.claude);
+        format!("{claude} and {}", name(Choice::Gemini, self.gemini))
+    }
 }
 
 /// Another company's agent that a walk-away run can start, with the models offered for it. These
@@ -290,6 +328,7 @@ mod tests {
 
     #[test]
     fn the_pair_is_offered_with_a_key_and_with_a_plan() {
+        assert_eq!(LEAD_PAIR.names(), "Claude Opus 5.6 and Gemini 4 Neon");
         assert!(models(Choice::Anthropic).contains(&LEAD_PAIR.claude));
         assert!(models(Choice::ClaudeAgent).contains(&LEAD_PAIR.claude_plan));
         assert!(models(Choice::Gemini).contains(&LEAD_PAIR.gemini));

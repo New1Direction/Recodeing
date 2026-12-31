@@ -42,11 +42,11 @@ function feed() {
 test("a helper that starts is shown at work, in the words that the agent sends", () => {
   const { ui, lines, see } = feed();
   see({ type: "system", subtype: "tool_started", name: "delegate_edit" });
-  assert.equal(ui["role-badge-builder"].textContent, "Editing");
-  assert.deepEqual(lines, ["Builder active (delegate_edit)"]);
+  assert.equal(ui["role-badge-builder"].textContent, "Working");
+  assert.deepEqual(lines, ["A helper makes changes in a copy"]);
   see({ type: "system", subtype: "turn_finished", stop_reason: "end_turn" });
-  assert.equal(ui["role-badge-builder"].textContent, "Standby");
-  assert.equal(lines.at(-1), "Turn completed cleanly");
+  assert.equal(ui["role-badge-builder"].textContent, "Idle");
+  assert.equal(lines.at(-1), "The turn is finished");
 });
 
 test("a turn that was stopped or failed is not called clean", () => {
@@ -55,7 +55,7 @@ test("a turn that was stopped or failed is not called clean", () => {
     see({ type: "system", subtype: "tool_started", name: "delegate_edit" });
     see({ type: "system", ...end });
     assert.equal(ui["role-badge-builder"].textContent, "Stopped");
-    assert.ok(!lines.includes("Turn completed cleanly"));
+    assert.ok(!lines.includes("The turn is finished"));
   }
 });
 
@@ -63,7 +63,7 @@ test("no helper is shown at work when its session is over", () => {
   for (const [end, shown] of [
     [{ type: "dashboard", subtype: "closed" }, "Stopped"],
     [{ type: "dashboard", subtype: "error", message: "the agent ended" }, "Stopped"],
-    [{ type: "system", subtype: "idle" }, "Standby"],
+    [{ type: "system", subtype: "idle" }, "Idle"],
   ]) {
     const { ui, see } = feed();
     see({ type: "system", subtype: "tool_started", name: "delegate_investigation" });
@@ -84,8 +84,8 @@ test("the reviewer is at work for the check of a helper's change only", () => {
     see({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c", content }] } });
     return [ui["role-badge-reviewer"].textContent, lines.at(-1)];
   };
-  assert.deepEqual(result({ passed: true }), ["Verified", "Post-condition passed: make test"]);
-  assert.deepEqual(result({ passed: false }), ["Check failed", "Post-condition failed: make test"]);
+  assert.deepEqual(result({ passed: true }), ["Passed", "make test passed"]);
+  assert.deepEqual(result({ passed: false }), ["Failed", "make test failed"]);
 });
 
 test("an alert of the desktop is made only when alerts are on and allowed", () => {

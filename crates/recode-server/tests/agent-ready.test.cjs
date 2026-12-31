@@ -77,25 +77,6 @@ test("raw errors in the chat are matched to a friendly card", () => {
   assert.equal(classify("Hello world, tests passed!"), null);
 });
 
-test("filterCmdk matches plain-English multi-word queries and ranks flagship actions first", () => {
-  const { sandbox } = loadAgentReady();
-  const { extraCmdkItems, filterCmdk } = sandbox.RecodeAgentReady;
-  const items = extraCmdkItems();
-  assert.ok(items.length >= 10);
-
-  const portalHits = filterCmdk(items, "create portal preview");
-  assert.match(portalHits[0].title, /preview link/i);
-
-  const boxHits = filterCmdk(items, "new box");
-  assert.match(boxHits[0].title, /always-on app/i);
-
-  const labelsHits = filterCmdk(items, "clear labels");
-  assert.match(labelsHits[0].title, /Clear Labels Mode/i);
-
-  const rebotHits = filterCmdk(items, "what needs me");
-  assert.match(rebotHits[0].title, /^What needs me\?$/);
-});
-
 test("Clear Labels mode persists state and WebMCP registers Rebot & Walk Away tools", async () => {
   const { sandbox, registered, docEl } = loadAgentReady();
   assert.equal(sandbox.RecodeAgentReady.isClearLabelsOn(), false);
@@ -266,7 +247,7 @@ test("a plan that was just connected starts with the model the server prefers, e
       window: {},
       providersState: { models: models.map((model) => ({ provider, model, connected: true })), pick_first },
       switchModel: async (...args) => calls.push(args.join("/")),
-      mergeAvailableModels: () => [],
+      modelsAfter: () => [],
     });
     await vm.runInContext(`${body}; activateConnectedProviderIfInterrupted(${JSON.stringify(provider)})`, page);
     return calls;

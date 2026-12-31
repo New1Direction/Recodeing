@@ -15,6 +15,8 @@ static BOTS_SETTINGS_JS: CachedAsset =
     CachedAsset::new("bots-settings.js", include_bytes!("../ui/bots-settings.js"));
 static BOTS_CLOUD_JS: CachedAsset =
     CachedAsset::new("bots-cloud.js", include_bytes!("../ui/bots-cloud.js"));
+static CLOUD_SHEETS_JS: CachedAsset =
+    CachedAsset::new("cloud-sheets.js", include_bytes!("../ui/cloud-sheets.js"));
 static PORTAL_OVERLAY_JS: CachedAsset = CachedAsset::new(
     "portal-overlay.js",
     include_bytes!("../ui/portal-overlay.js"),
@@ -56,6 +58,13 @@ pub(crate) async fn bots_cloud_js(
     headers: HeaderMap,
 ) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_CLOUD_JS)
+}
+
+pub(crate) async fn cloud_sheets_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &CLOUD_SHEETS_JS)
 }
 
 pub(crate) async fn portal_overlay_js(

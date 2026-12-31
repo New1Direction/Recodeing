@@ -1,5 +1,6 @@
 //! What a look says when it cannot see everything.
 
+use super::targeted::{MAX_TARGETED_BYTES, PreEdit, capture_pre_edit};
 use super::*;
 
 fn project(files: &[(&str, usize)]) -> tempfile::TempDir {
@@ -560,10 +561,10 @@ fn targeted_capture_respects_bounds_symlinks_and_reuses_scratch() {
     // `diff_with_targeted` reports targeted files that became oversized as missed.
     let before = Scan::default();
     let mut after = Scan::default();
-    let mut targeted = BTreeMap::new();
-    targeted.insert("too_big.bin".to_owned(), pre);
+    let mut named = Named::default();
+    named.files.insert("too_big.bin".to_owned(), pre);
     let blobs = outside.path().join("blobs");
-    let (deltas, missed) = before.diff_with_targeted(&targeted, &mut after, root, &blobs, &blobs);
+    let (deltas, missed) = before.diff_with_targeted(&named, &mut after, root, &blobs, &blobs);
     assert!(deltas.is_empty());
     assert_eq!(missed, ["too_big.bin"]);
 

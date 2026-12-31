@@ -11,6 +11,30 @@ use std::collections::BTreeSet;
 use std::sync::Barrier;
 
 #[test]
+fn the_newest_answer_is_told_by_the_message_that_began_its_turn() {
+    let (store, _clock) = memory_at();
+    let take = new_take(&store);
+    let answered = || {
+        let found = store.last_answered(&take.id).unwrap();
+        found.map(|one| one.message.text())
+    };
+    let add = |message: Message| store.append_message(&take.id, &message).unwrap();
+    assert_eq!(answered(), None);
+    add(user("fix it"));
+    assert_eq!(answered(), None, "there is no answer yet");
+    add(assistant("I look"));
+    add(user("in tests too").with_kind(MessageKind::PunchIn));
+    add(user("a result").with_kind(MessageKind::ToolResults));
+    add(assistant("fixed"));
+    assert_eq!(answered().as_deref(), Some("fix it"), "it came mid-turn");
+    // The next turn begins by itself, and has said nothing yet.
+    add(user("and now?").with_kind(MessageKind::LineUp));
+    assert_eq!(answered().as_deref(), Some("fix it"));
+    add(assistant("nothing"));
+    assert_eq!(answered().as_deref(), Some("and now?"));
+}
+
+#[test]
 fn messages_get_consecutive_sequence_numbers_from_one() {
     let (store, clock) = memory_at();
     let take = new_take(&store);

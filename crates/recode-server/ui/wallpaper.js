@@ -487,7 +487,7 @@
       const none = tile("none", "None", "Plain theme");
       none.preview.classList.add("is-none");
       const fileTiles = model.items.map((item) => {
-        const made = tile(`file:${item.name}`, item.name, `${item.kind} · ${formatBytes(item.bytes)}`);
+        const made = tile(`file:${item.name}`, item.name, `${item.kind}, ${formatBytes(item.bytes)}`);
         void fillFilePreview(made.preview, item);
         const remove = element("span", "wp-remove", "×");
         remove.setAttribute("role", "button");

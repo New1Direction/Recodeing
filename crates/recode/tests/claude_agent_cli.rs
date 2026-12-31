@@ -57,6 +57,88 @@ async fn text_turn_runs_through_fake_claude_and_prints_reply() {
     assert_eq!(runs.len(), 1);
     assert!(runs[0].args.iter().any(|a| a == "--model=sonnet"));
     assert!(runs[0].args.iter().any(|a| a == "--tools="));
+    assert!(
+        !runs[0].stdin_messages[0]["request"]["appendSystemPrompt"]
+            .as_str()
+            .unwrap()
+            .contains("one short line")
+    );
+}
+
+#[tokio::test]
+async fn full_auto_uses_one_prefix_and_prices_both_write_lifetimes_across_a_tool_call() {
+    let fake = FakeClaude::new(FakeScenario {
+        tool_calls: vec![(
+            format!("{TOOL_PREFIX}read_file"),
+            "read_marker".into(),
+            json!({"path": "marker.txt"}),
+        )],
+        reported_model: "claude-fable-5-2".into(),
+        start_usage: Some(json!({
+            "cache_read_input_tokens": 1000,
+            "cache_creation_input_tokens": 300,
+            "cache_creation": {"ephemeral_5m_input_tokens":100, "ephemeral_1h_input_tokens":200}
+        })),
+        ..FakeScenario::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("marker.txt"), "VERIFIED").unwrap();
+    let output = command(dir.path(), &project)
+        .env("RECODE_CLAUDE_PATH", fake.path())
+        .args([
+            "--full-auto",
+            "--provider",
+            "claude-agent",
+            "--model",
+            "claude-fable-5-2",
+            "--no-save",
+            "--output-format",
+            "stream-json",
+            "-x",
+            "Check marker.txt",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sessions = fake.recorded_runs();
+    assert_eq!(sessions.len(), 1, "the follow-up must reuse the session");
+    let prompt = sessions[0].stdin_messages[0]["request"]["appendSystemPrompt"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("one short line"));
+    let lines: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    let meters: Vec<_> = lines.iter().filter(|l| l["subtype"] == "meter").collect();
+    assert_eq!(meters.len(), 2);
+    for meter in meters {
+        assert_eq!(
+            meter["usage"]["cache_creation"],
+            json!({
+                "ephemeral_5m_input_tokens":100, "ephemeral_1h_input_tokens":200
+            })
+        );
+    }
+    let result = lines.last().unwrap();
+    assert_eq!(result["usage"]["cache_creation_input_tokens"], 600);
+    assert_eq!(
+        result["usage"]["cache_creation"],
+        json!({
+            "ephemeral_5m_input_tokens":200, "ephemeral_1h_input_tokens":400
+        })
+    );
+    // 22 input, 15 output, 2,000 reads, 200 five-minute and 400 one-hour writes.
+    assert_eq!(result["total_cost_micro_usd"], 9576);
+    assert!(result["result"].as_str().unwrap().contains("VERIFIED"));
 }
 
 #[tokio::test]

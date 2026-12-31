@@ -38,6 +38,15 @@ pub(crate) struct CheckpointEntry {
     pub went_to: Option<String>,
 }
 
+impl CheckpointEntry {
+    /// Whether this is the checkpoint `id`, or was saved before it.
+    pub fn is_no_later_than(&self, id: &str) -> bool {
+        let number = id.strip_prefix("cp-").and_then(|id| id.split('-').next());
+        let number = number.and_then(|number| number.parse::<u64>().ok());
+        number.is_some_and(|number| self.note.number <= number)
+    }
+}
+
 /// What a checkpoint's commit message says about it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Note {
@@ -136,7 +145,7 @@ pub(super) async fn add(store: &Store, new: New<'_>) -> Result<CheckpointEntry, 
         label: label.chars().take(MAX_LABEL_CHARS).collect(),
         created_unix: since.map_or(0, |since| since.as_secs()),
         changed_count: new.changed_count,
-        left_out: new.files.left_out,
+        left_out: new.files.left_out.len(),
         unreadable: Unreadable::of(new.files),
         safety: new.before.is_some(),
         part: new.before.is_some_and(|before| before.part),
@@ -164,7 +173,8 @@ pub(super) async fn add(store: &Store, new: New<'_>) -> Result<CheckpointEntry, 
     })
 }
 
-async fn commit(
+/// Makes a commit of `tree`. It lasts as long as a ref names it.
+pub(in crate::changes_api) async fn commit(
     store: &Store,
     tree: &str,
     parent: Option<&str>,

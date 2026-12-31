@@ -1,34 +1,31 @@
 "use strict";
-// Everyday Consumer / Business "Builder" Mode vs Pro "Dev" Mode Switcher + 3 Vertical Business
-// App Starters (`?mode=builder&template=quotes|inventory|booking`).
-// Keeps the topbar and Home completely uncluttered: in Builder mode, updates the existing 3-tile
-// `.rebot-starters` row in-place rather than stacking duplicate grids or topbar buttons.
+// How much of the page is in sight: the simple view, or everything (`?mode=builder` opens the simple one).
+// In the simple view the first steps on Home are three apps to start from (`?template=quotes|inventory|booking`). Nothing is
+// added to the page for them.
 (() => {
   const MODE_KEY = "recode.experience_mode";
 
+  // `label` is what Home shows. `name` and `idea` go to the server, which names the app after the first.
   const BUSINESS_TEMPLATES = {
     quotes: {
       id: "quotes",
-      icon: "list",
       name: "Client Quotes & Invoices",
-      shortSub: "Itemized quotes, status pills & print PDFs",
-      summary: "Create itemized quotes, track Paid/Pending status, and print clean client PDFs.",
+      label: "Quotes and invoices",
+      summary: "Write quotes, see what is paid, and print them",
       idea: "Build a polished Client Quote & Invoice Manager for a small business: add client name/email, itemized line items (qty, rate, tax %), status pills (Draft, Sent, Paid), revenue summary cards, search/filter, and a clean Print Invoice view, persisted with RecodeDB.",
     },
     inventory: {
       id: "inventory",
-      icon: "layers",
       name: "Inventory & Order Tracker",
-      shortSub: "SKUs, +/- stock counts, low-stock alerts & CSV",
-      summary: "Track SKUs, stock counts, low-stock alerts, and quick restock orders.",
+      label: "Stock and orders",
+      summary: "See what is in stock, and what to order again",
       idea: "Build a modern Inventory & Stock Order Tracker for a business: SKU table with category tags, instant +1/-1 stock buttons, automatic Low-Stock alert banner when quantity drops below reorder threshold, and CSV export, persisted with RecodeDB.",
     },
     booking: {
       id: "booking",
-      icon: "phone",
       name: "Booking & Lead Portal",
-      shortSub: "Service picker, client slots & owner schedule",
-      summary: "Accept client appointments, service requests, and manage your daily schedule.",
+      label: "Bookings",
+      summary: "Customers book a time, and you confirm it",
       idea: "Build a mobile-friendly Client Booking & Lead Capture App: service & duration picker, date/time slot selector, customer contact form, and an Owner Schedule dashboard tab to confirm or complete bookings, persisted with RecodeDB.",
     },
   };
@@ -79,25 +76,16 @@
     return "developer";
   }
 
-  function buildNativeStarterTile(tpl) {
-    const tile = make("button", "rebot-starter-tile");
-    tile.type = "button";
-    const icoWrap = make("span", "rebot-starter-ico");
-    if (typeof globalThis.rcIcon === "function") {
-      icoWrap.append(globalThis.rcIcon(tpl.icon, 15));
-    }
-    const body = make("span", "rebot-starter-body");
-    body.append(
-      make("strong", "rebot-starter-title", tpl.name),
-      make("span", "rebot-starter-sub", tpl.shortSub || tpl.summary),
-    );
-    tile.append(icoWrap, body);
-    tile.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
-    return tile;
+  function buildFirstStep(tpl) {
+    const step = make("button", "suggestion", tpl.label);
+    step.type = "button";
+    step.title = tpl.summary;
+    step.addEventListener("click", () => void launchBusinessTemplate(tpl.id));
+    return step;
   }
 
   function syncHomeStarters() {
-    const starters = document.querySelector("#home-view .rebot-shell.is-local .rebot-starters");
+    const starters = document.querySelector("#home-view .rebot-shell.is-local .home-steps");
     if (!starters) return;
     if (starters !== syncedStartersNode) {
       syncedStartersNode = starters;
@@ -106,7 +94,7 @@
     if (currentMode === "builder") {
       if (starters.dataset.rcMode === "builder") return;
       starters.dataset.rcMode = "builder";
-      starters.replaceChildren(...Object.values(BUSINESS_TEMPLATES).map(buildNativeStarterTile));
+      starters.replaceChildren(...Object.values(BUSINESS_TEMPLATES).map(buildFirstStep));
     } else if (starters.dataset.rcMode === "builder") {
       delete starters.dataset.rcMode;
       if (devStarterBackup && devStarterBackup.length) {
@@ -117,20 +105,20 @@
 
   function buildModeSwitch() {
     const row = make("div", "rc-studio-mode-bar");
-    const label = make("span", "rc-studio-mode-label", "Workspace");
+    const label = make("span", "rc-studio-mode-label", "What you see");
     const seg = make("div", "rc-exp-seg");
     seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", "Interface mode");
+    seg.setAttribute("aria-label", "What you see");
 
-    const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Builder");
+    const bBtn = make("button", `rc-exp-btn${currentMode === "builder" ? " is-active" : ""}`, "Simple");
     bBtn.type = "button";
     bBtn.setAttribute("aria-pressed", currentMode === "builder" ? "true" : "false");
-    bBtn.title = "Simple Builder mode: calm chat, live app preview & 1-click publish";
+    bBtn.title = "Chat, the app preview and Publish. Files, tools and settings for developers are out of the way";
 
-    const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Pro Dev");
+    const dBtn = make("button", `rc-exp-btn${currentMode !== "builder" ? " is-active" : ""}`, "Everything");
     dBtn.type = "button";
     dBtn.setAttribute("aria-pressed", currentMode !== "builder" ? "true" : "false");
-    dBtn.title = "Pro Developer mode: full Files, Git Changes, Split Terminal, remote agents & MCP";
+    dBtn.title = "Files, changes, split screens, tools and all settings";
 
     const syncBtns = () => {
       const isB = currentMode === "builder";
@@ -157,11 +145,31 @@
     syncHomeStarters();
   }
 
+  /** Puts what the agent should change in the app into the message box, before what is written there. */
+  function askToChange(words) {
+    const box = document.getElementById("prompt");
+    if (!box) return;
+    box.value = [words, box.value].filter(Boolean).join("\n\n");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.focus();
+  }
+
+  let isMaking = false;
+
   async function launchBusinessTemplate(tplId) {
     const tpl = BUSINESS_TEMPLATES[tplId];
-    if (!tpl) return;
+    if (!tpl || isMaking) return;
+    isMaking = true;
+    try {
+      await makeApp(tpl);
+    } finally {
+      isMaking = false;
+    }
+  }
+
+  async function makeApp(tpl) {
     setMode("builder");
-    const starter = globalThis.RecodeBusinessStarters?.getStarterBundle?.(tplId) || null;
+    const starter = globalThis.RecodeBusinessStarters?.getStarterBundle?.(tpl.id) || null;
     const customPrompt = starter?.customizePrompt || tpl.idea;
     const standalone = Boolean(globalThis.RecodeBrowserOS?.isStandalone?.());
 
@@ -176,15 +184,9 @@
         if (starter) globalThis.RecodeBusinessStarters?.setCurrentBundle?.({ ...starter, slug: res.slug || starter.slug });
         const wsLabel = document.getElementById("workspace-name");
         if (wsLabel && res.project_name) wsLabel.textContent = res.project_name;
-        globalThis.RecodeRebotHome?.close?.();
         document.getElementById("nav-session")?.click();
         globalThis.RecodeAppCreator?.openPreview?.(res.preview_url || "/app-preview/");
-        const promptEl = document.getElementById("prompt");
-        if (promptEl) {
-          promptEl.value = [customPrompt, promptEl.value].filter(Boolean).join("\n\n");
-          promptEl.dispatchEvent(new Event("input", { bubbles: true }));
-          promptEl.focus();
-        }
+        askToChange(customPrompt);
       } catch (error) {
         // The page made in the browser is no way out here: the dashboard's policy forbids a blob: frame.
         globalThis.showMagicToast?.("The app was not created", error.message, "error");
@@ -192,15 +194,9 @@
       return;
     }
 
-    globalThis.RecodeRebotHome?.close?.();
     document.getElementById("nav-session")?.click();
     globalThis.RecodeBusinessStarters?.openInstantBrowserPreview?.(tpl.id);
-    const promptEl = document.getElementById("prompt");
-    if (promptEl) {
-      promptEl.value = customPrompt;
-      promptEl.dispatchEvent(new Event("input", { bubbles: true }));
-      promptEl.focus();
-    }
+    askToChange(customPrompt);
   }
 
   function boot() {

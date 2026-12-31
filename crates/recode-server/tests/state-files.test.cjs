@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { dashboardScript } = require("./page_script.cjs");
+const { dashboard, openPage } = require("./whole_page.cjs");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", "ui", file), "utf8");
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -162,105 +162,36 @@ test("damage is looked for again after a request that failed and when the person
   assert.equal(asked.filter(([, url]) => url === "/api/state-files").length, 3);
 });
 
-test("damaged lessons do not hide the compaction setting, nor the other way round", async () => {
-  const lesson = { id: "lsn_1", topic: "build", lesson: "Use --locked." };
-  const answers = {
-    "/api/memory/lessons": [200, { lessons: [lesson] }],
-    "/api/memory/bounce": [200, { bounce: { enabled: true, threshold_percent: 80, mode: "llm" } }],
-  };
-  const open = async (failing) => {
-    const { page, load, body } = makePage((_, url) => (url === failing ? [500, wrong] : answers[url]));
-    load("work-receipt.js");
-    await page.RecodeWorkReceipt.openLessonsModal();
-    return body;
-  };
-  for (const failing of [null, "/api/memory/lessons", "/api/memory/bounce"]) {
-    const body = await open(failing);
-    const text = body.textContent;
-    assert.equal(text.includes(wrong.message), failing !== null, text);
-    assert.equal(text.includes("Save Bounce"), failing !== "/api/memory/bounce", text);
-    assert.equal(text.includes(lesson.lesson), failing !== "/api/memory/lessons", text);
-    // Without the lessons it must not say that there are none.
-    assert.ok(!text.includes("No project lessons"), text);
-  }
-});
-
-test("a compaction setting that was not saved says why", async () => {
-  const { page, load, body } = makePage((method, url) => {
-    if (method === "POST") return [500, wrong];
-    return [200, url.endsWith("lessons") ? { lessons: [] } : { bounce: null }];
-  });
-  load("work-receipt.js");
-  await page.RecodeWorkReceipt.openLessonsModal();
-  const form = body.all().find((node) => node.tagName === "FORM");
-  await form.fire("submit");
-  assert.ok(form.textContent.includes(wrong.message), form.textContent);
-  assert.ok(!form.textContent.includes("Saved"));
-});
-
-test("an undo on the receipt names the files that it could not bring back", async () => {
-  const outcome = { files_changed: ["a.txt"], missed: ["big.bin"] };
-  const { page, load } = makePage((_, url) => [200, url.endsWith("apply") ? { ok: true, outcome } : { ok: true }]);
-  load("work-receipt.js");
-  const card = page.RecodeWorkReceipt.buildReceiptCard({ files: [{ path: "a.txt" }] }, null, null);
-  const undo = card.all().find((node) => node.textContent === "Undo Turn");
-  await undo.fire("click");
-  assert.ok(card.textContent.includes("there is no copy: big.bin"), card.textContent);
-  await undo.fire("click");
-  assert.ok(!card.textContent.includes("big.bin"), card.textContent);
-});
-
-test("an undo on the receipt tells folders in doubt from files without a copy", async () => {
-  for (const [missed, said] of [
-    [["pgdata/"], "Could not be looked at, so what changed there is not known: pgdata/"],
-    [["big.bin", "pgdata/"], "there is no copy: big.bin. Could not be looked at"],
-  ]) {
-    const { page, load } = makePage(() => [200, { ok: true, outcome: { files_changed: ["a.txt"], missed } }]);
-    load("work-receipt.js");
-    const card = page.RecodeWorkReceipt.buildReceiptCard({ files: [{ path: "a.txt" }] }, null, null);
-    await card.all().find((node) => node.textContent === "Undo Turn").fire("click");
-    assert.ok(card.textContent.includes(said), card.textContent);
-    assert.ok(!card.textContent.includes("no copy: pgdata/"), card.textContent);
-  }
-});
-
-test("a list of bake-offs that cannot be read is not passed over", async () => {
-  const { page, load, body } = makePage(() => [500, wrong]);
-  load("bakeoff.js");
-  page.RecodeBakeoff.openModal();
-  await settled();
-  const banner = body.querySelector(".rc-ship-banner");
-  assert.equal(banner.hidden, false);
-  assert.ok(banner.textContent.includes(wrong.message));
+test("a list of comparisons that cannot be read is not passed over", async () => {
+  const shown = openPage({ answers: { "GET /api/bakeoff": () => ({ code: 500, ...wrong }), "GET /api/providers": () => ({ models: [], providers: [] }) } });
+  await shown.settle();
+  shown.line().open({ chat: "chat-a" }, dashboard("caught_up", { working: false }));
+  shown.load("bakeoff.js");
+  await shown.pass(50);
+  shown.page.RecodeBakeoff.openModal();
+  await shown.pass(50);
+  const sheet = shown.document.querySelector(".sheet").textContent;
+  assert.ok(sheet.includes(wrong.message), sheet);
+  assert.ok(!sheet.includes("No comparison"), sheet);
 });
 
 test("damaged runs do not hide the automations, and the inbox does not say that it is empty", async () => {
-  const source = dashboardScript();
-  const part = source.slice(source.indexOf("function renderAutomationsUi() {"), source.indexOf("async function createAutomation("));
-  const job = { id: "auto-1", name: "Check", schedule_label: "Hourly", command: "true", approved: true };
+  const job = { id: "auto-1", name: "Check", interval_minutes: 60, command: "true", approved: true };
   const names = ["automations-list", "automations-runs-list", "automations-unread-badge", "automations-feedback"];
   const load = async (answer) => {
-    const ui = Object.fromEntries(names.map((name) => [name, makeElement("div")]));
-    const { page } = makePage(() => [200, answer]);
-    Object.assign(page, {
-      ui,
-      automationsData: {},
-      apiHeaders: () => ({}),
-      safe: (text) => String(text ?? ""),
-      setBanner: (box, text) => { box.textContent = text; },
-    });
-    vm.runInContext(part, page);
-    await page.loadAutomations();
-    return names.map((name) => ui[name].textContent);
+    const page = openPage({ answers: { "GET /api/automations": () => answer } });
+    await page.settle();
+    await page.page.loadAutomations();
+    return names.map((name) => (page.$(name).hidden ? "" : page.$(name).textContent));
   };
   const good = await load({ automations: [job], runs: [], unread_count: 0 });
-  assert.match(good[0], /Check · Hourly/);
-  assert.match(good[1], /Inbox is empty/);
-  assert.equal(good[2], "0 unread");
+  assert.match(good[0], /Check, every hour/);
+  assert.match(good[1], /Nothing has run yet/);
+  assert.equal(good[2], "");
   assert.equal(good[3], "");
   const bad = await load({ automations: [job], runs: null, unread_count: null, runs_error: wrong });
-  assert.match(bad[0], /Check · Hourly/);
+  assert.match(bad[0], /Check, every hour/);
   assert.match(bad[1], /cannot be shown/);
-  assert.equal(bad[2], "unread unknown");
+  assert.equal(bad[2], "Unknown");
   assert.equal(bad[3], wrong.message);
 });

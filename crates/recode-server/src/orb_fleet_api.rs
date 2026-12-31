@@ -404,7 +404,7 @@ pub(crate) async fn spawn_orb_internal(
     append_log(
         &log_file,
         &format!(
-            "[{id}] Provisioning {} ({}) · branch {} · Spend Fuse {}",
+            "[{id}] Starting {} on {}, branch {}, spends at most {}",
             orb.title,
             orb.driver,
             orb.branch,

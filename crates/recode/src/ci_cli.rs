@@ -145,7 +145,10 @@ fn current_branch(project: &Path) -> Result<String> {
         .output()
         .context("failed to run git rev-parse")?;
     if !out.status.success() {
-        bail!("not inside a Git repository ({})", project.display());
+        bail!(
+            "{} is not the folder of a GitHub project, so there are no checks to look up",
+            project.display()
+        );
     }
     let branch = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if branch.is_empty() || branch == "HEAD" {

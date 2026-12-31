@@ -3,61 +3,10 @@
 
 .mobile-tabbar,
 .mobile-drawer-backdrop,
-.mobile-drawer-close,
+.button.mobile-drawer-close,
 .mobile-drawer-quick,
 .mobile-cloud-connect {
   display: none;
-}
-
-.bots-cloud-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin: 8px 0 4px;
-}
-
-.bots-cloud-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 9px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
-}
-
-.bots-cloud-stat strong {
-  font-family: var(--font-display);
-  font-size: 18px;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.bots-cloud-stat span {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bots-cloud-stat.is-alert {
-  border-color: rgba(251, 191, 36, 0.42);
-  background: rgba(251, 191, 36, 0.1);
-}
-
-.bots-cloud-stat.is-alert strong {
-  color: #fbbf24;
-}
-
-.bots-cloud-stat.is-live {
-  border-color: var(--mint-border);
-  background: var(--mint-soft);
-}
-
-.bots-cloud-stat.is-live strong {
-  color: var(--mint);
 }
 
 @media (max-width: 780px) {
@@ -178,7 +127,8 @@
   }
 
   #breadcrumb-view {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     font-family: var(--font-display);
     font-size: 17px;
     font-weight: 700;
@@ -331,18 +281,8 @@
     margin-top: 2px;
   }
 
-  .mobile-drawer-close {
+  .button.mobile-drawer-close {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--muted);
-    font-size: 16px;
-    cursor: pointer;
     flex: 0 0 auto;
   }
 
@@ -375,16 +315,6 @@
     flex: 0 0 auto;
   }
 
-  .rail-group-label {
-    display: block !important;
-    margin: 8px 4px 3px;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--dim);
-  }
-
   .rail-item {
     width: 100% !important;
     min-height: 40px;
@@ -403,23 +333,6 @@
     font-weight: 600;
   }
 
-  .rail-labs-toggle {
-    width: 100% !important;
-    min-height: 40px;
-    padding: 0 12px !important;
-    justify-content: flex-start !important;
-    border-radius: 12px;
-    font-size: 13px;
-  }
-
-  .rail-labs-list:not([hidden]) {
-    display: flex !important;
-    flex-direction: column !important;
-    flex-wrap: nowrap !important;
-    gap: 3px !important;
-    padding-left: 10px;
-  }
-
   /* Quick controls inside slide-over drawer */
   .mobile-drawer-quick {
     display: grid;
@@ -429,39 +342,12 @@
     border-top: 1px solid var(--border-soft);
   }
 
-  .mobile-quick-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+  .mobile-drawer-quick > .button {
     min-height: 40px;
-    padding: 0 10px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    color: var(--text);
-    font: 600 12.5px/1 var(--font-ui);
-    cursor: pointer;
-    text-align: center;
   }
 
-  .mobile-quick-btn:active {
-    transform: scale(0.96);
-  }
-
-  .mobile-quick-btn.is-wide {
+  .mobile-drawer-quick > .button.is-wide {
     grid-column: span 2;
-    border-color: var(--mint-border);
-    background: var(--mint-soft);
-    color: var(--mint);
-  }
-
-  button.rail-guard-pill {
-    display: flex !important;
-    min-height: 40px;
-    border-radius: 12px;
-    padding: 8px 12px;
-    font-size: 13px;
   }
 
   .rail-footer {
@@ -686,13 +572,7 @@
   }
 
   .suggestion {
-    min-height: 40px;
-    padding: 9px 16px;
-    border-radius: 999px;
-    font-size: 13.5px;
-    font-weight: 500;
-    background: color-mix(in srgb, var(--panel) 88%, transparent);
-    border: 1px solid var(--border);
+    height: 38px;
   }
 
   /* Floating iOS glass composer */
@@ -726,24 +606,31 @@
     gap: 6px;
   }
 
+  /* Sending is always in reach: what sets the message up scrolls, and the model's name is cut short. */
   .compose-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
+    flex: 1 1 0;
     overflow-x: auto;
+    padding-right: 14px;
     scrollbar-width: none;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+  }
+
+  .compose-controls > * {
+    flex: 0 0 auto;
+  }
+
+  .compose-actions {
+    flex: 0 1 auto;
+  }
+
+  .compose-actions .model-switcher {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 38vw;
   }
 
   .compose-controls::-webkit-scrollbar {
     display: none;
-  }
-
-  /* Keep phone composer crisp and uncluttered */
-  .compose-hint,
-  #composer-at-btn,
-  #composer-slash-btn {
-    display: none !important;
   }
 
   .composer .pill-btn {
@@ -788,32 +675,8 @@
     overflow: hidden;
   }
 
-  #bots-view[hidden] {
-    display: none !important;
-  }
-
   html.mobile-kb-open #bots-view {
     padding-bottom: 8px !important;
-  }
-
-  #bots-view .bots-head {
-    gap: 8px;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  #bots-view .bots-head h1 {
-    font-size: 16px;
-    color: var(--muted);
-    font-weight: 600;
-  }
-
-  #bots-view .bots-head .button.primary {
-    min-height: 34px;
-    padding: 0 13px;
-    border-radius: 999px;
-    font-size: 12.5px;
   }
 
   #bots-view .bots-strip {
@@ -866,125 +729,12 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  .bots-cloud-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .bots-cloud-view .bots-item {
-    border-radius: 16px;
-    padding: 14px;
-    background: color-mix(in srgb, var(--card) 92%, transparent);
-    border: 1px solid var(--border);
-  }
-
-  .bots-cloud-view .bots-item:first-child {
-    border-color: var(--mint-border);
-    background: linear-gradient(
-      165deg,
-      color-mix(in srgb, var(--mint) 10%, var(--card)),
-      var(--panel) 72%
-    );
-  }
-
-  .bots-cloud-view .bots-input {
-    width: 100%;
-    min-height: 44px;
-    padding: 10px 13px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 78%, transparent);
-    color: var(--text);
-    outline: none;
-  }
-
-  .bots-cloud-view .bots-input:focus {
-    border-color: var(--mint-border);
-  }
-
-  .bots-cloud-view a.button {
-    text-decoration: none;
-  }
-
-  .bots-cloud-view .bots-item-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 6px;
-  }
-
-  .bots-cloud-view .bots-item-actions .button {
+  #bots-view .bots-actions .button {
     min-height: 40px;
     padding: 0 14px;
-    border-radius: 12px;
-    font-size: 13.5px;
-    font-weight: 600;
   }
 
-  .bots-cloud-view .bots-voice-btn {
-    border-color: var(--mint-border);
-    background: var(--mint-soft);
-    color: var(--mint);
-  }
-
-  /* Bot modal sheets become native iOS bottom sheets */
-  .bots-sheet {
-    padding: 0 !important;
-    align-items: flex-end !important;
-    background: rgba(4, 6, 10, 0.62);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
-
-  .bots-sheet-card {
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: 88dvh !important;
-    border-radius: 22px 22px 0 0 !important;
-    padding-bottom: calc(18px + var(--mobile-safe-bottom)) !important;
-    border-bottom: 0 !important;
-  }
-
-  /* ---- Walk Away Mobile Polish ---- */
-  .workspace-views.wa-active {
-    height: 100% !important;
-  }
-
-  #walkaway-view {
-    height: 100% !important;
-    padding-bottom: var(--mobile-tabbar-h);
-  }
-
-  .wa-cmdbar {
-    padding: 8px 12px !important;
-    gap: 6px !important;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .wa-cmdbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .wa-cmdbar .wa-cli-dots {
-    display: none !important;
-  }
-
-  .wa-cmdbar-right {
-    gap: 6px !important;
-    flex-shrink: 0;
-  }
-
-  .wa-canvas {
-    padding: 12px 12px 28px !important;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .wa-canvas::-webkit-scrollbar {
-    display: none;
-  }
-
+  /* ---- Background runs ---- */
   .wa-kbd {
     display: none !important;
   }
@@ -1082,48 +832,21 @@
     color: var(--text);
   }
 
-  .mobile-cloud-connect p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: var(--muted);
-  }
-
   .mobile-cloud-connect-form {
-    display: flex;
+    display: grid;
+    justify-items: end;
     gap: 8px;
-    align-items: center;
   }
 
-  .mobile-cloud-connect-input {
-    flex: 1 1 auto;
-    min-width: 0;
+  .mobile-cloud-connect-form > .orch-field {
+    width: 100%;
+    max-width: none;
+  }
+
+  .mobile-cloud-connect-form .field-input {
     height: 42px;
-    padding: 0 12px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
-    outline: none;
   }
 
-  .mobile-cloud-connect-input:focus {
-    border-color: var(--mint-border);
-  }
-
-  .mobile-cloud-connect-btn {
-    flex: 0 0 auto;
-    height: 42px;
-    padding: 0 16px;
-    border-radius: 12px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .mobile-cloud-connect-err {
-    font-size: 12.5px;
-    color: var(--coral);
-  }
 }
 
 /* Phone: the approval card leaves room for the header, composer and tab bar, and scrolls as

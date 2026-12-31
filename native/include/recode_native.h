@@ -12,6 +12,9 @@
  *   tape   korg-ledger@v1: canonical JSON, SHA-256, HMAC-SHA256, chain and DAG verification.
  *          A from-scratch implementation that must reproduce the frozen conformance vectors.
  *   files  inspect filesystem metadata needed to avoid unsafe replacements.
+ *   watch  wait until one file was written to, without looking at it again and again.
+ *   memory how much memory there is, and how tight it is.
+ *   clone  make a copy of a folder that shares its data with the original.
  *
  * ABI rules
  *   - Every function returns rcn_status unless documented otherwise. 0 is success, negative is failure.
@@ -219,9 +222,23 @@ typedef struct rcn_exit_info {
   uint64_t stderr_bytes;
   uint64_t stdout_dropped; /* bytes produced but not retained (the middle that was cut) */
   uint64_t stderr_dropped;
+  uint64_t cpu_us;     /* processor time, user and system, in microseconds; valid when has_usage is 1 */
+  uint64_t peak_bytes; /* the most memory in use at a time (resident); valid when has_peak is 1 */
+  int32_t has_usage;   /* 1 = the system said what was used when the child was collected */
+  int32_t has_peak;    /* 1 = and its peak is the command's own */
 } rcn_exit_info;
 
-/* Valid after RCN_EV_EXIT; RCN_E_STATE before. */
+/* Valid after RCN_EV_EXIT; RCN_E_STATE before.
+ *
+ * What was used is that of the child and of every descendant whose parent waited for it, such as what a shell
+ * runs in the foreground. A process nobody waited for is not in it, such as one left running in the background.
+ * cpu_us is the sum over them, so it can be more than wall_ms. peak_bytes is that of the largest single process
+ * and not the sum of those that ran together.
+ *
+ * has_usage is 0 when the status was not observed either: the host ignores SIGCHLD, or collected the child itself.
+ * has_peak is 0 then too, and on Linux also when the command's peak is not above the host's own. A program begins
+ * there with the peak of the one that started it, so a lower one of its own is never told. A number that is not valid
+ * is 0, and means unknown. */
 rcn_status rcn_proc_exit_info(const rcn_proc *proc, rcn_exit_info *out);
 
 /* The retained output of one stream (RCN_EV_STDOUT or RCN_EV_STDERR): the head, then if anything
@@ -266,6 +283,23 @@ typedef struct rcn_jail_opts {
                                           its work began. A symlink on the way to it took the place of a
                                           directory since then, and gives RCN_E_INVAL. Only one in "/" is
                                           followed, where just the system makes any */
+  const char *home_root;               /* the person's home folder, or NULL. When a writable root is this folder or
+                                          holds it, the command may not make, change or move an entry directly in
+                                          it whose name starts with a dot, nor what is below such an entry: the
+                                          settings of the person's programs, and what new shells run. A writable
+                                          root or temp folder that lies in the home folder stays writable. On Linux
+                                          a command can then add nothing directly in the home folder, only change
+                                          what is there and in its folders. It must exist */
+  const char *const *home_kept;        /* NULL-terminated absolute paths in the home folder that are kept in the same
+                                          way, for example ~/Library. The last name is not followed when it is a
+                                          link, and may not exist yet. Used only with home_root; may be NULL */
+  const uint16_t *refused_ports;       /* ports, the list ended by a 0, that the command may not connect to
+                                          although its network is on: where a server listens that it must
+                                          not reach. They are refused at every address, so on other machines
+                                          too. Only when rcn_jail_caps.net_refuse is 1; may be NULL */
+  const char *const *refused_sockets;  /* NULL-terminated absolute paths of Unix sockets the command may not
+                                          connect to, nor move or change. One may not exist yet. Only when
+                                          rcn_jail_caps.net_refuse is 1; may be NULL */
 } rcn_jail_opts;
 
 typedef struct rcn_jail_caps {
@@ -273,6 +307,7 @@ typedef struct rcn_jail_caps {
   int32_t net_deny;      /* 1 = network can be turned off */
   int32_t net_loopback;  /* 1 = network can be limited to this machine */
   int32_t hide_reads;    /* 1 = reads of chosen paths can be refused (unreadable_paths) */
+  int32_t net_refuse;    /* 1 = chosen servers can be refused (refused_ports, refused_sockets) */
   char mechanism[64];    /* "seatbelt", "landlock+seccomp", "seccomp", "none", ... */
   char detail[192];      /* one line for `recode doctor`, for example "Landlock ABI 5, seccomp yes" */
 } rcn_jail_caps;
@@ -300,6 +335,18 @@ void rcn_argv_free(char **argv);
  * must exit with the returned code: 126 = the jail could not be applied, 127 = the command could
  * not be executed. It never runs the command unconfined. */
 int rcn_jail_main(int argc, char **argv);
+
+/* Find the programs of this user that run in a jail for `root`, the first of its writable roots, and
+ * send each of them `signo`, or nothing when that is 0. What a jailed command starts is in its jail as
+ * well, also in a session of its own and after the command has ended, and it cannot leave it. *found is how
+ * many there are, the caller not counted; one that has ended but was not collected is none. `root` must
+ * exist. RCN_E_UNSUPPORTED where nothing says in which jail a program is.
+ *
+ * A jail is known by a mark made from the path of `root`, which no other program has; one that an older
+ * version of this library made has none. On Linux the mark is a limit that the launcher sets (RLIMIT_LOCKS,
+ * which the kernel does not use), and a program that lowers its own is not found; nor is one whose launcher
+ * had a lower limit already. Thread-safe. */
+rcn_status rcn_jail_signal(const char *root, int32_t signo, uint32_t *found);
 
 /* ============================================================================================
  * tape (korg-ledger@v1)
@@ -354,6 +401,123 @@ rcn_status rcn_tape_verify_chain(const char *jsonl, size_t len, const uint8_t *k
  *   "seq ?: triggered_by T cannot be ordered (seq_id is not an integer)"
  * in journal order. */
 rcn_status rcn_tape_verify_dag(const char *jsonl, size_t len, rcn_buf *errors);
+
+/* ============================================================================================
+ * watch
+ * ========================================================================================== */
+
+typedef struct rcn_watch rcn_watch;
+
+/* Watch one regular file. What happens to it after this call returned is kept until a wait reports it, however long
+ * that takes. So read the file after this call and again after each report, and nothing is missed.
+ *
+ * A link in the last part of the path is not followed. It gives RCN_E_INVAL, as does a directory or anything else that
+ * is not a regular file, and none of them is opened. A file that is not there gives RCN_E_SYS (errno ENOENT). On
+ * failure *out is NULL. The descriptors are close-on-exec. RCN_E_UNSUPPORTED on a system with neither kqueue nor
+ * inotify. Thread-safe.
+ *
+ * Only this file is watched, and only what this machine does to it. Not reported are a rename of a directory above it,
+ * what another machine does on a network file system, and writes through a memory mapping: on macOS until they
+ * are written back, on Linux ever. On Linux each watch takes one of the user's inotify instances, often 128 in all. */
+rcn_status rcn_watch_open(const char *path, rcn_watch **out);
+
+#define RCN_WATCH_TIMEOUT 0 /* nothing happened within timeout_ms */
+#define RCN_WATCH_CHANGED 1 /* it was written to, made longer or shorter, or its modification time was set */
+#define RCN_WATCH_GONE 2    /* it was deleted, renamed or replaced: open a new watch */
+#define RCN_WATCH_WOKEN 3   /* rcn_watch_wake was called */
+
+/* Wait until something has happened since the last wait, or since the watch was opened. *what receives one of
+ * RCN_WATCH_*. After timeout_ms (0 = only look) that is RCN_WATCH_TIMEOUT. A signal does not end the wait.
+ *
+ * Any number of changes is one report, and so is any number of wakes. When several things happened, each has a call of
+ * its own: a wake first, then a change, then that the file is gone. The last is final: from then on nothing else but
+ * wakes is reported, and no call waits. A file with several names is gone as soon as it loses one of them, because
+ * the system does not say which. On Linux it is not noticed when a file got a second name and lost the first between
+ * two waits. One thread at a time per handle. */
+rcn_status rcn_watch_wait(rcn_watch *watch, uint32_t timeout_ms, int32_t *what);
+
+/* Make the wait that is under way return at once, or else the next one. Any thread, also during a wait. */
+rcn_status rcn_watch_wake(rcn_watch *watch);
+
+/* Stop watching and free the handle, which nobody may be using any more. NULL is allowed. */
+void rcn_watch_free(rcn_watch *watch);
+
+/* ============================================================================================
+ * memory
+ * ========================================================================================== */
+
+#define RCN_PRESSURE_UNKNOWN 0 /* the system does not say */
+#define RCN_PRESSURE_NORMAL 1
+#define RCN_PRESSURE_WARNING 2
+#define RCN_PRESSURE_CRITICAL 3
+
+typedef struct rcn_memory_info {
+  uint64_t total_bytes;
+  uint64_t available_bytes; /* what could still be had, at most total_bytes; valid when has_available is 1 */
+  int32_t has_available;
+  int32_t pressure; /* RCN_PRESSURE_* */
+} rcn_memory_info;
+
+/* How much memory there is, how much of it could still be had, and how tight it is, all at this moment.
+ *
+ * macOS: available_bytes is an estimate: all pages that are free, were not used lately, or may be thrown away. Some of
+ * those not used lately must be compressed first, and one that may also be thrown away counts twice, so it is
+ * more likely too high than too low. The pressure is the level that the system tells programs.
+ *
+ * Linux: available_bytes is the kernel's estimate, MemAvailable. The pressure is critical when all tasks at once
+ * waited for memory for more than 10 % of the last ten seconds, and a warning when some did. Where the kernel does
+ * not measure that, it is critical with less than 5 % of the total available, and a warning with less than 10 %.
+ *
+ * A control group that the process is in (cgroup v2, at /sys/fs/cgroup) can allow less than the machine has. Then its
+ * limit is the total, available_bytes is what is left of it, with the file cache that the group is not using, and the
+ * pressure is that inside the group.
+ *
+ * RCN_E_SYS or RCN_E_UNSUPPORTED when the system does not even say how much there is. *out is all zero then.
+ * Thread-safe. */
+rcn_status rcn_memory(rcn_memory_info *out);
+
+/* ============================================================================================
+ * clone
+ * ========================================================================================== */
+
+/* The way to begin with. When one does not work for a folder, the next is taken. */
+#define RCN_CLONE_WHOLE 0 /* all of it with one system call, which only APFS has. This is the one to ask for */
+#define RCN_CLONE_FILES 1 /* file by file. This one and the next are for tests */
+#define RCN_CLONE_BYTES 2 /* file by file, and nothing is shared */
+
+typedef struct rcn_clone_info {
+  uint64_t entries;      /* files, folders and links, however deep, as they were counted beforehand */
+  uint64_t left_out;     /* sockets, pipes and devices, which the copy does not have */
+  uint64_t copied_bytes; /* what was really copied, because it could not be shared */
+  int32_t not_made;      /* 1 = it failed because the new folder itself could not be made */
+  int32_t is_left;       /* 1 = it failed, and some of the copy could not be taken away again */
+  rcn_buf place;         /* what else it failed at, as a path below from_fd. Empty for that folder itself */
+} rcn_clone_info;
+
+/* Make `name` in the folder parent_fd a copy of the folder from_fd: its files, folders and links, with their permission
+ * bits and modification times. Where the file system can do that (APFS, Btrfs, XFS) a file shares its data with the
+ * original, and a change in one is still not seen in the other.
+ *
+ * `name` is one component, as for rcn_open_child_directory. Nothing may have it yet: that gives RCN_E_SYS with errno
+ * EEXIST, and not_made is 1. Both descriptors are borrowed, and neither closed nor repositioned.
+ *
+ * A link is copied as a link and never followed. A folder is only opened if no part of its path below from_fd or `name`
+ * is one. What is mounted somewhere in the folder is copied like the rest.
+ *
+ * Everything is counted before anything is made. More than max_entries, with sockets and the like, give RCN_E_RANGE,
+ * and out->entries is above max_entries then. More than max_bytes to copy give RCN_E_RANGE too.
+ *
+ * After a failure nothing of the copy is there, unless is_left is 1. A file that somebody else put into it meanwhile
+ * goes with it. out->place is freed with rcn_buf_free, after a success too.
+ *
+ * Not kept: owners, access control lists, the setuid and setgid bits, and which names are one file. Extended attributes
+ * and flags come along on macOS, and only with shared data. A locked file (uchg) is locked in the copy then.
+ *
+ * What changes in the folder meanwhile is in the copy or not, and a file can be caught half written. What is deleted is
+ * no failure, but a folder that becomes a link is one. A path may have up to 4095 bytes below the folder. A few
+ * descriptors are used at a time, however deep the folder is. Thread-safe. */
+rcn_status rcn_clone_tree(int32_t from_fd, int32_t parent_fd, const char *name, uint64_t max_entries,
+                          uint64_t max_bytes, int32_t way, rcn_clone_info *out);
 
 #ifdef __cplusplus
 }

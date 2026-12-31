@@ -123,7 +123,7 @@ ui["field-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEac
       renderFieldState(await res.json());
     } else {
       const err = await res.json().catch(() => ({}));
-      setBanner(ui["field-feedback"], safe(err.error || "Could not update policy."), "error");
+      setBanner(ui["field-feedback"], safe(err.message || err.error || "That was not changed."), "error");
     }
   });
 });
@@ -157,7 +157,7 @@ ui["field-routine-form"]?.addEventListener("submit", async (event) => {
     ? fieldState.url
     : window.RecodeField?.normalizeUrl(ui["field-url-input"]?.value || "");
   if (!name || !url) {
-    setBanner(ui["field-feedback"], "Enter a routine name and visit an http(s) URL first.", "error");
+    setBanner(ui["field-feedback"], "Open a page and give it a name first.", "error");
     return;
   }
   const candidate = window.RecodeField?.validateRoutine({
@@ -166,7 +166,7 @@ ui["field-routine-form"]?.addEventListener("submit", async (event) => {
     steps: [{ action: "navigate", target: url }],
   });
   if (!candidate) {
-    setBanner(ui["field-feedback"], "Invalid routine schema.", "error");
+    setBanner(ui["field-feedback"], "This page cannot be saved.", "error");
     return;
   }
   const res = await fetch("/api/field/routines", {
@@ -179,9 +179,9 @@ ui["field-routine-form"]?.addEventListener("submit", async (event) => {
   if (res.ok) {
     if (ui["field-routine-name"]) ui["field-routine-name"].value = "";
     renderFieldRoutines(data.routines || []);
-    setBanner(ui["field-feedback"], `Saved routine "${safe(name)}".`, "ok");
+    setBanner(ui["field-feedback"], `Saved as "${safe(name)}".`, "ok");
   } else {
-    setBanner(ui["field-feedback"], safe(data.message || data.error || "Could not save routine."), "error");
+    setBanner(ui["field-feedback"], safe(data.message || data.error || "It was not saved."), "error");
   }
 });
 

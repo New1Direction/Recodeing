@@ -29,7 +29,8 @@ and saves the discovered model list (without any secrets) to `claude-agent.json`
 ## Use it
 
 In the dashboard, pick one of your Claude plan's models (for example `opus`, `sonnet`, or
-`haiku`) in the Models panel.
+`haiku`) in the Models panel. The list is what your `claude` offers now: it is asked again
+[by itself](DASHBOARD.md#which-models-are-offered), so a model that came with an update of Claude Code is there without connecting again.
 
 From the command line:
 
@@ -80,8 +81,9 @@ In the Models panel, choose **Disconnect** under **Claude plan**. Recodeing remo
   without a local `claude` CLI.
 - **No direct Anthropic API fallback:** `--provider claude-agent` never reads `ANTHROPIC_API_KEY`
   and never falls back to the `anthropic` connection.
-- **Cost is unknown:** Claude plan usage has no per-token dollar price here; cost is shown as
-  unknown (`None`), not as zero.
+- **Cost estimates.** The meter uses the model's list prices. It cannot see your plan charges.
+  Five-minute cache writes use the listed short rate. One-hour writes cost twice the input
+  rate. A positive write count with no reliable lifetime breakdown leaves the cost unknown.
 - **Sampling parameters:** `temperature`, `top_p`, `top_k`, and stop sequences are not forwarded
   to `claude`.
 - **Scratch folder:** only `write_file` and `read_file` reach it, only for the main

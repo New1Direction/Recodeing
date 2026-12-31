@@ -46,7 +46,7 @@ Add Recodeing as a custom agent server in Zed's `settings.json`:
 ```
 
 Then open the Agent Panel and start a new thread with Recodeing. To choose a model or provider,
-add flags after `"acp"`, for example `["acp", "--model", "claude-sonnet-5-5"]`. A key that lives
+add flags after `"acp"`, for example `["acp", "--model", "claude-sonnet-5-6"]`. A key that lives
 only in your shell profile is not seen by an editor started from the Dock; put it in `env` or save
 it with `recode setup`. To see the messages Zed and Recodeing exchange, run `dev: open acp logs`
 from the Command Palette.
@@ -57,7 +57,7 @@ In T3 Code, open Settings, then Providers, Add provider, Show more, and choose
 **Local ACP command**. Enter:
 
 - Executable: the full path to `recode`.
-- Arguments, one per row: `acp`, then any flags, for example `--model` and `claude-sonnet-5-5`
+- Arguments, one per row: `acp`, then any flags, for example `--model` and `claude-sonnet-5-6`
   on two rows.
 - A display name, such as Recodeing.
 

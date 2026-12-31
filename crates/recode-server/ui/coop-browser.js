@@ -1,47 +1,52 @@
+"use strict";
+// The bar over the page in the Browser: the page as it is now, its size, and comments that the person writes on its parts
+// and gives to the agent.
 (() => {
   if (window.RecodeCoopBrowser) return;
 
   let streamWs = null;
-  let streamOn = false;
   let annotateMode = false;
-  /** The chats whose agent was paused here, and the one on the screen. */
+  /** The chats whose agent was paused here. */
   const paused = new Set();
-  const stateEl = document.getElementById('state');
-  const chatNow = () => stateEl?.dataset.chat ?? '';
+  const chatNow = () => document.getElementById("state")?.dataset.chat ?? "";
   let viewport = { width: 1280, height: 800 };
+  let size = "";
   let pins = []; // [{ num, x, y, element, comment }]
   let overlayEl = null;
   let barEl = null;
   let trayEl = null;
 
   function token() {
-    try { return sessionStorage.getItem('recode-session-token') || ''; } catch { return ''; }
+    try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
   }
 
   function authHeaders(isWrite) {
     const h = {};
     const t = token();
-    if (t) h['Authorization'] = `Bearer ${t}`;
-    if (isWrite) h['Content-Type'] = 'application/json';
+    if (t) h["Authorization"] = `Bearer ${t}`;
+    if (isWrite) h["Content-Type"] = "application/json";
     return h;
   }
 
-  async function api(path, method = 'POST', body = null) {
-    const opts = { method, credentials: 'same-origin', headers: authHeaders(method !== 'GET') };
+  async function api(path, method = "POST", body = null) {
+    const opts = { method, credentials: "same-origin", headers: authHeaders(method !== "GET") };
     if (body !== null) opts.body = JSON.stringify(body);
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
     return data;
   }
 
   function ensureStylesheet() {
     if (document.querySelector('link[href="/coop-browser.css"]')) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/coop-browser.css';
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/coop-browser.css";
     document.head.appendChild(link);
   }
+
+  /** Says above the page what went wrong, or takes the last such sentence away. */
+  const say = (text) => setBanner(document.getElementById("field-feedback"), text, "error");
 
   function toggleAgentPause() {
     const ctrl = window.RecodeSessionControl;
@@ -51,90 +56,83 @@
       if (pause) ctrl.pause();
       else ctrl.resume();
     }
-    void api('/api/field/action', 'POST', { action: pause ? 'pause' : 'resume' }).catch(() => {});
-    syncToolbar();
+    // The browser may not have been started: then there is nothing in it to hold.
+    void api("/api/field/action", "POST", { action: pause ? "pause" : "resume" }).catch(() => {});
   }
 
-  function setStreamEnabled(enabled) {
-    streamOn = Boolean(enabled);
-    if (!streamOn) {
-      if (streamWs) {
-        try { streamWs.close(); } catch {}
-        streamWs = null;
-      }
-      syncToolbar();
-      return;
+  /** Shows a picture of the page, with the size that it has. */
+  function showPage(shot, size) {
+    if (size?.width && size.height) viewport = { width: size.width, height: size.height };
+    const img = document.getElementById("field-viewport");
+    if (img && shot) {
+      img.src = shot;
+      img.hidden = false;
+      const empty = document.getElementById("field-empty-stage");
+      if (empty) empty.hidden = true;
+    }
+    renderPins();
+  }
+
+  function toggleStream() {
+    say("");
+    if (streamWs) {
+      const old = streamWs;
+      streamWs = null;
+      old.close();
+      return syncToolbar();
     }
     const tok = token();
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const protocols = tok ? [`recode-v1r.${tok}`, `recode-v1.${tok}`] : ['recode-v1'];
-    streamWs = new WebSocket(`${proto}//${location.host}/api/field/stream`, protocols);
-    streamWs.addEventListener('message', (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'frame') {
-          if (msg.viewport && msg.viewport.width && msg.viewport.height) {
-            viewport = { width: msg.viewport.width, height: msg.viewport.height };
-          }
-          const img = document.getElementById('field-viewport');
-          if (img && msg.screenshot) {
-            img.src = msg.screenshot;
-            img.hidden = false;
-          }
-          const empty = document.getElementById('field-empty-stage');
-          if (empty && msg.screenshot) empty.hidden = true;
-          renderPins();
-        }
-      } catch {}
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const protocols = tok ? [`recode-v1r.${tok}`, `recode-v1.${tok}`] : ["recode-v1"];
+    const ws = new WebSocket(`${proto}//${location.host}/api/field/stream`, protocols);
+    streamWs = ws;
+    let hasShown = false;
+    ws.addEventListener("message", (ev) => {
+      let msg = null;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type !== "frame") return;
+      hasShown = true;
+      showPage(msg.screenshot, msg.viewport);
     });
-    streamWs.addEventListener('close', () => {
+    ws.addEventListener("close", () => {
+      // One that was ended by hand says nothing, and does not end the one after it.
+      if (streamWs !== ws) return;
       streamWs = null;
-      streamOn = false;
+      say(hasShown ? "The page is not shown live any more." : "The page is not shown live. Start the browser first.");
       syncToolbar();
     });
     syncToolbar();
   }
 
   async function setViewportPreset(preset) {
+    say("");
     try {
-      const snap = await api('/api/field/viewport', 'POST', { preset });
-      if (snap && snap.viewport) viewport = snap.viewport;
-      const img = document.getElementById('field-viewport');
-      if (img && snap.screenshot) {
-        img.src = snap.screenshot;
-        img.hidden = false;
-      }
-      const empty = document.getElementById('field-empty-stage');
-      if (empty && snap.screenshot) empty.hidden = true;
-      renderPins();
-    } catch (err) {
-      const fb = document.getElementById('field-feedback');
-      if (fb) fb.textContent = err.message;
+      const snap = await api("/api/field/viewport", "POST", { preset });
+      size = preset;
+      showPage(snap.screenshot, snap.viewport);
+      syncToolbar();
+    } catch (error) {
+      say(error.message);
     }
   }
 
+  const share = (part, whole) => `${(part / whole) * 100}%`;
+
   function renderPins() {
     if (!overlayEl) return;
-    overlayEl.textContent = '';
-    overlayEl.classList.toggle('is-active', annotateMode);
+    overlayEl.replaceChildren();
+    overlayEl.classList.toggle("is-active", annotateMode);
     for (const pin of pins) {
-      const elRect = pin.element?.rect;
-      if (elRect && elRect.width > 0 && elRect.height > 0) {
-        const box = document.createElement('div');
-        box.className = 'rc-coop-rect';
-        box.style.left = `${(elRect.x / viewport.width) * 100}%`;
-        box.style.top = `${(elRect.y / viewport.height) * 100}%`;
-        box.style.width = `${(elRect.width / viewport.width) * 100}%`;
-        box.style.height = `${(elRect.height / viewport.height) * 100}%`;
-        overlayEl.appendChild(box);
+      const rect = pin.element?.rect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const box = partOf("div", "rc-coop-rect");
+        Object.assign(box.style, { left: share(rect.x, viewport.width), top: share(rect.y, viewport.height), width: share(rect.width, viewport.width), height: share(rect.height, viewport.height) });
+        overlayEl.append(box);
       }
-      const badge = document.createElement('div');
-      badge.className = 'rc-coop-pin';
-      badge.textContent = String(pin.num);
-      badge.style.left = `${(pin.x / viewport.width) * 100}%`;
-      badge.style.top = `${(pin.y / viewport.height) * 100}%`;
-      badge.title = `${pin.element?.selector || 'point'}: ${pin.comment}`;
-      overlayEl.appendChild(badge);
+      const badge = partOf("div", "rc-coop-pin", String(pin.num));
+      Object.assign(badge.style, { left: share(pin.x, viewport.width), top: share(pin.y, viewport.height) });
+      badge.title = `${pin.element?.selector || "point"}: ${pin.comment}`;
+      overlayEl.append(badge);
     }
     renderTray();
   }
@@ -142,97 +140,60 @@
   function renderTray() {
     if (!trayEl) return;
     trayEl.hidden = !annotateMode && pins.length === 0;
-    trayEl.textContent = '';
-    if (pins.length === 0) {
-      const hint = document.createElement('span');
-      hint.className = 'rc-coop-hint';
-      hint.textContent = 'Click any element in the live preview to drop a DOM-pinned annotation.';
-      trayEl.appendChild(hint);
-      return;
-    }
-    const list = document.createElement('div');
-    list.className = 'rc-coop-pin-list';
-    for (const pin of pins) {
-      const row = document.createElement('div');
-      row.className = 'rc-coop-pin-row';
-      const num = document.createElement('span');
-      num.className = 'rc-coop-pin-num';
-      num.textContent = `#${pin.num}`;
-      const sel = document.createElement('code');
-      sel.className = 'rc-coop-pin-sel';
-      sel.textContent = pin.element?.selector || `(${Math.round(pin.x)}, ${Math.round(pin.y)})`;
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'rc-coop-pin-input';
-      input.placeholder = 'What should change here?';
-      input.value = pin.comment;
-      input.addEventListener('input', () => { pin.comment = input.value; });
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'button quiet tiny';
-      del.textContent = '×';
-      del.addEventListener('click', () => {
-        pins = pins.filter((p) => p.num !== pin.num);
-        pins.forEach((p, idx) => { p.num = idx + 1; });
+    if (pins.length === 0) return trayEl.replaceChildren(textIn("small", "Click a part of the page to write a comment on it."));
+    const rows = pins.map((pin) => {
+      const comment = textField({ value: pin.comment, placeholder: "Make it green" });
+      comment.addEventListener("input", () => { pin.comment = comment.value; });
+      const where = pin.element?.selector || `(${Math.round(pin.x)}, ${Math.round(pin.y)})`;
+      return partOf("div", "field-with-button", sheetField(`${pin.num}. What should change here?`, comment, where), btn("Remove", "button", () => {
+        pins = pins.filter((one) => one !== pin);
+        pins.forEach((one, at) => { one.num = at + 1; });
         renderPins();
-      });
-      row.append(num, sel, input, del);
-      list.appendChild(row);
-    }
-    const actions = document.createElement('div');
-    actions.className = 'rc-coop-tray-actions';
-    const sendBtn = document.createElement('button');
-    sendBtn.type = 'button';
-    sendBtn.className = 'button primary tiny';
-    sendBtn.textContent = `Send ${pins.length} Annotation${pins.length === 1 ? '' : 's'} to Chat`;
-    sendBtn.addEventListener('click', () => void sendAnnotationsToChat());
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'button quiet tiny';
-    clearBtn.textContent = 'Clear Pins';
-    clearBtn.addEventListener('click', () => { pins = []; renderPins(); });
-    actions.append(sendBtn, clearBtn);
-    trayEl.append(list, actions);
+      }));
+    });
+    trayEl.replaceChildren(...rows, partOf("div", "sheet-actions",
+      btn("Remove all", "button", () => { pins = []; renderPins(); }),
+      btn("Add to the message", "button primary", addToMessage, "The message goes out when you send it")));
   }
 
-  async function sendAnnotationsToChat() {
-    if (pins.length === 0) return;
+  /** Puts the comments before what is written in the message box, and shows the box. */
+  function addToMessage() {
     const first = pins[0].element || {};
     const lines = [
-      `UI Annotations from Co-op Live Browser (${first.url || 'active page'} · viewport ${viewport.width}x${viewport.height}):`,
-      '',
+      `UI Annotations from Co-op Live Browser (${first.url || "active page"} · viewport ${viewport.width}x${viewport.height}):`,
+      "",
     ];
     for (const pin of pins) {
       const el = pin.element || {};
       const st = el.styles || {};
-      const rect = el.rect ? `${el.rect.width}x${el.rect.height} at (${el.rect.x},${el.rect.y})` : '';
+      const rect = el.rect ? `${el.rect.width}x${el.rect.height} at (${el.rect.x},${el.rect.y})` : "";
       lines.push(
-        `### Pin #${pin.num}: \`${el.selector || 'point'}\``,
-        `- **Comment:** ${pin.comment.trim() || 'Inspect and refine this element'}`,
-        el.text ? `- **Text:** "${el.text}"` : '',
-        rect ? `- **Box:** ${rect}` : '',
-        st.fontSize ? `- **Styles:** font ${st.fontSize} ${st.fontWeight || ''}, color ${st.color}, bg ${st.backgroundColor}, display ${st.display}` : '',
-        '',
+        `### Pin #${pin.num}: \`${el.selector || "point"}\``,
+        `- **Comment:** ${pin.comment.trim() || "Inspect and refine this element"}`,
+        el.text ? `- **Text:** "${el.text}"` : "",
+        rect ? `- **Box:** ${rect}` : "",
+        st.fontSize ? `- **Styles:** font ${st.fontSize} ${st.fontWeight || ""}, color ${st.color}, bg ${st.backgroundColor}, display ${st.display}` : "",
+        "",
       );
     }
-    const promptEl = document.getElementById('prompt');
-    if (promptEl) {
-      promptEl.value = lines.filter((l) => l !== '').join('\n') + '\n\n' + (promptEl.value || '');
-      promptEl.dispatchEvent(new Event('input', { bubbles: true }));
-      promptEl.focus();
-    }
+    const box = document.getElementById("prompt");
+    if (!box) return;
+    box.value = `${lines.filter((l) => l !== "").join("\n")}\n\n${box.value || ""}`;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
     pins = [];
     annotateMode = false;
     syncToolbar();
     renderPins();
+    switchView("session");
+    box.focus();
   }
 
   async function handleAnnotateClick(event) {
     if (!annotateMode) return;
     event.preventDefault();
     event.stopPropagation();
-    const img = document.getElementById('field-viewport');
-    const wrap = document.getElementById('field-viewport-wrap');
+    const img = document.getElementById("field-viewport");
+    const wrap = document.getElementById("field-viewport-wrap");
     const target = img && !img.hidden ? img : wrap;
     if (!target) return;
     const rect = target.getBoundingClientRect();
@@ -241,97 +202,78 @@
     const y = Math.max(0, Math.min(viewport.height, ((event.clientY - rect.top) / rect.height) * viewport.height));
     let element = null;
     try {
-      const res = await api('/api/field/inspect-point', 'POST', { x, y });
+      const res = await api("/api/field/inspect-point", "POST", { x, y });
       element = res.element || null;
     } catch {
       element = { selector: `point(${Math.round(x)}, ${Math.round(y)})`, rect: { x, y, width: 24, height: 24 } };
     }
-    pins.push({ num: pins.length + 1, x, y, element, comment: '' });
+    pins.push({ num: pins.length + 1, x, y, element, comment: "" });
     renderPins();
-    const inputs = trayEl?.querySelectorAll('.rc-coop-pin-input');
-    if (inputs && inputs.length > 0) inputs[inputs.length - 1].focus();
+    [...(trayEl?.querySelectorAll("input") ?? [])].at(-1)?.focus();
   }
+
+  function toggleAnnotate() {
+    annotateMode = !annotateMode;
+    syncToolbar();
+    renderPins();
+  }
+
+  function btn(name, cls, onClick, title = "") {
+    const b = partOf("button", cls, name);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", () => onClick());
+    return b;
+  }
+
+  const SIZES = [["desktop", "Desktop", "1280 by 800"], ["tablet", "Tablet", "768 by 1024"], ["mobile", "Phone", "390 by 844"]];
 
   function syncToolbar() {
     if (!barEl) return;
-    const streamBtn = barEl.querySelector('[data-coop="stream"]');
-    const annotBtn = barEl.querySelector('[data-coop="annotate"]');
-    const pauseBtn = barEl.querySelector('[data-coop="pause"]');
-    if (streamBtn) {
-      streamBtn.classList.toggle('is-live', streamOn);
-      streamBtn.textContent = streamOn ? 'Live Stream: On' : 'Live Stream';
-    }
-    if (annotBtn) {
-      annotBtn.classList.toggle('is-live', annotateMode);
-      annotBtn.textContent = annotateMode ? `Annotating (${pins.length})` : 'Click-to-Annotate';
-    }
-    if (pauseBtn) {
-      const isPaused = paused.has(chatNow());
-      pauseBtn.classList.toggle('is-paused', isPaused);
-      pauseBtn.textContent = isPaused ? 'Resume Agent' : 'Pause Agent';
+    const press = (at, isOn) => barEl.querySelector(at).setAttribute("aria-pressed", String(isOn));
+    press('[data-coop="stream"]', streamWs !== null);
+    press('[data-coop="annotate"]', annotateMode);
+    for (const [preset] of SIZES) {
+      press(`[data-vp="${preset}"]`, preset === size);
+      barEl.querySelector(`[data-vp="${preset}"]`).classList.toggle("is-active", preset === size);
     }
   }
 
   function mountUi() {
-    const wrap = document.getElementById('field-viewport-wrap');
-    if (!wrap || document.getElementById('rc-coop-bar')) return;
+    const wrap = document.getElementById("field-viewport-wrap");
+    if (!wrap || document.getElementById("rc-coop-bar")) return;
     ensureStylesheet();
 
-    barEl = document.createElement('div');
-    barEl.id = 'rc-coop-bar';
-    barEl.className = 'rc-coop-bar';
-    barEl.innerHTML = `
-      <span class="rc-coop-title">Co-op Live</span>
-      <button type="button" class="button quiet tiny" data-coop="stream">Live Stream</button>
-      <button type="button" class="button quiet tiny" data-coop="annotate">Click-to-Annotate</button>
-      <button type="button" class="button secondary tiny" data-coop="pause">Pause Agent</button>
-      <span class="rc-coop-sep"></span>
-      <button type="button" class="button quiet tiny" data-vp="desktop">Desktop</button>
-      <button type="button" class="button quiet tiny" data-vp="tablet">Tablet</button>
-      <button type="button" class="button quiet tiny" data-vp="mobile">Mobile</button>
-    `;
-    barEl.querySelector('[data-coop="stream"]').addEventListener('click', () => setStreamEnabled(!streamOn));
-    barEl.querySelector('[data-coop="annotate"]').addEventListener('click', () => {
-      annotateMode = !annotateMode;
-      syncToolbar();
-      renderPins();
+    const live = btn("Show it live", "button btn-xs", toggleStream, "The picture follows what happens in the page");
+    live.dataset.coop = "stream";
+    const comment = btn("Comment on the page", "button btn-xs", toggleAnnotate, "Click a part of it and write what should change");
+    comment.dataset.coop = "annotate";
+    const sizes = SIZES.map(([preset, name, about]) => {
+      const b = btn(name, "rebot-mode-opt", () => void setViewportPreset(preset), about);
+      b.dataset.vp = preset;
+      return b;
     });
-    barEl.querySelector('[data-coop="pause"]').addEventListener('click', toggleAgentPause);
-    barEl.querySelectorAll('[data-vp]').forEach((btn) => {
-      btn.addEventListener('click', () => void setViewportPreset(btn.dataset.vp));
-    });
+    barEl = partOf("div", "rc-coop-bar", live, comment, partOf("div", "rebot-mode-seg", ...sizes));
+    barEl.id = "rc-coop-bar";
 
-    wrap.classList.add('rc-coop-stage-host');
-    overlayEl = document.createElement('div');
-    overlayEl.className = 'rc-coop-overlay';
-    overlayEl.addEventListener('click', (ev) => void handleAnnotateClick(ev));
-    wrap.appendChild(overlayEl);
+    wrap.classList.add("rc-coop-stage-host");
+    overlayEl = partOf("div", "rc-coop-overlay");
+    overlayEl.addEventListener("click", (ev) => void handleAnnotateClick(ev));
+    wrap.append(overlayEl);
 
-    trayEl = document.createElement('div');
-    trayEl.className = 'rc-coop-tray';
+    trayEl = partOf("div", "rc-coop-tray");
     trayEl.hidden = true;
 
-    wrap.insertAdjacentElement('beforebegin', barEl);
-    wrap.insertAdjacentElement('afterend', trayEl);
+    wrap.insertAdjacentElement("beforebegin", barEl);
+    wrap.insertAdjacentElement("afterend", trayEl);
     syncToolbar();
-    if (stateEl) new MutationObserver(syncToolbar).observe(stateEl, { attributes: true, attributeFilter: ['data-chat'] });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mountUi);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountUi);
   } else {
     mountUi();
   }
 
-  window.RecodeCoopBrowser = {
-    toggleStream: () => setStreamEnabled(!streamOn),
-    toggleAnnotate: () => {
-      annotateMode = !annotateMode;
-      syncToolbar();
-      renderPins();
-    },
-    toggleAgentPause,
-    setViewportPreset,
-    getPins: () => pins.slice(),
-  };
+  window.RecodeCoopBrowser = { toggleStream, toggleAnnotate, toggleAgentPause, setViewportPreset, getPins: () => pins.slice() };
 })();

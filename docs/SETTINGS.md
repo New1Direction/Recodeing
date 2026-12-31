@@ -71,7 +71,7 @@ The names under `routing.connections` that are read are `anthropic`, `openai`, `
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `booth.mode` | `"required"` | `required`: a command runs in the sandbox or not at all. `auto`: without it where there is none, and the run says so. `off`: with your ordinary permissions |
-| `booth.network` | `"deny"` | What commands in the sandbox may reach: `deny` nothing, `loopback` this computer, `allow` everything |
+| `booth.network` | `"deny"` | What commands in the sandbox may reach: `deny` nothing, `loopback` this computer, `allow` everything. [Your answer for a folder](REFERENCE.md#network-of-a-folder) stands above it |
 | `booth.writable` | `[]` | More folders that commands may write, besides the project and the temp folders. They have to exist |
 | `booth.env_allow` | `[]` | More [environment variables for commands](REFERENCE.md#more-variables-for-commands), by exact name |
 | `booth.report_shell_changes` | `true` | Tell the model which files a command added, changed or deleted |
@@ -140,6 +140,15 @@ See [Riffs](RIFFS.md).
 | `bounce.enabled` | `true` | Shorten the older part of a conversation when it nearly fills the model's context |
 | `bounce.threshold_percent` | `90` | How full it is then, in percent. Also `--compact-at`. `--ultraspeed` uses 65 when no settings file sets this or `bounce.enabled` |
 | `bounce.mode` | `"deterministic"` | `deterministic`: pointers into the saved conversation, without a model. `llm`: a summary by a model. Also `--compact-mode` |
+
+## Thread Debugger
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `debugger.record` | `true` | Write down when each step of a saved conversation happened, which the [Thread Debugger](DEBUGGER.md) shows. It stays on this computer. `false`: the timeline has only what the conversation itself has |
+| `debugger.keep_gb` | `5` | How much room all recordings together may take, in GiB. When it is more, those that nobody used for the longest time are [deleted](DEBUGGER.md#what-is-kept-and-where), once a day. `0`: only that of the conversation at hand stays. The conversations themselves are never deleted |
+
+A project's own settings file has no say in these.
 
 ## Helpers and checks
 
@@ -231,6 +240,7 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_APPS_DIR` | Where the dashboard puts new apps. Not set: `~/RecodeingApps` |
 | `RECODE_PROJECTS_DIR` | Where the dashboard puts repositories that it downloads. Not set: `~/projects` |
 | `RECODE_NO_UPDATE_CHECK` | `1` stops the daily look for a new version. So do `CI` and `GITHUB_ACTIONS` |
+| `RECODE_NO_MODEL_CHECK` | `1` stops the dashboard and the terminal from asking your connected accounts for their models by themselves. **Refresh** in the Models panel still asks. See [which models are offered](DASHBOARD.md#which-models-are-offered) |
 | `RECODE_PRESS_AUTOSTART` | `0` keeps the Pressings server from being started when it is needed |
 | `RECODE_BOTS` | `0` turns bots off in the dashboard. They are on in a real session and off in a demo, where `1` turns them on |
 | `RECODE_LABS` | `1` or `0` turns the features on the Labs page on or off for this run. The page cannot change it then |

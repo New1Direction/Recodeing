@@ -1,6 +1,7 @@
 //! What the routes cannot bring about: a rewind stops, and putting the files back fails too.
 
 mod bits;
+mod fill;
 mod full_disk;
 mod kinds;
 mod races;

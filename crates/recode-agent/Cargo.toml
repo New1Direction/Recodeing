@@ -18,6 +18,7 @@ riff-tools = ["dep:recode-studio"]
 
 [dependencies]
 recode-core.workspace = true
+recode-debugger.workspace = true
 recode-kernel.workspace = true
 recode-llm.workspace = true
 recode-tape.workspace = true

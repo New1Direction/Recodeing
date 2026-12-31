@@ -123,7 +123,10 @@
 
     if (isRemoteHttps()) {
       const sub = document.getElementById("brand-subtitle");
-      if (sub) sub.textContent = "Cloud";
+      if (sub) {
+        sub.textContent = "Cloud";
+        sub.hidden = false;
+      }
     }
 
     // Backdrop for tapping outside drawer to dismiss
@@ -135,7 +138,7 @@
     // Close button inside drawer header
     const brand = rail.querySelector(".brand");
     if (brand) {
-      const closeBtn = el("button", "mobile-drawer-close", "✕");
+      const closeBtn = el("button", "button icon-btn mobile-drawer-close", "✕");
       closeBtn.type = "button";
       closeBtn.setAttribute("aria-label", "Close menu");
       closeBtn.addEventListener("click", closeDrawer);
@@ -148,12 +151,12 @@
       { label: "Models", targetId: "models-trigger" },
       { label: "Changes", targetId: "changes-trigger" },
       { label: "Appearance", targetId: "theme-trigger" },
-      { label: "Workspace", targetId: "workspace-trigger" },
+      { label: "Folder", targetId: "workspace-trigger" },
       { label: "Details", targetId: "inspector-toggle" },
       { label: "Shortcuts", targetId: "shortcuts-trigger" },
     ];
     for (const item of quickItems) {
-      const btn = el("button", "mobile-quick-btn", item.label);
+      const btn = el("button", "button", item.label);
       btn.type = "button";
       btn.addEventListener("click", () => {
         closeDrawer();
@@ -163,30 +166,29 @@
     }
 
     if (isRemoteHttps()) {
-      const copyBtn = el("button", "mobile-quick-btn is-wide", "Copy Private Cloud Link");
+      const copyBtn = el("button", "button is-wide", "Copy private link");
       copyBtn.type = "button";
+      copyBtn.title = "Whoever has this link can use your Recodeing";
+      const sayFor = (text) => {
+        copyBtn.textContent = text;
+        setTimeout(() => { copyBtn.textContent = "Copy private link"; }, 1800);
+      };
       copyBtn.addEventListener("click", async () => {
         const tok = currentCloudToken();
-        if (!tok) {
-          copyBtn.textContent = "Not signed in yet";
-          setTimeout(() => { copyBtn.textContent = "Copy Private Cloud Link"; }, 1800);
-          return;
-        }
+        if (!tok) return sayFor("Not signed in yet");
         const fullUrl = `${location.origin}/#${tok}`;
         try {
           await navigator.clipboard.writeText(fullUrl);
-          copyBtn.textContent = "Copied private link";
+          sayFor("Copied");
         } catch {
-          window.prompt("Copy your private Recodeing Cloud link:", fullUrl);
+          // The browser does not let the page copy: the person can, from the field.
+          openSheet("Your private link", sheetField("Link", textField({ value: fullUrl, readOnly: true }), "Hold it to copy it. Whoever has this link can use your Recodeing."));
         }
-        setTimeout(() => { copyBtn.textContent = "Copy Private Cloud Link"; }, 1800);
       });
       quick.append(copyBtn);
     }
 
-    const vault = document.getElementById("vault-trigger");
-    if (vault && vault.parentNode === rail) rail.insertBefore(quick, vault);
-    else rail.append(quick);
+    rail.insertBefore(quick, rail.querySelector(".rail-footer"));
 
     // Swipe-left to close drawer & left-edge swipe-right to open
     let startX = 0;
@@ -212,7 +214,7 @@
   function setupBottomTabBar(shell) {
     const nav = el("nav", "mobile-tabbar");
     nav.id = "mobile-tabbar";
-    nav.setAttribute("aria-label", "Primary navigation");
+    nav.setAttribute("aria-label", "Screens");
 
     const tabsSpec = [
       {
@@ -233,7 +235,7 @@
       },
       {
         id: "walkaway",
-        label: "Walk Away",
+        label: "Background",
         navId: "nav-walkaway",
         badgeId: "rail-walkaway-badge",
         icon: [
@@ -296,14 +298,13 @@
 
     function syncTabs() {
       const drawerOpen = shell.classList.contains("mobile-rail-open");
-      const homeActive = document.body.classList.contains("rebot-home-open");
       let matchedPrimary = false;
       for (const [id, { btn, spec }] of buttons.entries()) {
         if (spec.isMore) continue;
         const source = document.getElementById(spec.navId);
         if (!source) continue;
         btn.hidden = Boolean(source.hidden);
-        const active = !drawerOpen && (homeActive ? id === "home" : source.classList.contains("active"));
+        const active = !drawerOpen && source.classList.contains("active");
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-current", active ? "page" : "false");
         if (active) matchedPrimary = true;
@@ -361,31 +362,29 @@
     const workspace = document.querySelector(".workspace");
     if (!workspace) return;
 
+    // This runs before the script with the parts of a sheet, so the field is put together here.
     const card = el("section", "mobile-cloud-connect");
-    card.setAttribute("aria-label", "Connect to your cloud dashboard");
-    const heading = el("h3", null, "Connect to your cloud dashboard");
-    const sub = el(
-      "p",
-      null,
-      "Paste your private Recodeing link once to sign in on this phone. It stays saved on this device.",
-    );
+    card.setAttribute("aria-label", "Sign in to your Recodeing");
+    const heading = el("h3", null, "Sign in to your Recodeing");
     const form = el("form", "mobile-cloud-connect-form");
-    const input = el("input", "mobile-cloud-connect-input");
+    const label = el("label", "orch-field");
+    const input = el("input", "field-input");
     input.type = "text";
-    input.placeholder = "Paste private cloud link or token…";
     input.autocomplete = "off";
     input.autocapitalize = "off";
     input.spellcheck = false;
-    const submit = el("button", "button primary mobile-cloud-connect-btn", "Connect");
+    label.append(el("span", null, "Your private link"), input, el("small", null, "You need it once. This phone remembers it."));
+    const submit = el("button", "button primary", "Sign in");
     submit.type = "submit";
-    const err = el("div", "mobile-cloud-connect-err");
+    const err = el("p", "sheet-wrong");
+    err.setAttribute("role", "alert");
     err.hidden = true;
 
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const token = extractToken(input.value);
       if (!token) {
-        err.textContent = "Paste the full private link (ending in #…) or 64-character token.";
+        err.textContent = "This is not the whole link. It ends with # and 64 characters.";
         err.hidden = false;
         return;
       }
@@ -397,8 +396,8 @@
       location.reload();
     });
 
-    form.append(input, submit);
-    card.append(heading, sub, form, err);
+    form.append(label, submit);
+    card.append(heading, form, err);
     workspace.prepend(card);
   }
 

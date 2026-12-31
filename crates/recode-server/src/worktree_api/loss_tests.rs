@@ -394,6 +394,33 @@ async fn a_merge_that_git_did_not_begin_is_not_called_a_conflict() {
 }
 
 #[tokio::test]
+async fn one_thread_at_a_time_works_in_a_folder_without_a_repository() {
+    let place = Place::new().await;
+    fs::remove_dir_all(place.project.join(".git")).unwrap();
+    // The one that is taken waits for its turn, so it has not ended when the others are asked for.
+    let all = u32::try_from(place.runs.available_permits()).unwrap();
+    let _busy = place.runs.acquire_many(all).await.unwrap();
+    let ask = || {
+        place.post(
+            "",
+            json!({ "prompt": "Change it", "isolated_worktree": false }),
+        )
+    };
+
+    let answers = tokio::join!(ask(), ask(), ask());
+
+    let answers = [answers.0, answers.1, answers.2].map(|(_, answer)| answer);
+    let (started, refused): (Vec<_>, Vec<_>) = answers
+        .iter()
+        .partition(|answer| answer["thread"].is_object());
+    assert_eq!(started.len(), 1, "{answers:?}");
+    for answer in refused {
+        let why = answer["error"].as_str().unwrap();
+        assert!(why.contains("Another agent is at work"), "{why}");
+    }
+}
+
+#[tokio::test]
 async fn a_thread_that_can_get_no_worktree_does_not_run_in_your_own_files() {
     let place = Place::new().await;
     fs::create_dir(place.project.join(".recode")).unwrap();

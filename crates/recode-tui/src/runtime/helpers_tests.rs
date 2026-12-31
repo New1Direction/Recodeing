@@ -30,3 +30,18 @@ async fn a_command_does_not_outlive_the_screen_it_was_typed_in() {
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!folder.path().join("late").exists());
 }
+
+#[test]
+fn of_a_home_folder_only_the_files_directly_in_it_are_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Desktop/work")).unwrap();
+    for file in ["notes.md", "Desktop/list.txt", "Desktop/work/plan.md"] {
+        std::fs::write(dir.path().join(file), "x").unwrap();
+    }
+    let all = collect_workspace_files(dir.path(), 200, false);
+    assert_eq!(
+        all,
+        ["Desktop/list.txt", "Desktop/work/plan.md", "notes.md"]
+    );
+    assert_eq!(collect_workspace_files(dir.path(), 200, true), ["notes.md"]);
+}

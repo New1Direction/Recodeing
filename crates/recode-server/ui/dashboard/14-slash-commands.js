@@ -78,9 +78,9 @@ async function executeSlashCommand(parsed) {
       if (!norm) {
         entry(
           "warning",
-          "Unknown permission tier",
+          "No such level",
           args,
-          "Use `/perm ask`, `/perm dev`, `/perm workspace`, `/perm full-auto`, or `/perm full`.",
+          "Use `/perm ask`, `/perm project` or `/perm full`. There are also `/perm dev` and `/perm full-auto`.",
         );
         return;
       }
@@ -95,44 +95,24 @@ async function executeSlashCommand(parsed) {
           "status",
           "Permissions updated",
           permissionModeLabel(norm),
-          "Active agent and CLI permissions updated.",
+          "Holds from the next step on.",
         ));
       }
       return;
     }
     case "vault": {
-      const arg = args.toLowerCase();
-      if (!arg) {
-        openVaultPopover();
+      const how = args.toLowerCase();
+      if (how === "on" || how === "off") {
+        const isKept = await withHistory((history) => history.byItself(how === "on"));
+        if (isKept) here(() => entry("status", "Export", "", how === "on" ? "Your chats are exported by themselves from now on." : "Your chats are no longer exported by themselves."));
         return;
       }
-      if (arg === "now" || arg === "export") {
-        openVaultPopover();
-        await exportTraceVault(null);
-        return;
-      }
-      if (arg === "all") {
-        openVaultPopover();
-        await exportTraceVault(false);
-        return;
-      }
-      if (arg === "on" || arg === "off") {
-        const res = await saveTraceVaultConfig({ enabled: arg === "on" });
-        if (res) {
-          here(() => entry(
-            "status",
-            "Saved sessions",
-            arg === "on" ? "Auto-save on" : "Auto-save paused",
-            safe(res.vault_dir || ""),
-          ));
-        }
-        return;
-      }
-      openVaultPopover();
+      const now = { now: "new", export: "new", all: "all" }[how] ?? null;
+      await withHistory((history) => history.openExport({ now }));
       return;
     }
     case "recall": {
-      openMemoryPopover(args);
+      await withHistory((history) => history.find(args));
       return;
     }
     case "claude":
@@ -223,12 +203,15 @@ async function executeSlashCommand(parsed) {
       openChangesModal();
       return;
     }
-    case "checkpoint": {
-      await createCheckpoint(args);
-      return;
-    }
+    case "checkpoint":
     case "rewind": {
-      await rewindToCheckpoint();
+      const isBack = parsed.name === "rewind";
+      const say = (text, tone, undo) => {
+        if (!tone) return;
+        const more = undo ? " `/rewind` again undoes this." : "";
+        here(() => entry(tone === "error" ? "warning" : "status", isBack ? "Going back" : "Checkpoint", "", `${text}${more}`));
+      };
+      await (isBack ? rewindToCheckpoint("", { say }) : createCheckpoint(args, say));
       return;
     }
     case "sandbox": {
@@ -272,12 +255,17 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "librarian": {
-      await runLibrarianSearch(args);
+      if (!args) {
+        switchView("session");
+        ui.prompt.value = "/librarian ";
+        ui.prompt.focus();
+        return;
+      }
+      await askLibrarian(args, here);
       return;
     }
     case "review": {
-      openChangesModal();
-      await runChangesReview(args);
+      void openChangesModal("problems", { path: args });
       return;
     }
     case "fork": {
@@ -341,9 +329,9 @@ async function executeSlashCommand(parsed) {
     case "thread": {
       if (args.trim()) {
         await spawnWorktreeThread(args.trim(), "", true);
-        switchView("sessions");
+        switchView("board");
       } else {
-        switchView("sessions");
+        switchView("board");
         ui["thread-prompt-input"]?.focus();
       }
       return;
@@ -425,15 +413,15 @@ async function executeSlashCommand(parsed) {
       const arg = args.toLowerCase();
       if (arg === "diff") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
-        const diff = os ? JSON.parse(os.ws_diff_json()) : { changed_files: [] };
-        here(() => entry("status", "Wasm Workspace Diff", `${diff.changed_files?.length || 0} changed`, JSON.stringify(diff.files || [])));
+        const changed = (os ? JSON.parse(os.ws_diff_json()).changed_files : null) ?? [];
+        here(() => entry("status", "The files in the browser", `${countFiles(changed.length)} changed`, changed.map((file) => file.path).join("\n")));
         return;
       }
       if (arg === "checkpoint") {
         const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
         if (os) {
           const cp = JSON.parse(os.ws_checkpoint("Slash checkpoint"));
-          here(() => entry("status", "Wasm Checkpoint Saved", safe(cp.id || ""), safe(cp.label || "")));
+          here(() => entry("status", "Checkpoint of the files in the browser", "", `Saved: ${safe(cp.label || "")}.`));
         }
         return;
       }

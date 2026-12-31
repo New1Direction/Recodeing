@@ -273,11 +273,11 @@
 /* ---- layout ---------------------------------------------------------------------------------- */
 
 :root[data-mat-layout] .conversation {
-  max-width: var(--mat-width, 792px);
+  --chat-width: calc(var(--mat-width, 792px) - 48px);
 }
 
 :root[data-mat-layout="full"] .conversation {
-  max-width: none;
+  --chat-width: 100%;
 }
 
 /* A floating island: the conversation and composer lift off the edges of the window. */
@@ -372,19 +372,6 @@
   white-space: nowrap;
 }
 
-.ms-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 8px 0 2px;
-}
-
-.ms-tabs .font-pill {
-  flex: 0 0 auto;
-  width: auto;
-  padding: 4px 9px;
-}
-
 .ms-controls {
   display: grid;
   gap: 7px;
@@ -429,14 +416,6 @@
   font-size: 11px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.ms-group-title {
-  margin: 8px 0 0;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
 
 .ms-details {

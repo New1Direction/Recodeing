@@ -165,7 +165,7 @@ impl Agent {
                 .unwrap_or(row.steps)
                 .clamp(2, MAX_STEPS);
             work.push(Box::pin(self.answer_part(
-                &input.question,
+                (call, &input.question),
                 part,
                 scope,
                 row,
@@ -235,7 +235,7 @@ impl Agent {
 
     async fn answer_part(
         &self,
-        whole: &str,
+        (call, whole): (&ToolCall, &str),
         part: &PartInput,
         scope: &Arc<Scope>,
         row: Route,
@@ -248,7 +248,8 @@ impl Agent {
         helper.effort = helper.effort.or(row.effort);
         helper.max_output_tokens = helper.max_output_tokens.or(Some(row.output.min(16_000)));
         let (model, effort) = (helper.model.clone(), helper.effort);
-        let mut sub = self.helper_agent(helper, &self.root)?;
+        let told = (call, "research", part.question.trim());
+        let mut sub = self.helper_agent(helper, &self.root, told)?;
         sub.profile = AgentProfile::Researcher;
         sub.normal_turn_request_limit = steps;
         sub.guarded = self.guarded.clone();

@@ -340,6 +340,30 @@ fn every_limit_on_a_run_holds_for_worktree_tasks() {
     }
 }
 
+/// No model was asked, and nothing of it is left in the folder.
+#[test]
+fn worktree_tasks_do_not_start_in_a_folder_without_git() {
+    let project = Project::new();
+    let script = project.script(json!([{"text": "Written."}]));
+    let tasks = ["--worktree-task", "Write", "--worktree-merge"];
+    let mock = ["--mock", script.to_str().unwrap()];
+    let args = [&OPEN[..], &mock, &tasks].concat();
+    let output = project.recode(&args).output().unwrap();
+    let said = stderr(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(
+        said.contains("only in a project with Git for now"),
+        "{said}"
+    );
+    let instead = "Without `--worktree-task`, one agent works in the folder itself";
+    assert!(said.contains(instead), "{said}");
+    let files = fs::read_dir(&project.root).unwrap().flatten();
+    let mut names: Vec<_> = files.map(|file| file.file_name()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["a", "keep", "mine"]);
+    assert!(!project.home().join("recode-home/data/copies").exists());
+}
+
 #[test]
 fn worktree_tasks_share_one_limit_of_requests() {
     let enough = run_worktree_tasks(&["Write", "Write too"], &["--max-requests", "4"]);

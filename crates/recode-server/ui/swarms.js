@@ -52,27 +52,13 @@
     const model = String(member?.model || "").trim() || "default";
     const prov = String(member?.provider || "").trim();
     if (hasMixedProviders && prov) {
-      return `${PROVIDER_TAG_LABELS[prov] || prov} · ${model}`;
+      return `${PROVIDER_TAG_LABELS[prov] || prov}, ${model}`;
     }
     return model;
   }
 
   function detectFrontierPair(availableModels) {
-    const list = Array.isArray(availableModels) ? availableModels : [];
-    const opus =
-      list.find((m) => m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
-      list.find(
-        (m) =>
-          m.provider === "claude-agent" &&
-          (m.model === "opus" || m.model === "claude-opus-5-5"),
-      ) ||
-      list.find((m) => String(m.model || "").includes("opus-5-5")) ||
-      null;
-    const neon =
-      list.find((m) => m.provider === "gemini" && m.model === "gemini-4-neon") ||
-      list.find((m) => m.provider === "gemini-agent" && m.model === "gemini-4-neon") ||
-      list.find((m) => String(m.model || "").includes("gemini-4-neon")) ||
-      null;
+    const { opus, neon } = globalThis.frontierPairOf(availableModels);
     return opus && neon ? { opus, neon } : null;
   }
 
@@ -87,7 +73,7 @@
     ) {
       return base;
     }
-    return `${shortProv} · ${base}`;
+    return `${shortProv}, ${base}`;
   }
 
   function formatDuration(ms) {
@@ -242,11 +228,15 @@
     availableModels: [],
     tab: "overview", // overview | canvas | board | members | graph
     expandedGroups: new Set(["tasks"]),
-    statusCollapsed: false,
     teamFilter: "all",
     spotlightName: "coordinator",
     boardFilter: "all",
     boardSearch: "",
+    boardDraft: "", // a message to the agents that is not sent yet
+    feedAt: null, // where the messages are scrolled to, or null at the newest
+    problem: "",
+    isBehind: false, // there is something new that is not drawn yet
+    isLate: false, // the last look at the swarms failed
     captureIndex: -1,
     compareCapture: false,
     graphMode: "flow", // flow | mentions
@@ -304,56 +294,6 @@
       if (v !== undefined && v !== null) node.setAttribute(k, String(v));
     }
     return node;
-  }
-
-  function createSwarmLogoSvg(size = 18, className = "sw-brand-icon") {
-    const svg = svgEl("svg", {
-      viewBox: "0 0 24 24",
-      width: size,
-      height: size,
-      class: className,
-      fill: "none",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    });
-
-    svg.appendChild(
-      svgEl("polygon", {
-        points: "12,4.2 15.8,6.4 15.8,10.8 12,13 8.2,10.8 8.2,6.4",
-        fill: "#34d399",
-        "fill-opacity": "0.24",
-        stroke: "#34d399",
-        "stroke-width": "1.6",
-      }),
-    );
-    svg.appendChild(
-      svgEl("polygon", {
-        points: "8.2,10.8 12,13 12,17.4 8.2,19.6 4.4,17.4 4.4,13",
-        fill: "#38bdf8",
-        "fill-opacity": "0.14",
-        stroke: "#38bdf8",
-        "stroke-width": "1.5",
-      }),
-    );
-    svg.appendChild(
-      svgEl("polygon", {
-        points: "15.8,10.8 19.6,13 19.6,17.4 15.8,19.6 12,17.4 12,13",
-        fill: "#38bdf8",
-        "fill-opacity": "0.14",
-        stroke: "#38bdf8",
-        "stroke-width": "1.5",
-      }),
-    );
-    svg.appendChild(
-      svgEl("circle", {
-        cx: "12",
-        cy: "13",
-        r: "1.55",
-        fill: "#f8fafc",
-      }),
-    );
-    return svg;
   }
 
   function createAvatarSvg(member, size = 34) {
@@ -555,12 +495,35 @@
     }
   }
 
-  function measureTopOffset() {
-    if (!s.panel) return;
-    const rect = s.panel.getBoundingClientRect();
-    if (rect.top > 0) {
-      s.panel.style.setProperty("--swarms-top", `${Math.round(rect.top)}px`);
+  /** Something that a person asked for. What went wrong is said on the screen, until the next thing works. */
+  async function attempt(work) {
+    try {
+      await work();
+      sayProblem("");
+    } catch (error) {
+      sayProblem(error.message);
     }
+  }
+
+  function sayProblem(text) {
+    s.problem = text;
+    if (!s.els.problem) return;
+    s.els.problem.textContent = text;
+    s.els.problem.hidden = !text;
+  }
+
+  /** Whether a person is writing something that a redraw would throw away. */
+  function isWriting() {
+    const at = document.activeElement;
+    return Boolean(s.modal || (at && s.panel?.contains(at) && ["INPUT", "TEXTAREA", "SELECT"].includes(at.nodeName)));
+  }
+
+  /** Draws what is new. A page that is written in is left as it is until the person is done with it. Only the messages
+      come in above the box that a message is written in. */
+  function redraw() {
+    if (!isWriting()) return render();
+    s.isBehind = true;
+    if (!s.modal && document.activeElement.id === "sw-board-input") drawPosts(s.els.feed, s.detail.swarm);
   }
 
   async function refresh(silent = false) {
@@ -592,9 +555,15 @@
       // On the canvas a full redraw would cut a line being drawn, so only its names are updated.
       const calm = silent && s.tab === "canvas" && s.shownStatus === s.detail?.swarm?.status;
       if (calm) globalThis.RecodeJam?.setMembers(s.detail?.swarm);
-      else if (isVisible() && (!silent || nextDigest !== prevDigest)) render();
-    } catch {
-      // Non-fatal in background poll
+      else if (!isVisible()) s.isBehind = true;
+      else if (!silent) render();
+      else if (nextDigest !== prevDigest) redraw();
+      else if (s.isBehind && !isWriting()) render();
+      s.isLate = false;
+    } catch (error) {
+      // One look that fails is tried again by itself. The person hears of it when it was asked for, or when it lasts.
+      if (!silent || s.isLate) sayProblem(`Swarms could not be read: ${error.message}`);
+      s.isLate = true;
     } finally {
       s.busy = false;
       schedulePoll();
@@ -668,7 +637,7 @@
       await sendAction({ action: "kill", name, ...(mayLose && { discard_work: true }) });
     } catch (error) {
       if (mayLose || error.code !== "unsaved_work") throw error;
-      if (confirm(`${error.message}\n\nEnd @${name} and lose it?`)) await endMember(name, true);
+      if (confirm(`${error.message}\n\nEnd ${name} and lose this work?`)) await endMember(name, true);
     }
   }
 
@@ -709,14 +678,9 @@
 
   function render() {
     if (!s.panel) return;
-    measureTopOffset();
-
-    // If Graph canvas is currently mounted and user didn't change tabs/data structure, update smoothly where possible;
-    // otherwise rebuild the root container cleanly via safe DOM nodes.
-    const wasBoardInputFocused =
-      document.activeElement && document.activeElement.id === "sw-board-input";
-    const boardDraft = wasBoardInputFocused ? document.activeElement.value : null;
-
+    s.isBehind = false;
+    const isBoxInUse = document.activeElement?.id === "sw-board-input";
+    const scrolledTo = s.panel.scrollTop;
     s.panel.replaceChildren();
     const root = el("div", `sw-root${s.expandedFullscreen ? " is-expanded" : ""}`);
     s.panel.appendChild(root);
@@ -724,109 +688,34 @@
     const swarm = s.detail?.swarm || null;
     const metrics = s.detail?.metrics || {};
 
-    // Topbar
-    const topbar = el("div", "sw-topbar");
-    root.appendChild(topbar);
+    root.appendChild(swarm ? swarmHead(swarm, metrics) : screenHead("Swarms", "Several agents work on one goal at the same time, each in a copy of the project. You decide what comes back."));
 
-    const titleRow = el("div", "sw-title-row");
-    topbar.appendChild(titleRow);
+    s.els.problem = el("p", "sw-problem", s.problem);
+    s.els.problem.setAttribute("role", "alert");
+    s.els.problem.hidden = !s.problem;
+    root.appendChild(s.els.problem);
 
-    const left = el("div", "sw-title-left");
-    left.appendChild(createSwarmLogoSvg(18, "sw-brand-icon"));
-    titleRow.appendChild(left);
-
-    if (s.list.length > 1) {
-      const picker = el("select", "sw-picker-select");
-      picker.setAttribute("aria-label", "Select Swarm");
-      for (const item of s.list) {
-        const opt = el("option", "", `${item.title} (${item.member_count})`);
-        opt.value = item.id;
-        if (item.id === s.activeId) opt.selected = true;
-        picker.appendChild(opt);
-      }
-      picker.addEventListener("change", () => void selectSwarm(picker.value));
-      left.appendChild(picker);
-    } else {
-      const heading = el("h2", "sw-title-text", swarm ? swarm.title : "Multi-Agent Swarms");
-      if (swarm?.title) heading.title = swarm.title;
-      left.appendChild(heading);
-    }
-
-    const actions = el("div", "sw-actions-row");
-    titleRow.appendChild(actions);
-
-    actions.appendChild(
-      btn("+ New", "quiet tiny", () => {
-        s.modal = "new-swarm";
-        render();
-      }),
-    );
-
-    if (!swarm) {
-      actions.appendChild(
-        btn("Load Demo", "secondary tiny", () => {
-          void createSwarm({ demo: true });
-        }),
-      );
-    } else {
-      actions.appendChild(
-        btn("+ Worker", "secondary tiny", () => {
-          s.modal = "add-worker";
-          render();
-        }),
-      );
-      if (swarm.status === "running") {
-        actions.appendChild(
-          btn("Stop", "quiet tiny", () => {
-            void sendAction({ action: "stop" });
-          }),
-        );
-      }
-      actions.appendChild(
-        btn(s.expandedFullscreen ? "Collapse" : "Expand", "quiet tiny", () => {
-          s.expandedFullscreen = !s.expandedFullscreen;
-          render();
-        }),
-      );
-    }
-
-    // Subtabs + Live status badge
     if (swarm) {
-      const tabsRow = el("div", "sw-tabs-row");
-      topbar.appendChild(tabsRow);
-
       const tabs = el("div", "sw-tabs");
       tabs.setAttribute("role", "tablist");
-      tabsRow.appendChild(tabs);
-
-      const activeMembersCount = (swarm.members || []).filter((m) => m.state !== "killed").length;
-      const tabDefs = [
-        ["overview", "Overview", null],
-        ["canvas", "Canvas", null],
-        ["board", "Board", (swarm.posts || []).length],
-        ["members", "Members", activeMembersCount],
-        ["graph", "Graph", null],
-      ];
-      for (const [key, label, count] of tabDefs) {
-        const tabBtn = el("button", `sw-tab${s.tab === key ? " active" : ""}`);
-        tabBtn.type = "button";
-        tabBtn.setAttribute("role", "tab");
-        tabBtn.setAttribute("aria-selected", s.tab === key ? "true" : "false");
-        tabBtn.appendChild(document.createTextNode(label));
-        if (count !== null) tabBtn.appendChild(el("span", "sw-tab-count", count));
-        tabBtn.addEventListener("click", () => {
+      root.appendChild(tabs);
+      for (const [key, label] of [
+        ["overview", "Overview"],
+        ["board", `Messages ${(swarm.posts || []).length}`],
+        ["members", `Agents ${(swarm.members || []).filter((m) => m.state !== "killed").length}`],
+        ["canvas", "Canvas"],
+        ["graph", "Graph"],
+      ]) {
+        const tab = el("button", `sw-tab${s.tab === key ? " active" : ""}`, label);
+        tab.type = "button";
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-selected", String(s.tab === key));
+        tab.addEventListener("click", () => {
           s.tab = key;
           render();
         });
-        tabs.appendChild(tabBtn);
+        tabs.appendChild(tab);
       }
-
-      const statusText = { running: "Live", done: "Done", stopped: "Paused" }[swarm.status] || "Standing by";
-      const liveClass = { running: " is-running", done: " is-done" }[swarm.status] || "";
-      const liveBadge = el("span", `sw-live-badge${liveClass}`);
-      liveBadge.appendChild(el("span", "sw-live-dot"));
-      liveBadge.appendChild(document.createTextNode(statusText));
-      tabsRow.appendChild(liveBadge);
     }
 
     // Body
@@ -847,8 +736,8 @@
       renderCanvas(body, swarm);
     } else if (s.tab === "board") {
       stopAnimation();
-      renderBoard(body, swarm, boardDraft);
-      if (wasBoardInputFocused) body.querySelector("#sw-board-input")?.focus();
+      renderBoard(body, swarm);
+      if (isBoxInUse) body.querySelector("#sw-board-input")?.focus();
     } else if (s.tab === "members") {
       stopAnimation();
       renderMembers(body, swarm);
@@ -865,35 +754,52 @@
     if (s.modal) {
       renderModal(root, swarm);
     }
+    s.panel.scrollTop = scrolledTo;
   }
 
+  /** The head of a swarm that is open: its title, how it goes, and what can be done with it. */
+  function swarmHead(swarm, metrics) {
+    const actions = [];
+    if (s.list.length > 1) {
+      const picker = el("select", "sw-picker-select");
+      picker.setAttribute("aria-label", "Which swarm");
+      for (const item of s.list) {
+        const option = el("option", "", item.title);
+        option.value = item.id;
+        option.selected = item.id === s.activeId;
+        picker.appendChild(option);
+      }
+      picker.addEventListener("change", () => void attempt(() => selectSwarm(picker.value)));
+      actions.push(picker);
+    }
+    const open = (modal) => () => {
+      s.modal = modal;
+      render();
+    };
+    actions.push(btn("Add an agent", "", open("add-worker")));
+    if (swarm.status === "running") actions.push(btn("Stop", "", () => void attempt(() => sendAction({ action: "stop" }))));
+    actions.push(btn("New swarm", "", open("new-swarm")), wholeWindowButton());
+    const tasks = Number.isFinite(metrics.tasks_total) ? metrics.tasks_total : 0;
+    const done = Number.isFinite(metrics.tasks_done) ? metrics.tasks_done : 0;
+    return screenHead(swarm.title, `${standing(swarm.status)}${tasks > 0 ? `, ${done} of ${tasks} task${tasks === 1 ? "" : "s"} done` : ""}.`, ...actions);
+  }
+
+  const wholeWindowButton = () =>
+    btn(s.expandedFullscreen ? "Back to the page" : "Whole window", "quiet", () => {
+      s.expandedFullscreen = !s.expandedFullscreen;
+      render();
+    });
+
+  /** How a swarm or an agent stands, in the words that Home uses. */
+  const standing = (state) => globalThis.RecodeHomeRuns?.standing(state) ?? String(state || "unknown");
+
   function renderEmptyState(body) {
-    const card = el("div", "sw-empty");
-    const emblem = el("div", "sw-hero-logo");
-    emblem.appendChild(createSwarmLogoSvg(46, "sw-hero-svg"));
-    card.appendChild(emblem);
-    card.appendChild(el("h2", "", "Launch a Multi-Agent Swarm"));
-    card.appendChild(
-      el(
-        "p",
-        "",
-        "Coordinate parallel specialists with a public @mention board, isolated Git worktrees, live tool activity, visual verification timeline, and an animated Flow & Mentions Graph.",
-      ),
-    );
-    const row = el("div", "sw-empty-actions");
-    row.appendChild(
-      btn("Start Swarm…", "primary", () => {
-        s.modal = "new-swarm";
-        render();
-      }),
-    );
-    row.appendChild(
-      btn("Load Live Demo Swarm", "secondary", () => {
-        void createSwarm({ demo: true });
-      }),
-    );
-    card.appendChild(row);
-    body.appendChild(card);
+    const start = btn("Start a swarm", "primary", () => {
+      s.modal = "new-swarm";
+      render();
+    });
+    const example = btn("Show an example", "", () => void attempt(() => createSwarm({ demo: true })));
+    body.appendChild(emptyScreen("No swarm yet", "One agent leads, the others each take a part. You see who does what, can write to them, and take over the work of each one when it is good.", start, example));
   }
 
   function renderOverview(body, swarm, metrics) {
@@ -901,70 +807,19 @@
     const working = members.filter((m) => m.state === "working");
     const waiting = members.filter((m) => m.state === "waiting");
 
-    // 1. Live Status Card
-    const statusCard = el("div", "sw-card");
-    const statusHead = el("div", "sw-card-head");
-    const leftPill = el("div", "sw-status-pill-inline");
-    const dot = el("span", "sw-live-dot");
-    if (swarm.status === "running") {
-      dot.style.background = "#34d399";
-      dot.style.boxShadow = "0 0 8px #34d399";
-    } else if (swarm.status === "done") {
-      dot.style.background = "#10b981";
+    // 1. Who is at work, and on what
+    const now = el("div", "sw-card");
+    for (const one of working.slice(0, 4)) {
+      const row = el("div", "sw-active-row");
+      row.appendChild(el("span", "sw-active-name", one.name));
+      row.appendChild(el("span", "sw-active-cmd", one.current_activity || one.last_summary || "Working"));
+      now.appendChild(row);
     }
-    leftPill.appendChild(dot);
-    leftPill.appendChild(
-      document.createTextNode(
-        swarm.status === "running"
-          ? "Running"
-          : swarm.status === "done"
-            ? "Completed"
-            : swarm.status === "stopped"
-              ? "Paused"
-              : "Standing by",
-      ),
-    );
-    statusHead.appendChild(leftPill);
-    statusHead.appendChild(
-      btn(s.statusCollapsed ? "Expand" : "Collapse", "quiet tiny", () => {
-        s.statusCollapsed = !s.statusCollapsed;
-        render();
-      }),
-    );
-    statusCard.appendChild(statusHead);
-
-    if (!s.statusCollapsed) {
-      const repo = el("div", "sw-repo-line");
-      repo.appendChild(el("span", "", "Repo:"));
-      repo.appendChild(el("code", "", swarm.project || "(workspace)"));
-      statusCard.appendChild(repo);
-
-      const actStrip = el("div", "sw-active-strip");
-      if (working.length > 0) {
-        for (const w of working.slice(0, 4)) {
-          const row = el("div", "sw-active-row");
-          row.appendChild(el("span", "sw-active-name", `@${w.name}`));
-          row.appendChild(
-            el("span", "sw-active-cmd", w.current_activity || w.last_summary || "Working…"),
-          );
-          actStrip.appendChild(row);
-        }
-      } else {
-        const row = el("div", "sw-active-row");
-        row.appendChild(
-          el(
-            "span",
-            "sw-active-cmd",
-            waiting.length > 0
-              ? `${waiting.length} member${waiting.length === 1 ? "" : "s"} standing by for @mentions.`
-              : "All assigned slices settled.",
-          ),
-        );
-        actStrip.appendChild(row);
-      }
-      statusCard.appendChild(actStrip);
+    if (working.length === 0) {
+      const text = waiting.length > 0 ? `${waiting.length} agent${waiting.length === 1 ? " waits" : "s wait"} for a message.` : "Nobody is at work.";
+      now.appendChild(el("p", "sw-member-summary", text));
     }
-    body.appendChild(statusCard);
+    body.appendChild(now);
 
     // 2. Task Progress Card
     const doneCount = Number.isFinite(metrics.tasks_done) ? metrics.tasks_done : 0;
@@ -994,13 +849,13 @@
       const latest = captures[captures.length - 1];
       const capCard = el("div", "sw-card");
       const capHead = el("div", "sw-card-head");
-      capHead.appendChild(el("span", "sw-post-time", `Captured ${formatClock(cur.created_at_ms)}`));
+      capHead.appendChild(el("span", "sw-post-time", `Taken at ${formatClock(cur.created_at_ms)}`));
       const capBtns = el("div", "sw-actions-row");
       if (captures.length > 1) {
         capBtns.appendChild(
           btn(
-            s.compareCapture ? "Single view" : "Compare with new",
-            s.compareCapture ? "secondary tiny" : "quiet tiny",
+            s.compareCapture ? "Only this one" : "Beside the newest",
+            "btn-xs",
             () => {
               s.compareCapture = !s.compareCapture;
               render();
@@ -1009,7 +864,7 @@
         );
       }
       capBtns.appendChild(
-        btn("+ Capture", "quiet tiny", () => {
+        btn("Add a picture", "btn-xs", () => {
           s.modal = "add-capture";
           render();
         }),
@@ -1025,14 +880,14 @@
         const frame = el("div", "sw-capture-frame");
         const img = el("img", "");
         img.src = `/api/swarms/${encodeURIComponent(swarm.id)}/captures/${encodeURIComponent(cap.id)}`;
-        img.alt = cap.caption || "Swarm visual frame";
+        img.alt = cap.caption || "A picture of the work";
         frame.appendChild(img);
         if (tagLabel) frame.appendChild(el("span", "sw-capture-tag", tagLabel));
         return frame;
       };
       if (s.compareCapture && captures.length > 1 && cur.id !== latest.id) {
         stage.appendChild(makeFrame(cur, cur.run_label || "Selected"));
-        stage.appendChild(makeFrame(latest, `${latest.run_label || "Latest"} (New)`));
+        stage.appendChild(makeFrame(latest, `${latest.run_label || "The newest"}`));
       } else {
         stage.appendChild(makeFrame(cur, cur.run_label));
       }
@@ -1059,10 +914,10 @@
 
     // 4. Threads / Task Groups
     const secHead = el("div", "sw-section-title");
-    secHead.appendChild(el("span", "", "Threads"));
+    secHead.appendChild(el("span", "", "Tasks"));
     if (captures.length === 0) {
       secHead.appendChild(
-        btn("+ Capture", "quiet tiny", () => {
+        btn("Add a picture", "btn-xs", () => {
           s.modal = "add-capture";
           render();
         }),
@@ -1086,10 +941,10 @@
         el(
           "span",
           `sw-chip ${grpTotal > 0 && grpDone === grpTotal ? "is-mint" : "is-amber"}`,
-          grpTotal > 0 && grpDone === grpTotal ? "Done" : working.length > 0 ? "Working" : "Open",
+          grpTotal > 0 && grpDone === grpTotal ? "Finished" : working.length > 0 ? "Working" : "Open",
         ),
       );
-      gRight.appendChild(el("span", "sw-post-time", `${grpDone}/${grpTotal}`));
+      gRight.appendChild(el("span", "sw-post-time", `${grpDone} of ${grpTotal}`));
       gHead.appendChild(gRight);
       gHead.addEventListener("click", () => {
         if (s.expandedGroups.has(grp.id)) s.expandedGroups.delete(grp.id);
@@ -1108,7 +963,8 @@
             item.status === "done" ? "✓" : item.status === "in_progress" ? "●" : "",
           );
           chk.type = "button";
-          chk.title = "Toggle task status";
+          chk.title = { done: "Finished. Press to open it again", in_progress: "Being worked on. Press when it is finished" }[item.status] || "Open. Press when it is being worked on";
+          chk.setAttribute("aria-label", `${item.title}: ${chk.title}`);
           chk.addEventListener("click", () => {
             const next =
               item.status === "pending"
@@ -1116,12 +972,12 @@
                 : item.status === "in_progress"
                   ? "done"
                   : "pending";
-            void sendAction({ action: "tasks", task_id: item.id, status: next });
+            void attempt(() => sendAction({ action: "tasks", task_id: item.id, status: next }));
           });
           row.appendChild(chk);
           row.appendChild(el("span", "sw-task-title", item.title));
           if (item.owner) {
-            row.appendChild(el("span", "sw-chip", `@${item.owner}`));
+            row.appendChild(el("span", "sw-chip", item.owner));
           }
           list.appendChild(row);
         }
@@ -1129,8 +985,9 @@
         const addForm = el("form", "sw-inline-add-task");
         const addInput = el("input", "");
         addInput.type = "text";
-        addInput.placeholder = "Add task…";
-        const addBtn = el("button", "button quiet tiny", "+");
+        addInput.placeholder = "Another task";
+        addInput.setAttribute("aria-label", "Another task");
+        const addBtn = el("button", "button btn-xs", "Add");
         addBtn.type = "submit";
         addForm.appendChild(addInput);
         addForm.appendChild(addBtn);
@@ -1138,7 +995,8 @@
           e.preventDefault();
           const title = addInput.value.trim();
           if (!title) return;
-          void sendAction({ action: "tasks", group: grp.title, task_title: title, status: "pending" });
+          addInput.blur();
+          void attempt(() => sendAction({ action: "tasks", group: grp.title, task_title: title, status: "pending" }));
         });
         list.appendChild(addForm);
         gCard.appendChild(list);
@@ -1148,7 +1006,7 @@
 
     const hasMixedProviders =
       new Set(members.map((m) => m.provider).filter(Boolean)).size > 1;
-    body.appendChild(el("div", "sw-section-title", "The Team"));
+    body.appendChild(el("div", "sw-section-title", "Agents"));
     const spotMember =
       members.find((m) => m.name === s.spotlightName) || members[0] || null;
     if (spotMember) {
@@ -1157,7 +1015,7 @@
       const spotBody = el("div", "sw-spotlight-body");
       const spotHead = el("div", "sw-spotlight-head");
       const nameWrap = el("div", "sw-member-name-line");
-      nameWrap.appendChild(el("span", "sw-spotlight-name", `@${spotMember.name}`));
+      nameWrap.appendChild(el("span", "sw-spotlight-name", spotMember.name));
       nameWrap.appendChild(el("span", "sw-chip", spotMember.role || "Worker"));
       nameWrap.appendChild(
         el(
@@ -1170,7 +1028,7 @@
 
       const spotBtns = el("div", "sw-actions-row");
       spotBtns.appendChild(
-        btn("Inspect", "quiet tiny", () => {
+        btn("Show its work", "btn-xs", () => {
           s.inspectMember = spotMember.name;
           s.inspectTab = "transcript";
           s.inspectDiff = null;
@@ -1179,7 +1037,7 @@
       );
       if (spotMember.name !== "coordinator") {
         spotBtns.appendChild(
-          btn("@Msg", "quiet tiny", () => {
+          btn("Write to it", "btn-xs", () => {
             s.tab = "board";
             render();
             const inp = s.panel?.querySelector("#sw-board-input");
@@ -1224,7 +1082,7 @@
         `sw-team-tile${s.teamFilter === m.name ? " active" : ""}`,
       );
       tile.type = "button";
-      tile.title = `${m.name} (${m.role}) — ${m.state}`;
+      tile.title = `${m.name}, ${m.role}: ${standing(m.state)}`;
       tile.appendChild(createAvatarSvg(m, 30));
       tile.appendChild(el("span", "sw-team-tile-name", m.name));
       tile.addEventListener("click", () => {
@@ -1237,7 +1095,7 @@
     body.appendChild(strip);
   }
 
-  function renderBoard(body, swarm, preservedDraft) {
+  function renderBoard(body, swarm) {
     const members = (swarm.members || []).filter((m) => m.state !== "killed");
 
     // Filters
@@ -1253,23 +1111,25 @@
       chips.appendChild(f);
     };
     addFilter("all", "All");
-    for (const m of members) addFilter(m.name, `@${m.name}`);
+    for (const m of members) addFilter(m.name, m.name);
     bar.appendChild(chips);
 
     const search = el("input", "sw-board-search");
     search.type = "search";
-    search.placeholder = "Filter board…";
+    search.placeholder = "Find a message";
+    search.setAttribute("aria-label", "Find a message");
     search.value = s.boardSearch;
     search.addEventListener("input", () => {
       s.boardSearch = search.value;
-      renderBoardPostsOnly(feed, swarm, members);
+      drawPosts(feed, s.detail?.swarm || swarm);
     });
     bar.appendChild(search);
     body.appendChild(bar);
 
     const feed = el("div", "sw-board-feed");
-    renderBoardPostsOnly(feed, swarm, members);
     body.appendChild(feed);
+    addPosts(feed, swarm);
+    s.els.feed = feed;
 
     // Composer
     const comp = el("form", "sw-board-composer");
@@ -1282,6 +1142,7 @@
         const prefix = `@${m.name} `;
         if (!textarea.value.includes(`@${m.name}`)) {
           textarea.value = textarea.value ? `${textarea.value} ${prefix}` : prefix;
+          s.boardDraft = textarea.value;
         }
         textarea.focus();
       });
@@ -1292,6 +1153,7 @@
     allBtn.addEventListener("click", () => {
       if (!textarea.value.includes("@all")) {
         textarea.value = `@all ${textarea.value}`;
+        s.boardDraft = textarea.value;
       }
       textarea.focus();
     });
@@ -1301,8 +1163,12 @@
     const row = el("div", "sw-composer-row");
     const textarea = el("textarea", "");
     textarea.id = "sw-board-input";
-    textarea.placeholder = "Post to board with @mentions to wake waiting workers (⌘Enter to send)…";
-    if (preservedDraft !== null) textarea.value = preservedDraft;
+    textarea.placeholder = "Write to the agents. A name with @ wakes one that waits.";
+    textarea.setAttribute("aria-label", "A message to the agents");
+    textarea.value = s.boardDraft;
+    textarea.addEventListener("input", () => {
+      s.boardDraft = textarea.value;
+    });
     textarea.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
@@ -1311,25 +1177,49 @@
     });
     row.appendChild(textarea);
 
-    const sendBtn = el("button", "button primary tiny", "Post");
+    const sendBtn = el("button", "button primary", "Send");
     sendBtn.type = "submit";
+    sendBtn.title = "Send (⌘ Enter)";
     row.appendChild(sendBtn);
     comp.appendChild(row);
 
     comp.addEventListener("submit", (e) => {
       e.preventDefault();
       const text = textarea.value.trim();
-      if (!text) return;
-      textarea.value = "";
-      void sendAction({ action: "post", body: text, author: "coordinator" });
+      if (!text || sendBtn.disabled) return;
+      sendBtn.disabled = true;
+      void attempt(async () => {
+        try {
+          await sendAction({ action: "post", body: text, author: "coordinator" });
+          if (s.boardDraft.trim() === text) s.boardDraft = "";
+          s.feedAt = null;
+          render();
+        } finally {
+          sendBtn.disabled = false;
+        }
+      });
     });
 
     body.appendChild(comp);
+    // Only now is it known how much room the messages have.
+    feed.scrollTop = s.feedAt ?? feed.scrollHeight;
+    feed.addEventListener("scroll", () => {
+      s.feedAt = isAtEnd(feed) ? null : feed.scrollTop;
+    });
   }
 
-  function renderBoardPostsOnly(feed, swarm, members) {
+  const isAtEnd = (feed) => feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+
+  /** Draws the messages. Who reads further up stays there; at the end the newest stays in sight. */
+  function drawPosts(feed, swarm, toEnd = isAtEnd(feed)) {
+    const at = feed.scrollTop;
     feed.replaceChildren();
-    const memberMap = new Map(members.map((m) => [m.name, m]));
+    addPosts(feed, swarm);
+    feed.scrollTop = toEnd ? feed.scrollHeight : at;
+  }
+
+  function addPosts(feed, swarm) {
+    const memberMap = new Map((swarm.members || []).map((m) => [m.name, m]));
     const q = s.boardSearch.trim().toLowerCase();
     const posts = (swarm.posts || []).filter((p) => {
       if (
@@ -1346,7 +1236,7 @@
     });
 
     if (posts.length === 0) {
-      feed.appendChild(el("div", "sw-member-summary", "No matching board posts yet."));
+      feed.appendChild(el("div", "sw-member-summary", s.boardFilter === "all" && !q ? "No messages yet." : "No message is like that."));
       return;
     }
 
@@ -1358,18 +1248,16 @@
       const content = el("div", "sw-post-content");
       const head = el("div", "sw-post-head");
       const meta = el("div", "sw-post-meta");
-      meta.appendChild(el("span", "sw-post-author", `@${p.author}`));
+      meta.appendChild(el("span", "sw-post-author", p.author));
       if (Array.isArray(p.mentions) && p.mentions.length > 0) {
-        meta.appendChild(el("span", "sw-post-arrow", "→"));
-        for (const target of p.mentions) {
-          meta.appendChild(el("span", "sw-mention-token", `@${target}`));
-        }
+        meta.appendChild(el("span", "sw-post-arrow", "to"));
+        meta.appendChild(el("span", "sw-mention-token", p.mentions.join(", ")));
       }
-      if (p.kind === "done") meta.appendChild(el("span", "sw-chip is-mint", "DONE"));
-      else if (p.kind === "brief") meta.appendChild(el("span", "sw-chip is-violet", "BRIEF"));
-      else if (p.kind === "system") meta.appendChild(el("span", "sw-chip", "SYSTEM"));
+      if (p.kind === "done") meta.appendChild(el("span", "sw-chip is-mint", "Finished"));
+      else if (p.kind === "brief") meta.appendChild(el("span", "sw-chip", "A task"));
+      else if (p.kind === "system") meta.appendChild(el("span", "sw-chip", "From Recodeing"));
       head.appendChild(meta);
-      head.appendChild(el("span", "sw-post-time", `#${p.seq} · ${formatClock(p.created_at_ms)}`));
+      head.appendChild(el("span", "sw-post-time", `${p.seq}, ${formatClock(p.created_at_ms)}`));
       content.appendChild(head);
 
       const bodyEl = el("div", "sw-post-body");
@@ -1378,21 +1266,20 @@
       card.appendChild(content);
       feed.appendChild(card);
     }
-    feed.scrollTop = feed.scrollHeight;
   }
 
   function renderMembers(body, swarm) {
     const members = swarm.members || [];
     const groups = [
-      ["WORKING", members.filter((m) => m.state === "working")],
-      ["STANDING BY", members.filter((m) => m.state === "waiting")],
-      ["DONE", members.filter((m) => m.state === "done")],
-      ["STOPPED / ENDED", members.filter((m) => m.state === "stopped" || m.state === "killed")],
+      ["Working", members.filter((m) => m.state === "working")],
+      ["Waiting for a message", members.filter((m) => m.state === "waiting")],
+      ["Finished", members.filter((m) => m.state === "done")],
+      ["Stopped", members.filter((m) => m.state === "stopped" || m.state === "killed")],
     ];
 
     for (const [label, items] of groups) {
       if (items.length === 0) continue;
-      body.appendChild(el("div", "sw-member-group-label", `${label} (${items.length})`));
+      body.appendChild(el("div", "sw-member-group-label", `${label}, ${items.length}`));
 
       for (const m of items) {
         const card = el("div", "sw-member-card");
@@ -1400,18 +1287,18 @@
         top.appendChild(createAvatarSvg(m, 34));
         const info = el("div", "sw-member-info");
         const nameLine = el("div", "sw-member-name-line");
-        nameLine.appendChild(el("strong", "", `@${m.name}`));
+        nameLine.appendChild(el("strong", "", m.name));
         nameLine.appendChild(el("span", "sw-chip", m.role || "Worker"));
-        if (m.branch) nameLine.appendChild(el("span", "sw-chip is-mint", m.branch));
-        else if (m.workspace !== "inherit") nameLine.appendChild(el("span", "sw-chip", m.workspace));
+        if (m.branch) nameLine.appendChild(el("span", "sw-chip", `on ${m.branch}`));
+        else if (m.workspace !== "inherit") nameLine.appendChild(el("span", "sw-chip", "in a copy"));
         const pCount = m.post_count || 0;
-        nameLine.appendChild(el("span", "sw-post-time", `${pCount} ${pCount === 1 ? "post" : "posts"}`));
+        nameLine.appendChild(el("span", "sw-post-time", `${pCount} message${pCount === 1 ? "" : "s"}`));
         info.appendChild(nameLine);
         info.appendChild(
           el(
             "p",
             "sw-member-summary",
-            [m.access_note, m.current_activity || m.last_summary || m.brief || "(no summary yet)"].filter(Boolean).join(" · "),
+            [m.access_note, m.current_activity || m.last_summary || m.brief || "It has said nothing yet"].filter(Boolean).join(". "),
           ),
         );
         top.appendChild(info);
@@ -1449,10 +1336,11 @@
               action: "model",
               name: m.name,
               model: parsed.model,
-              reason: "Switched in Members view",
+              reason: "The person chose another model",
             };
             if (parsed.provider) actionPayload.provider = parsed.provider;
-            void sendAction(actionPayload);
+            sel.blur();
+            void attempt(() => sendAction(actionPayload));
           });
           acts.appendChild(sel);
         } else {
@@ -1466,7 +1354,7 @@
         }
 
         acts.appendChild(
-          btn("Inspect", "quiet tiny", () => {
+          btn("Show its work", "btn-xs", () => {
             s.inspectMember = m.name;
             s.inspectTab = "transcript";
             s.inspectDiff = null;
@@ -1475,7 +1363,7 @@
         );
         if (m.name !== "coordinator" && m.state !== "killed") {
           acts.appendChild(
-            btn("@Msg", "quiet tiny", () => {
+            btn("Write to it", "btn-xs", () => {
               s.tab = "board";
               render();
               const inp = s.panel?.querySelector("#sw-board-input");
@@ -1486,7 +1374,7 @@
             }),
           );
           acts.appendChild(
-            btn("Kill", "quiet tiny", () => void endMember(m.name)),
+            btn("End it", "btn-xs", () => void attempt(() => endMember(m.name))),
           );
         }
         card.appendChild(acts);
@@ -1503,17 +1391,17 @@
         : Math.max(0, (swarm.updated_at_ms || 0) - (swarm.created_at_ms || 0));
 
     const bar = el("div", "sw-graph-bar");
-    bar.appendChild(el("span", "sw-graph-stats", `${posts.length} posts over ${formatDuration(spanMs)}`));
+    bar.appendChild(el("span", "sw-graph-stats", `${posts.length} message${posts.length === 1 ? "" : "s"} in ${formatDuration(spanMs)}`));
 
     const controls = el("div", "sw-graph-controls");
     const seg = el("div", "sw-seg");
-    const flowBtn = el("button", s.graphMode === "flow" ? "active" : "", "Flow");
+    const flowBtn = el("button", s.graphMode === "flow" ? "active" : "", "Over time");
     flowBtn.type = "button";
     flowBtn.addEventListener("click", () => {
       s.graphMode = "flow";
       render();
     });
-    const menBtn = el("button", s.graphMode === "mentions" ? "active" : "", "Mentions");
+    const menBtn = el("button", s.graphMode === "mentions" ? "active" : "", "Who with whom");
     menBtn.type = "button";
     menBtn.addEventListener("click", () => {
       s.graphMode = "mentions";
@@ -1536,15 +1424,8 @@
       render();
     });
     tlLabel.appendChild(tlChk);
-    tlLabel.appendChild(document.createTextNode("Show timeline"));
+    tlLabel.appendChild(document.createTextNode("Play it back"));
     controls.appendChild(tlLabel);
-
-    controls.appendChild(
-      btn(s.expandedFullscreen ? "Done" : "Expand Graph", "quiet tiny", () => {
-        s.expandedFullscreen = !s.expandedFullscreen;
-        render();
-      }),
-    );
 
     bar.appendChild(controls);
     body.appendChild(bar);
@@ -1596,12 +1477,12 @@
     const legend = el("div", "sw-graph-legend");
     if (s.graphMode === "flow") {
       const items = [
-        ["sw-legend-mark is-brief", "Brief"],
-        ["sw-legend-mark is-post", "Post"],
-        ["sw-legend-mark is-done", "Done"],
-        ["sw-legend-line is-msg", "Message"],
-        ["sw-legend-line is-done", "Hand-off"],
-        ["sw-legend-line is-wait", "Waiting on"],
+        ["sw-legend-mark is-brief", "A task"],
+        ["sw-legend-mark is-post", "A message"],
+        ["sw-legend-mark is-done", "Finished"],
+        ["sw-legend-line is-msg", "Writes to"],
+        ["sw-legend-line is-done", "Hands over to"],
+        ["sw-legend-line is-wait", "Waits for"],
       ];
       for (const [cls, txt] of items) {
         const li = el("span", "sw-legend-item");
@@ -1610,7 +1491,7 @@
         legend.appendChild(li);
       }
     } else {
-      legend.textContent = "Node: posts · Width: volume · Arc: chat · Dashed: waiting on mention";
+      legend.textContent = "A bigger circle has written more. A thicker line stands for more messages between two, a dashed one for waiting.";
     }
     body.appendChild(legend);
 
@@ -1637,20 +1518,20 @@
     const cur = s.timelineStep === null ? total : Math.max(0, Math.min(total, s.timelineStep));
 
     tl.appendChild(
-      btn("|◀", "quiet tiny", () => {
+      btn("From the start", "btn-xs", () => {
         stopPlayback();
         s.timelineStep = total > 0 ? 1 : 0;
         renderGraphControlsAndTimeline();
       }),
     );
     tl.appendChild(
-      btn(s.playing ? "⏸" : "▶", "secondary tiny", () => {
+      btn(s.playing ? "Pause" : "Play", "btn-xs", () => {
         if (s.playing) stopPlayback();
         else startPlayback();
       }),
     );
     tl.appendChild(
-      btn("Live ▶|", "quiet tiny", () => {
+      btn("Now", "btn-xs", () => {
         stopPlayback();
         s.timelineStep = null;
         renderGraphControlsAndTimeline();
@@ -1659,6 +1540,7 @@
 
     const slider = el("input", "");
     slider.type = "range";
+    slider.setAttribute("aria-label", "Which moment");
     slider.min = "0";
     slider.max = String(total);
     slider.value = String(cur);
@@ -1671,20 +1553,20 @@
     tl.appendChild(slider);
 
     tl.appendChild(
-      btn(`${s.playSpeed}x`, "quiet tiny", () => {
+      btn(s.playSpeed === 1 ? "Faster" : "Slower", "btn-xs", () => {
         s.playSpeed = s.playSpeed === 1 ? 2 : 1;
         renderGraphControlsAndTimeline();
       }),
     );
 
     tl.appendChild(
-      el("span", "sw-post-time", s.timelineStep === null ? `LIVE (${total}/${total})` : `${cur}/${total}`),
+      el("span", "sw-post-time", s.timelineStep === null ? "Now" : `${cur} of ${total}`),
     );
 
     const activePost = cur > 0 ? posts[cur - 1] : null;
     const preview = activePost
-      ? `#${activePost.seq} @${activePost.author}: ${activePost.body.replace(/\s+/g, " ").slice(0, 96)}`
-      : "Initial swarm state (no posts yet)";
+      ? `${activePost.seq}, ${activePost.author}: ${activePost.body.replace(/\s+/g, " ").slice(0, 96)}`
+      : "Before the first message";
     tl.appendChild(el("div", "sw-timeline-caption", preview));
     redrawGraphIfIdle();
   }
@@ -1745,13 +1627,13 @@
       const posts = swarm.posts || [];
       if (s.hoveredPost !== null && posts[s.hoveredPost]) {
         const p = posts[s.hoveredPost];
-        const to = (p.mentions || []).filter((t) => t !== p.author).map((t) => `@${t}`).join(" ");
+        const to = (p.mentions || []).filter((t) => t !== p.author).join(", ");
         const body = String(p.body || "").replace(/\s+/g, " ");
-        place(`#${p.seq} @${p.author}${to ? ` → ${to}` : ""} · ${globalThis.RecodeSwarmsFlow.formatElapsed(p.created_at_ms - posts[0].created_at_ms)}\n${body.length > 170 ? `${body.slice(0, 170)}…` : body}`);
+        place(`${p.seq}, ${p.author}${to ? ` to ${to}` : ""}, ${globalThis.RecodeSwarmsFlow.formatElapsed(p.created_at_ms - posts[0].created_at_ms)}\n${body.length > 170 ? `${body.slice(0, 170)}…` : body}`);
         return;
       }
       const member = s.hoveredNode && s.hoveredPos.x < hits.gutterX ? (swarm.members || []).find((m) => m.name === s.hoveredNode) : null;
-      if (member) place(`@${member.name} · ${member.role} (${member.state})\nclick to inspect`);
+      if (member) place(`${member.name}, ${member.role}: ${standing(member.state)}\nPress to see its work`);
       else tooltip.hidden = true;
       return;
     }
@@ -1774,7 +1656,7 @@
       tooltip.hidden = true;
       return;
     }
-    place(`@${member.name} · ${member.role} (${member.state}) — click to inspect`);
+    place(`${member.name}, ${member.role}: ${standing(member.state)}. Press to see its work`);
   }
 
 
@@ -1840,7 +1722,7 @@
     ctx.fillStyle = "rgba(251, 113, 133, 0.9)";
     ctx.font = "500 12px ui-monospace, monospace";
     ctx.textAlign = "center";
-    ctx.fillText("Flow view did not load (swarms-flow.js). Reload the page to try again.", w / 2, h / 2);
+    ctx.fillText("The graph did not load (swarms-flow.js). Reload the page to try again.", w / 2, h / 2);
   }
 
   function drawCurvedArc(ctx, p1, p2, color, dashed, particleT, width = 2, pad = 18) {
@@ -1979,7 +1861,7 @@
     const head = el("div", "sw-drawer-head");
     const titleWrap = el("div", "sw-member-name-line");
     titleWrap.appendChild(createAvatarSvg(member, 28));
-    titleWrap.appendChild(el("strong", "", `@${member.name}`));
+    titleWrap.appendChild(el("strong", "", member.name));
     titleWrap.appendChild(
       el(
         "span",
@@ -1989,7 +1871,7 @@
     );
     head.appendChild(titleWrap);
     head.appendChild(
-      btn("Close", "quiet tiny", () => {
+      btn("Close", "quiet btn-xs", () => {
         s.inspectMember = null;
         render();
       }),
@@ -1997,11 +1879,9 @@
     drawer.appendChild(head);
 
     const tabs = el("div", "sw-tabs");
-    tabs.style.padding = "0 14px";
-    tabs.style.borderBottom = "1px solid var(--border)";
     for (const [k, label] of [
-      ["transcript", "Transcript"],
-      ["diff", "Worktree Diff"],
+      ["transcript", "What it did"],
+      ["diff", "What it changed"],
     ]) {
       const t = el("button", `sw-tab${s.inspectTab === k ? " active" : ""}`, label);
       t.type = "button";
@@ -2019,26 +1899,26 @@
 
     const body = el("div", "sw-drawer-body");
     if (s.inspectTab === "transcript") {
-      body.appendChild(el("div", "sw-member-group-label", "BRIEF"));
-      const briefCard = el("div", "sw-turn-card", member.brief || "(none)");
+      body.appendChild(el("div", "sw-member-group-label", "Its task"));
+      const briefCard = el("div", "sw-turn-card", member.brief || "It got none.");
       body.appendChild(briefCard);
 
       if (member.state === "working" && member.live_stream) {
-        body.appendChild(el("div", "sw-member-group-label", "LIVE OUTPUT"));
+        body.appendChild(el("div", "sw-member-group-label", "Now"));
         const liveBox = el("div", "sw-live-stream-box");
         const livePre = el("pre", "sw-live-stream-pre", member.live_stream);
         liveBox.appendChild(livePre);
         body.appendChild(liveBox);
       }
 
-      body.appendChild(el("div", "sw-member-group-label", "TURNS & TOOL ACTIVITY"));
+      body.appendChild(el("div", "sw-member-group-label", "So far"));
       const turns = member.transcript || [];
       if (turns.length === 0) {
-        body.appendChild(el("div", "sw-member-summary", "No completed turns recorded yet."));
+        body.appendChild(el("div", "sw-member-summary", "It has not finished a turn yet."));
       } else {
         for (const turn of turns) {
           const tc = el("div", "sw-turn-card");
-          tc.appendChild(el("span", "sw-post-time", `${turn.role} · ${formatClock(turn.timestamp_ms)}`));
+          tc.appendChild(el("span", "sw-post-time", `${{ user: "Asked", assistant: "Answered" }[turn.role] || turn.role}, ${formatClock(turn.timestamp_ms)}`));
           if (Array.isArray(turn.tools) && turn.tools.length > 0) {
             const trow = el("div", "sw-actions-row");
             for (const tool of turn.tools) {
@@ -2056,8 +1936,8 @@
       if (member.worktree_path) {
         const mergeWrap = el("div", "sw-merge-wrap");
         const mergeRow = el("div", "sw-card-head");
-        mergeRow.appendChild(el("span", "sw-chip is-mint", member.branch || "isolated"));
-        const verifyBtn = btn("Verify & Merge", "primary tiny", async () => {
+        mergeRow.appendChild(el("span", "sw-chip is-mint", member.branch ? `on ${member.branch}` : "in a copy"));
+        const verifyBtn = btn("Check and merge", "primary btn-xs", async () => {
           verifyBtn.disabled = true;
           try {
             const cmd = s.mergeCheckCmd.trim();
@@ -2066,7 +1946,7 @@
               `/api/swarms/${encodeURIComponent(swarm.id)}/members/${encodeURIComponent(member.name)}/merge`,
               cmd ? { check_cmd: cmd } : {},
             );
-            s.inspectDiff = { diff: res.output || "Merged cleanly." };
+            s.inspectDiff = { diff: res.output || "Merged." };
             await refresh(false);
           } catch (err) {
             s.inspectDiff = { diff: err.message };
@@ -2080,7 +1960,7 @@
 
         const checkInput = el("input", "sw-merge-check-input");
         checkInput.type = "text";
-        checkInput.placeholder = "Optional verify command before merge (e.g. cargo test)";
+        checkInput.placeholder = "A command that has to pass first, for example cargo test";
         checkInput.value = s.mergeCheckCmd || "";
         checkInput.addEventListener("input", () => {
           s.mergeCheckCmd = checkInput.value;
@@ -2088,7 +1968,7 @@
         mergeWrap.appendChild(checkInput);
         body.appendChild(mergeWrap);
       }
-      const pre = el("pre", "sw-diff-pre", (globalThis.RecodeChangeReview?.orderUnifiedDiff(s.inspectDiff?.diff) ?? s.inspectDiff?.diff) || "Loading diff…");
+      const pre = el("pre", "sw-diff-pre", (globalThis.RecodeChangeReview?.orderUnifiedDiff(s.inspectDiff?.diff) ?? s.inspectDiff?.diff) || "Reading its changes…");
       body.appendChild(pre);
     }
 
@@ -2123,11 +2003,11 @@
     const errEl = el("div", "sw-error-line");
 
     if (s.modal === "new-swarm") {
-      card.appendChild(el("h3", "", "Start New Swarm"));
+      card.appendChild(el("h3", "", "Start a swarm"));
       const fTitle = el("div", "sw-field");
-      fTitle.appendChild(el("label", "", "Swarm title (optional)"));
+      fTitle.appendChild(el("label", "", "Name (optional)"));
       const inTitle = el("input", "");
-      inTitle.placeholder = "e.g. Auth hardening & integration suite";
+      inTitle.placeholder = "For example: faster search";
       fTitle.appendChild(inTitle);
       card.appendChild(fTitle);
 
@@ -2135,7 +2015,7 @@
       fGoal.appendChild(el("label", "", "Goal"));
       const inGoal = el("textarea", "");
       inGoal.rows = 3;
-      inGoal.placeholder = "Describe the overarching goal for the coordinator and workers…";
+      inGoal.placeholder = "What should be true when they are finished?";
       fGoal.appendChild(inGoal);
       card.appendChild(fGoal);
 
@@ -2143,16 +2023,16 @@
       let selPairing = null;
       if (pair) {
         const fPair = el("div", "sw-field");
-        fPair.appendChild(el("label", "", "Team pairing (Coordinator + Workers)"));
+        fPair.appendChild(el("label", "", "Models"));
         selPairing = el("select", "");
-        const optCurrent = el("option", "", "Use current active model");
+        const optCurrent = el("option", "", "The model of the chat, for all of them");
         optCurrent.value = "";
         selPairing.appendChild(optCurrent);
 
         const optOpusNeon = el(
           "option",
           "",
-          "SOTA: Opus 5.5 lead + Gemini 4 Neon workers",
+          `${pair.opus.name} lead + ${pair.neon.name} workers`,
         );
         optOpusNeon.value = encodeProviderModel(pair.opus.provider, pair.opus.model);
         selPairing.appendChild(optOpusNeon);
@@ -2160,7 +2040,7 @@
         const optNeonOpus = el(
           "option",
           "",
-          "Gemini 4 Neon lead + Opus 5.5 workers",
+          `${pair.neon.name} lead + ${pair.opus.name} workers`,
         );
         optNeonOpus.value = encodeProviderModel(pair.neon.provider, pair.neon.model);
         selPairing.appendChild(optNeonOpus);
@@ -2170,9 +2050,9 @@
       }
 
       const foot = el("div", "sw-modal-foot");
-      foot.appendChild(btn("Cancel", "quiet tiny", () => { s.modal = null; render(); }));
+      foot.appendChild(btn("Cancel", "quiet", () => { s.modal = null; render(); }));
       foot.appendChild(
-        btn("Create Swarm", "primary tiny", async () => {
+        btn("Start", "primary", async () => {
           try {
             const chosenCoord = selPairing?.value
               ? parseProviderModel(selPairing.value)
@@ -2193,18 +2073,18 @@
       card.appendChild(foot);
       card.addEventListener("submit", (e) => e.preventDefault());
     } else if (s.modal === "add-worker" && swarm) {
-      card.appendChild(el("h3", "", "Add Swarm Worker"));
+      card.appendChild(el("h3", "", "Add an agent"));
 
       const row1 = el("div", "sw-form-row");
       const fName = el("div", "sw-field");
-      fName.appendChild(el("label", "", "Worker name (a-z, 0-9, -, _)"));
+      fName.appendChild(el("label", "", "Name (a-z, 0-9, - and _)"));
       const inName = el("input", "");
-      inName.placeholder = "e.g. api-builder";
+      inName.placeholder = "For example: search-index";
       fName.appendChild(inName);
       row1.appendChild(fName);
 
       const fRole = el("div", "sw-field");
-      fRole.appendChild(el("label", "", "Role"));
+      fRole.appendChild(el("label", "", "What it is for"));
       const inRole = el("input", "");
       inRole.value = "Worker";
       fRole.appendChild(inRole);
@@ -2213,12 +2093,11 @@
 
       const row2 = el("div", "sw-form-row");
       const fWs = el("div", "sw-field");
-      fWs.appendChild(el("label", "", "Workspace"));
+      fWs.appendChild(el("label", "", "Where it works"));
       const selWs = el("select", "");
       for (const [val, lbl] of [
-        ["inherit", "Inherit (shared project)"],
-        ["share", "Share (Git worktree)"],
-        ["branch", "Branch (isolated Git worktree)"],
+        ["inherit", "In the project itself"],
+        ["branch", "In a copy of its own"],
       ]) {
         const o = el("option", "", lbl);
         o.value = val;
@@ -2246,13 +2125,13 @@
       card.appendChild(row2);
 
       const fFork = el("div", "sw-field");
-      fFork.appendChild(el("label", "", "Fork context from (optional)"));
+      fFork.appendChild(el("label", "", "What it knows at the start"));
       const selFork = el("select", "");
-      selFork.appendChild(el("option", "", "Fresh context (default)"));
+      selFork.appendChild(el("option", "", "Only its task"));
       selFork.options[0].value = "";
       for (const m of swarm.members || []) {
         if (m.state === "killed") continue;
-        const o = el("option", "", `@${m.name} (${m.role})`);
+        const o = el("option", "", `All that ${m.name} knows`);
         o.value = m.name;
         selFork.appendChild(o);
       }
@@ -2260,17 +2139,17 @@
       card.appendChild(fFork);
 
       const fBrief = el("div", "sw-field");
-      fBrief.appendChild(el("label", "", "Assignment Brief"));
+      fBrief.appendChild(el("label", "", "Its task"));
       const inBrief = el("textarea", "");
       inBrief.rows = 3;
-      inBrief.placeholder = "Specify what files/scope this worker owns and what done looks like…";
+      inBrief.placeholder = "Which files are its own, and what should be true when it is finished?";
       fBrief.appendChild(inBrief);
       card.appendChild(fBrief);
 
       const foot = el("div", "sw-modal-foot");
-      foot.appendChild(btn("Cancel", "quiet tiny", () => { s.modal = null; render(); }));
+      foot.appendChild(btn("Cancel", "quiet", () => { s.modal = null; render(); }));
       foot.appendChild(
-        btn("Spawn Worker", "primary tiny", async () => {
+        btn("Add", "primary", async () => {
           try {
             const parsedModel = parseProviderModel(selModel.value);
             const addPayload = {
@@ -2295,30 +2174,30 @@
       card.appendChild(foot);
       card.addEventListener("submit", (e) => e.preventDefault());
     } else if (s.modal === "add-capture" && swarm) {
-      card.appendChild(el("h3", "", "Attach Visual Capture"));
+      card.appendChild(el("h3", "", "Add a picture"));
       const fPath = el("div", "sw-field");
-      fPath.appendChild(el("label", "", "Image path inside project"));
+      fPath.appendChild(el("label", "", "A picture in the project"));
       const inPath = el("input", "");
-      inPath.placeholder = "e.g. screenshots/verify.png";
+      inPath.placeholder = "For example: screenshots/after.png";
       fPath.appendChild(inPath);
       card.appendChild(fPath);
 
       const fCap = el("div", "sw-field");
-      fCap.appendChild(el("label", "", "Caption"));
+      fCap.appendChild(el("label", "", "What it shows"));
       const inCap = el("input", "");
-      inCap.placeholder = "e.g. Fixed wall-impact shockwave shader indicator";
+      inCap.placeholder = "For example: the list after the fix";
       fCap.appendChild(inCap);
       card.appendChild(fCap);
 
       const foot = el("div", "sw-modal-foot");
-      foot.appendChild(btn("Cancel", "quiet tiny", () => { s.modal = null; render(); }));
+      foot.appendChild(btn("Cancel", "quiet", () => { s.modal = null; render(); }));
       foot.appendChild(
-        btn("Capture from Field Browser", "secondary tiny", async () => {
+        btn("Take one of the browser", "", async () => {
           try {
             await sendAction({
               action: "capture",
               from_field: true,
-              caption: inCap.value.trim() || "Field Browser visual capture",
+              caption: inCap.value.trim() || "The page in the browser",
             });
             s.modal = null;
             render();
@@ -2328,7 +2207,7 @@
         }),
       );
       foot.appendChild(
-        btn("Add Path", "primary tiny", async () => {
+        btn("Add", "primary", async () => {
           try {
             await sendAction({
               action: "capture",
@@ -2359,7 +2238,7 @@
     s.openSplit();
     const pair = detectFrontierPair(data.available_models || s.availableModels);
     const frontierHint = pair
-      ? `\nBoth Claude Opus 5.5 (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and Gemini 4 Neon (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair Opus 5.5 (architecture, complex edits, final synthesis) with Gemini 4 Neon (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`
+      ? `\nBoth Claude ${pair.opus.name} (\`${pair.opus.provider}\` / \`${pair.opus.model}\`) and ${pair.neon.name} (\`${pair.neon.provider}\` / \`${pair.neon.model}\`) are connected: call \`action: "models"\` and pair ${pair.opus.name} (architecture, complex edits, final synthesis) with ${pair.neon.name} (high-throughput parallel implementation & deep verification) by passing explicit \`provider\` and \`model\` in \`action: "add"\`.`
       : "";
     return {
       swarmId,

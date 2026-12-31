@@ -16,6 +16,7 @@ mod command;
 pub mod computer_use;
 mod files;
 mod find;
+pub mod folder_copies;
 mod graph;
 mod graph_cache;
 mod held_folder;
@@ -24,6 +25,7 @@ mod installed;
 pub mod live_stream;
 mod page_files;
 mod parallel;
+mod project_files;
 mod read;
 pub mod sandbox;
 mod search;
@@ -48,6 +50,7 @@ pub use held_folder::HeldFolder;
 pub use impact::{ImpactReport, SymbolLocation, analyze_impact};
 pub use installed::{installed_program, safe_path_env};
 pub use page_files::{NoFile, PageFiles};
+pub use project_files::{FilesWanted, ProjectFile, ProjectFiles, project_files};
 #[cfg(feature = "vm-room")]
 pub use vm::{VmConfig, VmError};
 

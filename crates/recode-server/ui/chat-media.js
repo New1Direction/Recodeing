@@ -234,7 +234,7 @@
 
     const badge = doc.createElement("span");
     badge.className = `chat-media-badge ${info.isE2e ? "is-e2e" : ""}`.trim();
-    badge.textContent = info.kind === "video" ? (info.isE2e ? "E2E Video" : "Video") : info.isE2e ? "E2E Shot" : "Image";
+    badge.textContent = info.kind === "video" ? (info.isE2e ? "Video of a test" : "Video") : info.isE2e ? "Picture from a test" : "Picture";
 
     const title = doc.createElement("strong");
     title.className = "chat-media-title";
@@ -255,7 +255,7 @@
     let dimsText = "";
     const syncMeta = () => {
       const parts = [dimsText, knownBytes !== null ? formatBytes(knownBytes) : ""].filter(Boolean);
-      meta.textContent = parts.join(" · ");
+      meta.textContent = parts.join(", ");
     };
     syncMeta();
 
@@ -266,13 +266,13 @@
     stage.className = "chat-media-stage";
     const status = doc.createElement("div");
     status.className = "chat-media-status";
-    status.textContent = "Loading media…";
+    status.textContent = "Loading…";
     stage.append(status);
     figure.append(stage);
 
     const showFailure = (reason) => {
       status.className = "chat-media-status is-error";
-      status.textContent = `Media not shown (${info.path}): ${cleanText(reason, 140) || "unavailable"}`;
+      status.textContent = `${info.path} is not shown: ${cleanText(reason, 140) || "it is not there"}.`;
     };
 
     const resolveStream =
@@ -280,11 +280,11 @@
         ? Promise.resolve({ ok: true, url: item.url, bytes: item.bytes })
         : typeof hooks.resolveTicket === "function"
           ? hooks.resolveTicket(info.path)
-          : Promise.reject(new Error("media streaming is not connected"));
+          : Promise.reject(new Error("this page cannot load it"));
 
     resolveStream
       .then((ticket) => {
-        if (!ticket || !ticket.url) throw new Error(ticket?.error || "no stream URL");
+        if (!ticket || !ticket.url) throw new Error(ticket?.message || ticket?.error || "the dashboard gave no address for it");
         if (typeof ticket.bytes === "number") {
           knownBytes = ticket.bytes;
           syncMeta();
@@ -338,7 +338,7 @@
       const status = doc.createElement("div");
       stage.append(status);
       bar.remove();
-      showFailure("could not decode or stream video");
+      showFailure("this browser cannot play it");
     });
 
     const stepGroup = doc.createElement("div");
@@ -346,7 +346,7 @@
     const mkStep = (label, delta, tip) => {
       const btn = doc.createElement("button");
       btn.type = "button";
-      btn.className = "chat-media-btn";
+      btn.className = "button btn-xs";
       btn.textContent = label;
       btn.title = tip;
       btn.addEventListener("click", () => {
@@ -357,7 +357,7 @@
       });
       return btn;
     };
-    stepGroup.append(mkStep("◀ Frame", -FRAME_STEP_SEC, "Step back 1 frame"), mkStep("Frame ▶", FRAME_STEP_SEC, "Step forward 1 frame"));
+    stepGroup.append(mkStep("Frame back", -FRAME_STEP_SEC, "One picture earlier"), mkStep("Frame on", FRAME_STEP_SEC, "One picture later"));
 
     const speedGroup = doc.createElement("div");
     speedGroup.className = "chat-media-group";
@@ -365,11 +365,13 @@
     for (const rate of [0.5, 1, 2]) {
       const btn = doc.createElement("button");
       btn.type = "button";
-      btn.className = `chat-media-btn${rate === 1 ? " is-active" : ""}`;
+      btn.className = "button btn-xs";
+      btn.setAttribute("aria-pressed", String(rate === 1));
+      btn.title = "How fast it plays";
       btn.textContent = `${rate}×`;
       btn.addEventListener("click", () => {
         video.playbackRate = rate;
-        for (const b of speedBtns) b.classList.toggle("is-active", b === btn);
+        for (const b of speedBtns) b.setAttribute("aria-pressed", String(b === btn));
       });
       speedBtns.push(btn);
       speedGroup.append(btn);
@@ -377,9 +379,9 @@
 
     const grabBtn = doc.createElement("button");
     grabBtn.type = "button";
-    grabBtn.className = "chat-media-btn is-accent";
-    grabBtn.textContent = "Grab frame to chat";
-    grabBtn.title = "Attach the current video frame to your message";
+    grabBtn.className = "button btn-xs";
+    grabBtn.textContent = "Add this frame to the message";
+    grabBtn.title = "The picture that the video shows now";
     grabBtn.addEventListener("click", () => {
       video.pause();
       captureVideoFrame(doc, video, info.path)
@@ -394,7 +396,7 @@
         })
         .catch((err) => {
           if (typeof hooks.onNotify === "function") {
-            hooks.onNotify("Could not grab frame", err.message || String(err));
+            hooks.onNotify("The frame was not added", err.message || String(err));
           }
         });
     });
@@ -422,7 +424,7 @@
 
     const openBtn = doc.createElement("button");
     openBtn.type = "button";
-    openBtn.className = "chat-media-btn";
+    openBtn.className = "button btn-xs";
     openBtn.textContent = "Open full size";
     const openFull = () => {
       if (typeof hooks.onOpenImage === "function") {
@@ -434,8 +436,8 @@
 
     const attachBtn = doc.createElement("button");
     attachBtn.type = "button";
-    attachBtn.className = "chat-media-btn is-accent";
-    attachBtn.textContent = "Attach to chat";
+    attachBtn.className = "button btn-xs";
+    attachBtn.textContent = "Add to the message";
     attachBtn.addEventListener("click", () => {
       fetch(streamUrl, { credentials: "same-origin" })
         .then((res) => {
@@ -453,7 +455,7 @@
         })
         .catch((err) => {
           if (typeof hooks.onNotify === "function") {
-            hooks.onNotify("Could not attach image", err.message || String(err));
+            hooks.onNotify("The picture was not added", err.message || String(err));
           }
         });
     });

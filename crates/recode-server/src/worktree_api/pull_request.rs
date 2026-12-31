@@ -8,6 +8,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_core::Coded;
+use recode_tools::folder_copies::is_kept;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -39,6 +40,13 @@ pub(crate) async fn create_thread_pr(
             json!({ "error": "Opening a PR requires an isolated worktree branch (recode/...)." }),
         );
     }
+    let project = thr.owner(&state.current_project()).to_path_buf();
+    if is_kept(&project) {
+        let why = "This folder is not a GitHub project, so there is no pull request to open. \
+                   Merge brings the changes into the folder.";
+        let answer = json!({ "error": why, "code": "no_pull_request" });
+        return json_response(&state, StatusCode::BAD_REQUEST, answer);
+    }
     if which::which("gh").is_err() {
         return json_response(
             &state,
@@ -63,11 +71,6 @@ pub(crate) async fn create_thread_pr(
         return json_response(&state, StatusCode::BAD_REQUEST, answer);
     }
 
-    let project = if thr.project_root.as_os_str().is_empty() {
-        state.current_project()
-    } else {
-        thr.project_root.clone()
-    };
     let message = format!("feat: {}", derive_title(&thr.title));
     if let Err(refused) = commit_and_push(&project, &wt_dir, &thr.branch, &message).await {
         return json_response(&state, StatusCode::BAD_REQUEST, refused.view());

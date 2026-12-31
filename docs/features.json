@@ -2118,6 +2118,7 @@
         "crates/recode-ext/src/turn_undo/look/ignored.rs",
         "crates/recode-ext/src/turn_undo/write.rs",
         "crates/recode-ext/src/turn_undo/spelling.rs",
+        "crates/recode-ext/src/spelling.rs",
         "crates/recode-ext/src/turn_undo/unfinished.rs",
         "crates/recode-ext/src/turn_undo/opened.rs",
         "crates/recode-ext/src/turn_undo/nested.rs",
@@ -2730,7 +2731,17 @@
         "crates/recode/src/model_switch.rs",
         "crates/recode-tui/src/model_picker.rs",
         "crates/recode/src/unused_models.rs",
-        "crates/recode-llm/src/offers.rs"
+        "crates/recode-llm/src/offers.rs",
+        "crates/recode/src/model_list.rs",
+        "crates/recode-tui/src/model_list.rs",
+        "crates/recode-llm/src/live_models/mod.rs",
+        "crates/recode-llm/src/live_models/ask.rs",
+        "crates/recode-llm/src/live_models/listed.rs",
+        "crates/recode-llm/src/live_models/price.rs",
+        "crates/recode-llm/src/live_models/rows.rs",
+        "crates/recode-llm/src/live_models/saved.rs",
+        "crates/recode-llm/src/plan_list.rs",
+        "crates/recode-llm/src/owner_file.rs"
       ],
       "tests": [
         "crates/recode-tui/tests/tui_commands.rs",
@@ -2739,7 +2750,12 @@
         "crates/recode/tests/helper_model.rs",
         "crates/recode-server/tests/not-saved.test.cjs",
         "crates/recode-llm/tests/it/offered_models.rs",
-        "crates/recode-llm/tests/it/current_models.rs"
+        "crates/recode-llm/tests/it/current_models.rs",
+        "crates/recode-llm/tests/it/live_models.rs",
+        "crates/recode-llm/tests/it/plan_lists.rs",
+        "crates/recode/src/model_list_tests.rs",
+        "crates/recode-tui/src/model_list_tests.rs",
+        "crates/recode/tests/model_list_pty.rs"
       ],
       "depends_on": [
         "provider-connect"
@@ -2749,7 +2765,8 @@
       "maintenance": "medium",
       "claims": {
         "env_runtime_core": [
-          "RECODE_INITIAL_TAKE"
+          "RECODE_INITIAL_TAKE",
+          "RECODE_NO_MODEL_CHECK"
         ],
         "repl_slash_commands": [
           "/model",
@@ -3095,11 +3112,13 @@
       "files": [
         "crates/recode-llm/src/openai_chat.rs",
         "crates/recode-llm/src/openai_chat_impl.rs",
+        "crates/recode-llm/src/call_ids.rs",
         "crates/recode-llm/src/connect.rs"
       ],
       "tests": [
         "crates/recode-llm/tests/it/openai_chat.rs",
-        "crates/recode-llm/src/openai_chat_tests.rs"
+        "crates/recode-llm/src/openai_chat_tests.rs",
+        "crates/recode-agent/tests/calls_named_alike.rs"
       ],
       "depends_on": [
         "provider-connect"
@@ -3311,6 +3330,96 @@
       }
     },
     {
+      "id": "native-file-watch",
+      "name": "C file watch: wait until one file was written to, and end that wait from another thread",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/watch.c",
+        "crates/recode-ffi/src/watch.rs"
+      ],
+      "tests": [
+        "native/tests/test_watch.c",
+        "crates/recode-ffi/tests/watch.rs"
+      ],
+      "depends_on": [],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "native_c_functions": [
+          "rcn_watch_open",
+          "rcn_watch_wait",
+          "rcn_watch_wake",
+          "rcn_watch_free"
+        ]
+      }
+    },
+    {
+      "id": "native-folder-clone",
+      "name": "C folder copy: a copy of a folder that shares its data with the original, with a limit and nothing left behind",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/clone.c",
+        "crates/recode-ffi/src/clone.rs"
+      ],
+      "tests": [
+        "native/tests/test_clone.c",
+        "crates/recode-ffi/src/clone/tests.rs"
+      ],
+      "depends_on": [
+        "native-file-layer"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "native_c_functions": [
+          "rcn_clone_tree"
+        ]
+      }
+    },
+    {
+      "id": "native-memory",
+      "name": "C memory reading: how much there is, how much could still be had, and how tight it is",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/memory.c",
+        "native/src/memory_linux.c",
+        "crates/recode-ffi/src/memory.rs"
+      ],
+      "tests": [
+        "native/tests/test_memory.c",
+        "crates/recode-ffi/tests/memory.rs"
+      ],
+      "depends_on": [],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "low",
+      "claims": {
+        "native_c_functions": [
+          "rcn_memory"
+        ]
+      }
+    },
+    {
       "id": "native-process-layer",
       "name": "C process layer: start, read, write, resize, signal and end process groups",
       "group": "native",
@@ -3325,14 +3434,17 @@
         "native/src/proc_spawn.c",
         "native/src/proc_mux.c",
         "native/src/proc_capture.c",
+        "native/src/proc_reap.c",
         "native/src/common.c",
         "crates/recode-ffi/src/process/retained.rs"
       ],
       "tests": [
         "native/tests/test_proc.c",
         "native/tests/test_proc_loop.c",
+        "native/tests/test_proc_usage.c",
         "native/tests/test_spawn_cost.c",
-        "crates/recode-ffi/tests/process.rs"
+        "crates/recode-ffi/tests/process.rs",
+        "crates/recode-ffi/tests/usage.rs"
       ],
       "depends_on": [],
       "in_solo": "yes",
@@ -3361,7 +3473,7 @@
     },
     {
       "id": "booth-environment",
-      "name": "What a command's environment holds: a fixed list, booth.env_allow, a Go cache",
+      "name": "What a command's environment holds: a fixed list, booth.env_allow, a Go and an npm cache, no retries without the network",
       "group": "safety",
       "tier": "core",
       "part": "always",
@@ -3376,11 +3488,14 @@
       "files": [
         "crates/recode-tools/src/command/environment.rs",
         "crates/recode-tools/src/command/env_allow.rs",
-        "crates/recode-tools/src/command/go_cache.rs"
+        "crates/recode-tools/src/command/go_cache.rs",
+        "crates/recode-tools/src/command/tool_cache.rs",
+        "crates/recode-tools/src/command/npm_cache.rs"
       ],
       "tests": [
         "crates/recode/tests/env_allow_cli.rs",
-        "crates/recode/tests/go_in_booth.rs"
+        "crates/recode/tests/go_in_booth.rs",
+        "crates/recode/tests/tools_in_booth.rs"
       ],
       "depends_on": [
         "sandbox-booth"
@@ -3710,7 +3825,7 @@
     },
     {
       "id": "outside-sandbox",
-      "name": "A command may ask to run outside the sandbox; the person can allow a program per project",
+      "name": "A command may ask to run outside the sandbox; the person can allow the network for the folder, or a program outside",
       "group": "safety",
       "tier": "core",
       "part": "always",
@@ -3724,13 +3839,18 @@
       "files": [
         "crates/recode-gate/src/outside_sandbox.rs",
         "crates/recode-agent/src/outside_sandbox.rs",
-        "crates/recode-ext/src/allowed_outside.rs"
+        "crates/recode-ext/src/allowed_outside.rs",
+        "crates/recode/src/folder_network.rs",
+        "crates/recode-agent/src/folder_network.rs",
+        "crates/recode-ext/src/folder_network.rs",
+        "crates/recode-server/src/folder_network.rs"
       ],
       "tests": [
         "crates/recode-gate/tests/outside_sandbox.rs",
         "crates/recode-agent/tests/outside_sandbox.rs",
         "crates/recode/tests/outside_sandbox_cli.rs",
-        "crates/recode-tools/tests/outside_sandbox.rs"
+        "crates/recode-tools/tests/outside_sandbox.rs",
+        "crates/recode-agent/tests/folder_network.rs"
       ],
       "depends_on": [
         "sandbox-booth",
@@ -3765,14 +3885,17 @@
         "crates/recode-gate/src/error.rs",
         "crates/recode-gate/src/approvals.rs",
         "crates/recode/src/permissions.rs",
-        "crates/recode/src/agent_setup.rs"
+        "crates/recode/src/agent_setup.rs",
+        "crates/recode-gate/src/home_folder.rs"
       ],
       "tests": [
         "crates/recode-gate/tests/pipeline.rs",
         "crates/recode-gate/tests/review.rs",
         "crates/recode/tests/safe_default.rs",
         "crates/recode/src/permissions_tests.rs",
-        "crates/recode/tests/gate_dev_cli.rs"
+        "crates/recode/tests/gate_dev_cli.rs",
+        "crates/recode-gate/tests/home_folder.rs",
+        "crates/recode/tests/home_folder.rs"
       ],
       "depends_on": [
         "settings-layers"
@@ -3908,10 +4031,13 @@
         "native/src/jail.c",
         "native/src/jail_macos.c",
         "native/src/jail_linux.c",
+        "native/src/jail_inside.c",
         "crates/recode-ffi/src/process.rs",
+        "crates/recode-ffi/src/jailed.rs",
         "crates/recode-tools/src/command/options.rs",
         "crates/recode-tools/src/command/booth_hint.rs",
-        "crates/recode-core/src/booth_platform.rs"
+        "crates/recode-core/src/booth_platform.rs",
+        "crates/recode-ext/src/own_servers.rs"
       ],
       "tests": [
         "native/tests/test_jail.c",
@@ -3920,7 +4046,11 @@
         "crates/recode/tests/booth_places.rs",
         "crates/recode-tools/tests/replaced_project.rs",
         "crates/recode-core/tests/booth_defaults.rs",
-        "crates/recode/tests/go_in_booth.rs"
+        "crates/recode/tests/go_in_booth.rs",
+        "native/tests/test_jail_ports.c",
+        "native/tests/test_jail_inside.c",
+        "crates/recode-ffi/tests/jailed.rs",
+        "crates/recode/tests/own_servers.rs"
       ],
       "depends_on": [
         "native-process-layer"
@@ -3949,6 +4079,7 @@
         "native_c_functions": [
           "rcn_jail_probe",
           "rcn_jail_wrap",
+          "rcn_jail_signal",
           "rcn_argv_free",
           "rcn_jail_main"
         ],
@@ -7912,13 +8043,17 @@
         "crates/recode-core/src/config.rs"
       ],
       "tests": [
-        "crates/recode-core/src/config_tests.rs"
+        "crates/recode-core/src/config_tests.rs",
+        "crates/recode/tests/tool_switch_cli.rs"
       ],
       "depends_on": [],
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "low",
       "claims": {
+        "flags": [
+          "recode --without-tools"
+        ],
         "settings": [
           "tools.disable",
           "tools.enable"
@@ -7947,7 +8082,8 @@
         "crates/recode-acp/src/prompt.rs",
         "crates/recode-acp/src/error.rs",
         "crates/recode/src/acp.rs",
-        "crates/recode-agent/src/replay.rs"
+        "crates/recode-agent/src/replay.rs",
+        "crates/recode-acp/src/permission.rs"
       ],
       "tests": [
         "crates/recode/tests/acp_cli.rs",
@@ -8238,12 +8374,24 @@
         "crates/recode-server/src/changes_api/view.rs",
         "crates/recode-server/src/chat_visuals_assets.rs",
         "crates/recode-server/ui/changes-panel.js",
-        "crates/recode-server/src/project_git.rs"
+        "crates/recode-server/ui/changes-view.js",
+        "crates/recode-server/ui/changes-view.css",
+        "crates/recode-server/ui/diff-view.js",
+        "crates/recode-server/ui/diff-view.css",
+        "crates/recode-server/src/page_files.rs",
+        "crates/recode-server/src/project_git.rs",
+        "crates/recode-ext/src/folder_files.rs",
+        "crates/recode-ext/src/turn_undo/start.rs",
+        "crates/recode-server/src/changes_api/plain.rs"
       ],
       "tests": [
         "crates/recode-server/src/changes_api/view.rs",
         "crates/recode-server/tests/change-review.test.cjs",
-        "crates/recode-server/src/tests/files.rs"
+        "crates/recode-server/src/tests/files.rs",
+        "crates/recode-server/tests/any_folder_http.rs",
+        "crates/recode-server/tests/changes-view.test.cjs",
+        "crates/recode-server/tests/diff-view.test.cjs",
+        "crates/recode-server/tests/changes-without-git.test.cjs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -8261,7 +8409,12 @@
         ],
         "http_routes_dashboard": [
           "GET /api/changes",
-          "GET /changes-panel.js"
+          "GET /changes-panel.js",
+          "GET /changes-view.js",
+          "GET /changes-view.css",
+          "GET /diff-view.js",
+          "GET /diff-view.css",
+          "POST /api/changes/keep"
         ],
         "page_slash_commands": [
           "/changes"
@@ -8285,10 +8438,14 @@
         "crates/recode-server/ui/dashboard/12-workspaces.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/changes_api/checkpoints.rs",
-        "crates/recode-server/src/changes_api/snapshot.rs"
+        "crates/recode-server/src/changes_api/snapshot.rs",
+        "crates/recode-server/ui/changes-panel.js",
+        "crates/recode-server/ui/changes-tabs.js"
       ],
       "tests": [
         "crates/recode-server/src/tests/files.rs",
+        "crates/recode-server/tests/checkpoints.test.cjs",
+        "crates/recode-server/tests/changes-tabs.test.cjs",
         "crates/recode-ext/src/replace/tests.rs"
       ],
       "depends_on": [
@@ -8375,7 +8532,8 @@
         "crates/recode-server/src/changes_api/part.rs",
         "crates/recode-server/src/hunk_actions_api.rs",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/ui/changes-panel.js"
+        "crates/recode-server/ui/changes-panel.js",
+        "crates/recode-server/ui/changes-view.js"
       ],
       "tests": [
         "crates/recode-server/src/changes_api/checkpoint_tests/reverts.rs",
@@ -8847,10 +9005,12 @@
         "crates/recode-server/ui/project-tools.js",
         "crates/recode-server/ui/rebot-home.js",
         "crates/recode-server/ui/rebot-home.css",
-        "crates/recode-server/ui/bots-cloud.js"
+        "crates/recode-server/ui/bots-cloud.js",
+        "crates/recode-server/ui/cloud-sheets.js"
       ],
       "tests": [
         "crates/recode-server/src/puck_api.rs",
+        "crates/recode-server/tests/cloud-sheets.test.cjs",
         "crates/recode-server/tests/bots-cloud.test.cjs",
         "crates/recode-server/tests/project-tools.test.cjs",
         "crates/recode-server/tests/project-browser.cjs",
@@ -8866,6 +9026,7 @@
       "maintenance": "medium",
       "claims": {
         "http_routes_dashboard": [
+          "GET /cloud-sheets.js",
           "GET /project-tools.js",
           "GET /rebot-home.js",
           "GET /rebot-home.css",
@@ -9100,9 +9261,6 @@
       "duplicated_in": [],
       "maintenance": "medium",
       "claims": {
-        "dialogs": [
-          "shortcuts-modal"
-        ],
         "page_slash_commands": [
           "/split",
           "/sidebar"
@@ -9137,11 +9295,13 @@
         "crates/recode-server/ui/dashboard/22-files-search.js",
         "crates/recode-server/ui/dashboard/23-files-controls.js",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/src/files_api.rs"
+        "crates/recode-server/src/files_api.rs",
+        "crates/recode-tools/src/project_files.rs"
       ],
       "tests": [
         "crates/recode-server/src/files_api.rs",
-        "crates/recode-server/src/tests/files.rs"
+        "crates/recode-server/src/tests/files.rs",
+        "crates/recode-tools/src/project_files_tests.rs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -9222,12 +9382,17 @@
         "crates/recode-server/ui/dashboard/12-workspaces.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/workspace_api.rs",
-        "crates/recode-server/src/project_switch.rs"
+        "crates/recode-server/src/project_switch.rs",
+        "crates/recode-core/src/home_folder.rs",
+        "crates/recode-ext/src/home_folder.rs",
+        "crates/recode-server/src/home_reach.rs",
+        "crates/recode-server/src/toolbox_files.rs"
       ],
       "tests": [
         "crates/recode-server/src/workspace_api.rs",
         "crates/recode-server/tests/mobile-ui.test.cjs",
-        "crates/recode-server/src/tests/workspaces.rs"
+        "crates/recode-server/src/tests/workspaces.rs",
+        "crates/recode-server/tests/any_folder_http.rs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -9442,7 +9607,10 @@
         "crates/recode-server/src/providers_api.rs",
         "crates/recode-server/src/providers_catalog.rs",
         "crates/recode-server/ui/models-panel.js",
-        "crates/recode-server/ui/models-panel.css"
+        "crates/recode-server/ui/models-panel.css",
+        "crates/recode-server/src/model_lists_api.rs",
+        "crates/recode-server/ui/dashboard/08-model-lists.js",
+        "crates/recode-server/ui/dropdown.js"
       ],
       "tests": [
         "crates/recode-server/tests/run-choices.test.cjs",
@@ -9450,7 +9618,10 @@
         "crates/recode-server/src/claude_agent_api.rs",
         "crates/recode-server/src/chatgpt_api_tests.rs",
         "crates/recode-server/src/tests/models.rs",
-        "crates/recode-server/src/gemini_agent_api.rs"
+        "crates/recode-server/src/gemini_agent_api.rs",
+        "crates/recode-server/src/model_lists_tests.rs",
+        "crates/recode-server/tests/model-lists.test.cjs",
+        "crates/recode/tests/model_lists_cli.rs"
       ],
       "depends_on": [
         "dashboard-chat"
@@ -9475,7 +9646,9 @@
           "POST /api/model",
           "POST /api/orchestrator/models",
           "GET /models-panel.js",
-          "GET /models-panel.css"
+          "GET /models-panel.css",
+          "POST /api/models/refresh",
+          "GET /dropdown.js"
         ],
         "page_slash_commands": [
           "/model"
@@ -9563,6 +9736,275 @@
       }
     },
     {
+      "id": "thread-debugger",
+      "name": "Thread Debugger: a recording of what an agent did, its timeline, context, profile and problems, and going back to a step",
+      "group": "history",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "dashboard",
+        "mac_app"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-agent/src/recorder.rs",
+        "crates/recode-debugger/src/bodies.rs",
+        "crates/recode-debugger/src/checkout.rs",
+        "crates/recode-debugger/src/contents.rs",
+        "crates/recode-debugger/src/event.rs",
+        "crates/recode-debugger/src/index.rs",
+        "crates/recode-debugger/src/index/chain.rs",
+        "crates/recode-debugger/src/index/context.rs",
+        "crates/recode-debugger/src/index/detail.rs",
+        "crates/recode-debugger/src/index/effects.rs",
+        "crates/recode-debugger/src/index/files.rs",
+        "crates/recode-debugger/src/index/findings.rs",
+        "crates/recode-debugger/src/index/journal.rs",
+        "crates/recode-debugger/src/index/lines.rs",
+        "crates/recode-debugger/src/index/path.rs",
+        "crates/recode-debugger/src/index/profile.rs",
+        "crates/recode-debugger/src/index/schema.sql",
+        "crates/recode-debugger/src/index/trail.rs",
+        "crates/recode-debugger/src/index/view.rs",
+        "crates/recode-debugger/src/index/write.rs",
+        "crates/recode-debugger/src/label.rs",
+        "crates/recode-debugger/src/lib.rs",
+        "crates/recode-debugger/src/room.rs",
+        "crates/recode-debugger/src/sort.rs",
+        "crates/recode-debugger/src/trace.rs",
+        "crates/recode-debugger/src/trace/what.rs",
+        "crates/recode-debugger/src/workspace.rs",
+        "crates/recode-debugger/src/workspace/changed.rs",
+        "crates/recode-debugger/src/workspace/start.rs",
+        "crates/recode-server/src/debugger_api.rs",
+        "crates/recode-server/src/debugger_api/asked.rs",
+        "crates/recode-server/src/debugger_api/back.rs",
+        "crates/recode-server/src/debugger_api/live.rs",
+        "crates/recode-server/src/debugger_api/look.rs",
+        "crates/recode-server/src/debugger_api/viewed.rs",
+        "crates/recode-server/ui/debugger-context.js",
+        "crates/recode-server/ui/debugger-data.js",
+        "crates/recode-server/ui/debugger-dock.js",
+        "crates/recode-server/ui/debugger-lanes.js",
+        "crates/recode-server/ui/debugger-list.js",
+        "crates/recode-server/ui/debugger-moment.js",
+        "crates/recode-server/ui/debugger-parts.css",
+        "crates/recode-server/ui/debugger-parts.js",
+        "crates/recode-server/ui/debugger-problems.js",
+        "crates/recode-server/ui/debugger-profile.js",
+        "crates/recode-server/ui/debugger-step.js",
+        "crates/recode-server/ui/debugger-time.js",
+        "crates/recode-server/ui/debugger-words.js",
+        "crates/recode-server/ui/debugger.css",
+        "crates/recode-server/ui/debugger.js"
+      ],
+      "tests": [
+        "crates/recode-agent/tests/recorded_files.rs",
+        "crates/recode-agent/tests/recording/commands.rs",
+        "crates/recode-agent/tests/recording/main.rs",
+        "crates/recode-debugger/src/checkout/tests.rs",
+        "crates/recode-debugger/src/index/tests.rs",
+        "crates/recode-debugger/src/index/tests/asked.rs",
+        "crates/recode-debugger/src/index/tests/chain.rs",
+        "crates/recode-debugger/src/index/tests/context.rs",
+        "crates/recode-debugger/src/index/tests/detail.rs",
+        "crates/recode-debugger/src/index/tests/effects.rs",
+        "crates/recode-debugger/src/index/tests/findings.rs",
+        "crates/recode-debugger/src/index/tests/plans.rs",
+        "crates/recode-debugger/src/index/tests/profile.rs",
+        "crates/recode-debugger/src/index/tests/trail.rs",
+        "crates/recode-debugger/src/trace/tests.rs",
+        "crates/recode-debugger/src/workspace/tests.rs",
+        "crates/recode-debugger/src/workspace/tests/damaged.rs",
+        "crates/recode-debugger/src/workspace/tests/limits.rs",
+        "crates/recode-server/src/debugger_api/tests.rs",
+        "crates/recode-server/src/debugger_api/tests/back.rs",
+        "crates/recode-server/src/debugger_api/tests/moment.rs",
+        "crates/recode-server/src/debugger_api/tests/routes.rs",
+        "crates/recode-server/src/debugger_api/tests/shapes.rs",
+        "crates/recode-server/src/debugger_api/tests/stream.rs",
+        "crates/recode-server/tests/debugger-context.test.cjs",
+        "crates/recode-server/tests/debugger-data.test.cjs",
+        "crates/recode-server/tests/debugger-moment.test.cjs",
+        "crates/recode-server/tests/debugger-problems.test.cjs",
+        "crates/recode-server/tests/debugger-profile.test.cjs",
+        "crates/recode-server/tests/debugger-step.test.cjs",
+        "crates/recode-server/tests/debugger-time.test.cjs",
+        "crates/recode-server/tests/debugger-words.test.cjs",
+        "crates/recode-server/tests/debugger.test.cjs"
+      ],
+      "depends_on": [
+        "conversation-store",
+        "crash-recovery",
+        "undo-redo",
+        "secret-redaction",
+        "native-file-watch",
+        "checkpoints",
+        "dashboard-chat"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "high",
+      "claims": {
+        "crates": [
+          "recode-debugger"
+        ],
+        "event_streams": [
+          "debugger_api/live.rs: /api/debugger/threads/{take}/live"
+        ],
+        "http_routes_dashboard": [
+          "GET /api/debugger/threads/{take}",
+          "GET /api/debugger/threads/{take}/events",
+          "GET /api/debugger/threads/{take}/events/{event}",
+          "GET /api/debugger/threads/{take}/events/{event}/change",
+          "GET /api/debugger/threads/{take}/find",
+          "GET /api/debugger/threads/{take}/findings",
+          "GET /api/debugger/threads/{take}/jump",
+          "GET /api/debugger/threads/{take}/live",
+          "GET /api/debugger/threads/{take}/moment/{event}",
+          "GET /api/debugger/threads/{take}/moment/{event}/file",
+          "GET /api/debugger/threads/{take}/profile",
+          "GET /api/debugger/threads/{take}/requests/{event}",
+          "GET /api/debugger/threads/{take}/requests/{event}/messages",
+          "GET /api/debugger/threads/{take}/trail/{event}",
+          "GET /api/debugger/threads/{take}/window",
+          "GET /debugger-context.js",
+          "GET /debugger-data.js",
+          "GET /debugger-dock.js",
+          "GET /debugger-lanes.js",
+          "GET /debugger-list.js",
+          "GET /debugger-moment.js",
+          "GET /debugger-parts.css",
+          "GET /debugger-parts.js",
+          "GET /debugger-problems.js",
+          "GET /debugger-profile.js",
+          "GET /debugger-step.js",
+          "GET /debugger-time.js",
+          "GET /debugger-words.js",
+          "GET /debugger.css",
+          "GET /debugger.js",
+          "POST /api/debugger/threads/{take}/moment/{event}/restore"
+        ],
+        "settings": [
+          "debugger.keep_gb",
+          "debugger.record"
+        ],
+        "specs": [
+          "recode-trace-v1.md"
+        ],
+        "wire_and_file_formats": [
+          "recode-debugger-index@v1",
+          "recode-trace@v1"
+        ]
+      }
+    },
+    {
+      "id": "debugger-branches",
+      "name": "Thread Debugger: branches of a chat, each with an agent in a copy of the project, under one spending limit",
+      "group": "orchestration",
+      "tier": "core",
+      "part": "dashboard",
+      "surfaces": [
+        "dashboard",
+        "mac_app"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-server/src/booth_check.rs",
+        "crates/recode-server/src/changes_api/branch.rs",
+        "crates/recode-server/src/changes_api/branch/bring.rs",
+        "crates/recode-server/src/changes_api/branch/compare.rs",
+        "crates/recode-server/src/changes_api/branch/end.rs",
+        "crates/recode-server/src/changes_api/branch/made.rs",
+        "crates/recode-server/src/changes_api/branch/outside.rs",
+        "crates/recode-server/src/changes_api/branch/repository.rs",
+        "crates/recode-server/src/changes_api/conflict.rs",
+        "crates/recode-server/src/debugger_api/branches.rs",
+        "crates/recode-server/src/debugger_api/branches/again.rs",
+        "crates/recode-server/src/debugger_api/branches/agent.rs",
+        "crates/recode-server/src/debugger_api/branches/begin.rs",
+        "crates/recode-server/src/debugger_api/branches/check.rs",
+        "crates/recode-server/src/debugger_api/branches/compare.rs",
+        "crates/recode-server/src/debugger_api/branches/file.rs",
+        "crates/recode-server/src/debugger_api/branches/group.rs",
+        "crates/recode-server/src/debugger_api/branches/live.rs",
+        "crates/recode-server/src/debugger_api/branches/numbers.rs",
+        "crates/recode-server/src/debugger_api/branches/plan.rs",
+        "crates/recode-server/src/debugger_api/branches/price.rs",
+        "crates/recode-server/src/debugger_api/branches/queue.rs",
+        "crates/recode-server/src/debugger_api/branches/said.rs",
+        "crates/recode-server/src/debugger_api/branches/strays.rs",
+        "crates/recode-server/src/debugger_api/branches/tidy.rs",
+        "crates/recode-server/src/leash.rs",
+        "crates/recode-server/src/program_lines.rs",
+        "crates/recode-server/ui/debugger-branch.js",
+        "crates/recode-server/ui/debugger-branches.css",
+        "crates/recode-server/ui/debugger-branches.js",
+        "crates/recode-server/ui/debugger-bring.js",
+        "crates/recode-server/ui/debugger-compare.js",
+        "crates/recode-server/ui/debugger-fork.js",
+        "crates/recode-store/src/branch.rs"
+      ],
+      "tests": [
+        "crates/recode-server/src/debugger_api/tests/branches.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/again.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/begin.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/bring.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/check.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/compare.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/limit.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/odd.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/queue.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/routes.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/spelling.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/strays.rs",
+        "crates/recode-server/src/debugger_api/tests/branches/tidy.rs",
+        "crates/recode-server/tests/debugger-branches.test.cjs",
+        "crates/recode-server/tests/debugger-bring.test.cjs",
+        "crates/recode-server/tests/debugger-compare.test.cjs",
+        "crates/recode-server/tests/debugger-fork.test.cjs",
+        "crates/recode-store/tests/suite/branch.rs",
+        "crates/recode/tests/branch_copy.rs",
+        "crates/recode/tests/branches_dashboard.rs"
+      ],
+      "depends_on": [
+        "thread-debugger",
+        "native-folder-clone",
+        "checkpoints",
+        "changes-panel",
+        "permission-modes"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "high",
+      "claims": {
+        "event_streams": [
+          "debugger_api/branches/live.rs: /api/debugger/threads/{take}/branches/live"
+        ],
+        "http_routes_dashboard": [
+          "DELETE /api/debugger/branches/{group}",
+          "GET /api/debugger/branches/{group}/{n}/change",
+          "GET /api/debugger/branches/{group}/{n}/changes",
+          "GET /api/debugger/threads/{take}/branches/live",
+          "GET /api/debugger/threads/{take}/fork/{event}",
+          "GET /api/debugger/threads/{take}/fork/{event}/price",
+          "GET /debugger-branch.js",
+          "GET /debugger-branches.css",
+          "GET /debugger-branches.js",
+          "GET /debugger-bring.js",
+          "GET /debugger-compare.js",
+          "GET /debugger-fork.js",
+          "GET|POST /api/debugger/branches/{group}/{n}/apply",
+          "GET|POST /api/debugger/threads/{take}/branches",
+          "POST /api/debugger/branches/{group}/again",
+          "POST /api/debugger/branches/{group}/stop"
+        ],
+        "wire_and_file_formats": [
+          "recode-branches@v1"
+        ]
+      }
+    },
+    {
       "id": "worktree-threads",
       "name": "Background worktree threads, best of N and the verified inbox",
       "group": "orchestration",
@@ -9592,7 +10034,10 @@
         "crates/recode-server/src/worktree_api/remove.rs",
         "crates/recode-ext/src/watch_lock.rs",
         "crates/recode-tape/src/checkout/worktrees.rs",
-        "crates/recode-tools/src/held_folder.rs"
+        "crates/recode-tools/src/held_folder.rs",
+        "crates/recode-server/src/folder_copies.rs",
+        "crates/recode-tools/src/folder_copies.rs",
+        "crates/recode-tape/src/checkout/private.rs"
       ],
       "tests": [
         "crates/recode-server/src/worktree_api/tests.rs",
@@ -9606,7 +10051,9 @@
         "crates/recode-server/src/tests/parity.rs",
         "crates/recode-tape/tests/checkout.rs",
         "crates/recode-tools/tests/held_folder.rs",
-        "crates/recode-server/src/worktree_api/swapped_tests.rs"
+        "crates/recode-server/src/worktree_api/swapped_tests.rs",
+        "crates/recode-server/tests/any_folder_http.rs",
+        "crates/recode-tape/tests/private_repository.rs"
       ],
       "depends_on": [
         "permission-modes",
@@ -9745,7 +10192,8 @@
           "recode --full-access"
         ],
         "terminal_slash_commands": [
-          "/access"
+          "/access",
+          "/perm"
         ],
         "page_webmcp_tools": [
           "recode.set_permission_mode"
@@ -10501,7 +10949,7 @@
           "GET /studio-fullstack.css"
         ],
         "mac_menu_items": [
-          "Create New App (Live Split)…"
+          "New App…"
         ],
         "settings_written_by_the_dashboard": [
           "ui.recent_workspaces"
@@ -10766,13 +11214,13 @@
           "GET /visual-intake.js"
         ],
         "mac_menu_items": [
-          "Snap Screen & Draw-Over…"
+          "Draw on a Screenshot…"
         ]
       }
     },
     {
       "id": "changes-review",
-      "name": "Ask a model to review the changes",
+      "name": "Look for known problems in the changes, and ask a model for a second opinion",
       "group": "changes",
       "tier": "optional",
       "part": "dashboard",
@@ -10783,11 +11231,14 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/changes_api.rs",
-        "crates/recode-server/ui/dashboard/24-toolbox-and-export.js",
+        "crates/recode-server/src/changes_api/findings.rs",
+        "crates/recode-server/ui/changes-tabs.js",
+        "crates/recode-server/ui/dashboard/14-slash-commands.js",
         "crates/recode-server/src/routes.rs"
       ],
       "tests": [
-        "crates/recode-server/src/tests/parity.rs"
+        "crates/recode-server/src/tests/parity.rs",
+        "crates/recode-server/tests/changes-tabs.test.cjs"
       ],
       "depends_on": [
         "changes-panel",
@@ -10811,7 +11262,7 @@
     },
     {
       "id": "file-tour",
-      "name": "File tour of a commit range",
+      "name": "The changes step by step, also those of a commit range",
       "group": "changes",
       "tier": "optional",
       "part": "dashboard",
@@ -10822,10 +11273,11 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/file_tour_api.rs",
-        "crates/recode-server/src/chat_visuals_assets.rs",
-        "crates/recode-server/ui/file-tour.js"
+        "crates/recode-server/src/page_files.rs",
+        "crates/recode-server/ui/changes-tabs.js"
       ],
       "tests": [
+        "crates/recode-server/tests/changes-tabs.test.cjs",
         "crates/recode-server/tests/v112_studio_http.rs",
         "crates/recode-server/tests/cloud_orb_multiplayer_http.rs"
       ],
@@ -10840,7 +11292,7 @@
         "http_routes_dashboard": [
           "POST /api/changes/tour",
           "GET /api/changes/tour/ranges",
-          "GET /file-tour.js"
+          "GET /changes-tabs.js"
         ]
       }
     },
@@ -11476,10 +11928,14 @@
       "files": [
         "crates/recode-server/ui/dashboard/13-permissions-and-memory.js",
         "crates/recode-server/src/routes.rs",
-        "crates/recode-server/src/memory_api.rs"
+        "crates/recode-server/src/memory_api.rs",
+        "crates/recode-server/src/history_api.rs",
+        "crates/recode-server/ui/history.js"
       ],
       "tests": [
-        "crates/recode-server/src/memory_api.rs"
+        "crates/recode-server/src/memory_api.rs",
+        "crates/recode-server/src/history_api/tests.rs",
+        "crates/recode-server/tests/history.test.cjs"
       ],
       "depends_on": [
         "chat-history"
@@ -11488,10 +11944,9 @@
       "duplicated_in": [],
       "maintenance": "low",
       "claims": {
-        "dialogs": [
-          "memory-popover"
-        ],
         "http_routes_dashboard": [
+          "GET /history.js",
+          "GET /history.css",
           "GET /api/memory/status",
           "POST /api/memory/backfill",
           "POST /api/memory/search"
@@ -11553,7 +12008,7 @@
       ],
       "default_state": "opt_in",
       "files": [
-        "crates/recode-server/ui/dashboard/13-permissions-and-memory.js",
+        "crates/recode-server/ui/history.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/trace_vault_api.rs"
       ],
@@ -11567,9 +12022,6 @@
       "duplicated_in": [],
       "maintenance": "high",
       "claims": {
-        "dialogs": [
-          "vault-popover"
-        ],
         "environment_variables": [
           "HOME",
           "LOGNAME",
@@ -11779,10 +12231,13 @@
         "crates/recode-server/ui/dashboard/27-gate-and-automations.js",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/automations_api.rs",
+        "crates/recode-server/src/automations_api/runs.rs",
         "crates/recode-server/src/checks.rs"
       ],
       "tests": [
-        "crates/recode-server/src/tests/parity.rs"
+        "crates/recode-server/src/tests/parity.rs",
+        "crates/recode-server/src/scheduler_tests.rs",
+        "crates/recode-server/tests/rules-and-automations.test.cjs"
       ],
       "depends_on": [
         "dashboard-server"
@@ -11794,9 +12249,8 @@
       "maintenance": "medium",
       "claims": {
         "automation_presets": [
-          "nightly-test-triage",
-          "repo-health-audit",
-          "dependency-check"
+          "Run the tests",
+          "List what is not committed"
         ],
         "http_routes_dashboard": [
           "GET|POST /api/automations",
@@ -11863,11 +12317,14 @@
       "default_state": "on",
       "files": [
         "crates/recode-server/src/toolbox_api.rs",
-        "crates/recode-server/ui/dashboard/24-toolbox-and-export.js",
+        "crates/recode-server/ui/librarian.js",
+        "crates/recode-server/ui/dashboard/14-slash-commands.js",
+        "crates/recode-server/src/page_files.rs",
         "crates/recode-server/src/routes.rs",
         "crates/recode-server/src/librarian_api.rs"
       ],
       "tests": [
+        "crates/recode-server/tests/librarian.test.cjs",
         "crates/recode-server/tests/v112_studio_http.rs",
         "crates/recode-server/src/tests/parity.rs",
         "crates/recode-server/src/oracle_model/tests.rs",
@@ -11883,7 +12340,8 @@
         "http_routes_dashboard": [
           "POST /api/agents/librarian",
           "GET /api/librarian/repos",
-          "POST /api/librarian/external"
+          "POST /api/librarian/external",
+          "GET /librarian.js"
         ],
         "page_slash_commands": [
           "/librarian"
@@ -12475,7 +12933,7 @@
           "GET /ship.js"
         ],
         "mac_menu_items": [
-          "Ship & Publish…"
+          "Publish…"
         ]
       }
     },
@@ -13393,9 +13851,10 @@
         "crates/recode-server/src/walkaway_claim.rs",
         "crates/recode-server/src/walkaway_cli.rs",
         "crates/recode-server/src/walkaway_driver.rs",
-        "crates/recode-server/src/walkaway_leash.rs",
+        "crates/recode-server/src/leash.rs",
         "crates/recode-server/src/walkaway_level.rs",
-        "crates/recode-server/src/walkaway_lines.rs",
+        "crates/recode-server/src/program_lines.rs",
+        "crates/recode-server/src/booth_check.rs",
         "crates/recode-server/src/walkaway_meter.rs",
         "crates/recode-server/src/labs/built.rs"
       ],
@@ -13716,6 +14175,7 @@
       "default_state": "on",
       "files": [
         "packaging/macos/RecodeingApp.swift",
+        "packaging/macos/RecodeingFolders.swift",
         "packaging/macos/RecodeingPage.swift",
         "packaging/macos/Recodeing.entitlements"
       ],
@@ -13744,8 +14204,8 @@
           "Hide Recodeing",
           "Quit Recodeing",
           "File",
-          "New Conversation",
-          "Open Project…",
+          "New Chat",
+          "Open Folder…",
           "Open Recent",
           "Edit",
           "Undo",
@@ -13757,14 +14217,14 @@
           "Window",
           "Minimize",
           "Close",
-          "No Recent Projects",
-          "\\(url.lastPathComponent) — \\(url.path)",
+          "No Recent Folders",
+          "\\(url.lastPathComponent), \\(url.path)",
           "Clear Menu",
           "View",
-          "Command Palette…",
-          "Toggle Sidebar",
+          "Search…",
+          "Show or Hide Sidebar",
           "Reload Page",
-          "Clear Labels Mode",
+          "Show Button Names",
           "Actual Size",
           "Zoom In",
           "Zoom Out",
@@ -13887,11 +14347,11 @@
       "maintenance": "medium",
       "claims": {
         "mac_menu_items": [
-          "Recodeing · Starting…",
-          "Idle — ready for tasks",
-          "Quick Prompt / Launch remote agent…",
-          "2x Parallel Bake-Off…",
-          "Open Recodeing Window"
+          "Recodeing is starting…",
+          "No command is running",
+          "Write to the Agent…",
+          "Compare Two Models…",
+          "Show Window"
         ]
       }
     },

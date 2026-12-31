@@ -130,7 +130,12 @@ pub(crate) async fn run(
             let opening = Opening {
                 context,
                 notices: screen.notices,
-                access: access::hook(confined.gate, confined.options, !args.no_save),
+                access: access::hook(
+                    confined.gate,
+                    confined.options,
+                    allowed.folder_network.clone(),
+                    !args.no_save,
+                ),
                 stop,
             };
             interrupts.on_screen.store(true, Ordering::SeqCst);

@@ -1,7 +1,7 @@
 //! Where tests step in while files are written: something else can write to the same file at any of these
 //! moments, and a disk can be full. Outside of tests nothing happens at them.
 
-pub(in crate::changes_api) use recode_ext::replace::Moment;
+pub(crate) use recode_ext::replace::Moment;
 use std::io::Result;
 use std::path::Path;
 
@@ -11,7 +11,7 @@ pub(super) fn reached(_: Moment, _: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-pub(in crate::changes_api) use in_tests::act;
+pub(crate) use in_tests::act;
 #[cfg(test)]
 pub(super) use in_tests::reached;
 

@@ -36,16 +36,16 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.title = "◉"
-            button.toolTip = "Recodeing Studio — Quick Prompt, remote agents & Live Status"
+            button.toolTip = "Recodeing: write to the agent, and see what is at work"
         }
 
         let menu = NSMenu()
-        let summary = NSMenuItem(title: "Recodeing · Starting…", action: nil, keyEquivalent: "")
+        let summary = NSMenuItem(title: "Recodeing is starting…", action: nil, keyEquivalent: "")
         summary.isEnabled = false
         menu.addItem(summary)
         summaryItem = summary
 
-        let tool = NSMenuItem(title: "Idle — ready for tasks", action: nil, keyEquivalent: "")
+        let tool = NSMenuItem(title: "No command is running", action: nil, keyEquivalent: "")
         tool.isEnabled = false
         menu.addItem(tool)
         toolItem = tool
@@ -53,15 +53,14 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(.separator())
 
         let quick = NSMenuItem(
-            title: "Quick Prompt / Launch remote agent…",
+            title: "Write to the Agent…",
             action: #selector(openQuickPromptPanel(_:)),
-            keyEquivalent: "k")
-        quick.keyEquivalentModifierMask = [.command, .shift]
+            keyEquivalent: "")
         quick.target = self
         menu.addItem(quick)
 
         let newApp = NSMenuItem(
-            title: "Create New App (Live Split)…",
+            title: "New App…",
             action: #selector(triggerNewApp(_:)),
             keyEquivalent: "")
         newApp.image = NSImage(systemSymbolName: "plus.square", accessibilityDescription: nil)
@@ -69,7 +68,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(newApp)
 
         let snap = NSMenuItem(
-            title: "Snap Screen & Draw-Over…",
+            title: "Draw on a Screenshot…",
             action: #selector(triggerScreenAnnotate(_:)),
             keyEquivalent: "s")
         snap.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
@@ -78,7 +77,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(snap)
 
         let bakeoff = NSMenuItem(
-            title: "2x Parallel Bake-Off…",
+            title: "Compare Two Models…",
             action: #selector(triggerBakeoff(_:)),
             keyEquivalent: "")
         bakeoff.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
@@ -86,7 +85,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(bakeoff)
 
         let ship = NSMenuItem(
-            title: "Ship & Publish…",
+            title: "Publish…",
             action: #selector(triggerShip(_:)),
             keyEquivalent: "")
         ship.image = NSImage(systemSymbolName: "arrow.up.circle", accessibilityDescription: nil)
@@ -96,7 +95,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         menu.addItem(.separator())
 
         let showWin = NSMenuItem(
-            title: "Open Recodeing Window",
+            title: "Show Window",
             action: #selector(bringMainWindowFront(_:)),
             keyEquivalent: "")
         showWin.target = self
@@ -135,7 +134,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
         self.token = token
         self.pollTicks = 0
         orbStates.removeAll()
-        summaryItem?.title = "Recodeing · Connected"
+        summaryItem?.title = "Recodeing is running"
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in
             self?.pollLiveStatus()
@@ -245,10 +244,10 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
                     previous == "RUNNING" || previous == "QUEUED",
                     status != previous
                 {
-                    let label = status == "FAILED" ? "Remote agent failed" : "Remote agent ready"
+                    let label = status == "FAILED" ? "A remote agent failed" : "A remote agent is done"
                     self.postCompletionNotification(
                         title: label,
-                        body: "\(title) finished with status \(status).")
+                        body: title)
                 }
                 self.orbStates[id] = status
             }
@@ -261,9 +260,9 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
             let cmd = (json?["command"] as? String) ?? ""
             if running && !cmd.isEmpty {
                 let clipped = String(cmd.prefix(44))
-                self.toolItem?.title = "● Running: \(clipped)"
+                self.toolItem?.title = "Running: \(clipped)"
             } else {
-                self.toolItem?.title = "Idle — ready for tasks"
+                self.toolItem?.title = "No command is running"
             }
         }
 
@@ -279,7 +278,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
                     ?? "latest"
                 if avail || appOutdated {
                     self.hasPendingUpdate = true
-                    self.updateItem?.title = "1-Click Update to \(latest)…"
+                    self.updateItem?.title = "Update to \(latest)…"
                 } else {
                     self.hasPendingUpdate = false
                     self.updateItem?.title = "Check for Updates…"
@@ -290,10 +289,10 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
 
     private func updateBadge(runningOrbs: Int) {
         lastRunningOrbs = runningOrbs
-        let winTitle = appDelegate?.window?.title ?? "Recodeing"
-        summaryItem?.title = runningOrbs > 0
-            ? "\(winTitle) · \(runningOrbs) remote agent(s) active"
-            : winTitle
+        let folder = appDelegate?.window?.title ?? "Recodeing"
+        let place = folder == "Recodeing" ? folder : "Recodeing in \(folder)"
+        let agents = runningOrbs == 1 ? "1 remote agent" : "\(runningOrbs) remote agents"
+        summaryItem?.title = runningOrbs > 0 ? "\(place), \(agents) at work" : place
         if pendingAttentionBadge == "!" {
             statusItem?.button?.title = "◉ !"
         } else {
@@ -368,7 +367,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
                 styleMask: [.titled, .closable, .utilityWindow],
                 backing: .buffered,
                 defer: false)
-            panel.title = "Recodeing Quick Prompt & remote agent"
+            panel.title = "Write to the Agent"
             panel.isFloatingPanel = true
             panel.level = .floating
             panel.appearance = NSAppearance(named: .darkAqua)
@@ -376,17 +375,17 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
 
             let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 150))
             let label = NSTextField(
-                labelWithString: "Send a prompt to Main Chat (or steer a running turn) or start a remote agent:")
+                labelWithString: "It goes into the open chat, or to a remote agent of its own.")
             label.frame = NSRect(x: 18, y: 112, width: 484, height: 20)
             label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
             let input = NSTextField(frame: NSRect(x: 18, y: 66, width: 484, height: 34))
-            input.placeholderString = "Describe a feature, fix, or a task for a remote agent…"
+            input.placeholderString = "Make the failing tests pass"
             input.font = NSFont.systemFont(ofSize: 13)
             quickInput = input
 
             let chatBtn = NSButton(
-                title: "Send / Steer Chat ↵",
+                title: "Send to the Chat",
                 target: self,
                 action: #selector(submitQuickToChat(_:)))
             chatBtn.bezelStyle = .rounded
@@ -394,7 +393,7 @@ final class RecodeMenuBarController: NSObject, UNUserNotificationCenterDelegate 
             chatBtn.frame = NSRect(x: 332, y: 18, width: 170, height: 32)
 
             let orbBtn = NSButton(
-                title: "Launch remote agent",
+                title: "Start Remote Agent",
                 target: self,
                 action: #selector(submitQuickToOrb(_:)))
             orbBtn.bezelStyle = .rounded

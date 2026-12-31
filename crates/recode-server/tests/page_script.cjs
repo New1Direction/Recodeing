@@ -11,3 +11,16 @@ const FOLDER = path.join(__dirname, "../ui/dashboard");
 exports.PARTS = fs.readdirSync(FOLDER).sort().map((name) => `dashboard/${name}`);
 
 exports.dashboardScript = () => exports.PARTS.map((part) => fs.readFileSync(path.join(__dirname, "../ui", part), "utf8")).join("");
+
+/** The source of some of the page's functions, for a test that runs a script without the page. */
+exports.functionsOf = (...names) => {
+  const script = exports.dashboardScript();
+  return names.map((name) => {
+    const start = script.search(new RegExp(`\\n(async )?function ${name}\\(`));
+    if (start < 0) throw new Error(`the page has no function ${name}`);
+    return script.slice(start, script.indexOf("\n}\n", start) + 2);
+  }).join("\n");
+};
+
+/** What every screen is built of. */
+exports.SCREEN_PARTS = exports.functionsOf("screenHead", "emptyScreen", "textIn", "actionRow");

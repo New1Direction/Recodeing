@@ -364,6 +364,7 @@ mod tests {
             output_tail: String::new(),
             error: None,
             access_note: None,
+            copy_note: None,
         }
     }
 

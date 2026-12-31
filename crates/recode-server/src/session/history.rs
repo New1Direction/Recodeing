@@ -7,6 +7,8 @@
 //! - A page that was away gets only what it missed as long as all of that is still kept. Else it gets everything
 //!   that is, the question that is open, and what became of the messages that are not in it (`handed.rs`).
 
+use std::path::{Path, PathBuf};
+
 const MAX_EVENTS: usize = 1_000;
 
 /// The events of a conversation as lines of JSON, oldest first. Each has a number, so that a page which lost its
@@ -17,6 +19,8 @@ pub(crate) struct History {
     start_missing: bool,
     /// How many numbers were given before the first of `lines`.
     before: u64,
+    /// The project that was open when it was loaded.
+    folder: Option<PathBuf>,
 }
 
 impl History {
@@ -26,9 +30,20 @@ impl History {
             lines,
             start_missing,
             before: 0,
+            folder: None,
         };
         history.keep_newest();
         history
+    }
+
+    /// This one, loaded while the project in `folder` was open.
+    pub(crate) fn of(mut self, folder: &Path) -> Self {
+        self.folder = Some(folder.to_path_buf());
+        self
+    }
+
+    pub(super) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
     /// This one in the place of `other`, in the same chat. No number is used twice, and one is left out: a page

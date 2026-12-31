@@ -136,7 +136,7 @@ function putBackRefused(text) {
       );
       left.append(nameEl);
 
-      const meta = make("span", "rc-ctx-tok", `~${item.est_tokens || 1} tok`);
+      const meta = make("span", "rc-ctx-tok", `about ${item.est_tokens || 1} tokens`);
       btn.append(left, meta);
       btn.addEventListener("mousedown", (ev) => {
         ev.preventDefault();
@@ -193,7 +193,7 @@ function putBackRefused(text) {
     const shortLoc = topLoc ? topLoc.split("/").slice(-2).join("/") : `${lines.length} lines`;
     return {
       id: `trace-${++traceCounter}`,
-      label: `Stack Trace · ${lines.length} lines (${shortLoc})`,
+      label: `Stack trace, ${lines.length} lines (${shortLoc})`,
       raw: trimmed,
     };
   }
@@ -216,9 +216,9 @@ function putBackRefused(text) {
         chip.append(globalThis.rcIcon("alert", 13));
       }
       chip.append(make("span", "rc-trace-chip-label", tr.label));
-      const rmBtn = make("button", "button quiet tiny rc-trace-chip-rm", "×");
+      const rmBtn = make("button", "button btn-xs", "Remove");
       rmBtn.type = "button";
-      rmBtn.title = "Remove pasted stack trace";
+      rmBtn.title = "Leaves it out of the message";
       rmBtn.addEventListener("click", () => {
         pastedTraces = pastedTraces.filter((x) => x.id !== tr.id);
         renderTraceChips();
@@ -249,7 +249,7 @@ function putBackRefused(text) {
     paletteEl = make("div", "slash-palette at-palette rc-context-palette");
     paletteEl.id = "rc-context-palette";
     paletteEl.setAttribute("role", "listbox");
-    paletteEl.setAttribute("aria-label", "Fuzzy file and symbol mentions");
+    paletteEl.setAttribute("aria-label", "Files and names to mention");
     paletteEl.hidden = true;
 
     chipsBarEl = make("div", "rc-paste-chips");

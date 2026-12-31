@@ -31,7 +31,15 @@ typedef struct rcn_jail_plan {
   rcn_strlist guarded; /* protected paths; the tail of one may not exist yet */
   rcn_strlist hidden;  /* unreadable paths; the tail of one may not exist yet */
   rcn_strlist git;     /* not empty: nothing named `.git`, nor git's code paths, may be made or changed */
+  rcn_strlist home;    /* the person's home folder: empty, or one path */
+  rcn_strlist kept;    /* more of it that stays as it is; the tail of one may not exist yet, or be a link */
+  rcn_strlist ports;   /* refused ports, each as its decimal digits */
+  rcn_strlist sockets; /* refused Unix sockets; the tail of one may not exist yet */
 } rcn_jail_plan;
+
+/* The home folder, when a writable root is it or holds it: then only a part of that root may be written, see home_root
+ * in recode_native.h. NULL otherwise. */
+const char *rcn_jail_home_in_a_root(const rcn_jail_plan *plan);
 
 /* 1 when `path` is `dir` itself or lies beneath it. Both are resolved absolute paths. */
 int rcn_jail_path_within(const char *path, const char *dir);
@@ -66,5 +74,21 @@ rcn_status rcn_jail_os_check(const rcn_jail_plan *plan);
  * in force. Returns -1 with a one-line reason in `why` otherwise; the process may then be partly
  * confined and must not go on to run the command. */
 int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap);
+
+/* ---- which programs are in a jail: jail_inside.c ---- */
+
+/* What a jail whose first writable root is `root` is known by. Whoever has it may be sent a signal, so
+ * nothing else may ever have it. */
+uint64_t rcn_jail_mark_of(const char *root);
+
+/* The same as the name of a service, for a profile of Seatbelt. */
+#define RCN_JAIL_MARK_CAP 32
+void rcn_jail_mark_name(const char *root, char name[RCN_JAIL_MARK_CAP]);
+
+/* Called by the launcher once the jail is in force: marks a process whose jail cannot carry the mark itself. */
+void rcn_jail_mark(const rcn_jail_plan *plan);
+
+/* rcn_jail_signal for a `root` that is resolved. *found is 0 before. */
+rcn_status rcn_jail_os_signal(const char *root, int32_t signo, uint32_t *found);
 
 #endif /* RCN_JAIL_INTERNAL_H */

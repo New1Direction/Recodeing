@@ -1,8 +1,9 @@
-//! Pre-flight secret scan, Git workspace metrics, and 5-Chapter File-Tour PR Markdown generator
-//! for `ship_api.rs`.
+//! What `ship_api.rs` looks at before anything is published: what would be sent, whether it holds a key or a
+//! password, and the words for the commit and the pull request.
 
 use super::ship_consent::KeysInFiles;
 use super::ship_release::{GitChanges, all_files, git_changes, scan, scan_to_publish, web_release};
+use crate::chat_visuals_assets::file_tour_api::{classify_chapter, counted};
 use recode_tape::checkout::{command_with_git, git_command};
 use recode_tape::outgoing::shown_path;
 use std::collections::BTreeSet;
@@ -99,30 +100,6 @@ pub(super) fn detect_web_root(project: &Path) -> Option<PathBuf> {
     None
 }
 
-fn chapter_for_path(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("test") || lower.ends_with(".spec.ts") || lower.ends_with(".test.cjs") {
-        "5. Tests & Verification"
-    } else if lower.ends_with(".html")
-        || lower.ends_with(".css")
-        || lower.contains("/ui/")
-        || lower.ends_with(".tsx")
-        || lower.ends_with(".swift")
-    {
-        "4. UI & Client Surfaces"
-    } else if lower.contains("api") || lower.contains("route") || lower.contains("server") {
-        "3. Server & API Endpoints"
-    } else if lower.contains("schema")
-        || lower.contains("types")
-        || lower.ends_with(".toml")
-        || lower.ends_with(".json")
-    {
-        "1. Contracts & Configuration"
-    } else {
-        "2. Core Logic & Engine"
-    }
-}
-
 /// One line for each file that has a credential, or that could not be checked.
 #[derive(Default)]
 struct Findings {
@@ -198,37 +175,39 @@ async fn find_secrets(
     }
 }
 
-fn draft_file_tour_pr_markdown(
+/// What a pull request says when nobody wrote it: the title, how much changed, and the files in the order
+/// in which they build on each other.
+fn draft_pull_request(
     title: &str,
     files: &[String],
     (ins, del): (u64, u64),
     flagged: usize,
 ) -> String {
-    let scan = if flagged == 0 {
-        "Passed".to_owned()
-    } else {
-        format!("Flagged {flagged} file(s)")
-    };
-    let mut grouped: std::collections::BTreeMap<&'static str, Vec<&str>> =
-        std::collections::BTreeMap::new();
-    for f in files {
-        grouped.entry(chapter_for_path(f)).or_default().push(f);
+    const NAMED: usize = 15;
+    let mut grouped = std::collections::BTreeMap::<_, Vec<&str>>::new();
+    for file in files {
+        let (order, part, _) = classify_chapter(file);
+        grouped.entry((order, part)).or_default().push(file);
     }
-    let mut md = format!(
-        "## Summary\n\n{title}\n\n- **Changed files:** {} (`+{ins}` / `-{del}`)\n- **Pre-flight secret scan:** {scan}\n\n## 5-Chapter Architectural File Tour\n",
-        files.len()
+    let mut text = format!(
+        "{title}\n\n{} changed, {} added and {del} removed.",
+        counted(files.len(), "file"),
+        counted(usize::try_from(ins).unwrap_or(usize::MAX), "line"),
     );
-    if grouped.is_empty() {
-        md.push_str("\n- Clean workspace snapshot ready for release.\n");
-    } else {
-        for (chap, items) in grouped {
-            md.push_str(&format!("\n### {chap}\n"));
-            for item in items.into_iter().take(15) {
-                md.push_str(&format!("- `{item}`\n"));
-            }
+    if flagged == 0 {
+        text.push_str(" Recodeing looked for keys and passwords in them and found none.");
+    }
+    text.push('\n');
+    for ((_, part), files) in grouped {
+        text.push_str(&format!("\n### {part}\n\n"));
+        for file in files.iter().take(NAMED) {
+            text.push_str(&format!("- `{file}`\n"));
+        }
+        if files.len() > NAMED {
+            text.push_str(&format!("- and {} more\n", files.len() - NAMED));
         }
     }
-    md
+    text
 }
 
 pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
@@ -295,17 +274,14 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
     let secret_scan_clean = secret_findings.is_empty();
 
     let suggested_commit_message = if changed_files.is_empty() {
-        format!("Ship {project_name} release")
+        format!("Update {project_name}")
     } else if changed_files.len() <= 3 {
         format!("Update {}", changed_files.join(", "))
     } else {
-        format!(
-            "Ship {project_name} updates ({} files changed)",
-            changed_files.len()
-        )
+        format!("Update {} files", changed_files.len())
     };
     let suggested_pr_title = suggested_commit_message.clone();
-    let suggested_pr_body = draft_file_tour_pr_markdown(
+    let suggested_pr_body = draft_pull_request(
         &suggested_pr_title,
         &changed_files,
         (insertions, deletions),
@@ -331,5 +307,36 @@ pub(super) async fn compute_preflight(project: &Path) -> PreflightReport {
         suggested_commit_message,
         suggested_pr_title,
         suggested_pr_body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draft_pull_request;
+
+    #[test]
+    fn a_pull_request_names_its_files_in_the_order_of_reading() {
+        let files = [
+            "tests/price.rs",
+            "src/price.rs",
+            "ui/price.css",
+            "Cargo.toml",
+        ]
+        .map(String::from);
+        let text = draft_pull_request("Round prices down", &files, (40, 3), 0);
+        assert_eq!(
+            text,
+            "Round prices down\n\n4 files changed, 40 lines added and 3 removed. Recodeing looked for keys and passwords in them \
+             and found none.\n\n### Data and settings\n\n- `Cargo.toml`\n\n### The main code\n\n- `src/price.rs`\n\n\
+             ### What people see\n\n- `ui/price.css`\n\n### Tests and documents\n\n- `tests/price.rs`\n"
+        );
+    }
+
+    #[test]
+    fn a_pull_request_does_not_hide_that_it_leaves_files_out_or_that_a_key_was_found() {
+        let files: Vec<String> = (0..17).map(|n| format!("src/part_{n}.rs")).collect();
+        let text = draft_pull_request("Split it", &files, (1, 0), 2);
+        assert!(text.contains("- and 2 more\n"), "{text}");
+        assert!(!text.contains("found none"), "{text}");
     }
 }

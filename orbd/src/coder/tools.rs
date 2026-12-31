@@ -231,7 +231,7 @@ impl ToolCtx<'_> {
                         "budget exceeded: max tool calls ({}) reached",
                         self.run.max_tool_calls
                     );
-                    set_state(self.conn, self.ctx.epoch, self.run, "Failed", Some(&why))?;
+                    set_state(self.conn, self.ctx, self.run, "Failed", Some(&why))?;
                     return Ok(Step::Stop("Failed".into()));
                 }
                 let name = call["function"]["name"].as_str().unwrap_or("").to_string();

@@ -5,6 +5,7 @@ use super::*;
 use crate::budget::SpendTarget;
 use crate::cli_worker::{ExternalCliWorkerConfig, Unmetered};
 use crate::needle::HelperModel;
+use crate::recorder::Recorder;
 use std::future::Future;
 
 /// What a helper needs from the agent that starts it, copied so a run borrows nothing.
@@ -17,14 +18,27 @@ pub(super) struct HelperKit {
     pub(super) verification: Option<crate::DelegateVerificationConfig>,
     /// How the main agent's commands run, for the check of a proposal.
     execution: recode_tools::ExecutionOptions,
+    /// The call that asked for the helpers, when what they do is recorded.
+    caller: Option<crate::recorder::Caller>,
 }
 
 impl HelperKit {
-    /// A helper agent on `helper`, rooted at `root`.
-    pub(super) fn agent(&self, helper: HelperModel, root: &Path) -> Result<Agent, AgentError> {
+    /// A helper agent on `helper`, rooted at `root`, for a `task` of this `kind`.
+    pub(super) fn agent(
+        &self,
+        helper: HelperModel,
+        root: &Path,
+        (kind, task): (&str, &str),
+    ) -> Result<Agent, AgentError> {
         let mut agent = Agent::new_helper(helper, root, &self.home, self.spend.clone())?;
         agent.tool_choice = self.tools.clone();
+        agent.record_as_helper(self.caller.as_ref(), kind, task);
         Ok(agent)
+    }
+
+    /// The recording of another program that does a `task`. What it does inside is not known.
+    fn other_program(&self, program: &str, kind: &str, task: &str) -> Option<Recorder> {
+        Some(self.caller.as_ref()?.helper(kind, program, task))
     }
 
     fn unmetered<'a>(
@@ -243,7 +257,7 @@ impl Ready {
 }
 
 impl Agent {
-    pub(super) fn helper_kit(&self) -> HelperKit {
+    pub(super) fn helper_kit(&self, call: &ToolCall) -> HelperKit {
         HelperKit {
             home: self.home.clone(),
             model: self.helper_model(),
@@ -252,6 +266,7 @@ impl Agent {
             external_cli_worker: self.external_cli_worker.clone(),
             verification: self.delegate_verification.clone(),
             execution: self.execution.clone(),
+            caller: self.recorded_caller(&call.id),
         }
     }
 
@@ -307,7 +322,7 @@ impl Agent {
             ..
         } = prepared;
         let ready = Ready {
-            kit: self.helper_kit(),
+            kit: self.helper_kit(call),
             temp,
             stats,
             budget,
@@ -383,7 +398,7 @@ impl Agent {
             ));
         };
         let ready = Ready {
-            kit: self.helper_kit(),
+            kit: self.helper_kit(call),
             temp,
             stats,
             budget,
@@ -422,9 +437,12 @@ pub(super) async fn investigate(
     );
     if let Some(cli_cfg) = &kit.external_cli_worker {
         let program = kit.unmetered(cli_cfg, &budget, cancel);
-        return run_cli_helper(&program, copy, &prompt, &files).await;
+        let recorder = kit.other_program(cli_cfg.kind.id(), kind.name(), task);
+        let report = run_cli_helper(&program, copy, &prompt, &files).await;
+        Recorder::program_ended(recorder, report.as_ref().err());
+        return report;
     }
-    let mut helper = kit.agent(kit.model.clone(), copy)?;
+    let mut helper = kit.agent(kit.model.clone(), copy, (kind.name(), task))?;
     helper.profile = kind.profile();
     helper.set_budget(budget);
     helper.set_execution_options(recode_tools::ExecutionOptions {
@@ -535,7 +553,10 @@ pub(super) async fn edit(
         {
             worker_runtime = cli_cfg.kind.id();
             let program = kit.unmetered(cli_cfg, &budget, cancel);
-            let text = program.run(snapshot.work(), &prompt, false).await?;
+            let recorder = kit.other_program(cli_cfg.kind.id(), "edit", task);
+            let text = program.run(snapshot.work(), &prompt, false).await;
+            Recorder::program_ended(recorder, text.as_ref().err());
+            let text = text?;
             (
                 swarm::RoleReport {
                     text,
@@ -560,7 +581,7 @@ pub(super) async fn edit(
             let mut helper = if !use_escalation && let Some(existing) = cached_helper.take() {
                 existing
             } else {
-                let mut h = kit.agent(helper_model, snapshot.work())?;
+                let mut h = kit.agent(helper_model, snapshot.work(), ("edit", task))?;
                 h.profile = AgentProfile::Builder;
                 h.swarm_write_scope = Some(crate::SwarmWriteScope {
                     source: snapshot.source().to_path_buf(),

@@ -2,8 +2,9 @@
 //! copied to a new take, and the old take stays as it is.
 
 use crate::Result;
+use crate::messages::{StoredMessage, query_messages};
 use crate::store::Store;
-use crate::takes::{NewTake, Take, TakeKind, parse_message_id};
+use crate::takes::{NewTake, Take, TakeKind, parse_message_id, require_take_exists};
 use recode_core::{MessageId, TakeId};
 use rusqlite::{OptionalExtension, params};
 
@@ -34,5 +35,23 @@ impl Store {
             .child_of(TakeKind::Alt, source.clone(), None);
         new.title = parent.title;
         self.create_take(&new)
+    }
+
+    /// The person's message that began the newest turn with an answer in it, or `None` before the first answer. One that
+    /// arrived in the middle of a turn began none.
+    pub fn last_answered(&self, take: &TakeId) -> Result<Option<StoredMessage>> {
+        self.read(|conn| {
+            require_take_exists(conn, take)?;
+            let found = query_messages(
+                conn,
+                take.as_str(),
+                "SELECT seq, body FROM messages WHERE take_id = ?1 AND role = 'user' \
+                 AND kind IN ('normal', 'line_up') AND seq < \
+                 (SELECT max(seq) FROM messages WHERE take_id = ?1 AND role = 'assistant') \
+                 ORDER BY seq DESC LIMIT 1",
+                [take.as_str()],
+            )?;
+            Ok(found.into_iter().next())
+        })
     }
 }

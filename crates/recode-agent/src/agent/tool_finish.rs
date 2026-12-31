@@ -2,9 +2,56 @@
 
 use crate::*;
 
+/// Why existing files may not be replaced yet.
+pub(crate) struct Unread {
+    /// For the model.
+    pub(crate) text: String,
+    /// `not_read`, or `changed_since_read` when something else changed them meanwhile.
+    code: &'static str,
+}
+
 impl Agent {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn finish_tool_call(
+        &self,
+        run: Option<&RunId>,
+        tools: &mcp::Snapshot,
+        call: ToolCall,
+        output: ToolOutput,
+        took: Took,
+        cancel: &CancellationToken,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<Block, AgentError> {
+        let ended = self.recorder.as_ref();
+        let ended = ended.map(|recorder| {
+            (
+                call.id.clone(),
+                recorder.ended(&call.id, &output, took.times),
+            )
+        });
+        let ms = took.ms;
+        let answer = self
+            .answer_of_call(
+                run,
+                tools,
+                call,
+                output,
+                ms,
+                cancel,
+                on_update,
+                on_observation,
+            )
+            .await;
+        if let Some((call, ended)) = ended {
+            self.record(|recorder| recorder.tool_ended(&call, ended, answer.as_ref().ok()));
+        }
+        answer
+    }
+
+    /// What the model gets as the answer of a call, noted in the journal and shown.
+    #[allow(clippy::too_many_arguments)]
+    async fn answer_of_call(
         &self,
         run: Option<&RunId>,
         tools: &mcp::Snapshot,
@@ -81,8 +128,9 @@ impl Agent {
             duration_ms,
         });
         on_update(Update::ToolResult(&output));
-        if let Some(notice) = self.outside_sandbox.take_notice() {
-            on_update(Update::Notice(&notice));
+        let programs = self.outside_sandbox.take_notice();
+        for notice in programs.iter().chain(&self.folder_network.take_notices()) {
+            on_update(Update::Notice(notice));
         }
         if call.name == "ask_choice"
             && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
@@ -199,6 +247,8 @@ impl Agent {
             self.execution.booth,
             recode_tools::Booth::Auto | recode_tools::Booth::Required
         );
+        let mut kept_in = self.tries_inside_first(call, &facts);
+        facts.outside_sandbox &= !kept_in;
         // A tool can report several paths rather than a single `input.path`. Apply the same
         // swarm restrictions to every prepared read and write before the tool can run.
         if !matches!(self.profile, AgentProfile::Normal)
@@ -254,17 +304,23 @@ impl Agent {
         } else {
             spec
         };
-        let request = GateRequest::new(call, gate_spec, &facts);
+        let offers_network = self.folder_network.is_offered(self.execution.network);
+        let request = GateRequest::new(call, gate_spec, &facts).offers_network(offers_network);
         let refused = self.admit(request, (can_ask, approvals), ask, cancel);
         if let Some(refused) = refused.await? {
             return Ok(BuiltinPrepared::Finish(refused));
         }
+        // The person may have allowed the network instead of what the call asked for.
+        kept_in |= self.folder_network.takes_kept_in(call);
+        facts.outside_sandbox &= !kept_in;
         // Everything in the scratch folder was made during this session.
         if scratch.is_none()
             && let Some(refusal) = self.refusal_until_read(&prepared)
         {
             self.call_runs(call, false);
-            return Ok(BuiltinPrepared::Finish(ToolOutput::error(refusal)));
+            let output = ToolOutput::error(refusal.text);
+            let output = output.with_data(serde_json::json!({"code": refusal.code}));
+            return Ok(BuiltinPrepared::Finish(output));
         }
         let mut options = self.execution.clone();
         if let Some(cancel) = cancel {
@@ -273,6 +329,10 @@ impl Agent {
         // The gate allowed a call that asked to leave the sandbox: the person said yes
         // to this call, or had already allowed its programs.
         options.outside_sandbox_approved = facts.outside_sandbox;
+        options.kept_in_sandbox = kept_in;
+        let network = self.execution.network;
+        options.network = self.folder_network.network_of(call, network);
+        self.note_run_inside(call, &facts);
         // Only tools that may spawn a sandboxed command need credential-store deny lists.
         let needs_command_unreadable = match call.name.as_str() {
             "execute_command" | "write_file" => true,
@@ -485,7 +545,7 @@ impl Agent {
     /// deletes text it did not write out needs every such file read, as the file is now: a read
     /// from before something else changed it would let the call erase a change nobody showed the
     /// model.
-    fn refusal_until_read(&self, prepared: &recode_tools::PreparedCall) -> Option<String> {
+    fn refusal_until_read(&self, prepared: &recode_tools::PreparedCall) -> Option<Unread> {
         let required = prepared.requires_prior_read_paths(|id| {
             self.previewed_reviews
                 .lock()
@@ -495,20 +555,23 @@ impl Agent {
     }
 
     /// Why these existing files may not be replaced yet, if they may not.
-    pub(crate) fn refusal_until_paths_read(&self, required: &[PathBuf]) -> Option<String> {
+    pub(crate) fn refusal_until_paths_read(&self, required: &[PathBuf]) -> Option<Unread> {
         let unread = self.unread_paths(required);
         if !unread.is_empty() {
-            return Some(format!(
+            let text = format!(
                 "Read {} with read_file before editing or overwriting an existing file, then send the same call again; nothing was written.",
                 self.quoted_names(&unread)
-            ));
+            );
+            let code = "not_read";
+            return Some(Unread { text, code });
         }
         let changed = self.changed_since_read(required);
-        (!changed.is_empty()).then(|| {
-            format!(
+        (!changed.is_empty()).then(|| Unread {
+            text: format!(
                 "Read {} again with read_file before overwriting or deleting it: it has changed since you read it. Keep what changed unless you were asked to remove it; nothing was written. If read_file can no longer read it, move it aside with a command first.",
                 self.quoted_names(&changed)
-            )
+            ),
+            code: "changed_since_read",
         })
     }
 

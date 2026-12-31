@@ -1,6 +1,6 @@
 "use strict";
-// 1-Click Executable Behavioral Pins UI (`pins.js`).
-// Turns working UI states and shell checks into zero-boilerplate continuous regression guards.
+// Standing checks: a check of a page or of a command that stays with the project and says after each turn whether it still
+// holds. The server calls one a pin (pins_api.rs).
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -30,7 +30,7 @@
   }
 
   function btn(label, cls, onClick, title) {
-    const b = make("button", cls || "button quiet btn-xs", label);
+    const b = make("button", cls, label);
     b.type = "button";
     if (title) b.title = title;
     if (onClick) b.addEventListener("click", () => onClick(b));
@@ -40,14 +40,7 @@
   function sendRegressionToChat(failures) {
     if (!Array.isArray(failures) || failures.length === 0) return;
     const lines = failures.map((f, i) => `${i + 1}. ${f.title} (${f.target}): ${f.detail || "failed"}`);
-    const promptBox = document.getElementById("prompt");
-    const composer = document.getElementById("composer");
-    if (!promptBox) return;
-    promptBox.value = `Fix the following pinned behavioral regression(s) while keeping all existing features intact:\n\n${lines.join("\n")}`;
-    promptBox.dispatchEvent(new Event("input", { bubbles: true }));
-    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-    if (composer && !busy) composer.requestSubmit();
-    else promptBox.focus();
+    void submitPromptText(`Fix the following pinned behavioral regression(s) while keeping all existing features intact:\n\n${lines.join("\n")}`);
   }
 
   async function pinCurrentState(title = "") {
@@ -62,147 +55,96 @@
     return api("POST", "/api/pins/verify", {});
   }
 
-  function setIco(el, iconName, label, size = 13) {
-    if (typeof globalThis.rcSetIconText === "function") {
-      return globalThis.rcSetIconText(el, iconName, label, size);
-    }
-    el.textContent = label;
-    return el;
+  async function openModal() {
+    const box = partOf("div", "sheet-form", make("p", null, "Loading…"));
+    openSheet("Standing checks", box);
+    const list = make("div", "sheet-form");
+    if (!await drawList(list)) return box.replaceChildren(list);
+    box.replaceChildren(addForm(list), list);
+    startInSheet();
   }
 
-  let modalEl = null;
-  function closeModal() {
-    if (modalEl) { modalEl.remove(); modalEl = null; }
-  }
-
-  async function renderPinsBody(body) {
-    body.replaceChildren(make("div", "rebot-empty", "Loading pinned behavioral guards…"));
-    try {
-      const data = await api("GET", "/api/pins");
-      const pins = Array.isArray(data.pins) ? data.pins : [];
-      body.replaceChildren();
-
-      const topActions = make("div", "ft-nav-btns");
-      const autoPinBtn = btn("Auto-Pin Current UI (index.html)", "button primary btn-xs", async (b) => {
-          b.disabled = true;
-          try {
-            await pinCurrentState();
-            await renderPinsBody(body);
-          } catch (err) {
-            b.textContent = err.message;
-          } finally { b.disabled = false; }
-        });
-      setIco(autoPinBtn, "pin", "Auto-Pin Current UI (index.html)", 13);
-      const reverifyBtn = btn("Re-Verify All Pins", "button secondary btn-xs", async (b) => {
-          b.disabled = true;
-          try {
-            await verifyAll();
-            await renderPinsBody(body);
-          } finally { b.disabled = false; }
-        });
-      setIco(reverifyBtn, "refresh", "Re-Verify All Pins", 13);
-      topActions.append(autoPinBtn, reverifyBtn);
-      body.append(topActions);
-
-      const customForm = make("form", "orb-form-row");
-      const kindSel = make("select", "rebot-input");
-      kindSel.style.maxWidth = "155px";
-      for (const [v, label] of [
-        ["web_dom", "DOM Landmark"],
-        ["shell_cmd", "Shell Check"],
-      ]) {
-        const o = make("option", null, label);
-        o.value = v;
-        kindSel.append(o);
-      }
-      const targetIn = make("input", "rebot-input");
-      targetIn.placeholder = "index.html or test command (e.g. npm test)";
-      const needleIn = make("input", "rebot-input");
-      needleIn.placeholder = "Required text/selector (for DOM)";
-      const addBtn = btn("+ Add Pin", "button quiet btn-xs", null);
-      addBtn.type = "submit";
-      customForm.append(kindSel, targetIn, needleIn, addBtn);
-      customForm.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        if (!targetIn.value.trim()) return;
-        await api("POST", "/api/pins", {
-          auto_capture: kindSel.value === "web_dom" && !needleIn.value.trim(),
-          kind: kindSel.value,
-          target: targetIn.value.trim(),
-          must_contain: needleIn.value.trim() ? [needleIn.value.trim()] : undefined,
-        });
-        await renderPinsBody(body);
+  function addForm(list) {
+    const kind = choiceField([["web_dom", "A page keeps its text"], ["shell_cmd", "A command runs without an error"]]);
+    const page = textField({ value: "index.html" });
+    const text = textField({ value: "", placeholder: "Opening hours" });
+    const command = textField({ value: "", placeholder: "npm test" });
+    const aboutPage = partOf("div", "orch-field-pair", sheetField("Page", page, "A file of this folder."), sheetField("It must have the text", text, "Empty, it is what the page has now."));
+    const aboutCommand = sheetField("Command", command, "It runs on this computer each time, for 15 seconds at most.");
+    const isPage = () => kind.value === "web_dom";
+    const show = () => { aboutPage.hidden = !isPage(); aboutCommand.hidden = isPage(); };
+    kind.addEventListener("change", show);
+    show();
+    return sheetForm([
+      make("p", null, "A check stays with this project. After each turn of the agent you see whether it still holds."),
+      sheetField("What should hold", kind), aboutPage, aboutCommand,
+    ], "Add check", async () => {
+      const target = (isPage() ? page : command).value.trim();
+      if (!target) throw new Error(isPage() ? "Name the page." : "Write the command.");
+      const needle = isPage() ? text.value.trim() : "";
+      await api("POST", "/api/pins", {
+        auto_capture: isPage() && !needle,
+        kind: kind.value,
+        target,
+        must_contain: needle ? [needle] : undefined,
       });
-      body.append(customForm);
+      text.value = "";
+      command.value = "";
+      await drawList(list);
+    });
+  }
 
-      if (pins.length === 0) {
-        body.append(
-          make(
-            "div",
-            "rebot-empty",
-            "No behavioral pins yet. Click 'Auto-Pin Current UI' whenever a feature works so future edits never silently break it.",
-          ),
-        );
-        return;
-      }
-
-      const list = make("div", "rebot-list");
-      for (const p of pins) {
-        const c = make("div", "rebot-card");
-        const top = make("div", "rebot-card-top");
-        const ok = p.last_passed !== false;
-        const badge = make(
-          "span",
-          `wr-pill ${ok ? "is-ok" : "is-bad"}`,
-          p.last_passed === true ? "✓ Intact" : p.last_passed === false ? "✕ Regressed" : "Pinned",
-        );
-        const right = make("div", "ft-nav-btns");
-        if (p.last_passed === false) {
-          const fixB = btn("Fix in Chat", "button primary btn-xs", () => {
-              closeModal();
-              sendRegressionToChat([{ title: p.title, target: p.target, detail: p.last_detail }]);
-            });
-          setIco(fixB, "wrench", "Fix in Chat", 13);
-          right.append(fixB);
+  /** Fills `list` with the checks there are. Says whether they could be read. */
+  async function drawList(list) {
+    try {
+      const { pins } = await api("GET", "/api/pins");
+      const checks = Array.isArray(pins) ? pins : [];
+      const wrong = Object.assign(make("p", "sheet-wrong"), { hidden: true });
+      wrong.setAttribute("role", "status");
+      // Another press waits, and what went wrong is said above the checks.
+      const act = (work) => async (b) => {
+        b.disabled = true;
+        wrong.hidden = true;
+        try {
+          await work();
+          await drawList(list);
+        } catch (error) {
+          wrong.textContent = error.message;
+          wrong.hidden = false;
+        } finally {
+          b.disabled = false;
         }
-        right.append(
-          btn("Remove", "button quiet btn-xs", async () => {
-            await api("DELETE", `/api/pins/${encodeURIComponent(p.id)}`);
-            await renderPinsBody(body);
-          }),
-        );
-        const titleEl = make("strong", null);
-        setIco(titleEl, "pin", p.title, 13);
-        top.append(titleEl, badge, right);
-        const detailText = p.last_detail
-          || (p.must_contain?.length ? `Landmarks: ${p.must_contain.join(", ")}` : p.target);
-        c.append(top, make("div", "rebot-card-meta", detailText));
-        list.append(c);
+      };
+      if (checks.length === 0) {
+        list.replaceChildren(make("p", null, "There are no checks yet. Add one when something works: you will know when a later change breaks it."));
+        return true;
       }
-      body.append(list);
-    } catch (err) {
-      body.replaceChildren(make("div", "rebot-empty", err.message));
+      list.replaceChildren(
+        partOf("div", "sheet-actions", btn("Check all now", "button btn-xs", act(verifyAll))), wrong,
+        partOf("div", "rebot-list", ...checks.map((one) => checkCard(one, act))));
+      return true;
+    } catch (error) {
+      list.replaceChildren(make("p", "sheet-wrong", error.message));
+      return false;
     }
   }
 
-  function openModal() {
-    closeModal();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card orb-modal-card");
-    const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null);
-    setIco(hTitle, "pin", "Behavioral Pins (Zero-Code Regression Guards)", 16);
-    head.append(
-      hTitle,
-      btn("Close", "button quiet btn-xs", closeModal, "Close"),
-    );
-    const body = make("div", "orb-modal-body");
-    card.append(head, body);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
-    document.body.append(wrap);
-    modalEl = wrap;
-    void renderPinsBody(body);
+  function checkCard(one, act) {
+    // The title that the server makes up only repeats what is looked at.
+    const name = one.title && !one.title.includes(one.target) ? one.title : one.kind === "shell_cmd" ? one.target : `The page ${one.target}`;
+    const [state, tone] = one.last_passed === true ? ["Holds", " tone-ok"] : one.last_passed === false ? ["Broken", " tone-bad"] : ["Not looked at yet", ""];
+    const has = one.must_contain?.length ? `It must have: ${one.must_contain.join(", ")}` : one.target;
+    const acts = make("div", "rebot-card-actions");
+    if (one.last_passed === false) {
+      acts.append(btn("Fix", "button btn-xs", () => {
+        closeSheet();
+        sendRegressionToChat([{ title: one.title, target: one.target, detail: one.last_detail }]);
+      }, "Asks the agent in this chat"));
+    }
+    acts.append(btn("Remove", "button btn-xs", act(() => api("DELETE", `/api/pins/${encodeURIComponent(one.id)}`))));
+    return partOf("article", "rebot-card",
+      partOf("div", "rebot-card-top", make("div", "rebot-card-title", name), make("span", `bots-pill${tone}`, state)),
+      make("div", "rebot-card-meta", one.last_detail || has), acts);
   }
 
   globalThis.RecodePins = {

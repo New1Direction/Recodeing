@@ -197,7 +197,7 @@ async fn the_umask_decides_nothing_about_files_and_folders_that_come_back() {
     );
 }
 
-/// Only where `Readme` and `README` are the same file: then going back writes it under both names.
+/// Only where `Readme` and `README` are the same file: then going back gives it the other name.
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_file_with_two_spellings_goes_back_and_forth() {
@@ -216,21 +216,102 @@ async fn a_file_with_two_spellings_goes_back_and_forth() {
     files.iter().for_each(|file| write(file, "two\n"));
 
     let back = plan(&store, &saved.tree, &saved.modes, None).await.unwrap();
+    assert_eq!((back.written(), back.removed(), back.left_alone), (2, 0, 0));
     go(&store, &back).await.unwrap();
-    assert_eq!(files.each_ref().map(|file| read(file)), ["one\n", "one\n"]);
+    let is_back = || {
+        assert_eq!(files.each_ref().map(|file| read(file)), ["one\n", "one\n"]);
+        assert_eq!(names(&project), [".git", "Folder", "Readme", "locked"]);
+    };
+    is_back();
     let copy = &back.before;
     let undo = plan(&store, &copy.tree, &copy.modes, Some(&saved.tree));
     let undo = undo.await.unwrap();
 
-    // Also when it stops at the last step and has to put them back.
-    act(|moment, path| match (moment, path.to_str()) {
-        (Moment::Writing, Some("Readme")) => Err(std::io::ErrorKind::StorageFull.into()),
-        _ => Ok(()),
-    });
-    let error = go(&store, &undo).await.unwrap_err();
-    assert!(matches!(error, SnapshotError::PutBack(_)), "{error}");
-    assert_eq!(files.each_ref().map(|file| read(file)), ["one\n", "one\n"]);
+    // Also when it stops at the last file, or at the last name, and has to put them back.
+    for last in [Moment::Writing, Moment::Naming] {
+        act(move |moment, path| match path.to_str() {
+            Some("README") if moment == last => Err(std::io::ErrorKind::StorageFull.into()),
+            _ => Ok(()),
+        });
+        let error = go(&store, &undo).await.unwrap_err();
+        assert!(matches!(error, SnapshotError::PutBack(_)), "{error}");
+        is_back();
+    }
     act(|_, _| Ok(()));
     go(&store, &undo).await.unwrap();
     assert_eq!(files.each_ref().map(|file| read(file)), ["two\n", "two\n"]);
+    assert_eq!(names(&project), [".git", "FOLDER", "README", "locked"]);
+}
+
+/// Without a repository each file is held by the name that its folder lists.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_file_gets_the_spelling_back_that_it_had() {
+    let (one, two) = ("caf\u{e9}", "cafe\u{301}");
+    for (was, is) in [("Readme", "README"), (one, two), (two, one)] {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        write(&project.join(was), "one\n");
+        set_mode(&project.join(was), 0o600);
+        let store = Store::open_plain(&dir.path().join("data"), &project, None).await;
+        let store = store.unwrap();
+        let saved = save(&store, &[]).await.unwrap();
+        std::fs::rename(project.join(was), project.join(is)).unwrap();
+        for (text, bits) in [("one\n", 0o600), ("one\n", 0o644), ("two\n", 0o644)] {
+            write(&project.join(is), text);
+            set_mode(&project.join(is), bits);
+            let back = plan(&store, &saved.tree, &saved.modes, None).await.unwrap();
+            assert_eq!((back.written(), back.removed(), back.left_alone), (1, 0, 0));
+            let mut paths: Vec<&Path> = back.paths().collect();
+            paths.sort_unstable();
+            let mut both = [Path::new(is), Path::new(was)];
+            both.sort_unstable();
+            assert_eq!(paths, both);
+            go(&store, &back).await.unwrap();
+            assert_eq!(names(&project), [was]);
+            let file = project.join(was);
+            assert_eq!((read(&file).as_str(), mode(&file)), ("one\n", 0o600));
+
+            let copy = &back.before;
+            let undo = plan(&store, &copy.tree, &copy.modes, Some(&saved.tree));
+            go(&store, &undo.await.unwrap()).await.unwrap();
+            assert_eq!(names(&project), [is]);
+            let file = project.join(is);
+            assert_eq!((read(&file).as_str(), mode(&file)), (text, bits));
+        }
+    }
+}
+
+/// A hard link has the number of the file as well, and is a file of its own.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_hard_link_of_a_file_with_two_spellings_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    write(&project.join("Readme"), "one\n");
+    let store = Store::open_plain(&dir.path().join("data"), &project, None).await;
+    let store = store.unwrap();
+    let saved = save(&store, &[]).await.unwrap();
+    std::fs::rename(project.join("Readme"), project.join("README")).unwrap();
+    write(&project.join("README"), "two\n");
+    for link in ["A", "Z"] {
+        std::fs::hard_link(project.join("README"), project.join(link)).unwrap();
+    }
+
+    let back = plan(&store, &saved.tree, &saved.modes, None).await.unwrap();
+    assert_eq!((back.written(), back.removed(), back.left_alone), (1, 0, 2));
+    let paths: std::collections::BTreeSet<&Path> = back.paths().collect();
+    assert_eq!(paths, ["README", "Readme"].map(Path::new).into());
+    go(&store, &back).await.unwrap();
+    let texts = || ["A", "README", "Z"].map(|name| read(&project.join(name)));
+    assert_eq!(names(&project), ["A", "Readme", "Z"]);
+    assert_eq!(texts(), ["two\n", "one\n", "two\n"]);
+
+    let copy = &back.before;
+    let undo = plan(&store, &copy.tree, &copy.modes, Some(&saved.tree));
+    go(&store, &undo.await.unwrap()).await.unwrap();
+    assert_eq!(names(&project), ["A", "README", "Z"]);
+    assert_eq!(texts(), ["two\n", "two\n", "two\n"]);
 }

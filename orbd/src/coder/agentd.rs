@@ -12,37 +12,125 @@ use crate::util::{atomic_write, now_ms};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[cfg(test)]
+mod tests;
 
 fn loop_lock(home: &Path, run: &str) -> PathBuf {
     run_dir(home, run).join("loop.lock")
 }
 
-fn kill_loop(home: &Path, run: &str) {
-    if let Ok(pid) = std::fs::read_to_string(run_dir(home, run).join("loop.pid"))
-        && let Ok(pid) = pid.trim().parse::<i32>()
-        && procs::flock_held(&loop_lock(home, run)).unwrap_or(false)
-    {
-        procs::terminate_session(pid, 2000);
+type LoopSlot = Arc<Mutex<Option<Child>>>;
+
+/// Starting a loop and publishing its terminal state are mutually exclusive for one run.
+/// Other runs can still start or finish while this one waits for its child.
+#[derive(Default)]
+pub(super) struct Loops {
+    runs: Mutex<HashMap<String, LoopSlot>>,
+}
+
+impl Loops {
+    fn slot(&self, run: &str) -> Result<LoopSlot> {
+        let mut runs = self
+            .runs
+            .lock()
+            .map_err(|_| anyhow::anyhow!("loop registry poisoned"))?;
+        Ok(runs.entry(run.to_owned()).or_default().clone())
+    }
+
+    // Collect natural exits without waitpid(-1), which would race Docker commands.
+    fn reap_exited(&self) -> Result<()> {
+        let mut runs = self
+            .runs
+            .lock()
+            .map_err(|_| anyhow::anyhow!("loop registry poisoned"))?;
+        runs.retain(|_, slot| {
+            // A concurrent start or shutdown owns another reference to the slot.
+            let Some(slot) = Arc::get_mut(slot) else {
+                return true;
+            };
+            match slot.get_mut() {
+                Ok(Some(child)) => match child.try_wait() {
+                    Ok(exit) => exit.is_none(),
+                    Err(e) => {
+                        eprintln!("agentd: wait for loop {}: {e}", child.id());
+                        true
+                    }
+                },
+                Ok(None) => false,
+                Err(_) => true,
+            }
+        });
+        Ok(())
     }
 }
 
-fn ensure_loop(home: &Path, run: &str) -> Result<()> {
+/// Wait for this session, including loops adopted after an agentd restart. Keep the
+/// run's slot until publication so a racing reconciliation cannot replace the loop.
+pub(super) fn with_stopped_loop<T>(
+    ctx: &Ctx,
+    run: &str,
+    publish: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let slot = ctx.loops.slot(run)?;
+    let mut child = slot
+        .lock()
+        .map_err(|_| anyhow::anyhow!("loop slot poisoned"))?;
+    let lock = loop_lock(&ctx.home, run);
+    // An unreaped child still owns its PID. After a restart only trust a PID
+    // file while the loop holds the inherited lock, as the file survives exit.
+    let pid = if let Some(owned) = child.as_ref() {
+        owned.id() as i32
+    } else if lock.try_exists()? && procs::try_flock(&lock)?.is_none() {
+        std::fs::read_to_string(run_dir(&ctx.home, run).join("loop.pid"))
+            .with_context(|| format!("cannot identify live loop for run {run}"))?
+            .trim()
+            .parse()
+            .context("invalid loop pid")?
+    } else {
+        return publish();
+    };
+    if pid <= 1 {
+        bail!("invalid loop pid for run {run}");
+    }
+    if !procs::terminate_session(pid, 2000).is_empty() {
+        bail!("loop for run {run} has surviving processes");
+    }
+    if let Some(owned) = child.as_mut() {
+        owned.wait().context("wait for agent loop")?;
+        *child = None;
+    }
+    if procs::try_flock(&lock)?.is_none() {
+        bail!("loop for run {run} still holds its lock");
+    }
+    publish()
+}
+
+fn ensure_loop(ctx: &Ctx, run: &str) -> Result<()> {
+    let home = &ctx.home;
     let h = Host::open(home)?;
     let record = load(&h.conn, run)?;
     if record.engine != "orbd" || record.network != "restricted" {
-        kill_loop(home, run);
+        with_stopped_loop(ctx, run, || Ok(()))?;
         bail!("run is incompatible with the hardened first-party profile");
     }
     crate::host::ensure_orb_isolation(&h.must(&record.orb)?)?;
+    let slot = ctx.loops.slot(run)?;
+    let mut owned = slot
+        .lock()
+        .map_err(|_| anyhow::anyhow!("loop slot poisoned"))?;
+    if owned.is_some() || load(&h.conn, run)?.state != "Running" {
+        return Ok(());
+    }
     std::fs::create_dir_all(run_dir(home, run))?;
     let Some(lock) = procs::try_flock(&loop_lock(home, run))? else {
         return Ok(());
@@ -74,15 +162,11 @@ fn ensure_loop(home: &Path, run: &str) -> Result<()> {
             Ok(())
         });
     }
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .context("spawn agent loop / engine driver (bun)")?;
     let pid = child.id();
-    // Reap only this loop; waitpid(-1) races with concurrent Docker commands.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    drop(lock);
+    *owned = Some(child);
     atomic_write(
         &run_dir(home, run).join("loop.pid"),
         pid.to_string().as_bytes(),
@@ -99,6 +183,7 @@ fn reconcile_once(ctx: &Arc<Ctx>, conn: &Connection, periodic_gc: bool) -> Resul
         eprintln!("agentd: lease lost; exiting");
         std::process::exit(3);
     }
+    ctx.loops.reap_exited()?;
     let mut st = conn.prepare(
         "SELECT id FROM agent_runs WHERE state IN ('Running','AwaitingApproval','Verifying')",
     )?;
@@ -109,10 +194,9 @@ fn reconcile_once(ctx: &Arc<Ctx>, conn: &Connection, periodic_gc: bool) -> Resul
     for id in ids {
         let run = load(conn, &id)?;
         if run.engine != "orbd" || run.network != "restricted" {
-            kill_loop(&ctx.home, &id);
             set_state(
                 conn,
-                ctx.epoch,
+                ctx,
                 &run,
                 "Paused",
                 Some(
@@ -122,38 +206,25 @@ fn reconcile_once(ctx: &Arc<Ctx>, conn: &Connection, periodic_gc: bool) -> Resul
             continue;
         }
         if run.cancel_requested {
-            set_state(
-                conn,
-                ctx.epoch,
-                &run,
-                "Cancelled",
-                Some("cancelled by operator"),
-            )?;
-            kill_loop(&ctx.home, &id);
+            set_state(conn, ctx, &run, "Cancelled", Some("cancelled by operator"))?;
             continue;
         }
         if run.pause_requested {
-            conn.execute(
-                "UPDATE agent_runs SET pause_requested = 0 WHERE id = ?1",
-                [&id],
-            )?;
-            kill_loop(&ctx.home, &id);
-            set_state(conn, ctx.epoch, &run, "Paused", Some("paused by operator"))?;
+            set_state(conn, ctx, &run, "Paused", Some("paused by operator"))?;
             continue;
         }
         if now_ms() > run.deadline_at {
             set_state(
                 conn,
-                ctx.epoch,
+                ctx,
                 &run,
                 "Failed",
                 Some("wall-clock deadline exceeded"),
             )?;
-            kill_loop(&ctx.home, &id);
             continue;
         }
         match run.state.as_str() {
-            "Running" => ensure_loop(&ctx.home, &id)?,
+            "Running" => ensure_loop(ctx, &id)?,
             "Verifying" => spawn_verification(ctx, &id),
             _ => {}
         }
@@ -228,7 +299,7 @@ fn reconcile_once(ctx: &Arc<Ctx>, conn: &Connection, periodic_gc: bool) -> Resul
         .flatten()
     {
         if procs::flock_held(&loop_lock(&ctx.home, &id)).unwrap_or(false) {
-            kill_loop(&ctx.home, &id);
+            with_stopped_loop(ctx, &id, || Ok(()))?;
         }
         // An engine's capability token dies with its run.
         engine::revoke_token(conn, &id)?;
@@ -301,6 +372,7 @@ pub fn agentd(home: &Path) -> Result<()> {
     let ctx = Arc::new(Ctx {
         home: home.to_path_buf(),
         epoch: lease.epoch,
+        loops: Loops::default(),
         verifying: Mutex::new(HashSet::new()),
         pilots: Mutex::new(HashSet::new()),
     });

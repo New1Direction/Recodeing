@@ -2,68 +2,29 @@
    Layout follows the view's own width (container queries), so it works beside the rail, in a
    split pane and on a phone. */
 
-#bots-view {
-  --bots-amber: #fbbf24;
-  --bots-amber-soft: rgba(251, 191, 36, 0.12);
-  --bots-amber-border: rgba(251, 191, 36, 0.36);
-  --bots-violet-border: rgba(165, 180, 252, 0.34);
-  --bots-coral-border: rgba(248, 113, 113, 0.36);
-  --bots-gap: 12px;
-  container: bots / inline-size;
+#bots-view { container: bots / inline-size; }
+
+/* Its columns fill the window and scroll inside. */
+#bots-view:not([hidden]) {
   display: flex;
   flex-direction: column;
-  /* --bots-top is where the view starts on the page, measured by bots.js. */
-  height: calc(100dvh - var(--bots-top, 46px));
-  min-height: 0;
-  min-width: 0;
-  padding: 18px 20px 16px;
-  gap: 14px;
-}
-
-.bots-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
+  padding-bottom: 20px;
+  overflow: hidden;
 }
 
-.bots-head h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 26px;
-  letter-spacing: var(--display-tracking);
-  line-height: 1.1;
-}
+#bots-view > .secondary-head { margin: 0; }
 
-.bots-head p {
-  margin: 6px 0 0;
-  max-width: 62ch;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.bots-head-actions {
+.bots-pills {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .bots-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .bots-pill::before {
@@ -75,11 +36,6 @@
   opacity: 0.85;
 }
 
-.bots-pill.tone-ok { color: var(--mint); border-color: var(--mint-border); background: var(--mint-soft); }
-.bots-pill.tone-bad { color: var(--coral); border-color: var(--bots-coral-border); background: var(--coral-soft); }
-.bots-pill.tone-wait { color: var(--bots-amber); border-color: var(--bots-amber-border); background: var(--bots-amber-soft); }
-.bots-pill.tone-run { color: var(--violet); border-color: var(--bots-violet-border); background: var(--violet-soft); }
-.bots-pill.plain::before { display: none; }
 
 /* Bot chips: the picker when the list column is hidden. */
 .bots-strip {
@@ -113,8 +69,12 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr) minmax(300px, 360px);
-  gap: var(--bots-gap);
+  gap: 12px;
 }
+
+/* Without a bot there is nothing to choose from. */
+.bots-grid.has-no-bots { grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); }
+.bots-grid.has-no-bots .bots-list { display: none; }
 
 .bots-col {
   min-height: 0;
@@ -142,8 +102,6 @@
   padding: 12px 14px 4px;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
@@ -155,7 +113,7 @@
   width: 100%;
   padding: 9px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -173,7 +131,7 @@
   grid-row: span 2;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--r-2);
   display: grid;
   place-items: center;
   font-family: var(--font-display);
@@ -189,7 +147,7 @@
   content: "";
   position: absolute;
   inset: -3px;
-  border-radius: 11px;
+  border-radius: var(--r-3);
   border: 1.5px solid var(--violet);
   animation: bots-pulse 1.6s ease-in-out infinite;
 }
@@ -208,7 +166,7 @@
   font-size: 10px;
   font-weight: 700;
   color: var(--bg);
-  background: var(--bots-amber);
+  background: var(--amber);
 }
 
 /* Chat */
@@ -247,7 +205,7 @@
 .bots-bubble {
   max-width: min(88%, 620px);
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--r-3);
   font-size: var(--body-size);
   line-height: var(--body-leading);
   white-space: pre-wrap;
@@ -260,7 +218,7 @@
   border: 1px solid var(--border);
   color: var(--text);
   padding: 13px 18px;
-  border-radius: 20px 20px 6px 20px;
+  border-radius: 20px 20px var(--r-1) 20px;
 }
 .bots-msg.is-bot .bots-bubble {
   max-width: 100%;
@@ -286,14 +244,14 @@
 .bots-note.tone-ok .bots-note-dot { background: var(--mint); }
 .bots-note.tone-bad .bots-note-dot { background: var(--coral); }
 .bots-note.tone-bad { color: var(--text); }
-.bots-note.tone-wait .bots-note-dot { background: var(--bots-amber); }
+.bots-note.tone-wait .bots-note-dot { background: var(--amber); }
 .bots-note.tone-run .bots-note-dot { background: var(--violet); }
 .bots-note-text { overflow-wrap: anywhere; }
 .bots-note details summary { cursor: pointer; color: var(--text); }
 .bots-note details pre {
   margin: 6px 0 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   background: var(--code-bg);
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -352,8 +310,6 @@
 .bots-tabs {
   display: flex;
   gap: 2px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border-soft);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -364,20 +320,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
 }
 
-.bots-tab:hover { color: var(--text); background: var(--surface-hover); }
-.bots-tab.is-active { color: var(--text); background: var(--card); box-shadow: inset 0 0 0 1px var(--border); }
-.bots-tab-chat { display: none; }
+.bots-tab.bots-tab-chat { display: none; }
 
 .bots-side-body {
   flex: 1;
@@ -393,14 +338,12 @@
   margin: 6px 2px 0;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--dim);
 }
 
 .bots-item {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: var(--card);
   padding: 11px 12px;
   display: flex;
@@ -410,8 +353,8 @@
   line-height: 1.5;
 }
 
-.bots-item.tone-wait { border-color: var(--bots-amber-border); }
-.bots-item.tone-bad { border-color: var(--bots-coral-border); }
+.bots-item.tone-wait { border-color: var(--amber-border); }
+.bots-item.tone-bad { border-color: var(--coral-border); }
 .bots-item.is-muted { opacity: 0.62; }
 .bots-item-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .bots-item-title { font-weight: 650; font-size: 13px; overflow-wrap: anywhere; }
@@ -429,7 +372,7 @@
   gap: 4px;
   height: 20px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--r-1);
   background: var(--code-bg);
   color: var(--muted);
   font-size: 11px;
@@ -441,54 +384,40 @@
 .bots-flag a { color: inherit; }
 
 .bots-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.bots-actions .button { height: 28px; min-height: 28px; padding: 0 10px; font-size: 11.5px; }
-.button.bots-danger { background: var(--coral-soft); color: var(--coral); border-color: var(--bots-coral-border); }
+.bots-actions a.button { text-decoration: none; }
+.bots-item-top > .bots-actions { flex: 0 0 auto; }
 
 .bots-meter { height: 6px; border-radius: 999px; background: var(--code-bg); overflow: hidden; }
 .bots-meter span { display: block; height: 100%; border-radius: inherit; background: var(--mint); transition: width 0.3s ease; }
-.bots-meter.tone-wait span { background: var(--bots-amber); }
+.bots-meter.tone-wait span { background: var(--amber); }
 .bots-meter.tone-bad span { background: var(--coral); }
 
 .bots-item > .bots-link { align-self: flex-start; }
 .bots-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bots-link { border: 0; padding: 0; background: none; color: var(--violet); font: inherit; font-size: 11.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
-/* Forms */
-.bots-form { display: flex; flex-direction: column; gap: 10px; }
-.bots-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.bots-field > span { font-weight: 600; color: var(--text); }
-.bots-field small { color: var(--dim); font-size: 11px; }
-.bots-field input,
-.bots-field textarea,
-.bots-field select,
-.bots-form > textarea,
-.bots-inline textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 12.5px;
-}
-
-.bots-field textarea,
-.bots-form > textarea,
-.bots-inline textarea { resize: vertical; min-height: 56px; line-height: 1.45; }
-.bots-field input:focus,
-.bots-form > textarea:focus,
-.bots-field textarea:focus,
-.bots-field select:focus,
-.bots-inline textarea:focus { outline: none; border-color: var(--mint-border); }
-.bots-mono { font-family: var(--font-mono) !important; }
-.bots-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* Forms in the panel: the fields and the button of a sheet, in a narrow column. */
+.bots-side textarea { width: 100%; }
+.bots-side .orch-field small { color: var(--dim); font-size: 11px; line-height: 1.45; }
+.bots-side .sheet-actions { align-items: center; justify-content: flex-start; }
+.bots-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px; align-items: end; }
 .bots-inline { display: flex; flex-direction: column; gap: 6px; }
-.bots-error { color: var(--coral); font-size: 12px; min-height: 0; }
+.bots-mono { font-family: var(--font-mono); }
+.bots-error,
+.bots-side .sheet-wrong { margin: 0; color: var(--coral); font-size: 12px; overflow-wrap: anywhere; }
 .bots-error:empty { display: none; }
+.bots-chat > .bots-error { padding: 6px 16px; }
 .bots-ok { color: var(--mint); font-size: 12px; }
 .bots-ok:empty { display: none; }
+
+/* Settings: groups, one under the other. */
+.bots-settings .orch-config-card { padding: 16px 0; }
+.bots-settings > .orch-config-card:first-child { padding-top: 0; }
+.bots-settings > form { gap: 0; border-top: 1px solid var(--border-soft); }
+.bots-settings > form > .sheet-wrong { margin-bottom: 10px; }
+.bots-settings > form > .sheet-actions { padding-bottom: 16px; }
+.bots-list-of { display: grid; gap: 8px; }
+.bots-list-of:empty { display: none; }
 
 /* Empty and off states */
 .bots-empty {
@@ -501,43 +430,10 @@
   line-height: 1.55;
 }
 
-.bots-empty h3 { margin: 0 0 6px; color: var(--text); font-size: 16px; }
-.bots-empty .button { margin-top: 14px; }
-
-/* Sheet: new bot and artifact viewer */
-.bots-sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(5, 6, 9, 0.62);
-  backdrop-filter: blur(6px);
-}
-
-.bots-sheet-card {
-  width: min(620px, 100%);
-  max-height: min(86dvh, 900px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  animation: bots-rise 0.2s ease-out both;
-}
-
-.bots-sheet-card.is-wide { width: min(980px, 100%); }
-.bots-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); }
-.bots-sheet-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
-.bots-sheet-body { padding: 16px; overflow: auto; }
-
 .bots-code {
   margin: 0;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   background: var(--bg);
   border: 1px solid var(--border-soft);
   font-family: var(--font-mono);
@@ -552,15 +448,15 @@
 .bots-code .d-del { color: var(--coral); }
 .bots-code .d-hunk { color: var(--violet); }
 .bots-code .d-file { color: var(--text); font-weight: 700; }
+/* What a file has in it scrolls under the name of its sheet. */
+.sheet .bots-code { max-height: 64dvh; }
 
 @keyframes bots-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes bots-rise { from { opacity: 0; transform: translateY(10px) scale(0.99); } to { opacity: 1; transform: none; } }
 @keyframes bots-dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 @keyframes bots-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .bots-feed > li,
-  .bots-sheet-card { animation: none; }
+  .bots-feed > li { animation: none; }
   .bots-typing-dots span,
   .bots-avatar.is-thinking::after { animation: none; }
   .bots-feed { scroll-behavior: auto; }
@@ -577,41 +473,25 @@
 @container bots (max-width: 719px) {
   .bots-grid { display: flex; flex-direction: column; }
   .bots-side { order: -1; flex: 0 0 auto; }
-  .bots-tab-chat { display: inline-flex; }
+  .bots-tab.bots-tab-chat { display: inline-flex; }
   .bots-grid[data-pane="chat"] .bots-side { border: 0; background: none; }
   .bots-grid[data-pane="chat"] .bots-side-body { display: none; }
-  .bots-grid[data-pane="chat"] .bots-tab.is-active:not(.bots-tab-chat) { background: transparent; box-shadow: none; color: var(--muted); }
-  .bots-grid[data-pane="side"] .bots-tab-chat { background: transparent; box-shadow: none; color: var(--muted); }
+
   .bots-grid[data-pane="chat"] .bots-chat { flex: 1; }
   .bots-grid[data-pane="side"] .bots-chat { display: none; }
   .bots-grid[data-pane="side"] .bots-side { flex: 1; min-height: 0; }
-  .bots-tab { flex: 0 0 auto; padding: 0 8px; gap: 4px; }
+  .bots-tab { flex: 0 0 auto; gap: 4px; }
   .bots-row { grid-template-columns: minmax(0, 1fr); }
-  .bots-head { flex-wrap: nowrap; align-items: center; }
-  .bots-head h1 { font-size: 22px; }
-  .bots-head p,
   .bots-pills { display: none; }
 }
 
-@media (max-width: 780px) {
-  #bots-view { padding: 10px; }
-  .bots-sheet { padding: 0; place-items: stretch; }
-  .bots-sheet-card { width: 100%; max-height: 100dvh; border-radius: 0; }
-}
+/* What was remembered before, folded away. */
+.bots-side-body > details > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.bots-side-body > details > .bots-item { margin-top: 8px; }
 
-/* Memory evidence sheet */
-.bots-evidence { display: grid; gap: 8px; margin-top: 12px; }
-
-
-/* Cloud Control Room: Rebot Home, Live Portals, Always-On Boxes, Satellites, Voice */
+/* Cloud: what waits, preview links, apps that stay on, and Macs for builds. */
 .bots-cloud-view { display: flex; flex-direction: column; gap: 14px; }
 .bots-cloud-sec { display: flex; flex-direction: column; gap: 8px; }
-.bots-puck-form { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.bots-voice-btn.is-listening {
-  background: var(--danger, #dc2626);
-  color: #fff;
-  border-color: transparent;
-}
 
 /* No project yet (the demo): Bots stays in the rail, greyed, and its view says how to start. */
 .rail-item.is-unavailable { opacity: 0.45; }

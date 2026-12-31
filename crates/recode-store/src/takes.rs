@@ -370,7 +370,7 @@ pub(crate) fn read_take_row(row: &Row<'_>) -> rusqlite::Result<TakeRow> {
             cache_write: row.get(21)?,
             reasoning: row.get(22)?,
             // Not stored: the cost already holds what searches cost.
-            web_searches: None,
+            ..Usage::default()
         },
         known_cost_micro_usd: row.get(23)?,
         unpriced_calls: row.get(24)?,
@@ -794,7 +794,7 @@ impl Store {
                             cache_read: row.get(2)?,
                             cache_write: row.get(3)?,
                             reasoning: row.get(4)?,
-                            web_searches: None,
+                            ..Usage::default()
                         },
                         known_cost_micro_usd: row.get(5)?,
                         unpriced_calls: row.get(6)?,
@@ -980,36 +980,7 @@ impl Store {
                 totals: Totals::default(),
             };
             insert_take(tx, &take)?;
-            tx.execute(
-                "INSERT INTO messages (take_id, seq, id, role, kind, created_ms, body) \
-                 SELECT ?1, seq, id, role, kind, created_ms, body FROM messages \
-                 WHERE take_id = ?2 AND seq <= ?3 ORDER BY seq",
-                params![take.id.as_str(), source.as_str(), upto_seq],
-            )?;
-            tx.execute(
-                "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
-                   before_tokens, after_tokens) \
-                 SELECT ?1, n, from_seq, summary_seq, created_ms, before_tokens, after_tokens \
-                 FROM bounces WHERE take_id = ?2 AND summary_seq <= ?3 ORDER BY n",
-                params![take.id.as_str(), source.as_str(), upto_seq],
-            )?;
-            // The index entries are copied as they are: the same text the caller gave for the
-            // original message, never text derived again from the stored body.
-            let indexed: Vec<(u64, String)> = {
-                let mut statement = tx.prepare(
-                    "SELECT d.seq, search.body FROM search_docs d \
-                     JOIN search ON search.rowid = d.id \
-                     WHERE d.take_id = ?1 AND d.seq BETWEEN 1 AND ?2 ORDER BY d.seq",
-                )?;
-                statement
-                    .query_map(params![source.as_str(), upto_seq], |row| {
-                        Ok((row.get(0)?, row.get(1)?))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?
-            };
-            for (seq, text) in indexed {
-                index_put(tx, take.id.as_str(), seq, "", &text)?;
-            }
+            crate::branch::copy_history(tx, source, &take.id, upto_seq)?;
             Ok(take)
         })
     }

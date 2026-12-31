@@ -70,7 +70,7 @@ command-line tool; Recodeing runs the tool and never reads its credentials.
 
 | You have | Start with |
 | --- | --- |
-| An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-5`) |
+| An Anthropic key | `recode` (the model defaults to `claude-sonnet-5-6`) |
 | An OpenAI key | `recode --provider openai --model MODEL` |
 | A Gemini key | `recode --provider gemini` (the model defaults to `gemini-4-hydrogen`) |
 | An OpenRouter key | `recode --provider openrouter --model PROVIDER/MODEL` |
@@ -139,7 +139,7 @@ git branch -D try-recodeing
 
 `git stash drop` deletes the set-aside copy once you are sure.
 
-Prefer a visual window, full-stack **✨ New App** builder, **remote agents**, or **📱 QR Phone Pairing**? Open `Recodeing.app` on macOS or run `recode desktop` in your project folder — see [App Studio, remote agents & Phone](STUDIO_AND_CLOUD.md).
+Prefer a visual window, full-stack **New app** builder, **remote agents**, or **Connect a phone**? Open `Recodeing.app` on macOS or run `recode desktop` in your project folder — see [App Studio, remote agents & Phone](STUDIO_AND_CLOUD.md).
 
 ## 5. Tell us how it went
 

@@ -124,14 +124,14 @@ function lastLine() {
 /** Whether what the agent says now was said before the message went out. A chat that was opened again counts anew. */
 const isOlder = ({ after }) => after?.chatId === chatId && seen <= after.seen;
 
-/** The agent took the message that says `text`. False when none like that waits: it is drawn as a new one then. */
+/** The agent took the message that says `text`: its row. `null` when none like that waits: it is drawn as a new one then. */
 function takeWaiting(text, delivery) {
   // One that the server has goes before one that says the same and may never have arrived.
   const message = waiting.find((one) => isMadeOf(text, one.sent)) ?? waiting.find((one) => isMadeOf(text, one.out) && !isOlder(one));
-  if (!message) return false;
+  if (!message) return null;
   waiting = waiting.filter((other) => other !== message);
   const { row } = message;
-  if (!row?.isConnected) return false;
+  if (!row?.isConnected) return null;
   settleActivity();
   row.classList.remove("is-waiting");
   row.querySelector(".entry-tag").textContent = delivery === "punch_in" ? "steering" : "task";
@@ -143,7 +143,7 @@ function takeWaiting(text, delivery) {
     end.classList.add("was-here");
     row.after(end);
   }
-  return true;
+  return row;
 }
 
 /** Puts `messages` back into the box, in their order. The agent did not get them. */

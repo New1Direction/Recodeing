@@ -45,7 +45,6 @@ use recode_press::{Press, PressError, PressingId, csp, files, serve};
 use recode_store::{
     ModelSpendSnapshot, StoreMonitorSnapshot, first_messages, model_spend, monitor_snapshot,
 };
-use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -520,7 +519,7 @@ fn name_the_untitled(
 }
 
 fn first_words(text: &str) -> Option<String> {
-    let text = redact_string(text).0;
+    let text = crate::history_api::start_for_a_list(text);
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let mut words: String = line.chars().take(MAX_FIRST_WORDS).collect();
     if line.chars().count() > MAX_FIRST_WORDS {

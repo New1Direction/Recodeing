@@ -11,6 +11,9 @@ const flow = require("../ui/swarms-flow.js");
 const COMMANDS_JS = path.join(__dirname, "..", "ui", "commands.js");
 const SWARMS_JS = path.join(__dirname, "..", "ui", "swarms.js");
 
+// The page's own script knows which models make a pair.
+vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../ui/dashboard/08-model-lists.js"), "utf8").replace(/^(?:document|window)\.addEventListener.*$/gm, ""));
+
 function runCommands() {
   const ctx = { globalThis: {} };
   vm.createContext(ctx);
@@ -93,7 +96,7 @@ test("aggregateMentions counts pair weights and waiting status", () => {
   assert.equal(edge.waiting, true);
 });
 
-test("cross-provider model encoding and Opus 5.5 + Gemini 4 Neon detection", () => {
+test("cross-provider model encoding, and which two models make a pair", () => {
   assert.equal(swarms.encodeProviderModel("gemini", "gemini-4-neon"), "gemini::gemini-4-neon");
   assert.deepEqual(swarms.parseProviderModel("gemini::gemini-4-neon"), {
     provider: "gemini",
@@ -126,6 +129,14 @@ test("cross-provider model encoding and Opus 5.5 + Gemini 4 Neon detection", () 
   assert.equal(planPair.opus.provider, "claude-agent");
   assert.equal(planPair.neon.provider, "gemini-agent");
   assert.equal(planPair.neon.model, "gemini-4-neon");
+
+  // The newest one is taken, whatever its number is.
+  const newer = swarms.detectFrontierPair([
+    { provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { provider: "claude-agent", model: "opus", label: "Opus 5.6" },
+    { provider: "gemini", model: "gemini-4-neon", label: "Gemini 4 Neon" },
+  ]);
+  assert.deepEqual([newer.opus.provider, newer.opus.name, newer.neon.name], ["claude-agent", "Opus 5.6", "Gemini 4 Neon"]);
 
   assert.equal(
     swarms.detectFrontierPair([{ provider: "anthropic", model: "claude-opus-5-5" }]),

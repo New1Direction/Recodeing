@@ -5,6 +5,7 @@
 
 mod common;
 
+mod branch;
 mod claims;
 mod compaction;
 mod durability;
@@ -13,6 +14,7 @@ mod journal;
 mod markdown;
 mod messages;
 mod open;
+mod pages;
 mod recovery;
 mod reel;
 mod review;

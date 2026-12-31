@@ -180,19 +180,6 @@ pub(crate) fn project_matches_canonical(
     false
 }
 
-/// The newest `limit` conversations of the project in `target`, which is canonical. Folders are
-/// compared as the file system resolves them.
-pub(crate) fn takes_of_project(
-    store: &recode_store::Store,
-    target: &Path,
-    limit: usize,
-) -> recode_store::Result<Vec<recode_store::Take>> {
-    let mut seen_paths = std::collections::HashMap::new();
-    store.saved_conversations(limit, |take| {
-        project_matches_canonical(&take.project_root, &take.cwd, target, &mut seen_paths)
-    })
-}
-
 /// Cache `extract_receipt(messages).verified_pass` per `(take_id, updated_ms)` so polling
 /// `GET /api/traces/vault` never deserializes 500 unchanged conversation histories on every tick.
 pub(crate) fn cached_take_verified_pass(
@@ -335,39 +322,5 @@ mod tests {
             let created = handle.join().unwrap().unwrap();
             assert_eq!(created, root.join("recode-orbs/nested"));
         }
-    }
-
-    #[test]
-    fn a_projects_conversations_are_found_behind_any_number_of_others() {
-        let (temp, root, _outside) = project();
-        let root = root.canonicalize().unwrap();
-        let link = temp.path().join("link");
-        symlink(&root, &link).unwrap();
-        let store = recode_store::Store::open(temp.path().join("recode.db")).unwrap();
-        let add = |folder: &Path| {
-            let folder = folder.display().to_string();
-            let model = recode_core::ModelRef::new("anthropic", "test-model");
-            let take = recode_store::NewTake::new(&folder, &folder, Default::default(), model);
-            let id = store.create_take(&take).unwrap().id;
-            let message = recode_core::Message::user("hello");
-            store.append_message(&id, &message).unwrap();
-            id
-        };
-        // The first two reads of the listing find only the newest one.
-        let mut own = vec![add(&root)];
-        // Those of the same millisecond have no order.
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        own.push(add(&link));
-        for _ in 0..2_600 {
-            add(Path::new("/elsewhere"));
-        }
-        own.push(add(&root));
-        own.reverse();
-        let found = |limit| -> Vec<_> {
-            let takes = takes_of_project(&store, &root, limit).unwrap();
-            takes.into_iter().map(|take| take.id).collect()
-        };
-        assert_eq!(found(50), own);
-        assert_eq!(found(2), own[..2]);
     }
 }

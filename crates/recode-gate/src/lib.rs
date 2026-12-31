@@ -18,6 +18,7 @@
 //! | [`gate`] | The pipeline, its inputs and outputs, the posture report |
 //! | [`paths`] | Path normalization and containment |
 //! | [`guarded`] | The guarded-file list |
+//! | [`home_folder`] | What stays as it is when the project is the home folder |
 //! | [`shell`] | A reader for shell command lines |
 //! | [`command`] | The command guard: classes and findings |
 //! | [`rules`] | Rules from settings |
@@ -59,6 +60,7 @@ pub mod end_signals;
 pub mod error;
 pub mod gate;
 pub mod guarded;
+pub mod home_folder;
 pub mod hooks;
 pub mod outside_sandbox;
 pub mod paths;
@@ -84,7 +86,9 @@ pub use gate::{
 };
 pub use guarded::{GuardDirs, GuardHit, GuardedSet};
 pub use hooks::{HookBlock, HookEvent, HookOutcome, HookReply, HookRun, HookScene, HookSet};
-pub use outside_sandbox::{option_allow_outside_sandbox, outside_sandbox_option_program};
+pub use outside_sandbox::{
+    OPTION_ALLOW_NETWORK, option_allow_outside_sandbox, outside_sandbox_option_program,
+};
 pub use paths::NormalPath;
 pub use question::AskKind;
 pub use record::{GateRecord, RecordOutcome};

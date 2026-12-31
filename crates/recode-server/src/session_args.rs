@@ -54,10 +54,10 @@ pub(crate) fn build_live_args_with_flags(
     let no_push = no_push || (asks_first && level == Some("full_auto"));
     let gate_mode = if asks_first { Some("ask") } else { gate_mode };
     let is_full_auto = gate_mode == Some("full_auto");
-    // Full Access means what the page says: no questions and no sandbox. The gate alone would
+    // Full access means what the page says: no questions and no sandbox. The gate alone would
     // leave the chat's commands confined with the network off, whatever level was chosen.
     let is_full_access = gate_mode == Some("free");
-    // The dashboard starts without the sandbox in Full Access only, so a safer level brings it back.
+    // The dashboard starts without the sandbox in Full access only, so a safer level brings it back.
     let sandbox_returns = gate_mode.is_some()
         && !is_full_auto
         && !is_full_access

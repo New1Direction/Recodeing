@@ -10,7 +10,11 @@ use recode_core::{Block, Effort, Message, Question, QuestionKind, Role};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LocalPicker {
-    Model,
+    /// What was typed to search, and the rows that match it, as places in the whole list.
+    Model {
+        typed: String,
+        shown: Vec<usize>,
+    },
     Effort,
     Resume(Vec<TuiTakeOption>),
     Rewind(Vec<TuiRewindPoint>),
@@ -28,8 +32,9 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/effort", "Pick or set reasoning effort (auto|low..max)"),
     (
         "/access",
-        "What the agent may do without asking (ask | project | full)",
+        "What the agent may do without asking (ask | project | full | network on|off)",
     ),
+    ("/perm", "The same as /access"),
     (
         "/until",
         "Keep rolling until check passes (/until <cmd> | off)",
@@ -47,7 +52,10 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/status", "Show session mode, model & tokens"),
     ("/cost", "Show session token usage"),
     ("/mode", "Switch quick, standard, thorough, or plan"),
-    ("/pair", "Show SOTA pairing (opus+neon | neon+opus)"),
+    (
+        "/pair",
+        "Show the lead and helper pair (opus+neon | neon+opus)",
+    ),
     ("/brief", "Run PR brief review of current diff"),
     ("/thinking", "Toggle thinking display"),
     ("/steps", "Show or fold the agent's steps (Ctrl-O)"),
@@ -159,18 +167,14 @@ fn parse_until_arg(raw: &str) -> Result<Option<TuiUntilSpec>, String> {
 }
 
 impl AppState {
-    pub fn set_available_models(&mut self, models: Vec<TuiModelOption>) {
-        self.available_models = models;
-    }
-
     pub fn is_model_picker_open(&self) -> bool {
-        matches!(self.local_picker, Some(LocalPicker::Model)) && self.modal.is_some()
+        matches!(self.local_picker, Some(LocalPicker::Model { .. })) && self.modal.is_some()
     }
 
     pub(crate) fn local_picker_title(&self) -> Option<&'static str> {
         self.modal.as_ref()?;
         match self.local_picker {
-            Some(LocalPicker::Model) => Some(" Switch model "),
+            Some(LocalPicker::Model { .. }) => Some(" Switch model "),
             Some(LocalPicker::Effort) => Some(" Reasoning effort "),
             Some(LocalPicker::Resume(_)) => Some(" Resume conversation "),
             Some(LocalPicker::Rewind(_)) => Some(" Go back "),
@@ -182,11 +186,12 @@ impl AppState {
         self.status.provider = provider.to_owned();
         self.status.model = model.to_owned();
         if !self
-            .available_models
+            .models
+            .rows
             .iter()
             .any(|m| m.provider == provider && m.model == model)
         {
-            self.available_models.push(TuiModelOption {
+            self.models.rows.push(TuiModelOption {
                 provider: provider.to_owned(),
                 model: model.to_owned(),
                 label: format!("{provider} / {model}"),
@@ -342,6 +347,9 @@ impl AppState {
             self.local_picker = None;
             return UiAction::None;
         }
+        if self.search_models(key) {
+            return UiAction::None;
+        }
         let Some(modal) = &mut self.modal else {
             self.local_picker = None;
             return UiAction::None;
@@ -364,6 +372,8 @@ impl AppState {
                 }
                 UiAction::None
             }
+            // A search that found nothing has nothing to pick.
+            KeyCode::Enter if len == 0 => UiAction::None,
             KeyCode::Enter => {
                 let idx = modal.selected;
                 self.finish_local_picker_choice(idx)
@@ -399,9 +409,9 @@ impl AppState {
             return UiAction::None;
         };
         match kind {
-            LocalPicker::Model => self
-                .available_models
+            LocalPicker::Model { shown, .. } => shown
                 .get(idx)
+                .and_then(|place| self.models.rows.get(*place))
                 .map(|opt| UiAction::SwitchModel(format!("{}/{}", opt.provider, opt.model)))
                 .unwrap_or(UiAction::None),
             LocalPicker::Effort => EFFORT_CHOICES
@@ -456,8 +466,12 @@ impl AppState {
             return Some(self.rewind_slash(&trimmed["/rewind".len()..]));
         }
 
-        if trimmed == "/access" || trimmed.starts_with("/access ") {
-            return Some(self.access_slash(&trimmed["/access".len()..]));
+        for name in ["/access", "/perm"] {
+            if let Some(rest) = trimmed.strip_prefix(name)
+                && (rest.is_empty() || rest.starts_with(' '))
+            {
+                return Some(self.access_slash(rest));
+            }
         }
 
         if trimmed == "/effort" || trimmed.starts_with("/effort ") {
@@ -552,7 +566,7 @@ impl AppState {
             let arg = trimmed.strip_prefix("/pair").unwrap_or("").trim();
             let note = if arg.is_empty() {
                 format!(
-                    "Active model: {} / {} (mode={}). Launch cross-provider SOTA pairing with `recode --pair opus+neon` or `recode --pair neon+opus`.",
+                    "Active model: {} / {} (mode={}). Start with two models that work together with `recode --pair opus+neon` or `recode --pair neon+opus`.",
                     self.status.provider, self.status.model, self.status.mode
                 )
             } else {
@@ -563,7 +577,7 @@ impl AppState {
                     ""
                 };
                 format!(
-                    "SOTA pairing preset `{arg}` applies at launch: restart with `recode --pair {arg}`{elsewhere}."
+                    "The pair `{arg}` applies at launch: restart with `recode --pair {arg}`{elsewhere}."
                 )
             };
             self.push_notice(&note, false);
@@ -722,7 +736,8 @@ impl AppState {
         if !arg.is_empty() {
             return UiAction::SwitchModel(arg.to_owned());
         }
-        if self.available_models.is_empty() {
+        self.read_models();
+        if self.models.rows.is_empty() {
             self.push_notice(
                 &format!(
                     "Active model: {} / {}. Switch directly with `/model <provider>/<model>` (e.g. `/model claude-agent/opus`, `/model gemini-agent/gemini-2.5-pro`, or `/model chatgpt/gpt-5.4`).",
@@ -734,49 +749,7 @@ impl AppState {
             return UiAction::None;
         }
 
-        let mut selected = 0usize;
-        let options: Vec<String> = self
-            .available_models
-            .iter()
-            .enumerate()
-            .map(|(idx, opt)| {
-                let is_active =
-                    opt.provider == self.status.provider && opt.model == self.status.model;
-                if is_active {
-                    selected = idx;
-                }
-                let active_tag = if is_active { " · active" } else { "" };
-                if opt.label.is_empty()
-                    || opt.label == opt.model
-                    || opt.label == format!("{} / {}", opt.provider, opt.model)
-                {
-                    format!("{} / {}{active_tag}", opt.provider, opt.model)
-                } else {
-                    format!(
-                        "{}  ({} / {}){active_tag}",
-                        opt.label, opt.provider, opt.model
-                    )
-                }
-            })
-            .collect();
-
-        self.modal = Some(ModalPrompt {
-            question: Question {
-                kind: QuestionKind::Choice,
-                title: format!(
-                    "Switch model (active: {} / {})",
-                    self.status.provider, self.status.model
-                ),
-                detail: Some(
-                    "Use Up/Down (or 1-9) and Enter to switch, Esc to cancel, or type `/model <provider>/<model>`."
-                        .to_owned(),
-                ),
-                options,
-                allow_other: false,
-            },
-            selected,
-        });
-        self.local_picker = Some(LocalPicker::Model);
+        self.show_models(String::new(), None);
         UiAction::None
     }
 }

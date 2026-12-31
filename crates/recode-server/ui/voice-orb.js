@@ -1,27 +1,31 @@
+"use strict";
+// Voice, sharing and notifications: one sheet with a page for each. What is said goes into the open chat, links let others
+// read this chat or write in it, and the last page is for the windows of this Mac that an agent may see.
 (() => {
   if (window.RecodeRoamVoice) return;
 
-  let modalEl = null;
-  let orbState = 'idle'; // idle | hearing | thinking | speaking
+  // The page "Voice" while it is in sight: its button and its two texts.
+  let view = null;
+  let orbState = "idle"; // idle | hearing | thinking | speaking
   let recognition = null;
   let wakeLock = null;
   let currentAudio = null;
   let currentAudioUrl = null;
 
   function token() {
-    try { return sessionStorage.getItem('recode-session-token') || ''; } catch { return ''; }
+    try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
   }
 
   function authHeaders(isWrite) {
     const h = {};
     const t = token();
-    if (t) h['Authorization'] = `Bearer ${t}`;
-    if (isWrite) h['Content-Type'] = 'application/json';
+    if (t) h["Authorization"] = `Bearer ${t}`;
+    if (isWrite) h["Content-Type"] = "application/json";
     return h;
   }
 
-  async function api(path, method = 'GET', body = null) {
-    const opts = { method, credentials: 'same-origin', headers: authHeaders(method !== 'GET') };
+  async function api(path, method = "GET", body = null) {
+    const opts = { method, credentials: "same-origin", headers: authHeaders(method !== "GET") };
     if (body !== null) opts.body = JSON.stringify(body);
     const res = await fetch(path, opts);
     const data = await res.json().catch(() => ({}));
@@ -31,46 +35,53 @@
 
   function ensureStylesheet() {
     if (document.querySelector('link[href="/voice-orb.css"]')) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = '/voice-orb.css';
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/voice-orb.css";
     document.head.appendChild(link);
   }
 
   async function registerLivePwa() {
-    if (!('serviceWorker' in navigator)) return;
-    const isSecure = location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    if (!("serviceWorker" in navigator)) return;
+    const isSecure = location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost";
     if (!isSecure) return;
     try {
-      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.register("/sw.js", { scope: "/" });
     } catch {}
   }
 
+  /** A text that another app shared with this one is added to what is in the message box, once. */
   function handleShareTargetParams() {
     const params = new URLSearchParams(location.search);
-    const shared = [params.get('shared_title'), params.get('shared_text'), params.get('shared_url')]
-      .filter(Boolean)
-      .join('\n');
-    if (!shared) return;
-    const promptEl = document.getElementById('prompt');
-    if (promptEl && !promptEl.value) {
-      promptEl.value = shared;
-      promptEl.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    const names = ["shared_title", "shared_text", "shared_url"];
+    const shared = names.map((name) => params.get(name)).filter(Boolean).join("\n");
+    const box = document.getElementById("prompt");
+    if (!shared || !box) return;
+    box.value = [box.value, shared].filter((part) => part.trim()).join("\n\n");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const name of names) params.delete(name);
+    const rest = params.toString();
+    history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
   }
 
-  function setOrbState(next) {
+  // ---- talk ---------------------------------------------------------------------------------------------------------
+
+  /** What a press does in each state, and what stands below the button. */
+  const STATES = {
+    idle: ["Talk", "Press the circle and say what should be done. It is sent to this chat."],
+    hearing: ["Stop listening", "Listening. Press again when you are done."],
+    thinking: ["Sending", "Sending…"],
+    speaking: ["Interrupt", "Reading aloud. Press to answer."],
+  };
+
+  function setOrbState(next, said = "") {
     orbState = next;
-    const orb = modalEl?.querySelector('#rc-voice-orb');
-    const lbl = modalEl?.querySelector('#rc-voice-label');
-    if (orb) orb.className = `rc-voice-orb is-${next}`;
-    if (lbl) {
-      lbl.textContent =
-        next === 'hearing' ? 'Listening… (tap to stop or barge in)'
-        : next === 'thinking' ? 'Sending to Recodeing…'
-        : next === 'speaking' ? 'Speaking… (tap to barge in)'
-        : 'Tap Orb to speak hands-free';
-    }
+    if (!view) return;
+    const [name, about] = STATES[next];
+    view.orb.className = `rc-voice-orb is-${next}`;
+    view.orb.setAttribute("aria-label", name);
+    view.orb.title = name;
+    view.label.textContent = said || about;
   }
 
   function stopSpeaking() {
@@ -93,15 +104,15 @@
   }
 
   function urlBase64ToUint8Array(b64url) {
-    const pad = '='.repeat((4 - (b64url.length % 4)) % 4);
-    const b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const pad = "=".repeat((4 - (b64url.length % 4)) % 4);
+    const b64 = (b64url + pad).replace(/-/g, "+").replace(/_/g, "/");
     return base64ToBytes(b64);
   }
 
   async function acquireWakeLock() {
     try {
       if (navigator.wakeLock && !wakeLock) {
-        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock = await navigator.wakeLock.request("screen");
       }
     } catch {}
   }
@@ -118,7 +129,7 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
         const ctx = new AC();
-        if (ctx.state === 'suspended') void ctx.resume();
+        if (ctx.state === "suspended") void ctx.resume();
         void ctx.close();
       }
     } catch {}
@@ -127,11 +138,11 @@
   async function speakText(text) {
     if (!text) return;
     stopSpeaking();
-    setOrbState('speaking');
+    setOrbState("speaking");
     try {
-      const res = await api('/api/voice/speak', 'POST', { text });
+      const res = await api("/api/voice/speak", "POST", { text });
       if (!res.fallback && res.audio_base64) {
-        const blob = new Blob([base64ToBytes(res.audio_base64)], { type: res.mime || 'audio/mp4' });
+        const blob = new Blob([base64ToBytes(res.audio_base64)], { type: res.mime || "audio/mp4" });
         const url = URL.createObjectURL(blob);
         currentAudioUrl = url;
         const audio = new Audio(url);
@@ -141,7 +152,7 @@
             try { URL.revokeObjectURL(url); } catch {}
             currentAudioUrl = null;
           }
-          setOrbState('idle');
+          setOrbState("idle");
         };
         audio.onended = finish;
         audio.onerror = finish;
@@ -149,273 +160,269 @@
         return;
       }
     } catch {}
-    if ('speechSynthesis' in window) {
+    if ("speechSynthesis" in window) {
       const utter = new SpeechSynthesisUtterance(text);
-      utter.onend = () => setOrbState('idle');
-      utter.onerror = () => setOrbState('idle');
+      utter.onend = () => setOrbState("idle");
+      utter.onerror = () => setOrbState("idle");
       window.speechSynthesis.speak(utter);
     } else {
-      setOrbState('idle');
+      setOrbState("idle");
     }
   }
 
-  function toggleVoiceListen() {
+  const NOT_HEARD = {
+    "not-allowed": "This page may not use the microphone. Allow it in the settings of the browser.",
+    "service-not-allowed": "This page may not use the microphone. Allow it in the settings of the browser.",
+    "audio-capture": "There is no microphone.",
+    "no-speech": "Nothing was heard. Press the circle to try again.",
+    network: "The speech service of the browser does not answer.",
+  };
+
+  async function toggleVoiceListen() {
     unlockAudio();
-    if (orbState === 'speaking') {
-      // Barge-in: immediately interrupt playback and start listening.
-      stopSpeaking();
-    }
-    if (orbState === 'hearing' && recognition) {
+    // A press while something is read aloud ends that, and listens.
+    if (orbState === "speaking") stopSpeaking();
+    if (orbState === "hearing" && recognition) {
       try { recognition.stop(); } catch {}
-      recognition = null;
-      releaseWakeLock();
-      setOrbState('idle');
       return;
     }
+    if (orbState === "thinking") return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      const lbl = modalEl?.querySelector('#rc-voice-label');
-      if (lbl) lbl.textContent = 'Browser Web Speech unavailable here; use local STT API.';
-      return;
-    }
-    void acquireWakeLock();
+    if (!SR) return setOrbState("idle", "This browser cannot listen. Write in the message box instead.");
     const rec = new SR();
-    rec.lang = navigator.language || 'en-US';
+    rec.lang = navigator.language || "en-US";
     rec.interimResults = true;
     rec.continuous = false;
-    recognition = rec;
-    setOrbState('hearing');
-
-    const transcriptEl = modalEl?.querySelector('#rc-voice-transcript');
-    let finalText = '';
+    let [finalText, wrong] = ["", ""];
     rec.onresult = (ev) => {
-      let interim = '';
+      let interim = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const chunk = ev.results[i][0]?.transcript || '';
-        if (ev.results[i].isFinal) finalText += chunk + ' ';
+        const chunk = ev.results[i][0]?.transcript || "";
+        if (ev.results[i].isFinal) finalText += `${chunk} `;
         else interim += chunk;
       }
-      if (transcriptEl) transcriptEl.textContent = (finalText + interim).trim();
+      if (view) view.transcript.textContent = (finalText + interim).trim();
     };
-    rec.onend = () => {
+    rec.onerror = ({ error }) => { wrong = NOT_HEARD[error] || "It stopped listening. Press the circle to try again."; };
+    rec.onend = async () => {
       recognition = null;
       releaseWakeLock();
       const text = finalText.trim();
-      if (!text) {
-        setOrbState('idle');
-        return;
-      }
-      setOrbState('thinking');
-      const promptEl = document.getElementById('prompt');
-      const composer = document.getElementById('composer');
-      if (promptEl) {
-        promptEl.value = text;
-        promptEl.dispatchEvent(new Event('input', { bubbles: true }));
-        if (composer) composer.requestSubmit();
-      }
-      setTimeout(() => setOrbState('idle'), 900);
+      if (!text) return setOrbState("idle", wrong);
+      setOrbState("thinking");
+      // What is being written in the box stays there. What cannot be sent goes into the box, too.
+      const isSent = await submitPromptText(text);
+      setOrbState("idle", isSent === false ? "Not sent. It is in the message box." : "Sent to the chat.");
     };
-    rec.onerror = () => {
-      recognition = null;
-      releaseWakeLock();
-      setOrbState('idle');
-    };
-    rec.start();
-  }
-
-  function ensureModal() {
-    if (modalEl) return modalEl;
-    modalEl = document.createElement('div');
-    modalEl.className = 'rc-roam-backdrop';
-    modalEl.hidden = true;
-    modalEl.innerHTML = `
-      <div class="rc-roam-dialog" role="dialog" aria-label="Voice Orb, Multiplayer RBAC Shares & Roam Controls">
-        <div class="rc-roam-head">
-          <div>
-            <strong>Voice Orb &amp; Roam Controls</strong>
-            <span class="rc-roam-sub">Local CPU Voice · Multi-Subscriber RBAC Shares · PWA Push · Background macOS CU</span>
-          </div>
-          <button type="button" id="rc-roam-close">Close</button>
-        </div>
-        <p class="rc-roam-error" id="rc-roam-error" role="alert" hidden></p>
-        <div class="rc-roam-grid">
-          <section class="rc-roam-card">
-            <h4>Hands-Free Voice Orb</h4>
-            <div class="rc-voice-stage">
-              <button type="button" id="rc-voice-orb" class="rc-voice-orb is-idle" aria-label="Toggle Voice Orb"></button>
-              <div id="rc-voice-label" class="rc-roam-meta">Tap Orb to speak hands-free</div>
-              <div id="rc-voice-transcript" class="rc-voice-transcript"></div>
-              <div id="rc-voice-engines" class="rc-roam-meta"></div>
-            </div>
-          </section>
-          <section class="rc-roam-card">
-            <h4>Multiplayer RBAC Share Links</h4>
-            <div class="rc-roam-row">
-              <input id="rc-share-label" type="text" placeholder="Label (e.g. Phone, Reviewer)" />
-              <select id="rc-share-role">
-                <option value="viewer">Viewer (read-only)</option>
-                <option value="participant">Participant (chat)</option>
-                <option value="editor">Editor (chat &amp; controls)</option>
-              </select>
-              <button type="button" id="rc-share-create">Mint Link</button>
-            </div>
-            <div id="rc-share-new" class="rc-share-new" hidden></div>
-            <div id="rc-share-list" class="rc-roam-list"></div>
-          </section>
-          <section class="rc-roam-card">
-            <h4>Background macOS Computer Use &amp; Push Alerts</h4>
-            <div class="rc-roam-row">
-              <button type="button" id="rc-cu-toggle">Background CU: Off</button>
-              <button type="button" id="rc-push-enable">Enable Browser Alerts</button>
-            </div>
-            <div id="rc-cu-status" class="rc-roam-meta"></div>
-          </section>
-        </div>
-      </div>`;
-    document.body.appendChild(modalEl);
-    modalEl.querySelector('#rc-roam-close').addEventListener('click', () => { modalEl.hidden = true; });
-    modalEl.addEventListener('click', (ev) => {
-      if (ev.target === modalEl) modalEl.hidden = true;
-    });
-    modalEl.querySelector('#rc-voice-orb').addEventListener('click', toggleVoiceListen);
-    modalEl.querySelector('#rc-share-create').addEventListener('click', async () => {
-      const label = modalEl.querySelector('#rc-share-label').value.trim() || 'Collaborator';
-      const role = modalEl.querySelector('#rc-share-role').value;
-      showError('');
-      try {
-        const res = await api('/api/shares', 'POST', { label, role, scope: 'session', ttl_secs: 86400 });
-        const box = modalEl.querySelector('#rc-share-new');
-        box.hidden = false;
-        box.textContent = `One-time ${role} link: ${res.share_url}`;
-        await refreshPanels();
-      } catch (err) {
-        showError(err.message);
-      }
-    });
-    modalEl.querySelector('#rc-cu-toggle').addEventListener('click', async () => {
-      showError('');
-      try {
-        const cur = await api('/api/computer-use/status');
-        await api('/api/computer-use/toggle', 'POST', { enabled: !cur.enabled, allowed_apps: cur.allowed_apps || [] });
-        await refreshPanels();
-      } catch (err) {
-        showError(err.message);
-      }
-    });
-    modalEl.querySelector('#rc-push-enable').addEventListener('click', async () => {
-      showError('');
-      try {
-        if ('Notification' in window) {
-          const perm = await Notification.requestPermission();
-          if (perm !== 'granted') return;
-        }
-        await registerLivePwa();
-        if ('serviceWorker' in navigator && 'PushManager' in window) {
-          const reg = await navigator.serviceWorker.ready;
-          const cfg = await api('/api/push/config');
-          if (cfg.vapid_public_key) {
-            const existing = await reg.pushManager.getSubscription();
-            const sub = existing || await reg.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlBase64ToUint8Array(cfg.vapid_public_key),
-            });
-            const jsonSub = sub.toJSON();
-            if (jsonSub && jsonSub.endpoint && jsonSub.keys?.p256dh && jsonSub.keys?.auth) {
-              await api('/api/push/subscribe', 'POST', {
-                label: navigator.platform || 'Browser PWA',
-                endpoint: jsonSub.endpoint,
-                keys: { p256dh: jsonSub.keys.p256dh, auth: jsonSub.keys.auth },
-              });
-            }
-          }
-        }
-      } catch (err) {
-        showError(err.message);
-      }
-      await refreshPanels();
-    });
-    return modalEl;
-  }
-
-  function showError(msg) {
-    const banner = modalEl?.querySelector('#rc-roam-error');
-    if (!banner) return;
-    banner.textContent = msg || '';
-    banner.hidden = !msg;
-  }
-
-  async function refreshPanels() {
-    const el = ensureModal();
+    if (view) view.transcript.textContent = "";
     try {
-      const [voice, shares, cu] = await Promise.all([
-        api('/api/voice/status'),
-        api('/api/shares'),
-        api('/api/computer-use/status'),
-      ]);
-      el.querySelector('#rc-voice-engines').textContent =
-        `Local STT: ${voice.local_stt || 'browser fallback'} · Local TTS: ${voice.local_tts || 'browser fallback'}`;
-      const list = el.querySelector('#rc-share-list');
-      list.textContent = '';
-      for (const s of shares.shares || []) {
-        if (s.revoked) continue;
-        const row = document.createElement('div');
-        row.className = 'rc-share-row';
-        const info = document.createElement('span');
-        info.textContent = `${s.label} (${s.role} · ${s.scope})`;
-        const rev = document.createElement('button');
-        rev.type = 'button';
-        rev.textContent = 'Revoke';
-        rev.addEventListener('click', async () => {
-          await api(`/api/shares/${encodeURIComponent(s.id)}`, 'DELETE');
-          await refreshPanels();
-        });
-        row.append(info, rev);
-        list.appendChild(row);
-      }
-      const cuBtn = el.querySelector('#rc-cu-toggle');
-      cuBtn.textContent = cu.enabled ? 'Background CU: Enabled' : 'Background CU: Off';
-      el.querySelector('#rc-cu-status').textContent = cu.supported_platform
-        ? (cu.enabled
-            ? `${cu.env_override ? 'Forced on by RECODE_COMPUTER_USE=1' : 'Opted in'} · ${(cu.windows || []).length} background window(s) visible`
-            : 'Disabled by default (explicit owner opt-in required)')
-        : 'macOS-only background window capture';
-    } catch {}
+      rec.start();
+    } catch (error) {
+      return setOrbState("idle", `It cannot listen. ${error.message}`);
+    }
+    recognition = rec;
+    setOrbState("hearing");
+    void acquireWakeLock();
   }
 
-  function mountTopbarButton() {
-    if (document.getElementById('roam-voice-trigger')) return;
-    const actions = document.querySelector('.top-actions');
-    if (!actions) return;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'button quiet theme-trigger';
-    btn.id = 'roam-voice-trigger';
-    btn.title = 'Voice Orb, RBAC Share Links, PWA Push & Background Computer Use';
-    btn.textContent = 'Voice & Roam';
-    btn.addEventListener('click', () => void window.RecodeRoamVoice.open());
-    actions.insertAdjacentElement('afterbegin', btn);
+  /** The sheet is closed: nobody listens on, and what was said until then is not sent. */
+  function endTalk() {
+    view = null;
+    if (recognition) {
+      recognition.onend = recognition.onerror = recognition.onresult = null;
+      try { recognition.abort(); } catch {}
+      recognition = null;
+    }
+    releaseWakeLock();
+    stopSpeaking();
+    orbState = "idle";
+  }
+
+  // ---- the sheet ----------------------------------------------------------------------------------------------------
+
+  function btn(label, cls, onClick, title) {
+    const b = partOf("button", cls, label);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", () => onClick(b));
+    return b;
+  }
+
+  const line = (text) => partOf("p", "", text);
+  function placeForErrors() {
+    const wrong = partOf("p", "sheet-wrong");
+    wrong.setAttribute("role", "alert");
+    wrong.hidden = true;
+    return wrong;
+  }
+  /** Does `work` and says in `wrong` what went wrong. The button `b` waits meanwhile. */
+  async function attempt(wrong, work, b = null) {
+    if (b) b.disabled = true;
+    wrong.hidden = true;
+    try {
+      await work();
+    } catch (error) {
+      wrong.textContent = error.message;
+      wrong.hidden = false;
+    } finally {
+      if (b) b.disabled = false;
+    }
+  }
+
+  function talkPage() {
+    const orb = btn("", "rc-voice-orb is-idle", toggleVoiceListen);
+    orb.id = "rc-voice-orb";
+    const [label, transcript] = [line(""), line("")];
+    label.setAttribute("role", "status");
+    transcript.id = "rc-voice-transcript";
+    view = { orb, label, transcript };
+    setOrbState("idle");
+    return partOf("div", "sheet-form",
+      partOf("div", "rc-voice-stage", orb, label, transcript),
+      line("Your browser turns what you say into text. Some browsers send the sound to their maker for that."));
+  }
+
+  const ROLES = {
+    viewer: ["Read", "may read"],
+    participant: ["Read and write messages", "may write messages"],
+    editor: ["Write messages, pause and stop the agent", "may write messages, pause and stop the agent"],
+  };
+
+  function sharePage() {
+    const name = Object.assign(textField({ value: "", placeholder: "Reviewer" }), { id: "rc-share-label" });
+    const role = Object.assign(choiceField(Object.entries(ROLES).map(([id, [choice]]) => [id, choice])), { id: "rc-share-role" });
+    const made = partOf("div", "sheet-form");
+    made.hidden = true;
+    const list = partOf("div", "rebot-list");
+    const form = sheetForm([
+      line("A link lets somebody else into this chat for 24 hours. It opens wherever this page can be reached."),
+      sheetField("Name of the link", name),
+      sheetField("Who has it may", role, "Whoever may write can have the agent change files and run commands, as far as your settings allow."),
+      made,
+    ], "Make link", async () => {
+      const { share_url: url } = await api("/api/shares", "POST", { label: name.value.trim() || "Collaborator", role: role.value, scope: "session", ttl_secs: 86400 });
+      made.replaceChildren(
+        partOf("div", "field-with-button", partOf("code", "sheet-address", url), copyButton("Copy link", url)),
+        line("It is shown only now. Give it only to people who may use it."));
+      made.hidden = false;
+      await showLinks();
+    });
+    const wrong = form.querySelector("[role=alert]");
+
+    async function showLinks() {
+      const { shares } = await api("/api/shares");
+      const links = (shares || []).filter((one) => !one.revoked);
+      list.replaceChildren(...links.map((one) => partOf("article", "rebot-card",
+        partOf("div", "rebot-card-top", partOf("div", "rebot-card-title", one.label),
+          btn("Stop sharing", "button btn-xs", (b) => attempt(wrong, async () => {
+            await api(`/api/shares/${encodeURIComponent(one.id)}`, "DELETE");
+            await showLinks();
+          }, b), "The link stops working at once")),
+        partOf("div", "rebot-card-meta", `Who has it ${(ROLES[one.role] ?? ["", `is ${one.role}`])[1]}${one.expires_ms ? `, until ${new Date(one.expires_ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}.`))));
+      if (links.length === 0) list.replaceChildren(line("There are no links now."));
+    }
+    void attempt(wrong, showLinks);
+    return partOf("div", "sheet-form", form, partOf("h3", "", "Links"), list);
+  }
+
+  /** Lets the server know this browser, for messages that come while the page is closed. It keeps the address, and sends
+   *  none yet (push_api.rs): what this page promises does not depend on it. */
+  async function subscribeToPushes() {
+    await registerLivePwa();
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    const reg = await navigator.serviceWorker.ready;
+    const cfg = await api("/api/push/config");
+    if (!cfg.vapid_public_key) return;
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(cfg.vapid_public_key),
+    });
+    const { endpoint, keys } = sub.toJSON() ?? {};
+    if (!endpoint || !keys?.p256dh || !keys?.auth) return;
+    await api("/api/push/subscribe", "POST", { label: navigator.platform || "Browser PWA", endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+  }
+
+  function notificationsPage() {
+    const [state, wrong] = [line(""), placeForErrors()];
+    state.setAttribute("role", "status");
+    const turnOn = btn("Turn on notifications", "button primary", (b) => attempt(wrong, async () => {
+      if (await Notification.requestPermission() !== "granted") throw new Error("The browser does not allow notifications of this page. Allow them in its settings.");
+      desktopNotifyEnabled = true;
+      document.getElementById("notify-toggle-btn")?.setAttribute("aria-pressed", "true");
+      show();
+      void subscribeToPushes().catch(() => {});
+    }, b));
+    const actions = partOf("div", "sheet-actions", turnOn);
+    const show = () => {
+      const [can, isOn] = ["Notification" in window && window.Notification, desktopNotifyEnabled && window.Notification?.permission === "granted"];
+      actions.hidden = !can || isOn;
+      state.textContent = !can ? "This browser cannot show notifications." : isOn ? "Notifications are on while this page is open." : "This browser can show a notification when an agent is done, while this page is open.";
+    };
+    show();
+    const alerts = partOf("div", "sheet-actions", btn("Alerts on your phone", "button", () => globalThis.RecodeCloudOnboard.openPhoneAlerts()));
+    alerts.hidden = !globalThis.RecodeCloudOnboard;
+    return partOf("div", "sheet-form", state, wrong, actions, line("Alerts on your phone come while this page is closed, too."), alerts);
+  }
+
+  function windowsPage() {
+    const [state, wrong] = [line("Loading…"), placeForErrors()];
+    let now = null;
+    const change = btn("", "button", (b) => attempt(wrong, async () => {
+      await api("/api/computer-use/toggle", "POST", { enabled: !now.enabled, allowed_apps: now.allowed_apps || [] });
+      await show();
+    }, b));
+    change.id = "rc-cu-toggle";
+    const actions = partOf("div", "sheet-actions", change);
+    actions.hidden = true;
+    async function show() {
+      now = await api("/api/computer-use/status");
+      const [open, apps] = [(now.windows || []).length, now.allowed_apps || []];
+      const allowed = `${apps.length > 0 ? `It is allowed, for windows of ${apps.join(", ")}.` : "It is allowed."} ${open} ${open === 1 ? "window is" : "windows are"} open now.`;
+      state.textContent = !now.supported_platform ? "This works only on a Mac."
+        : now.env_override ? `${allowed} RECODE_COMPUTER_USE=1 is set where Recodeing was started, so it cannot be changed here.`
+          : now.enabled ? allowed : "It is not allowed.";
+      change.textContent = now.enabled ? "Do not allow it" : "Allow it";
+      actions.hidden = !now.supported_platform || now.env_override;
+    }
+    void attempt(wrong, show).then(() => { if (!now) state.hidden = true; });
+    return partOf("div", "sheet-form",
+      line("An agent can take pictures of the windows of this Mac, also of those behind others. It cannot press or write in them."),
+      state, wrong, actions);
+  }
+
+  const PAGES = [["Voice", talkPage], ["Sharing", sharePage], ["Notifications", notificationsPage], ["Windows", windowsPage]];
+
+  function open() {
+    ensureStylesheet();
+    const [tabs, room] = [partOf("div", "rebot-mode-seg sheet-pages"), partOf("div", "")];
+    const show = (chosen) => {
+      endTalk();
+      const at = PAGES.findIndex(([name]) => name === chosen);
+      [...tabs.children].forEach((tab, i) => {
+        tab.classList.toggle("is-active", i === at);
+        tab.setAttribute("aria-pressed", String(i === at));
+      });
+      room.replaceChildren(PAGES[at][1]());
+    };
+    tabs.append(...PAGES.map(([name]) => btn(name, "rebot-mode-opt", () => show(name))));
+    openSheet("Voice, sharing and notifications", partOf("div", "sheet-form", tabs, room), { onClose: endTalk });
+    show("Voice");
   }
 
   function init() {
     ensureStylesheet();
-    mountTopbarButton();
     void registerLivePwa();
     handleShareTargetParams();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
   } else {
     init();
   }
 
   window.RecodeRoamVoice = {
-    async open() {
-      ensureStylesheet();
-      const el = ensureModal();
-      el.hidden = false;
-      await refreshPanels();
-    },
+    async open() { open(); },
     toggleVoiceListen,
     speakText,
   };

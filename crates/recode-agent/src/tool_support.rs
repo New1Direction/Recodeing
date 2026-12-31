@@ -53,10 +53,19 @@ pub(crate) fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) 
         .is_some_and(|spec| spec.effect == Effect::ReadOnly)
 }
 
+/// How long a call took.
+#[derive(Clone, Copy)]
+pub(crate) struct Took {
+    pub(crate) ms: u64,
+    /// When it began and ended on the clock of the recording, for a call whose answer waits for others.
+    pub(crate) times: Option<(u64, u64)>,
+}
+
 pub(crate) fn launch_parallel_item(
     slot_idx: usize,
     item: ParallelItem,
-    join_set: &mut tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)>,
+    clock: Option<recode_debugger::trace::Trace>,
+    join_set: &mut tokio::task::JoinSet<(usize, ToolCall, ToolOutput, Took)>,
     on_update: &mut impl FnMut(Update<'_>),
     on_observation: &mut impl FnMut(TurnObservation<'_>),
 ) {
@@ -74,6 +83,7 @@ pub(crate) fn launch_parallel_item(
             });
             join_set.spawn_blocking(move || {
                 let started = Instant::now();
+                let since = clock.as_ref().map(|clock| clock.now());
                 let output = if options
                     .cancel
                     .as_ref()
@@ -83,8 +93,11 @@ pub(crate) fn launch_parallel_item(
                 } else {
                     prepared.run_with(&root, &options)
                 };
-                let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                (slot_idx, call, output, duration_ms)
+                let took = Took {
+                    ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    times: since.zip(clock.map(|clock| clock.now())),
+                };
+                (slot_idx, call, output, took)
             });
         }
         ParallelItem::Immediate { call, output } => {
@@ -93,7 +106,12 @@ pub(crate) fn launch_parallel_item(
                 call: &call,
                 effect: Effect::ReadOnly,
             });
-            join_set.spawn(async move { (slot_idx, call, output, 0) });
+            let now = clock.map(|clock| clock.now());
+            let took = Took {
+                ms: 0,
+                times: now.zip(now),
+            };
+            join_set.spawn(async move { (slot_idx, call, output, took) });
         }
     }
 }

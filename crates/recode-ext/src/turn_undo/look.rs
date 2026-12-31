@@ -10,8 +10,7 @@
 //! rest of the project, and each is kept whole or not at all: nobody is helped by an undo that deletes
 //! half of `node_modules`. Of one that is not kept the names are known, and its changes are named.
 
-use super::{TurnFileDelta, sha256_hex, write_blob};
-use ignored::Ignored;
+use super::{FileSeen, TurnFileDelta, sha256_hex, write_blob};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirEntry, File, Metadata};
 use std::io::{ErrorKind, Read as _};
@@ -22,9 +21,8 @@ use std::time::{Duration, SystemTime};
 mod ignored;
 mod targeted;
 
-pub(super) use targeted::{
-    MAX_TARGETED_BYTES, MAX_TARGETED_FILES, PreEdit, capture_pre_edit, normalize_targeted_rel,
-};
+pub(super) use ignored::Ignored;
+pub(super) use targeted::{Named, normalize_targeted_rel};
 
 pub(super) const MAX_WORKSPACE_FILES: usize = 1500;
 const MAX_SINGLE_FILE_BYTES: u64 = 512 * 1024;
@@ -82,7 +80,7 @@ pub(super) struct Stat {
 }
 
 impl Stat {
-    fn of(meta: &fs::Metadata) -> Self {
+    pub(super) fn of(meta: &fs::Metadata) -> Self {
         #[cfg(unix)]
         let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777);
         #[cfg(not(unix))]
@@ -92,6 +90,10 @@ impl Stat {
             modified: meta.modified().ok(),
             mode,
         }
+    }
+
+    pub(super) fn mode(self) -> Option<u32> {
+        self.mode
     }
 }
 
@@ -106,6 +108,19 @@ struct Seen {
     /// There is a file that was not captured, because of a limit or a read error. Links too, and files
     /// whose name cannot be written down here as it is: that can be the name of a captured one as well.
     is_uncaptured: bool,
+}
+
+impl Seen {
+    fn file<'a>(&'a self, path: &'a str) -> Option<FileSeen<'a>> {
+        let stat = self.stat?;
+        Some(FileSeen {
+            path,
+            size: stat.size,
+            modified: stat.modified,
+            mode: stat.mode,
+            content: self.content.as_deref(),
+        })
+    }
 }
 
 /// What one look at the project found.
@@ -127,8 +142,26 @@ pub(super) struct Scan {
 }
 
 impl Scan {
+    /// A look that saw nothing of the project, so that every file in it is in doubt.
+    fn of_nothing() -> Self {
+        Self {
+            unseen: BTreeSet::from([String::new()]),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn content(&self, path: &str) -> Option<&Captured> {
         self.names.get(path)?.content.as_ref()
+    }
+
+    /// Everything that is there, in the order of the names.
+    pub(super) fn files(&self) -> impl Iterator<Item = FileSeen<'_>> {
+        self.names.iter().filter_map(|(name, seen)| seen.file(name))
+    }
+
+    pub(super) fn file(&self, path: &str) -> Option<FileSeen<'_>> {
+        let (name, seen) = self.names.get_key_value(path)?;
+        seen.file(name)
     }
 
     fn stat(&self, path: &str) -> Option<Stat> {
@@ -160,7 +193,7 @@ impl Scan {
 
     /// Whether the file certainly was not there. Not having captured a file says nothing, and neither does
     /// a link in the place of its folder.
-    fn lacks(&self, path: &str) -> bool {
+    pub(super) fn lacks(&self, path: &str) -> bool {
         let mut up = Path::new(path).ancestors();
         self.content(path).is_none()
             && !self.is_unseen(path)
@@ -347,8 +380,22 @@ fn content(
     Some(Arc::from(bytes))
 }
 
-pub(super) fn scan_workspace_files(root: &Path, earlier: Earlier<'_>) -> Scan {
-    look(root, earlier, LIMITS)
+/// How much of a folder a turn's undo looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The whole project, up to the limits.
+    Project,
+    /// Only the files that a call names. For a folder that nobody should look through, such as a home folder.
+    NamedFiles,
+}
+
+impl Look {
+    pub(super) fn at(self, root: &Path, earlier: Earlier<'_>) -> Scan {
+        match self {
+            Self::Project => look(root, earlier, LIMITS),
+            Self::NamedFiles => Scan::of_nothing(),
+        }
+    }
 }
 
 fn look(root: &Path, earlier: Earlier<'_>, limits: Limits) -> Scan {

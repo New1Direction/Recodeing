@@ -1,0 +1,413 @@
+/* The branches of a chat: the sheet that starts them, the tab that follows them, two of them beside each other, and one of
+   them on its way into the folder. Loaded when the first of these is needed. */
+
+/* ---- starting them (debugger-fork.js) ---- */
+
+/* A long line in it does not make the sheet wider than the page. */
+.dbg-fork {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dbg-fork-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.dbg-fork .rebot-mode-seg {
+  justify-self: start;
+}
+
+.dbg-fork-part {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dbg-fork-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-3);
+}
+
+.dbg-ways {
+  display: grid;
+  gap: 6px;
+}
+
+.dbg-way {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 166px 144px 140px 28px;
+  gap: 6px;
+  align-items: center;
+}
+
+.dbg-way > .dbg-number {
+  text-align: right;
+}
+
+/* ---- all of them (debugger-branches.js) ---- */
+
+.dbg-branches {
+  display: grid;
+  gap: 10px;
+}
+
+.dbg-branches > * {
+  margin: 0;
+}
+
+.dbg-branches h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dbg-branches .dbg-head-line {
+  flex-wrap: wrap;
+}
+
+/* The buttons go to the next line together. */
+.dbg-does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dbg-branches h3 .dbg-link {
+  color: inherit;
+  text-transform: lowercase;
+}
+
+.dbg-which {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dbg-crew :is(th, td):nth-child(2) {
+  text-align: left;
+}
+
+/* The order is that of the column with the arrow. */
+.dbg-crew thead .dbg-link {
+  color: inherit;
+}
+
+.dbg-crew [aria-sort] {
+  color: var(--text);
+}
+
+.dbg-crew [aria-sort="ascending"] .dbg-link::after {
+  content: " ↑";
+}
+
+.dbg-crew [aria-sort="descending"] .dbg-link::after {
+  content: " ↓";
+}
+
+.dbg-crew tbody tr {
+  height: 30px;
+  cursor: pointer;
+}
+
+.dbg-crew tbody :is(th, td) {
+  border-top: 1px solid var(--border-soft);
+  vertical-align: middle;
+}
+
+.dbg-crew tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.dbg-crew tbody .dbg-link {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.dbg-crew tbody .dbg-number {
+  display: inline-block;
+  min-width: 18px;
+}
+
+.dbg-kept {
+  margin-left: 6px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.dbg-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 230px;
+  color: var(--muted);
+}
+
+.dbg-now.is-busy::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  animation: dbg-live 1.6s ease-in-out infinite;
+  content: "";
+}
+
+.dbg-crew .dbg-now {
+  display: flex;
+  overflow: hidden;
+}
+
+/* What came of them, and which of them are shown. */
+.dbg-crew-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.dbg-crew-line p {
+  margin: 0;
+}
+
+/* What is less needed goes first where there is little room. */
+@container dbg (max-width: 860px) {
+  .dbg-crew :is(th, td):nth-child(6) {
+    display: none;
+  }
+}
+
+@container dbg (max-width: 560px) {
+  .dbg-crew :is(th, td):nth-child(3) {
+    display: none;
+  }
+
+  .dbg-crew :is(th, td) {
+    padding-left: 10px;
+  }
+}
+
+/* ---- one of them (debugger-branch.js) ---- */
+
+.dbg-ran {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+
+.dbg-ran code {
+  color: var(--text);
+}
+
+/* The chat below is another one than the one whose steps are seen. */
+.dbg-visit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid var(--violet-border);
+  background: var(--violet-soft);
+}
+
+.dbg-visit strong {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- two of them (debugger-compare.js) ---- */
+
+.dbg-compare {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.dbg-both {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.dbg-beside-box {
+  overflow-x: auto;
+}
+
+.dbg-beside {
+  width: 100%;
+  min-width: 460px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+
+.dbg-beside :is(th, td) {
+  padding: 5px 0 5px 16px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.dbg-beside :is(th, td):first-child {
+  width: 128px;
+  padding-left: 0;
+}
+
+.dbg-beside thead th {
+  padding-bottom: 8px;
+}
+
+.dbg-beside select {
+  width: 100%;
+  font-weight: 500;
+}
+
+.dbg-beside tbody th {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.dbg-beside tbody tr {
+  border-top: 1px solid var(--border-soft);
+}
+
+.dbg-beside .dbg-text {
+  max-height: 180px;
+}
+
+.dbg-beside .dbg-messages {
+  margin: 0;
+}
+
+/* What is said of a message begins where the other words of its column do. */
+.dbg-beside .dbg-message > summary {
+  padding: 0;
+}
+
+/* The steps of one, as long as its part of the longest time. */
+.dbg-strip-of {
+  position: relative;
+  min-width: 4px;
+  height: 14px;
+  margin: 2px 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--fill);
+}
+
+.dbg-strip-of > i {
+  position: absolute;
+  top: 0;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--look);
+}
+
+.dbg-compare-files {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dbg-compare-files > .dbg-head-line {
+  flex-wrap: wrap;
+}
+
+.dbg-compare-files h3 {
+  margin: 0;
+}
+
+.dbg-compare > .dbg-part .rebot-mode-seg {
+  width: fit-content;
+  margin-bottom: 10px;
+}
+
+/* ---- one of them on its way into the folder (debugger-bring.js) ---- */
+
+.dbg-bring-back {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-3);
+}
+
+@media (max-width: 780px) {
+  .dbg-way {
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) 28px;
+    padding-bottom: 6px;
+  }
+
+  .dbg-way > input {
+    grid-column: 2 / 4;
+  }
+
+  .dbg-way > .icon-btn {
+    grid-row: 1;
+    grid-column: 4;
+  }
+
+  .dbg-way > select {
+    width: 100%;
+  }
+
+  .dbg-way > .button:not(.icon-btn) {
+    grid-column: 2 / 4;
+  }
+
+  /* The page puts a list of its own in the place of a select, right after it. */
+  .dbg-way > :is(select, .dd):first-of-type {
+    grid-column: 2;
+  }
+}
+
+/* No room for the names beside what is said of both. */
+@media (max-width: 560px) {
+  .dbg-beside {
+    min-width: 0;
+  }
+
+  .dbg-beside,
+  .dbg-beside :is(thead, tbody) {
+    display: block;
+  }
+
+  .dbg-beside tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 14px;
+    padding: 6px 0;
+  }
+
+  .dbg-beside :is(th, td) {
+    padding: 0;
+  }
+
+  .dbg-beside tbody th {
+    grid-column: 1 / -1;
+    width: auto;
+    padding-bottom: 2px;
+  }
+
+  .dbg-beside thead td {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dbg-now.is-busy::before {
+    animation: none;
+  }
+}

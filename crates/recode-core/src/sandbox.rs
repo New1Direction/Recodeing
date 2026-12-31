@@ -105,9 +105,8 @@ impl SandboxPreset {
         Self {
             schema: Some("recode-sandbox@v1".into()),
             id: "quick".into(),
-            name: "Quick Sandbox".into(),
-            description: "Fast, clean Linux workspace. Great for scripts, Python, and quick tests."
-                .into(),
+            name: "Small Linux".into(),
+            description: "Alpine, downloaded once. For scripts, Python and quick tests.".into(),
             distro: SandboxDistro::Alpine,
             mem_mb: 256,
             network: false,
@@ -124,8 +123,8 @@ pub fn builtin_sandboxes() -> Vec<SandboxPreset> {
         SandboxPreset {
             schema: Some("recode-sandbox@v1".into()),
             id: "full".into(),
-            name: "Full Dev Box".into(),
-            description: "Full Debian environment with apt packages for bigger tests.".into(),
+            name: "Full Linux".into(),
+            description: "Debian with apt packages, downloaded once. For bigger tests.".into(),
             distro: SandboxDistro::Debian,
             mem_mb: 512,
             network: false,
@@ -135,8 +134,8 @@ pub fn builtin_sandboxes() -> Vec<SandboxPreset> {
         SandboxPreset {
             schema: Some("recode-sandbox@v1".into()),
             id: "minimal".into(),
-            name: "Instant Shell".into(),
-            description: "Starts immediately with zero downloads for quick shell checks.".into(),
+            name: "Bare shell".into(),
+            description: "Nothing to download. For a quick look at a command.".into(),
             distro: SandboxDistro::None,
             mem_mb: 128,
             network: false,

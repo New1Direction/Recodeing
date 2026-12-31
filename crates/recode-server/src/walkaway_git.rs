@@ -637,9 +637,8 @@ fn said_by_git_checkout(wt: &Checkout, args: &[&str]) -> Result<String, String> 
 
 /// Not [`checkout::git`]: the error names the command and has all that Git said.
 fn said_by_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = checkout::git_command()
+    let out = checkout::git_command_in(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .map_err(|e| format!("git {:?} failed to start: {e}", args))?;
     if !out.status.success() {

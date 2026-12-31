@@ -7,8 +7,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { isInSight, refused, words } = require("./at_the_page.cjs");
 const { browserBuild } = require("./browser_build.cjs");
-const { dashboardScript } = require("./page_script.cjs");
+const { IN_GIT, withChanges } = require("./changes_page.cjs");
 
 const ui = (name) => fs.readFileSync(path.join(__dirname, "../ui", name), "utf8");
 const page = vm.createContext({});
@@ -16,15 +17,21 @@ vm.runInContext(ui("changes-panel.js"), page, { filename: "changes-panel.js" });
 
 const safety = { id: "cp-2-9", label: 'Before going back to "good"' };
 
-test("a rewind names the checkpoint that undoes it and what it left alone", () => {
+test("a rewind says what it left alone, and Undo beside it goes to the copy that it made", async () => {
   const data = {
     checkpoints: [safety, { id: "cp-1-9", label: "good" }],
     rewind: { restored: 2, not_in_checkpoint: 1, safety_checkpoint: "cp-2-9" },
   };
   assert.equal(
     page.rewindSummary(data),
-    '2 files put back as at the checkpoint. Left alone, because the checkpoint does not have them: 1 file. To undo this, rewind to: Before going back to "good"',
+    "2 files put back as at the checkpoint. Left alone, because the checkpoint does not have them: 1 file.",
   );
+  const { press, said, sent } = await withChanges({ ...IN_GIT, checkpoints: data.checkpoints.slice(1) }, { "POST /api/changes/rewind": () => ({ ...IN_GIT, ...data }) });
+  await press("Checkpoints");
+  await press("Go back to it");
+  assert.match(said(), /^2 files put back .*: 1 file\. ?Undo$/);
+  await press("Undo");
+  assert.deepEqual(sent("POST /api/changes/rewind"), [{ checkpoint_id: "cp-1-9" }, { checkpoint_id: "cp-2-9" }]);
 });
 
 test("a rewind that had nothing to do speaks only of the files the checkpoint has", () => {
@@ -50,7 +57,7 @@ test("going back to the copy a rewind made says which files were removed again",
   };
   assert.equal(
     page.rewindSummary(data),
-    '0 files put back as at the checkpoint. Removed, because the change right after it had brought them: 1 file. To undo this, rewind to: Before going back to "good"',
+    "0 files put back as at the checkpoint. Removed, because the change right after it had brought them: 1 file.",
   );
 });
 
@@ -80,43 +87,26 @@ test("what cannot be read is named after a checkpoint and after a rewind", () =>
   assert.match(page.checkpointSummary({ checkpoints: [{ unreadable: many }] }), /: `a`, `b` and 10 more\.$/);
 });
 
-/** The source of one of the page's functions, whichever file has it. */
-function sourceOf(name) {
-  const source = [dashboardScript(), ui("changes-panel.js")].find((text) => text.includes(`\nasync function ${name}(`));
-  const start = source.indexOf(`\nasync function ${name}(`);
-  return source.slice(start, source.indexOf("\n}\n", start) + 2);
-}
-
-/** Run the page's own rewindToCheckpoint against a fake server and return what it did. */
-async function rewound(fetch) {
-  const did = [];
-  const make = new Function(
-    "fetch", "ui", "setBanner", "apiHeaders", "renderChangesUi", "rewindSummary", "loadChanges",
-    `let pendingAction; ${sourceOf("rewindToCheckpoint")}; return rewindToCheckpoint;`,
-  );
-  await make(
-    fetch, { "checkpoint-select": { value: "cp-1-9" } }, (_, text, kind) => did.push([kind, text]), () => ({}),
-    () => did.push(["drawn"]), page.rewindSummary, async () => did.push(["loaded"]),
-  )();
-  return did.slice(1);
-}
-
 test("a rewind that stopped shows what it left on the list and says what happened", async () => {
-  const message = "Going back stopped half way.";
-  const refused = async () => ({ ok: false, json: async () => ({ error: "rewind_half_way", message }) });
-  assert.deepEqual(await rewound(refused), [["loaded"], ["error", message]]);
-  const lost = async () => {
+  const lost = () => {
     throw new TypeError("Failed to fetch");
   };
-  const [loaded, [kind, said]] = await rewound(lost);
-  assert.deepEqual([loaded, kind], [["loaded"], "error"]);
-  assert.match(said, /may still have been done/);
-});
-
-test("the list says what is not known and which rewind never ended", () => {
-  assert.equal(page.checkpointName({ label: "good", changed_count: 1 }), "good (1 file)");
-  assert.equal(page.checkpointName({ label: "good", changed_count: null }), "good");
-  assert.match(page.checkpointName({ ...safety, unfinished: true }), /^Going back stopped half way\./);
+  const good = { id: "cp-1-9", label: "good", changed_count: 1 };
+  for (const [answer, why] of [
+    [refused("Going back stopped half way.", 500), /^Going back stopped half way\.$/],
+    [lost, /may still have been done/],
+  ]) {
+    const { server, press, said, panel } = await withChanges({ ...IN_GIT, checkpoints: [good] }, { "POST /api/changes/rewind": answer });
+    await press("Checkpoints");
+    // The copy is made before anything is put back, so it is there also when that stopped.
+    server.view = { ...IN_GIT, checkpoints: [{ ...safety, unfinished: true }, good] };
+    await press("Go back to it");
+    assert.match(said(), why);
+    const cards = panel.querySelectorAll(".changes-checkpoint").filter(isInSight).map(words);
+    assert.equal(cards.length, 2);
+    assert.match(cards[0], /Going back stopped half way/);
+    assert.match(cards[1], /^good.*1 file(?!s)/);
+  }
 });
 
 test("in the browser build a rewind goes to the checkpoint that was chosen, and can be undone", async (t) => {
@@ -137,7 +127,8 @@ test("in the browser build a rewind goes to the checkpoint that was chosen, and 
   assert.equal(await read("later.txt"), "keep me", "a file made later is left alone");
   const { safety_checkpoint: copy, ...counts } = done.rewind;
   assert.deepEqual(counts, { restored: 2, removed: 0, not_in_checkpoint: 1 });
-  assert.match(page.rewindSummary(done), /2 files put back .* To undo this, rewind to: Before going back to "first"$/);
+  assert.match(page.rewindSummary(done), /^2 files put back /);
+  assert.equal(done.checkpoints.find((one) => one.id === copy).label, 'Before going back to "first"');
 
   const undone = await call("/api/changes/rewind", { checkpoint_id: copy });
   assert.equal(await read("a.txt"), "two");
@@ -151,26 +142,11 @@ test("in the browser build a rewind goes to the checkpoint that was chosen, and 
   assert.equal(await read("a.txt"), "two");
 });
 
-/** Run the page's own createCheckpoint against a fake server and return what it was sent. */
-async function sentBy(note) {
-  const code = sourceOf("createCheckpoint");
-  const sent = [];
-  const fetch = async (url, request) => {
-    sent.push({ url, body: JSON.parse(request.body) });
-    return { ok: true, json: async () => ({ checkpoints: [{ left_out: 0 }] }) };
-  };
-  const make = new Function(
-    "fetch", "ui", "setBanner", "apiHeaders", "renderChangesUi", "checkpointSummary",
-    `let pendingAction; ${code}; return createCheckpoint;`,
-  );
-  await make(fetch, {}, () => {}, () => ({}), () => {}, page.checkpointSummary)(note);
-  return sent;
-}
-
 test("the note after /checkpoint becomes its name", async () => {
-  assert.deepEqual(await sentBy("before the refactor"), [
-    { url: "/api/changes/checkpoint", body: { label: "before the refactor" } },
-  ]);
-  assert.deepEqual((await sentBy(undefined))[0].body, { label: null });
-  assert.match(dashboardScript(), /case "checkpoint": \{\s*await createCheckpoint\(args\);/);
+  const { page, settle, sent } = await withChanges(IN_GIT, { "POST /api/changes/checkpoint": () => ({ ...IN_GIT, checkpoints: [{ left_out: 0 }] }) }, { isClosed: true });
+  for (const args of ["before the refactor", ""]) {
+    await page.executeSlashCommand({ name: "checkpoint", args });
+    await settle();
+  }
+  assert.deepEqual(sent("POST /api/changes/checkpoint"), [{ label: "before the refactor" }, { label: null }]);
 });

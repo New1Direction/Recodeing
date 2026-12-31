@@ -312,16 +312,16 @@ extension AppDelegate {
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(
-            withTitle: "Command Palette…",
+            withTitle: "Search…",
             action: #selector(openCommandPaletteFromMenu(_:)), keyEquivalent: "k")
         viewMenu.addItem(
-            withTitle: "Toggle Sidebar",
+            withTitle: "Show or Hide Sidebar",
             action: #selector(toggleSidebarFromMenu(_:)), keyEquivalent: "b")
         viewMenu.addItem(.separator())
         viewMenu.addItem(
             withTitle: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "r")
         let clearLabelsItem = NSMenuItem(
-            title: "Clear Labels Mode", action: #selector(toggleClearLabelsMode(_:)),
+            title: "Show Button Names", action: #selector(toggleClearLabelsMode(_:)),
             keyEquivalent: "L")
         clearLabelsItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(clearLabelsItem)

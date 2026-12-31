@@ -332,7 +332,7 @@
     });
 
     const describe = (i, s, v) =>
-      `${chart.labels[i] || `Point ${i + 1}`} · ${chart.series[s].name}: ${formatNumber(v)}${unit}`;
+      `${chart.labels[i] || `Point ${i + 1}`}, ${chart.series[s].name}: ${formatNumber(v)}${unit}`;
     if (chart.type === "bar") {
       const count = chart.series.length;
       const group = band * 0.72;
@@ -432,7 +432,7 @@
       const shown = shorten(name, 26);
       const line = svgText(doc, 266, ly + 11, shown, { "fill-opacity": 0.9 });
       const tail = svgEl(doc, "tspan", { "fill-opacity": 0.6 });
-      tail.textContent = `  ${formatNumber(values[i])}${unit} · ${Math.round(share * 1000) / 10}%`;
+      tail.textContent = `  ${formatNumber(values[i])}${unit}, ${Math.round(share * 1000) / 10}%`;
       line.append(tail);
       svg.append(shown === name ? line : tip(doc, line, name));
     });

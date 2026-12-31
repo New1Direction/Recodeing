@@ -225,18 +225,20 @@
     addEventListener(by, start, { capture: true });
   };
 
-  // ---- stopping: from the person's yes to the frame that says so ----------------------------------------------------
+  // ---- stopping: from the press to the frame that says so -----------------------------------------------------------
+  // Up to 1.36 the page asked "Stop the agent?" first. There the clock starts at the person's yes.
   const ask = window.confirm.bind(window);
   window.confirm = (question) => {
     const yes = ask(question);
-    if (yes) goal.confirmed?.(clock());
+    if (yes && goal.stop?.from) goal.stop.from = clock();
     return yes;
   };
-  /** A text on the screen, outside of the agent's own words, that starts with one of these. */
+  /** A text on the screen that starts with one of these, outside of the agent's own words and of the debugger, which names what
+   *  was stopped long ago. */
   function pageSays(which) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
       if (node.nodeType === Node.TEXT_NODE) return which.test(node.data.trim()) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-      return node.matches('.entry.assistant, script, style, dialog:not([open])') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+      return node.matches('.entry.assistant, #debugger, script, style, dialog:not([open])') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
     });
     while (walker.nextNode()) {
       const { parentElement: place, data } = walker.currentNode;
@@ -248,18 +250,18 @@
   goal.expectStop = () => {
     const stop = { from: null, stopping: null, said: null, stopped: null };
     goal.stop = stop;
-    goal.confirmed = (from) => {
-      goal.confirmed = null;
-      stop.from = from;
+    const start = (event) => {
+      stop.from = clock(event.timeStamp);
       const check = (at) => {
         const stopped = pageSays(/^(stopped|(turn|session) (stopped|cancelled|ended))/i);
         const said = stopped ?? pageSays(/^stopping/i);
-        if (said && stop.stopping === null) Object.assign(stop, { stopping: at - from, said });
-        if (stopped) stop.stopped = at - from;
-        else if (at - from < 15_000) afterFrame(check);
+        if (said && stop.stopping === null) Object.assign(stop, { stopping: at - stop.from, said });
+        if (stopped) stop.stopped = at - stop.from;
+        else if (at - stop.from < 15_000) afterFrame(check);
       };
       afterFrame(check);
     };
+    addEventListener('click', start, { capture: true, once: true });
   };
 
   // ---- long tasks ---------------------------------------------------------------------------------------------------

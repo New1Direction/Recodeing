@@ -7,6 +7,7 @@
 //! token or administrative endpoints.
 
 use crate::chat_visuals_assets::file_tour_api::{self, FileTourPayload};
+use crate::home_reach::refuse_to_share;
 use crate::{CachedAsset, Shared, api_authenticated, asset_cached, json_response, status_response};
 use axum::Router;
 use axum::body::Bytes;
@@ -215,7 +216,7 @@ async fn serve_shared_room_html(AxumPath(token): AxumPath<String>) -> Response {
         return (
             StatusCode::NOT_FOUND,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-            "Shared Multiplayer room not found or closed by host.",
+            "This chat is not shared any more.",
         )
             .into_response();
     }
@@ -224,10 +225,12 @@ async fn serve_shared_room_html(AxumPath(token): AxumPath<String>) -> Response {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Recodeing · Live Multiplayer Thread &amp; File Tour</title>
+  <title>A shared chat, Recodeing</title>
   <link rel="stylesheet" href="/dashboard.css" />
   <link rel="stylesheet" href="/rebot-home.css" />
+  <link rel="stylesheet" href="/diff-view.css" />
   <link rel="stylesheet" href="/cloud-multiplayer.css" />
+  <script src="/diff-view.js" defer></script>
   <script src="/shared-room.js" defer></script>
 </head>
 <body class="mp-standalone-body">
@@ -275,6 +278,8 @@ struct HostEntryInput {
     text: String,
 }
 
+const OF_HOME: &str = "Nothing is shared while your home folder is open, because an agent there can read everything in it. Open the folder of the project.";
+
 async fn create_room(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -289,6 +294,9 @@ async fn create_room(
     let Ok(req) = serde_json::from_slice::<CreateRoomReq>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
+    if let Some(refused) = refuse_to_share(&state, OF_HOME) {
+        return refused;
+    }
     let perm = match req.permission.as_deref() {
         Some("co_steer") => "co_steer",
         _ => "comment",
@@ -310,7 +318,7 @@ async fn create_room(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(100).collect::<String>())
-        .unwrap_or_else(|| format!("{project_name} · Live Review"));
+        .unwrap_or_else(|| project_name.clone());
 
     let now = now_unix();
     let initial_msgs: Vec<SharedMessage> = req
@@ -400,6 +408,9 @@ async fn sync_host_thread(
     let Ok(req) = serde_json::from_slice::<SyncThreadReq>(&body) else {
         return status_response(&state, StatusCode::BAD_REQUEST);
     };
+    if let Some(refused) = refuse_to_share(&state, OF_HOME) {
+        return refused;
+    }
     let range_opt = hub()
         .rooms
         .lock()

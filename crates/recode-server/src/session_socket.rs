@@ -1,7 +1,8 @@
 //! The page's socket: its limits, what may pass to the agent, and what the page is told.
 
+use crate::providers_api::{live_available_models, models_beside};
 use crate::request_auth::authenticate_ws_with_identity;
-use crate::{DashboardConfig, Shared, session};
+use crate::{DashboardConfig, ModelOption, Shared, session};
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
@@ -153,16 +154,7 @@ pub(crate) fn ready_event(
         "required" | "auto" | "off" => config.intro.booth.as_str(),
         _ => "unknown",
     };
-    let available_models: Vec<Value> = config
-        .available_models
-        .iter()
-        .filter_map(|item| {
-            let p = display_field(&item.provider, 128)?.0;
-            let m = display_field(&item.model, 256)?.0;
-            let l = display_field(&item.label, 384)?.0;
-            Some(json!({ "provider": p, "model": m, "label": l }))
-        })
-        .collect();
+    let available_models = shown_models(&config.available_models);
     json!({
         "type": "dashboard",
         "format": "recode-dashboard@v2",
@@ -183,7 +175,18 @@ pub(crate) fn ready_event(
     })
 }
 
-/// [`ready_event`] with the project that is open now. The dashboard may have been started in another one.
+fn shown_models(models: &[ModelOption]) -> Value {
+    let shown = models.iter().filter_map(|item| {
+        let p = display_field(&item.provider, 128)?.0;
+        let m = display_field(&item.model, 256)?.0;
+        let l = display_field(&item.label, 384)?.0;
+        Some(json!({ "provider": p, "model": m, "label": l }))
+    });
+    shown.collect()
+}
+
+/// [`ready_event`] with the project that is open now, which may not be the one the dashboard was started
+/// in, and in a live dashboard with the models that the connected accounts have now.
 pub(crate) fn ready_now(
     state: &Shared,
     provider: Option<&str>,
@@ -192,6 +195,15 @@ pub(crate) fn ready_now(
     take_id: Option<&str>,
 ) -> Value {
     let mut ready = ready_event(&state.config, provider, model, orchestrator, take_id);
+    if state.live_manager.is_some() {
+        let models = match (provider, model) {
+            (Some(provider), Some(model)) => {
+                models_beside(state, (Some(provider.to_owned()), Some(model.to_owned())))
+            }
+            _ => live_available_models(state),
+        };
+        ready["available_models"] = shown_models(&models);
+    }
     let project = state.current_project();
     let project = project.to_str().and_then(|name| display_field(name, 4096));
     ready["project_redacted"] = project.as_ref().is_some_and(|name| name.1).into();

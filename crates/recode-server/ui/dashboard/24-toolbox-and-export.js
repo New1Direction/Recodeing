@@ -1,88 +1,4 @@
 
-async function runLibrarianSearch(queryText) {
-  const q = safe(queryText || "").trim();
-  if (!q) {
-    switchView("session");
-    if (ui.prompt) {
-      ui.prompt.value = "/librarian ";
-      ui.prompt.focus();
-    }
-    setStatus("Librarian ready", "Enter a symbol, package, or question after /librarian");
-    return;
-  }
-  const here = stayHere();
-  switchView("session");
-  setStatus("Librarian searching", `Indexing workspace for "${q}"`);
-  try {
-    const res = await fetch("/api/agents/librarian", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ query: q }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      here(() => {
-        entry("warning", "Librarian", "error", data.message || `HTTP ${res.status}`);
-        setStatus("Ready", "Waiting for your next instruction");
-      });
-      return;
-    }
-    const libEngine = data.engine === "llm" ? "LLM" : "Local";
-    const row = here(() => entry(
-      "assistant",
-      "Librarian",
-      `${Number(data.files_indexed || 0)} files · ${libEngine}`,
-      data.summary || `Results for ${q}`,
-      "",
-      { forkable: true },
-    ));
-    const body = row.querySelector(".entry-main");
-    if (body) {
-      const list = document.createElement("ul");
-      list.className = "agent-report-list";
-      for (const m of (Array.isArray(data.matches) ? data.matches : []).slice(0, 8)) {
-        const li = document.createElement("li");
-        li.className = "agent-report-item";
-        const head = document.createElement("div");
-        head.className = "agent-report-head";
-        const jumpBtn = document.createElement("button");
-        jumpBtn.type = "button";
-        jumpBtn.className = "button quiet tiny";
-        jumpBtn.textContent = `${safe(m.path)}:${Number(m.line || 1)}`;
-        jumpBtn.addEventListener("click", () => {
-          switchView("files");
-          void openEditorFile(m.path);
-        });
-        const useBtn = document.createElement("button");
-        useBtn.type = "button";
-        useBtn.className = "button secondary tiny";
-        useBtn.textContent = "Use in Chat";
-        useBtn.addEventListener("click", () => {
-          switchView("session");
-          if (ui.prompt) {
-            ui.prompt.value = `@${safe(m.path)}:${Number(m.line || 1)} ${ui.prompt.value}`.trim();
-            ui.prompt.focus();
-          }
-        });
-        head.append(jumpBtn, useBtn);
-        const pre = document.createElement("pre");
-        pre.className = "agent-report-code";
-        pre.textContent = safe(m.snippet || "");
-        li.append(head, pre);
-        list.append(li);
-      }
-      if (list.childElementCount > 0) body.append(list);
-    }
-    here(() => setStatus("Ready", "Librarian search complete"));
-  } catch {
-    here(() => {
-      entry("warning", "Librarian", "offline", "Could not run Librarian retrieval.");
-      setStatus("Ready", "Waiting for your next instruction");
-    });
-  }
-}
-
 const EXCERPT_CHARS = 1200;
 
 /** The messages on the page, each up to `most` characters. */
@@ -220,21 +136,31 @@ function exportThread(format = "md") {
   entry("status", "Thread exported", format.toUpperCase(), `Downloaded ${filename} (${messages.length} messages). ${lacks}`.trim());
 }
 
+/** How many there are. The list itself says when there are none. */
+function showCount(badge, count, text = String(count)) {
+  if (!badge) return;
+  badge.textContent = text;
+  badge.hidden = !count;
+}
+
 function renderToolboxUi(data) {
   const rules = Array.isArray(data?.instructions) ? data.instructions : [];
   const skills = Array.isArray(data?.skills) ? data.skills : [];
   const tools = Array.isArray(data?.tools) ? data.tools : [];
 
-  if (ui["toolbox-rules-count"]) ui["toolbox-rules-count"].textContent = `${rules.length} active`;
-  if (ui["toolbox-skills-count"]) ui["toolbox-skills-count"].textContent = `${skills.length} found`;
-  if (ui["toolbox-tools-count"]) ui["toolbox-tools-count"].textContent = `${tools.length} tools`;
+  showCount(ui["toolbox-rules-count"], rules.length);
+  showCount(ui["toolbox-skills-count"], skills.length);
+  showCount(ui["toolbox-tools-count"], tools.length);
+  for (const [id, file] of [["toolbox-add-agents-btn", "AGENTS.md"], ["toolbox-add-design-btn", "DESIGN.md"]]) {
+    if (ui[id]) ui[id].hidden = rules.some((rule) => rule.path === file);
+  }
 
   if (ui["toolbox-rules-list"]) {
     ui["toolbox-rules-list"].replaceChildren();
     if (rules.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "No AGENTS.md or scoped rules found yet.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet. AGENTS.md can say how to build and test this project, and what to leave alone.";
       ui["toolbox-rules-list"].append(empty);
     } else {
       for (const r of rules) {
@@ -276,8 +202,8 @@ function renderToolboxUi(data) {
     ui["toolbox-skills-list"].replaceChildren();
     if (skills.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "Add SKILL.md folders under .agents/skills/ or .claude/skills/.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet. A skill is a folder with a SKILL.md in .agents/skills or .claude/skills.";
       ui["toolbox-skills-list"].append(empty);
     } else {
       for (const s of skills) {
@@ -286,7 +212,7 @@ function renderToolboxUi(data) {
         const main = document.createElement("div");
         main.className = "toolbox-item-main";
         const title = document.createElement("strong");
-        title.textContent = `${safe(s.name)} (${safe(s.source || "skill")})`;
+        title.textContent = safe(s.name);
         const desc = document.createElement("span");
         desc.textContent = safe(s.description || s.path || "");
         main.append(title, desc);
@@ -300,8 +226,8 @@ function renderToolboxUi(data) {
     ui["toolbox-tools-list"].replaceChildren();
     if (tools.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "toolbox-item";
-      empty.textContent = "No .recode/toolbox scripts yet — click + Starter Tool below.";
+      empty.className = "toolbox-empty";
+      empty.textContent = "None yet.";
       ui["toolbox-tools-list"].append(empty);
     } else {
       for (const t of tools) {
@@ -312,13 +238,13 @@ function renderToolboxUi(data) {
         const title = document.createElement("strong");
         title.textContent = safe(t.name || t.file);
         const desc = document.createElement("span");
-        desc.textContent = safe(`${t.file} — ${t.description || ""}`);
+        desc.textContent = safe(t.description || t.file);
         main.append(title, desc);
         const runBtn = document.createElement("button");
         runBtn.type = "button";
         runBtn.className = "button secondary tiny";
         // An untrusted script is shown and asked about before it runs.
-        runBtn.textContent = t.trusted ? "Run" : "Review…";
+        runBtn.textContent = t.trusted ? "Run" : "Look at it";
         runBtn.title = t.trusted
           ? "Trusted as it is now. Runs with your permissions, outside the sandbox."
           : "Not trusted yet: shows the script and asks before it runs.";
@@ -359,7 +285,7 @@ async function createToolboxStarter(kind) {
         ui["toolbox-output"].hidden = false;
         ui["toolbox-output"].textContent = data.notice
           ? safe(data.notice)
-          : `Created starter: ${safe(data.created)}`;
+          : `Made ${safe(data.created)}.`;
       }
     }
   } catch {
@@ -399,7 +325,7 @@ async function runToolboxTool(scriptName, shown = null) {
       return;
     }
     out.textContent = safe(
-      [data.stdout, data.stderr].filter(Boolean).join("\n") || `(exit ${data.exit_code ?? 0})`,
+      [data.stdout, data.stderr].filter(Boolean).join("\n") || `It said nothing and ended with status ${data.exit_code ?? 0}.`,
     );
     if (shown) void loadToolbox();
   } catch {
@@ -467,80 +393,6 @@ function showToolboxReview(scriptName, review) {
   host.scrollIntoView?.({ block: "nearest" });
 }
 
-async function runChangesReview(pathFilter = "") {
-  if (!ui["changes-review-panel"]) return;
-  ui["changes-review-panel"].hidden = false;
-  if (ui["changes-review-summary"]) {
-    ui["changes-review-summary"].textContent = "Reviewing changes…";
-  }
-  ui["changes-review-list"]?.replaceChildren();
-  try {
-    const res = await fetch("/api/changes/review", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify(pathFilter ? { path: pathFilter } : {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (ui["changes-review-summary"]) {
-        ui["changes-review-summary"].textContent = data.message || `Review failed (${res.status})`;
-      }
-      return;
-    }
-    if (ui["changes-review-summary"]) {
-      ui["changes-review-summary"].textContent = safe(data.summary || "Review complete.");
-    }
-    const findings = Array.isArray(data.findings) ? data.findings : [];
-    for (const f of findings) {
-      const li = document.createElement("li");
-      li.className = "changes-review-row";
-      const meta = document.createElement("div");
-      meta.className = "changes-review-meta";
-      const titleRow = document.createElement("div");
-      titleRow.className = "changes-review-title";
-      const sev = document.createElement("span");
-      sev.className = `review-sev-pill ${safe(f.severity || "suggestion")}`;
-      sev.textContent = safe(f.severity || "note");
-      const title = document.createElement("strong");
-      title.textContent = safe(f.title || "Finding");
-      const fileLink = document.createElement("button");
-      fileLink.type = "button";
-      fileLink.className = "button quiet tiny";
-      fileLink.textContent = `${safe(f.path)}:${Number(f.line || 1)}`;
-      fileLink.addEventListener("click", () => {
-        closeChangesModal();
-        switchView("files");
-        void openEditorFile(f.path);
-      });
-      titleRow.append(sev, title, fileLink);
-      const detail = document.createElement("span");
-      detail.className = "changes-review-detail";
-      detail.textContent = safe(f.detail || "");
-      meta.append(titleRow, detail);
-
-      const fixBtn = document.createElement("button");
-      fixBtn.type = "button";
-      fixBtn.className = "button secondary tiny";
-      fixBtn.textContent = "Fix in Chat";
-      fixBtn.addEventListener("click", () => {
-        closeChangesModal();
-        switchView("session");
-        if (ui.prompt) {
-          ui.prompt.value = safe(f.fix_prompt || `Fix issue in @${f.path}:${f.line}`);
-          ui.prompt.focus();
-        }
-      });
-      li.append(meta, fixBtn);
-      ui["changes-review-list"]?.append(li);
-    }
-  } catch {
-    if (ui["changes-review-summary"]) {
-      ui["changes-review-summary"].textContent = "Could not complete diff review.";
-    }
-  }
-}
-
 ui["sidebar-export-thread"]?.addEventListener("click", () => exportThread("md"));
 ui["handoff-close"]?.addEventListener("click", closeHandoffModal);
 ui["handoff-cancel-btn"]?.addEventListener("click", closeHandoffModal);
@@ -561,4 +413,3 @@ ui["toolbox-add-design-btn"]?.addEventListener("click", () => void createToolbox
 ui["toolbox-add-rule-btn"]?.addEventListener("click", () => void createToolboxStarter("glob_rule"));
 ui["toolbox-add-script-btn"]?.addEventListener("click", () => void createToolboxStarter("toolbox_script"));
 ui["toolbox-refresh-btn"]?.addEventListener("click", () => void loadToolbox());
-ui["changes-review-btn"]?.addEventListener("click", () => void runChangesReview());

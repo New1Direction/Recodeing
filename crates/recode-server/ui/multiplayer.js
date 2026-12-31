@@ -1,7 +1,5 @@
 "use strict";
-// Host Multiplayer controller: mints scoped `/shared/{token}` links, syncs active thread entries,
-// shows live teammate presence + File Tour comments, and bridges co-steering prompts into Chat.
-// Pure DOM construction only.
+// Sharing a chat: a link with which others read it and its changes, comment on lines and, when allowed, suggest messages.
 (() => {
   const token = () => {
     try { return sessionStorage.getItem("recode-session-token") || ""; } catch { return ""; }
@@ -38,13 +36,8 @@
     return b;
   }
 
-  let modalEl = null;
   let activeRoom = null;
   let roomEventSource = null;
-
-  function closeModal() {
-    if (modalEl) { modalEl.remove(); modalEl = null; }
-  }
 
   function collectTimelineMessages() {
     const rows = document.querySelectorAll("#timeline .entry");
@@ -92,212 +85,126 @@
     const peers = Number(activeRoom.peer_count || 0);
     const comments = Array.isArray(activeRoom.comments) ? activeRoom.comments.length : 0;
     const steers = Array.isArray(activeRoom.pending_steers) ? activeRoom.pending_steers.length : 0;
-    const count = peers + comments + steers;
+    const waiting = peers + comments + steers;
     trigger.classList.add("is-live");
     badge.hidden = false;
-    badge.textContent = count > 0 ? String(count) : "Live";
+    badge.textContent = waiting > 0 ? String(waiting) : "On";
   }
 
+  /** Puts `text` into the message box, below what is written there already. */
   function sendTextToChat(text) {
     const promptBox = document.getElementById("prompt");
-    const composer = document.getElementById("composer");
     document.getElementById("nav-session")?.click();
-    if (!promptBox || !composer) return;
-    promptBox.value = text;
+    if (!promptBox) return;
+    promptBox.value = [promptBox.value.trim(), text].filter(Boolean).join("\n\n");
     promptBox.dispatchEvent(new Event("input", { bubbles: true }));
     promptBox.focus();
   }
 
-  function setIco(el, iconName, label, size = 13) {
-    if (typeof globalThis.rcSetIconText === "function") {
-      return globalThis.rcSetIconText(el, iconName, label, size);
-    }
-    el.textContent = label;
-    return el;
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const isHereOnly = () => ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  const at = (room, more = "") => `/api/multiplayer/rooms/${encodeURIComponent(room.id)}${more}`;
+
+  async function openShareModal({ range = "working" } = {}) {
+    const body = make("div", "sheet-form");
+    openSheet("Share this chat", body);
+    body.append(make("p", null, "Loading…"));
+    await drawShared(body, range);
   }
 
-  async function openShareModal(opts = {}) {
-    closeModal();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card orb-modal-card");
-    const head = make("div", "rebot-sheet-head");
-    const hTitle = make("h3", null);
-    setIco(hTitle, "users", "Multiplayer Thread & Team File Tour", 16);
-    head.append(
-      hTitle,
-      btn("Close", "button quiet btn-xs", closeModal, "Close"),
-    );
-    const body = make("div", "orb-modal-body");
-    card.append(head, body);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeModal(); });
-    document.body.append(wrap);
-    modalEl = wrap;
-    await drawModalBody(body, opts.range || "working");
-  }
-
-  async function drawModalBody(body, defaultRange) {
-    body.replaceChildren(make("div", "rebot-empty", "Loading Multiplayer rooms…"));
+  async function drawShared(body, range) {
     try {
-      const res = await api("GET", "/api/multiplayer/rooms");
-      const rooms = Array.isArray(res.rooms) ? res.rooms : [];
-      if (rooms[0]) subscribeHostRoom(rooms[0]);
-      body.replaceChildren();
-
-      const createForm = make("form", "rebot-form orb-launch-form");
-      createForm.append(make(
-        "p",
-        "rebot-card-meta",
-        "Share a capability-scoped link so teammates can watch this thread live over SSE, step through the Commit-Range File Tour, leave line comments, or co-steer.",
-      ));
-      const row = make("div", "orb-form-row");
-      const permSel = make("select", "rebot-input");
-      for (const [v, t] of [
-        ["co_steer", "Co-Steer + File-Tour Comments"],
-        ["comment", "Observer + File-Tour Comments only"],
-      ]) {
-        const o = make("option", null, t);
-        o.value = v;
-        permSel.append(o);
-      }
-      const rangeIn = make("input", "rebot-input");
-      rangeIn.value = defaultRange;
-      rangeIn.placeholder = "Tour range (working or main..HEAD)";
-      const createB = btn("+ Create Live Share Link", "button primary", null);
-      createB.type = "submit";
-      row.append(permSel, rangeIn, createB);
-      createForm.append(row);
-
-      createForm.addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        createB.disabled = true;
-        try {
-          const created = await api("POST", "/api/multiplayer/rooms", {
-            permission: permSel.value,
-            range: rangeIn.value.trim() || "working",
-            messages: collectTimelineMessages(),
-          });
-          if (created.room) subscribeHostRoom(created.room);
-          await drawModalBody(body, defaultRange);
-        } finally { createB.disabled = false; }
-      });
-      body.append(createForm);
-
-      if (rooms.length === 0) {
-        body.append(make("div", "rebot-empty", "No active shared rooms yet."));
-        return;
-      }
-
-      const list = make("div", "rebot-list");
-      for (const r of rooms) {
-        const card = make("article", "rebot-card");
-        const shareUrl = `${location.origin}${r.share_path}`;
-        const top = make("div", "rebot-card-top");
-        top.append(
-          make("div", "rebot-card-title", `${r.title} (${r.range})`),
-          make("span", "ft-chapter-pill", `${r.peer_count || 0} online · ${r.permission}`),
-        );
-
-        const acts = make("div", "rebot-card-actions");
-        acts.append(
-          btn("Copy Share Link", "button primary btn-xs", async (b) => {
-            try {
-              await navigator.clipboard.writeText(shareUrl);
-              b.textContent = "Copied!";
-              setTimeout(() => { b.textContent = "Copy Share Link"; }, 1400);
-            } catch {}
-          }),
-          btn("Open Room ↗", "button secondary btn-xs", () => {
-            window.open(shareUrl, "_blank", "noopener");
-          }),
-          btn("Sync Latest Chat & Diff", "button quiet btn-xs", async (b) => {
-            b.disabled = true;
-            try {
-              await api("POST", `/api/multiplayer/rooms/${encodeURIComponent(r.id)}/sync`, {
-                messages: collectTimelineMessages(),
-                refresh_tour: true,
-              });
-              await drawModalBody(body, defaultRange);
-            } finally { b.disabled = false; }
-          }),
-          btn("Close Room", "button quiet btn-xs", async () => {
-            await api("DELETE", `/api/multiplayer/rooms/${encodeURIComponent(r.id)}`);
-            if (activeRoom?.id === r.id) activeRoom = null;
-            updateTopbarIndicator();
-            await drawModalBody(body, defaultRange);
-          }),
-        );
-        card.append(top, make("code", "ft-sym", shareUrl), acts);
-
-        const steers = Array.isArray(r.pending_steers) ? r.pending_steers : [];
-        if (steers.length > 0) {
-          const steerBox = make("div", "mp-team-box");
-          const stHead = make("strong", null);
-          setIco(stHead, "bolt", `${steers.length} Teammate Co-Steer Prompt(s)`, 13);
-          steerBox.append(stHead);
-          for (const s of steers) {
-            steerBox.append(make("div", "rebot-card-meta", `${s.author}: “${s.text}”`));
-          }
-          steerBox.append(btn("Send Co-Steer to Active Chat →", "button primary btn-xs", async () => {
-            const combined = steers.map((s) => `[Teammate ${s.author}]: ${s.text}`).join("\n");
-            await api("POST", `/api/multiplayer/rooms/${encodeURIComponent(r.id)}/ack-steer`, {});
-            closeModal();
-            sendTextToChat(combined);
-          }));
-          card.append(steerBox);
-        }
-
-        const comments = Array.isArray(r.comments) ? r.comments : [];
-        if (comments.length > 0) {
-          const cBox = make("div", "mp-team-box");
-          const cHead = make("strong", null);
-          setIco(cHead, "chat", `${comments.length} Team File-Tour Comment(s)`, 13);
-          cBox.append(cHead);
-          for (const c of comments.slice(-6)) {
-            cBox.append(make("div", "rebot-card-meta", `${c.author} on ${c.path}:${c.line} — ${c.body}`));
-          }
-          cBox.append(btn("Address All Team Comments in Chat →", "button secondary btn-xs", () => {
-            const promptLines = comments.map((c) => `- @${c.path}:${c.line} (${c.author}): ${c.body}`);
-            closeModal();
-            sendTextToChat(`Please address these team File Tour review comments:\n${promptLines.join("\n")}`);
-          }));
-          card.append(cBox);
-        }
-        list.append(card);
-      }
-      body.append(list);
-    } catch (e) {
-      body.replaceChildren(make("div", "rebot-empty", e.message));
+      const { rooms } = await api("GET", "/api/multiplayer/rooms");
+      const shared = Array.isArray(rooms) ? rooms : [];
+      if (shared[0]) subscribeHostRoom(shared[0]);
+      body.replaceChildren(shareForm(body, range), ...shared.map((room) => roomCard(room, body, range)));
+      startInSheet();
+    } catch (error) {
+      body.replaceChildren(make("p", "sheet-wrong", error.message));
     }
   }
 
-  async function openCommentSheet(target) {
-    let res = await api("GET", "/api/multiplayer/rooms").catch(() => ({ rooms: [] }));
-    let room = (res.rooms || [])[0];
-    if (!room) {
-      const created = await api("POST", "/api/multiplayer/rooms", {
-        permission: "co_steer",
-        range: target.range || "working",
+  function shareForm(body, range) {
+    const may = choiceField([["co_steer", "Comment and suggest messages"], ["comment", "Comment"]]);
+    const changes = textField({ value: range === "working" ? "" : range, placeholder: "main..HEAD" });
+    const about = "Whoever has the link reads this chat and its changes as they are now. What comes later they see when you press Update.";
+    return sheetForm([
+      make("p", null, isHereOnly() ? `${about} The link opens on this computer only, until you open Recodeing at an address that others can reach.` : about),
+      sheetField("They can", may),
+      sheetField("Commits to show (optional)", changes, "Empty shows what is not committed yet. main..HEAD shows what this branch adds to main."),
+    ], "Make a link", async () => {
+      const made = await api("POST", "/api/multiplayer/rooms", {
+        permission: may.value,
+        range: changes.value.trim() || "working",
         messages: collectTimelineMessages(),
       });
-      room = created.room;
-    }
-    if (!room) return;
-    subscribeHostRoom(room);
-    const note = window.prompt(`Team comment on ${target.path}:${target.line}:`, "");
-    if (!note || !note.trim()) return;
-    await fetch(`/api/multiplayer/public/${encodeURIComponent(room.token)}/comments`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        author: "Host",
-        path: target.path,
-        line: target.line,
-        chapter: target.chapter || "",
-        body: note.trim(),
-      }),
+      if (made.room) subscribeHostRoom(made.room);
+      await drawShared(body, range);
     });
-    await openShareModal({ range: target.range });
+  }
+
+  /** One chat that is shared, with what the others wrote. */
+  function roomCard(room, body, range) {
+    const link = `${location.origin}${room.share_path}`;
+    const wrong = make("p", "sheet-wrong");
+    wrong.hidden = true;
+    const act = (work) => async (b) => {
+      b.disabled = true;
+      wrong.hidden = true;
+      try {
+        await work();
+        await drawShared(body, range);
+      } catch (error) {
+        wrong.textContent = error.message;
+        wrong.hidden = false;
+      } finally { b.disabled = false; }
+    };
+    const toBox = (text) => { closeSheet(); sendTextToChat(text); };
+    const open = Object.assign(make("a", "button btn-xs", "Open"), { href: link, target: "_blank", rel: "noopener noreferrer" });
+    const card = partOf("article", "rebot-card",
+      partOf("div", "rebot-card-top", make("div", "rebot-card-title", room.title), make("span", "bots-pill", room.peer_count > 0 ? `${count(room.peer_count, "person", "people")} here` : "Nobody here")),
+      make("div", "rebot-card-meta", `They can ${room.permission === "co_steer" ? "comment and suggest messages" : "comment"}. They see ${room.range === "working" ? "what is not committed yet" : `the changes in ${room.range}`}.`),
+      make("code", "mp-link", link),
+      partOf("div", "rebot-card-actions",
+        copyButton("Copy link", link), open,
+        btn("Update", "button btn-xs", act(() => api("POST", at(room, "/sync"), { messages: collectTimelineMessages(), refresh_tour: true })), "Shows them the chat on your screen, and its changes, as they are now"),
+        btn("Stop sharing", "button btn-xs", act(async () => {
+          await api("DELETE", at(room));
+          if (activeRoom?.id === room.id) activeRoom = null;
+          updateTopbarIndicator();
+        }))),
+      wrong);
+    const said = Array.isArray(room.pending_steers) ? room.pending_steers : [];
+    if (said.length > 0) {
+      card.append(teamBox(count(said.length, "suggestion"), said.map((one) => `${one.author}: ${one.text}`), act(async () => {
+        await api("POST", at(room, "/ack-steer"), {});
+        toBox(said.map((one) => `[Teammate ${one.author}]: ${one.text}`).join("\n"));
+      })));
+    }
+    const comments = Array.isArray(room.comments) ? room.comments : [];
+    if (comments.length > 0) {
+      card.append(teamBox(count(comments.length, "comment"), comments.slice(-6).map((one) => `${one.author} on ${one.path}:${one.line}: ${one.body}`), () =>
+        toBox(`Please go through these comments on the changes:\n${comments.map((one) => `- @${one.path}:${one.line} (${one.author}): ${one.body}`).join("\n")}`)));
+    }
+    return card;
+  }
+
+  function teamBox(title, lines, use) {
+    return partOf("div", "mp-team-box", make("strong", null, title), ...lines.map((line) => make("div", "rebot-card-meta", line)),
+      btn(lines.length === 1 ? "Put it in the message box" : "Put them in the message box", "button btn-xs", use));
+  }
+
+  /** A comment on one line of the changes, for everyone who has the link. */
+  async function openCommentSheet({ path, line, chapter = "", range = "working" }) {
+    const note = textField({ rows: 3, required: true });
+    const rooms = await api("GET", "/api/multiplayer/rooms").then((found) => found.rooms || [], () => []);
+    const about = rooms.length > 0 ? "Everyone with the link to this chat sees it." : "This also makes a link to this chat. Nobody has it until you send it.";
+    openSheet("Comment on a change", sheetForm([sheetField(`${path}, line ${line}`, note, about)], "Comment", async () => {
+      const room = rooms[0] || (await api("POST", "/api/multiplayer/rooms", { permission: "co_steer", range, messages: collectTimelineMessages() })).room;
+      subscribeHostRoom(room);
+      await api("POST", `/api/multiplayer/public/${encodeURIComponent(room.token)}/comments`, { author: "Host", path, line, chapter, body: note.value.trim() });
+      await openShareModal({ range });
+    }));
   }
 
   function mountTopbarShareButton() {
@@ -307,13 +214,13 @@
     b.type = "button";
     b.id = "mp-share-trigger";
     b.dataset.labs = "";
-    b.title = "Share live Multiplayer thread & Team File Tour";
+    b.title = "Make a link to this chat for others";
     const badge = make("span", "changes-badge");
     badge.id = "mp-topbar-badge";
     badge.hidden = true;
     badge.textContent = "Live";
-    const shareLabel = make("span", null);
-    setIco(shareLabel, "users", "Share", 13);
+    const shareLabel = make("span", null, "Share");
+    globalThis.rcSetIconText?.(shareLabel, "users", "Share", 13);
     b.append(shareLabel, badge);
     b.addEventListener("click", () => void openShareModal());
     const orbBtn = document.getElementById("orb-fleet-trigger");

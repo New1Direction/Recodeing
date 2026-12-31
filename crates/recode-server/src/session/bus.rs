@@ -94,6 +94,8 @@ struct Subscriber {
     rejoins: bool,
     /// Nothing that the page sends on it reaches the agent any more.
     is_refused: bool,
+    /// Somebody with a share link.
+    is_guest: bool,
 }
 
 #[derive(Default)]
@@ -115,6 +117,7 @@ impl SessionBus {
             to_page: Some(tx),
             rejoins: false,
             is_refused: false,
+            is_guest: false,
         };
         self.subscribers.insert(id, line);
         Some((id, rx))
@@ -134,6 +137,19 @@ impl SessionBus {
     pub(super) fn expect_anew(&mut self, id: u64) {
         if let Some(one) = self.subscribers.get_mut(&id) {
             one.rejoins = true;
+        }
+    }
+
+    pub(super) fn is_for_guest(&mut self, id: u64) {
+        if let Some(one) = self.subscribers.get_mut(&id) {
+            one.is_guest = true;
+        }
+    }
+
+    /// No guest gets another line, and nothing that one sent reaches the agent.
+    pub(super) fn drop_guests(&mut self) {
+        for one in self.subscribers.values_mut().filter(|one| one.is_guest) {
+            (one.to_page, one.is_refused) = (None, true);
         }
     }
 
@@ -330,6 +346,23 @@ mod tests {
 
         bus.unsubscribe(id1);
         assert_eq!(bus.subscriber_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_guest_who_is_dropped_gets_what_waited_and_nothing_more() {
+        let mut bus = SessionBus::default();
+        let (guest, mut to_guest) = bus.subscribe().unwrap();
+        let (owner, mut to_owner) = bus.subscribe().unwrap();
+        bus.is_for_guest(guest);
+        fanout(bus.senders(), "before").await;
+        bus.drop_guests();
+        fanout(bus.senders(), "after").await;
+
+        assert_eq!(to_guest.recv().await.as_deref(), Some("before"));
+        assert_eq!(to_guest.recv().await, None);
+        assert!(bus.is_refused(guest) && !bus.is_refused(owner));
+        assert_eq!(to_owner.recv().await.as_deref(), Some("before"));
+        assert_eq!(to_owner.recv().await.as_deref(), Some("after"));
     }
 
     #[test]

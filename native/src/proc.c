@@ -75,7 +75,7 @@ struct rcn_proc {
   /* Shared with terminate and signal. `reaped` and `finished` are written by the pumping thread
    * only (under the lock), so that thread may read them without it. */
   pthread_mutex_t state_mu;
-  bool reaped;       /* waitpid has returned for the child */
+  bool reaped;       /* the child has been collected */
   bool finished;     /* RCN_EV_EXIT has been delivered */
   bool group_gone;   /* nothing is left in the process group; never signal it again */
   bool term_sent;    /* a stop is under way: TERM went out and kill_deadline is set */
@@ -85,6 +85,8 @@ struct rcn_proc {
   bool cancelled;
   bool status_known; /* false when the host's SIGCHLD handling took the status from us */
   int wait_status;
+  pr_usage used;
+  uint64_t inherited_peak; /* a peak up to this says nothing about the child */
   uint64_t timeout_deadline; /* 0 = no timeout, or no longer applicable */
   uint64_t kill_deadline;
   uint64_t wall_ms;
@@ -168,6 +170,7 @@ static rcn_status proc_adopt(rcn_proc *p, const rcn_spawn_opts *opts, const pr_c
   p->takes_input = child->in_fd >= 0;
   p->tty_is_stdin = p->use_pty && opts->stdin_mode == RCN_STDIN_PIPE;
   p->start_ms = start_ms;
+  p->inherited_peak = pr_inherited_peak();
   p->kill_grace_ms = opts->kill_grace_ms;
   p->timeout_deadline = opts->timeout_ms != 0 ? add_ms(start_ms, opts->timeout_ms) : 0;
   if (pr_mux_watch_fd(&p->mux, p->out.fd, PR_READY_OUT) != 0) return rcn_fail_sys(errno);
@@ -411,16 +414,13 @@ static void note_reaped(rcn_proc *p, int status, bool known, uint64_t now) {
   }
 }
 
-/* Collect the child's status if it has one to give. Never waitpid(-1): other children of the host
+/* Collect the child's status if it has one to give. Never that of any child (-1): others of the host
  * belong to whoever started them. Never blocks either: the kernel may announce an exit before the
  * status is there, and on a pty the child cannot finish exiting until its last output is read. */
 static void try_reap(rcn_proc *p, uint64_t now) {
   pthread_mutex_lock(&p->state_mu);
   int status = 0;
-  pid_t got;
-  do {
-    got = waitpid(p->pid, &status, WNOHANG);
-  } while (got < 0 && errno == EINTR);
+  pid_t got = pr_reap(p->pid, &status, WNOHANG, &p->used);
   if (got == p->pid) {
     note_reaped(p, status, true, now);
   } else if (got < 0) {
@@ -608,6 +608,9 @@ rcn_status rcn_proc_wait_fd(rcn_proc *p, int32_t *fd, int64_t *timeout_ms) {
  * Results
  * ---------------------------------------------------------------------------------------------- */
 
+/* recode-ffi has a copy of this struct, which is filled here to the last byte. It checks the same size. */
+_Static_assert(sizeof(rcn_exit_info) == 96, "change the copy of rcn_exit_info in recode-ffi too");
+
 rcn_status rcn_proc_exit_info(const rcn_proc *proc, rcn_exit_info *out) {
   if (proc == NULL || out == NULL) return RCN_E_INVAL;
   rcn_proc *p = (rcn_proc *)proc; /* const for the caller; the lock is ours to take */
@@ -626,6 +629,10 @@ rcn_status rcn_proc_exit_info(const rcn_proc *proc, rcn_exit_info *out) {
     out->timed_out = p->timed_out;
     out->cancelled = p->cancelled;
     out->wall_ms = p->wall_ms;
+    out->has_usage = p->used.known;
+    out->cpu_us = p->used.cpu_us;
+    out->has_peak = p->used.peak_bytes > p->inherited_peak;
+    if (out->has_peak) out->peak_bytes = p->used.peak_bytes;
   }
   pthread_mutex_unlock(&p->state_mu);
   if (!finished) return RCN_E_STATE;
@@ -668,10 +675,7 @@ static void stop_for_good(rcn_proc *p) {
    * that cannot be killed would hang the host, so in that one case its status is collected only if
    * it is already there, and otherwise the child is left to end in its own time. */
   int status;
-  pid_t got;
-  do {
-    got = waitpid(p->pid, &status, unkillable ? WNOHANG : 0);
-  } while (got < 0 && errno == EINTR);
+  (void)pr_reap(p->pid, &status, unkillable ? WNOHANG : 0, NULL);
 }
 
 void rcn_proc_free(rcn_proc *p) {

@@ -1,5 +1,8 @@
 //! Authenticated REST endpoints for listing/resuming saved takes and switching live models.
 
+#[cfg(test)]
+mod tests;
+
 use crate::session::chats;
 use crate::session::history::History;
 use crate::{
@@ -25,11 +28,10 @@ pub(crate) use fork_api::fork_take;
 
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
-const MAX_LISTED_TAKES: usize = 50;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct TakeSummary {
-    id: String,
+    pub(crate) id: String,
     title: String,
     preview: String,
     model: String,
@@ -40,7 +42,13 @@ pub(crate) struct TakeSummary {
     verified_pass: bool,
     files_modified_count: usize,
     /// The open chat it is in, and what the agent there does.
-    open: Option<Value>,
+    pub(crate) open: Option<Value>,
+    /// The place in it where a search found something.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) excerpt: Option<String>,
+    /// Its folder, when that is not the open one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) folder: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,7 +81,7 @@ fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String
         if stored.message.role == Role::User && stored.message.meta.kind.is_written_by_person() {
             for block in &stored.message.blocks {
                 if let Block::Text { text } = block {
-                    let clean = redact_string(text).0;
+                    let clean = crate::history_api::start_for_a_list(text);
                     let compact = clean.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !compact.is_empty() {
                         return Some(crate::project_fs::truncate_chars(&compact, 120));
@@ -85,7 +93,7 @@ fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String
     None
 }
 
-fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
+pub(crate) fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
     let recent = store
         .recent_messages_bounded(&take.id, 32, 64 * 1024)
         .map(|(msgs, _)| msgs)
@@ -94,7 +102,7 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
     let title = take
         .title
         .as_deref()
-        .map(|t| redact_string(t).0.trim().to_string())
+        .map(|t| crate::history_api::start_for_a_list(t).trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| fallback_preview.clone());
     let model = redact_string(&take.model.to_string()).0;
@@ -112,6 +120,8 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         verified_pass: receipt.verified_pass,
         files_modified_count: receipt.files_modified.len(),
         open: None,
+        excerpt: None,
+        folder: None,
     }
 }
 
@@ -139,7 +149,24 @@ fn helper_report_event(stored: &recode_store::StoredMessage, take_id: &str) -> V
     })
 }
 
+/// A saved message as the page shows it, and as a chat that is opened again reads it. Both say when it was written,
+/// if that is known.
 fn message_to_replay_lines_and_view(
+    stored: &recode_store::StoredMessage,
+    take_id: &str,
+    tool_names: &mut std::collections::HashMap<String, String>,
+) -> (Option<Value>, Vec<Value>) {
+    let (mut view, mut lines) = saved_message(stored, take_id, tool_names);
+    let created_ms = stored.message.meta.created_ms;
+    if created_ms > 0 {
+        for event in view.iter_mut().chain(&mut lines) {
+            event["created_ms"] = json!(created_ms);
+        }
+    }
+    (view, lines)
+}
+
+fn saved_message(
     stored: &recode_store::StoredMessage,
     take_id: &str,
     tool_names: &mut std::collections::HashMap<String, String>,
@@ -208,7 +235,7 @@ fn message_to_replay_lines_and_view(
                     };
                     let mut event = json!({
                         "type": "user",
-                        "message": { "role": "user", "content": blocks },
+                        "message": { "id": msg.id, "role": "user", "content": blocks },
                         "parent_tool_use_id": null,
                         "session_id": take_id,
                     });
@@ -355,45 +382,8 @@ fn load_take_sync(
         take_id,
         messages,
         start_missing,
-        history: History::new(replay_lines, start_missing),
+        history: History::new(replay_lines, start_missing).of(project),
     })
-}
-
-pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    if !api_authenticated(&headers, &state, false) {
-        return status_response(&state, StatusCode::FORBIDDEN);
-    }
-    let Some(db_path) = state.config.db_path.clone() else {
-        return json_response(&state, StatusCode::OK, json!({ "takes": [] }));
-    };
-    if !db_path.exists() {
-        return json_response(&state, StatusCode::OK, json!({ "takes": [] }));
-    }
-    let project = state.current_project();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Vec<TakeSummary>, StoreError> {
-        let store = Store::open(&db_path)?;
-        let target = std::fs::canonicalize(&project).unwrap_or(project);
-        let takes = crate::project_fs::takes_of_project(&store, &target, MAX_LISTED_TAKES)?;
-        Ok(takes
-            .iter()
-            .map(|take| take_to_summary(&store, take))
-            .collect())
-    })
-    .await;
-
-    match loaded {
-        Ok(Ok(mut takes)) => {
-            let mut open = chats::saved_ones(&state).await;
-            let takes_open = takes.iter_mut();
-            takes_open.for_each(|take| take.open = open.remove(&take.id));
-            json_response(&state, StatusCode::OK, json!({ "takes": takes }))
-        }
-        _ => json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "store_unavailable", "message": "Could not list saved sessions." }),
-        ),
-    }
 }
 
 pub(crate) async fn get_take(
@@ -874,46 +864,4 @@ pub(crate) async fn set_theme(
             "theme": theme,
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    fn helper_report(seq: u64) -> recode_store::StoredMessage {
-        recode_store::StoredMessage {
-            seq,
-            message: recode_core::Message::user(
-                "Background helper bg1 (code) finished. REPORT_BODY",
-            )
-            .with_kind(recode_core::MessageKind::HelperReport),
-        }
-    }
-
-    #[test]
-    fn a_helper_report_is_shown_as_a_tool_result_not_as_the_person() {
-        let (event, _) = super::message_to_replay_lines_and_view(
-            &helper_report(4),
-            "tk_1",
-            &mut std::collections::HashMap::new(),
-        );
-        let event = event.expect("a helper report is shown");
-        let block = &event["message"]["content"][0];
-        assert_eq!(block["type"], "tool_result");
-        assert!(
-            block["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("REPORT_BODY")
-        );
-        assert_eq!(event["tool"]["name"], "background helper");
-    }
-
-    #[test]
-    fn the_conversation_preview_skips_a_helper_report() {
-        let prompt = recode_store::StoredMessage {
-            seq: 2,
-            message: recode_core::Message::user("the real prompt"),
-        };
-        let preview = super::first_user_preview(&[helper_report(1), prompt]).unwrap();
-        assert!(preview.starts_with("the real prompt"), "{preview}");
-    }
 }

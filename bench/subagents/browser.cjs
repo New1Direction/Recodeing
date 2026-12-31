@@ -33,7 +33,7 @@ async function main([link, title]) {
   said.home_busy_ms = await longest();
 
   began = Date.now();
-  await page.locator(".rebot-activity-row", { hasText: title }).first().click();
+  await page.locator(".home-row", { hasText: title }).first().click();
   await page.waitForFunction(() => document.querySelectorAll("#timeline .entry, .timeline .entry, .entry").length > 1);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   said.session_ms = Date.now() - began;

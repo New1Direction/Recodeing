@@ -1,4 +1,4 @@
-//! `tools.disable` and `tools.enable` from the settings file, kept by the real program.
+//! `tools.disable` and `tools.enable` from the settings file and `--without-tools`, kept by the real program.
 
 mod common;
 
@@ -74,6 +74,78 @@ fn a_name_that_no_tool_has_is_reported() {
         "{said}"
     );
     assert!(!said.contains("mcp__github"), "{said}");
+}
+
+/// The lines of a run in JSON.
+fn lines(home: &Path, tools: Value, extra: &[&str]) -> (Vec<Value>, Output) {
+    let all = [&["--stream-json"], extra].concat();
+    let output = run(home, tools, &all);
+    let said = String::from_utf8_lossy(&output.stdout);
+    let lines = said.lines().map(|line| serde_json::from_str(line).unwrap());
+    (lines.collect(), output)
+}
+
+fn offered(lines: &[Value]) -> Vec<&str> {
+    let tools = lines[0]["tools"].as_array().unwrap();
+    tools.iter().map(|tool| tool.as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_tool_taken_away_for_one_run_is_not_offered_and_does_not_run() {
+    let home = tempfile::tempdir().unwrap();
+    let made = home.path().join("project/made");
+    let without = ["--without-tools", "execute_command,write_*"];
+    let (some, output) = lines(home.path(), json!({}), &without);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!made.exists(), "the model asked for it, and it ran");
+    let refused = some
+        .iter()
+        .any(|line| line.to_string().contains("switched `execute_command` off"));
+    assert!(refused, "{some:?}");
+
+    let other = tempfile::tempdir().unwrap();
+    let (all, _) = lines(other.path(), json!({}), &[]);
+    assert!(other.path().join("project/made").exists());
+    // Those two are gone, and nothing else is.
+    let gone = |name: &&str| *name == "execute_command" || name.starts_with("write_");
+    let mut expected = offered(&all);
+    assert!(expected.iter().filter(|name| gone(name)).count() >= 2);
+    expected.retain(|name| !gone(name));
+    assert_eq!(offered(&some), expected);
+}
+
+#[test]
+fn taking_tools_away_for_one_run_gives_none_back() {
+    let settings =
+        json!({"disable": ["read_file"], "enable": ["read_file", "patch", "execute_command"]});
+    let home = tempfile::tempdir().unwrap();
+    let (lines, output) = lines(
+        home.path(),
+        settings,
+        &["--without-tools", "execute_command"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(offered(&lines), ["patch"]);
+}
+
+#[test]
+fn a_name_that_no_tool_has_stops_the_run_before_it_starts() {
+    for names in ["execute_comand", "patch,execute_comand", "mcp__github", ""] {
+        let home = tempfile::tempdir().unwrap();
+        let output = run(home.path(), json!({}), &["--without-tools", names]);
+        assert!(!output.status.success(), "{names}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("--without-tools"), "{names}: {said}");
+        assert!(output.stdout.is_empty() && !home.path().join("project/made").exists());
+    }
+    // Nobody knows a server's tools before it runs.
+    let home = tempfile::tempdir().unwrap();
+    let output = run(
+        home.path(),
+        json!({}),
+        &["--without-tools", "mcp__github__*"],
+    );
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

@@ -44,6 +44,8 @@ pub enum Moment {
     Swapping,
     /// What was in the place is beside it now, and nobody has looked at that yet.
     Moved,
+    /// The caller is about to give a file another spelling of its name.
+    Naming,
 }
 
 /// Why a place still has what it had.

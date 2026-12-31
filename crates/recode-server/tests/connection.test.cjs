@@ -21,17 +21,18 @@ function offlineWords() {
 test("a dropped connection is told apart from a link that never worked", () => {
   const words = offlineWords();
   const dropped = words(false, true);
-  assert.match(dropped.placeholder, /^Disconnected/);
-  assert.match(dropped.bar, /Connection lost\./);
-  assert.match(dropped.bar, /unknown/);
-  assert.match(dropped.bar, /nothing is resent/);
-  assert.doesNotMatch(`${dropped.placeholder} ${dropped.bar}`, /expired or missing/);
+  assert.match(dropped.placeholder, /^Not connected/);
+  assert.match(dropped.bar, /The connection is lost\./);
+  assert.match(dropped.bar, /not known/);
+  assert.match(dropped.bar, /nothing is sent again by itself/);
+  assert.doesNotMatch(`${dropped.placeholder} ${dropped.bar}`, /no session|link/);
 
   const never = words(false, false);
-  assert.match(never.bar, /expired or missing/);
+  assert.match(never.bar, /has no session/);
+  assert.match(never.placeholder, /^Open the link/);
 
   const ended = words(true, true);
-  assert.equal(ended.bar, "This server session ended.");
+  assert.equal(ended.bar, "This session has ended.");
 });
 
 test("the page remembers a connection that worked, and uses the words for both messages", () => {

@@ -69,7 +69,8 @@ impl Agent {
                 }
             };
             let request_hash = self.checked.check(&mut request)?;
-            let call_id = self.note_sent(run, request_hash).await?;
+            let call_id = self.note_sent(run, request_hash.clone()).await?;
+            self.record_request(&request, &request_hash);
             self.turn_requests_started = index.saturating_add(1);
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
@@ -85,7 +86,10 @@ impl Agent {
                         step,
                         on_update,
                         on_observation,
-                        on_progress,
+                        &mut |progress| {
+                            self.record(|recorder| recorder.first_word());
+                            on_progress(progress);
+                        },
                     )
                     .await
                 }
@@ -108,6 +112,7 @@ impl Agent {
                 Ok(completion) => completion,
                 Err(error) => {
                     self.note_failed(call_id, &error, claim, cost).await?;
+                    self.record(|recorder| recorder.request_failed(error.code(), cost));
                     if self.edit_was_refused(&error, on_update).await? {
                         continue;
                     }
@@ -143,6 +148,7 @@ impl Agent {
             let keep = reply_clean && !different_model && !switching;
             self.note_completed(call_id, &completion, (claim, cost), reply_clean, keep)
                 .await?;
+            self.record(|recorder| recorder.replied(&completion, cost, reply_clean, keep));
             if keep && (!cancel.is_cancelled() || self.is_stopped(cancel)) {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }

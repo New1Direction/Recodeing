@@ -27,6 +27,7 @@ mod compaction;
 mod delegate;
 mod error;
 pub mod eval;
+mod folder_network;
 mod helper_output;
 mod history;
 pub mod imorb;
@@ -36,13 +37,14 @@ mod mcp_switch;
 mod mentions;
 mod needle;
 mod outside_sandbox;
-pub use agent::{OnRefusal, unknown_tool_names};
+pub use agent::{OnRefusal, unknown_tool_names, unknown_tools};
 pub use needle::Needle;
 mod agent;
 mod notes;
 mod pressings;
 mod read_dedup;
 mod recall;
+mod recorder;
 pub mod recovery;
 mod riff_command;
 mod riff_engine;
@@ -342,6 +344,8 @@ const ROUND_TRIPS_GUIDANCE: &str = "Each tool call you wait for costs a model tu
 - Put related commands in one execute_command call (for example `cargo check && cargo test -p one_crate one_test`) instead of one per turn.\n\
 - While iterating, run the narrowest check that covers the change; run the wider checks once, at the end.";
 
+const CONCISE_COMPLETION: &str = "After completing and verifying an edit, finish in one short line naming the changed files and the check result. Skip recaps and suggestions. Still run appropriate checks. Explain failures, blockers or missing verification clearly. Follow any user request for more detail or a specific format.";
+
 const ULTRASPEED_DIRECTIVE: &str = "UltraSpeed mode is active: minimize round-trip count, token overhead, and build/test latency. Keep prose terse, with no narration between tool calls.";
 
 /// Set to `1` by the dashboard for the agent it runs, whose chat draws the blocks
@@ -366,6 +370,11 @@ pub struct Agent {
     /// The messages of the last request, already checked.
     checked: checked_history::CheckedHistory,
     failed: bool,
+    /// Whether the turns of a saved conversation are recorded for the debugger.
+    is_recording: bool,
+    /// How many bytes all recordings may take. `None` when nobody said so.
+    room: Option<u64>,
+    recorder: Option<recorder::Recorder>,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
     /// What hooks said about calls that have no result yet, by call id.
@@ -393,6 +402,8 @@ pub struct Agent {
     execution: recode_tools::ExecutionOptions,
     /// The programs the person allowed to run outside the sandbox.
     outside_sandbox: outside_sandbox::OutsideSandbox,
+    /// Whether the person lets this folder's commands use the network, in the sandbox.
+    folder_network: folder_network::FolderNetwork,
     session: Option<Session>,
     guidance_checked: bool,
     pending_guidance: Option<String>,
@@ -446,6 +457,7 @@ pub struct Agent {
     model_stop: Option<StopReason>,
     bounce: recode_core::config::BounceSettings,
     ultraspeed: bool,
+    concise_completion: bool,
     /// Send [`CHAT_VISUALS_GUIDANCE`]: the front end draws those blocks.
     chat_visuals: bool,
     max_parallel_tools: usize,

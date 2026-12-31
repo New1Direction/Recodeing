@@ -77,6 +77,34 @@ test("index.html wires iOS PWA metadata, mobile.css last, and mobile.js before d
   assert.ok(html.includes('id="home-view"'), "Rebot Home view panel must exist");
 });
 
+/** The `display` of an element with these classes in a wide window: of the rule with the most classes, and of those the last. */
+function shownAs(classes) {
+  let best = { weight: 0, display: "" };
+  for (const file of ["dashboard.css", "mobile.css"]) {
+    const css = fs.readFileSync(path.join(UI_DIR, file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const display = body.match(/(?:^|[;\s])display:\s*([\w-]+)/)?.[1];
+      if (!display) continue;
+      for (const one of selectors.split(",").map((selector) => selector.trim())) {
+        if (!/^(?:\.[\w-]+)+$/.test(one)) continue;
+        const names = one.slice(1).split(".");
+        if (names.length >= best.weight && names.every((name) => classes.includes(name))) best = { weight: names.length, display };
+      }
+    }
+  }
+  return best.display;
+}
+
+test("what only the phone's layout has does not show in a wide window", () => {
+  const src = fs.readFileSync(path.join(UI_DIR, "mobile.js"), "utf8");
+  for (const name of ["mobile-tabbar", "mobile-drawer-backdrop", "mobile-drawer-close", "mobile-drawer-quick", "mobile-cloud-connect"]) {
+    const classes = src.match(new RegExp(`el\\("\\w+", "([^"]*\\b${name})"`))[1].split(" ");
+    assert.equal(shownAs(classes), "none", name);
+  }
+});
+
 test("rebot-home.js parses cleanly, uses zero innerHTML and never says Puck", () => {
   const src = fs.readFileSync(path.join(UI_DIR, "rebot-home.js"), "utf8");
   new vm.Script(src, { filename: "rebot-home.js" });
@@ -92,8 +120,8 @@ test("the sidebar keeps Bots with the views and only conversations under History
   const html = fs.readFileSync(path.join(UI_DIR, "index.html"), "utf8");
   const nav = html.slice(html.indexOf('<nav class="rail-nav"'), html.indexOf("</nav>", html.indexOf('<nav class="rail-nav"')));
   const order = [
-    "nav-home", "nav-session", "nav-bots", "nav-files",
-    "rail-tools-toggle", "rail-tools-list", "nav-walkaway", "nav-sessions", "rail-threads-list", "rail-convs-list",
+    "nav-home", "nav-board", "rail-threads-list", "nav-session", "nav-bots", "nav-files",
+    "rail-tools-toggle", "rail-tools-list", "nav-walkaway", "nav-plugins", "nav-sessions", "rail-convs-list",
   ].map((id) => nav.indexOf(`id="${id}"`));
   assert.ok(order.every((at) => at >= 0), "every sidebar entry must exist");
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -150,6 +178,7 @@ test("rebot-home hides cloud-server cards and zero-stat walls on local loopback"
       window: {},
       Event: class { constructor(type) { this.type = type; } },
       MutationObserver: class { observe() {} },
+      switchView: () => {},
       setInterval: () => 1,
       clearInterval: () => {},
       setTimeout: () => 1,
@@ -184,10 +213,10 @@ test("rebot-home hides cloud-server cards and zero-stat walls on local loopback"
   }
 
   const localText = await runHome("http:", "127.0.0.1");
-  assert.match(localText, /What should we build\?/);
-  assert.match(localText, /Background branch/);
-  assert.match(localText, /Projects/);
-  assert.match(localText, /Recent sessions/);
+  assert.match(localText, /What are we building\?/);
+  assert.match(localText, /Background/);
+  assert.match(localText, /Folders/);
+  assert.match(localText, /Recent chats/);
   assert.match(localText, /Fix media player/);
   assert.doesNotMatch(localText, /Preview links/);
   assert.doesNotMatch(localText, /Always-on apps/);

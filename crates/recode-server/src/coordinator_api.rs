@@ -28,7 +28,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use recode_core::Coded;
-use recode_press::plugin::PluginRegistry;
+use recode_press::plugin::{PluginRegistry, describe_capability};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -115,6 +115,36 @@ fn worktree_lane(status: &str) -> &'static str {
     }
 }
 
+/// How much a task changed, for its card.
+fn what_changed(added: u64, removed: u64, files: u64) -> String {
+    match files {
+        0 => "Nothing is changed".to_owned(),
+        1 => format!("1 file, +{added} -{removed}"),
+        _ => format!("{files} files, +{added} -{removed}"),
+    }
+}
+
+fn how_tests_went(verify_status: &str) -> &'static str {
+    match verify_status {
+        "passed" => "the tests pass",
+        "failed" => "the tests fail",
+        _ => "no tests ran",
+    }
+}
+
+/// What a plugin asks to be allowed, as one sentence.
+fn what_it_wants(capabilities: &[String]) -> String {
+    let wants: Vec<String> = capabilities
+        .iter()
+        .map(|one| describe_capability(one))
+        .collect();
+    match wants.split_last() {
+        None => "It wants nothing".to_owned(),
+        Some((only, [])) => format!("It wants to {only}"),
+        Some((last, rest)) => format!("It wants to {}, and to {last}", rest.join(", to ")),
+    }
+}
+
 async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
     state.worktree_manager.ensure_hydrated(state);
     let mut cards: Vec<Value> = Vec::new();
@@ -153,7 +183,7 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
             "source": "worktree",
             "lane": lane,
             "title": t.title,
-            "subtitle": format!("{} · +{} -{} ({} files)", t.branch, t.diff_added, t.diff_removed, t.diff_files),
+            "subtitle": what_changed(t.diff_added, t.diff_removed, t.diff_files),
             "status": t.status,
             "verify_status": t.verify_status,
             "review_status": t.review_status,
@@ -167,8 +197,12 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
                 "id": format!("worktree_review:{}", t.id),
                 "kind": "worktree_review",
                 "target_id": t.id,
-                "title": format!("Review worktree: {}", t.title),
-                "detail": format!("{} (+{} -{} across {} file(s), verify={})", t.branch, t.diff_added, t.diff_removed, t.diff_files, t.verify_status),
+                "title": t.title,
+                "detail": format!(
+                    "{}, {}",
+                    what_changed(t.diff_added, t.diff_removed, t.diff_files),
+                    how_tests_went(&t.verify_status)
+                ),
                 "actions": ["merge", "reject", "inspect_diff"],
                 "created_ms": t.updated_at_ms,
             }));
@@ -182,7 +216,7 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
             "kind": "diff_comment",
             "target_id": c.target_id,
             "comment_id": c.id,
-            "title": format!("@{}:{}", c.file_path, c.line_num),
+            "title": format!("Your comment on {}, line {}", c.file_path, c.line_num),
             "detail": c.body,
             "actions": ["resolve", "send_back"],
             "created_ms": c.created_ms,
@@ -205,21 +239,21 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
             "source": "swarm",
             "lane": lane,
             "title": sw.title,
-            "subtitle": format!("{} working · {}/{} tasks", sw.working_count, sw.tasks_done, sw.tasks_total),
+            "subtitle": format!("{} of {} tasks done", sw.tasks_done, sw.tasks_total),
             "status": if sw.working_count > 0 { "working" } else { "idle" },
             "updated_ms": sw.updated_at_ms,
         }));
     }
 
-    // 4. Walk Away runs (labs-feature safe via labs::walkaway_board_cards).
-    for card in labs::walkaway_board_cards(state) {
+    // 4. Walk Away runs, in a build that has them.
+    for card in labs::walkaway_board_cards(state, &state.current_project()) {
         if card.get("lane").and_then(Value::as_str) == Some("needs_human") {
             inbox.push(json!({
                 "id": format!("walkaway:{}", card["item_id"].as_str().unwrap_or("")),
                 "kind": "walkaway_fuse",
                 "target_id": card["item_id"],
-                "title": format!("Walk Away needs attention: {}", card["title"].as_str().unwrap_or("")),
-                "detail": card["subtitle"].as_str().unwrap_or(""),
+                "title": card["title"],
+                "detail": card["subtitle"],
                 "actions": ["open_walkaway"],
                 "created_ms": card["updated_ms"],
             }));
@@ -231,14 +265,14 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
     for p in pending_plugins {
         let pending = p.pending_capabilities();
         if !pending.is_empty() {
-            let cap_list = pending.join(", ");
+            let wants = what_it_wants(&pending);
             cards.push(json!({
                 "id": format!("plugin:{}", p.id),
                 "item_id": p.id,
                 "source": "plugin",
                 "lane": "needs_human",
-                "title": format!("Plugin approval: {}", p.manifest.title),
-                "subtitle": format!("Requests: {cap_list}"),
+                "title": p.manifest.title,
+                "subtitle": wants,
                 "status": "needs_approval",
                 "updated_ms": p.updated_ms,
             }));
@@ -247,8 +281,8 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
                 "kind": "plugin_grants",
                 "target_id": p.id,
                 "pending_capabilities": pending,
-                "title": format!("Approve capabilities for {}", p.manifest.title),
-                "detail": format!("Bundle {} requests: {cap_list}", &p.bundle_sha256[..p.bundle_sha256.len().min(12)]),
+                "title": p.manifest.title,
+                "detail": wants,
                 "actions": ["approve", "disable"],
                 "created_ms": p.updated_ms,
             }));
@@ -275,14 +309,14 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
         let title = field_snap
             .get("title")
             .and_then(Value::as_str)
-            .unwrap_or("Field Browser");
+            .unwrap_or("The browser");
         cards.push(json!({
             "id": "field:active",
             "item_id": "active",
             "source": "browser",
             "lane": lane,
             "title": title,
-            "subtitle": format!("{mode} · {url}"),
+            "subtitle": url,
             "status": mode,
             "updated_ms": now_ms(),
         }));
@@ -291,7 +325,7 @@ async fn collect_board_and_inbox(state: &Shared) -> (Vec<Value>, Vec<Value>) {
                 "id": "field_blocker:active",
                 "kind": "field_blocker",
                 "target_id": "active",
-                "title": format!("Browser needs human action: {title}"),
+                "title": format!("The browser needs you: {title}"),
                 "detail": url,
                 "actions": ["open_browser"],
                 "created_ms": now_ms(),

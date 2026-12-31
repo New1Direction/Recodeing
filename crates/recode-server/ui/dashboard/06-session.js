@@ -77,25 +77,31 @@ function waitingWords() {
   return [question.kind === "permission" ? "Approval needed" : "Answer needed", "Waiting for your decision"];
 }
 
+/** How far each answer to a permission question goes. */
+function howFar(options, shownChange) {
+  const { network, program } = globalThis.RecodeChangeReview?.permissionAnswers?.(options) ?? {};
+  return [
+    shownChange && "This is exactly what would change.",
+    "Allow once is for only this one.",
+    network && "Allow the network lets every command in this folder use the internet, and they stay in the sandbox.",
+    program && `Always allow is for every ${program} command in this project.`,
+  ].filter(Boolean).join(" ");
+}
+
 /** Shows what the agent of the chat on the screen asks, if it asks something. */
 function drawQuestion() {
   if (isAway()) return;
   ui.question.hidden = !question;
   if (!question) return;
   const { kind, options, allowOther, title, detail, other, isAnswered } = question;
-  ui["question-kind"].textContent =
-    kind === "permission" ? "PERMISSION REQUEST" : "AGENT QUESTION";
   ui["question-title"].textContent = safe(title);
   ui["question-detail"].hidden = !detail;
   ui["question-detail"].textContent = safe(detail || "");
   const shownChange = showQuestionDetail(kind, detail);
-  ui["question-hint"].textContent = isAnswered
-    ? "Answer sent. Waiting for the agent to confirm it closed the request."
-    : kind !== "permission"
-      ? "Choose an option or dismiss the question."
-      : shownChange
-        ? "Above is exactly what would change. Approval applies once."
-        : `Read the complete proposed call before deciding. Allow once covers this call only.${options.length === 3 ? " Always allow covers every later command of that program in this project." : ""}`;
+  const hint = isAnswered ? "Answer sent. The agent has not taken it yet." : kind === "permission" ? howFar(options, shownChange) : "";
+  ui["question-hint"].hidden = !hint;
+  ui["question-hint"].textContent = hint;
+  ui["question-ways"].hidden = kind !== "permission";
   ui["question-options"].replaceChildren();
   options.forEach((option) => {
     const button = document.createElement("button");
@@ -105,12 +111,15 @@ function drawQuestion() {
     button.addEventListener("click", () => answer(option));
     ui["question-options"].append(button);
   });
-  const dismiss = document.createElement("button");
-  dismiss.type = "button";
-  dismiss.className = "button quiet";
-  dismiss.textContent = "Dismiss";
-  dismiss.addEventListener("click", () => answer(null, true));
-  ui["question-options"].append(dismiss);
+  // Closing a permission question counts as no, and "Deny" says so.
+  if (kind !== "permission") {
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "button quiet";
+    dismiss.textContent = "Dismiss";
+    dismiss.addEventListener("click", () => answer(null, true));
+    ui["question-options"].append(dismiss);
+  }
   ui["other-answer"].hidden = !(kind === "choice" && allowOther);
   ui["other-value"].value = other;
   for (const input of ui.question.querySelectorAll("button, input")) input.disabled = Boolean(isAnswered);
@@ -186,7 +195,7 @@ function showMeter(event) {
   window.RecodeBackdrop?.updateGasStationBoard(latestMeterSnapshot);
 }
 
-function renderStoredOrLiveMessage(event) {
+function renderStoredOrLiveMessage(event, isSaved = catchingUp) {
   if (event.type === "user" && event.message && Array.isArray(event.message.content)) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
@@ -194,8 +203,9 @@ function renderStoredOrLiveMessage(event) {
         chatMediaTracker?.resetTurn();
         const shown = chatImages.splitImageRefs(block.text);
         setActiveThreadTitle(shown.text || block.text);
-        if (!globalThis.takeWaiting?.(block.text, event.delivery))
-          entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
+        const row = globalThis.takeWaiting?.(block.text, event.delivery)
+          || entry("user", "You", event.delivery === "punch_in" ? "steering" : "task", shown.text, "", { attachments: shown.images });
+        if (event.message.id) row.dataset.messageId = event.message.id;
         firstSent = true;
         active = true;
         controls();
@@ -216,6 +226,7 @@ function renderStoredOrLiveMessage(event) {
     flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
+    const at = event.created_ms ?? (isSaved ? null : Date.now());
     // What a fork from this reply names. A helper's reply is not part of the saved conversation.
     const replyId = event.parent_tool_use_id ? "" : safe(event.message.id || "");
     for (const block of event.message.content) {
@@ -238,11 +249,12 @@ function renderStoredOrLiveMessage(event) {
           writeReply(streaming.textEl, block.text);
           streaming.textEl.classList.remove("streaming");
           streaming.textEl.dataset.replyId = replyId;
+          timeOf(at, streaming.textEl.querySelector(".entry-time") ?? undefined);
           streaming.textEl = null;
           streaming.textContent = "";
           usedTextEl = true;
         } else {
-          entry("assistant", "Recode", "agent", block.text, "", { markdown: true }).dataset.replyId = replyId;
+          entry("assistant", "Recode", "agent", block.text, "", { markdown: true, at }).dataset.replyId = replyId;
         }
       } else if (block.type === "tool_use") {
         const useKey = block.id || block.name || null;
@@ -489,10 +501,12 @@ async function uploadAttachments(attachments) {
   return { ok: true, notes };
 }
 
-async function submitPromptText(text) {
+/** Sends `text` to the agent. Only what the person typed into the box here may be a shell command (`!ls`): words of a
+ *  button, of a phone or of a plan are always for the agent. */
+async function submitPromptText(text, { isTyped = false } = {}) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
-  const isShell = cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
+  const isShell = isTyped && cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0;
   // A command or a button brings its own words, which are not in the box.
   const keepInBox = () => { if (ui.prompt.value !== cleanText) globalThis.putBack?.({ typed: cleanText, images: [] }); };
   if (!isShell && globalThis.joinsAgain?.() && !connected) {
@@ -533,8 +547,8 @@ async function submitPromptText(text) {
     const byok = window.RecodeWebGPU?.getByokConfig?.();
     const isByok = Boolean(window.RecodeWebGPU?.isByokActive?.());
     const assistantLabel = isByok
-      ? `Browser OS · BYOK ${safe(byok?.provider)}/${safe(byok?.model)}`
-      : "Browser OS · Wasm + WebGPU";
+      ? safe(byok?.model)
+      : "A model in this browser";
     const outRow = entry("assistant", assistantLabel, isByok ? "byok" : "local", "Thinking…");
     const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
     let enrichedPrompt = cleanText || "Inspect the attached image(s) carefully.";
@@ -643,7 +657,7 @@ ui.composer.addEventListener("submit", async (event) => {
       return;
     }
     // It reads at once how the message is to be delivered.
-    void submitPromptText(text);
+    void submitPromptText(text, { isTyped: true });
     syncPromptRows();
   } finally {
     deliveryChosenByKey = false;

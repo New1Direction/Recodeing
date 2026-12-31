@@ -684,7 +684,7 @@ mod tests {
         theirs.assert_untouched();
     }
 
-    /// Our sandbox does not hold another program, so without it there only Full Access may lift its own limits.
+    /// Our sandbox does not hold another program, so without it there only Full access may lift its own limits.
     #[tokio::test]
     async fn no_questions_in_the_sandbox_is_not_full_access_for_another_program() {
         let state = crate::tests::test_state("demo", None);

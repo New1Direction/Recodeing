@@ -2,7 +2,8 @@
 
 use super::checkpoints::{self, Answer, bad_request, parsed, refusal, to_the_end};
 use super::git::current_branch;
-use super::{collect_changed_files, is_git_repo};
+use super::plain;
+use super::view::{Wanted, collect_changes_fast};
 use crate::chat_visuals_assets::ship_api::ship_commit;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
@@ -54,10 +55,7 @@ pub(super) async fn commit_everything(state: &Shared, body: &[u8]) -> Result<Ans
         ));
     }
     let project = state.current_project();
-    if !is_git_repo(&project).await {
-        let why = "Git commit requires a Git workspace.";
-        return Err(refusal(StatusCode::BAD_REQUEST, "not_git_repo", why));
-    }
+    plain::refuse_without_repository(state, &project, "Nothing was committed").await?;
     let Some(_one) = state.files_gate.one_soon().await else {
         return Err(checkpoints::files_busy());
     };
@@ -77,7 +75,12 @@ pub(super) async fn commit_everything(state: &Shared, body: &[u8]) -> Result<Ans
         ));
     }
     let checkpoints = checkpoints::listed(state, &project).await;
-    let (files, more_omitted) = collect_changed_files(&project).await.unwrap_or_default();
+    let left = collect_changes_fast(&project, &Wanted::List).await;
+    let (files, more) = left
+        .ok()
+        .flatten()
+        .map(|left| (left.files, left.more))
+        .unwrap_or_default();
     let answer = json!({
         "is_git_repo": true,
         "branch": current_branch(&project).await,
@@ -86,7 +89,8 @@ pub(super) async fn commit_everything(state: &Shared, body: &[u8]) -> Result<Ans
         "left_out": left_out,
         "project": project.to_string_lossy(),
         "files": files,
-        "more_omitted": more_omitted,
+        "more_omitted": more > 0,
+        "more": more,
         "checkpoints": checkpoints,
     });
     Ok((StatusCode::OK, answer))

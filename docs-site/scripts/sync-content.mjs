@@ -22,6 +22,7 @@ const pages = [
   ['EXPLAINED.md', 'explained', 'Recodeing, explained', 'A plain-English guide to how Recodeing works and keeps your files safe.'],
   ['FAQ.md', 'faq', 'Frequently asked questions', 'Plain answers to common questions about plans, models, sandboxing, and Studio.'],
   ['DASHBOARD.md', 'dashboard', 'Mac App & Live Dashboard', 'Use Recodeing.app, Browser Studio, live split preview, and editor integrations.'],
+  ['DEBUGGER.md', 'debugger', 'Thread Debugger', 'See what an agent did step by step, go back, and try up to 30 other ways from an earlier step.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Swarms & orchestration', 'Interactive Multi-Agent Swarms (/swarm) and CLI proposal pipelines (--swarm).'],
   ['BOTS.md', 'bots', 'Background Bots', 'Persistent coding agents that watch a project and queue verified PRs.'],
   ['CLOUD.md', 'cloud', 'Self-Hosted Cloud Server', 'Run Recodeing Bots and ImOrb continuously on a Linux VM behind Tailscale HTTPS.'],

@@ -10,9 +10,10 @@
 //! created or deleted by a turn, so undo and redo never delete it. Undo and redo write nothing at all
 //! when one of the entry's files was changed since, and put back what they wrote when a write fails.
 //!
+//! [`start`] says what agents changed in a folder without a repository, against how the files were before.
 //! [`rewind`] takes back every turn since a message at once. [`late`] keeps a turn that ends while the
 //! journal cannot be changed. [`unfinished`] is for a turn whose process is killed, which has no end to
-//! be recorded at. [`opened`] is the lock that lets one program at a time change the journal and move
+//! be recorded at. [`watch`] is for somebody who wants to know what the looks see. [`opened`] is the lock that lets one program at a time change the journal and move
 //! files, and only while no turn runs.
 //!
 //! # Limits
@@ -46,18 +47,22 @@ mod opened;
 mod order;
 mod rewind;
 mod spelling;
+mod start;
 mod unfinished;
+mod watch;
 mod write;
-use look::{
-    Earlier, MAX_TARGETED_BYTES, MAX_TARGETED_FILES, PreEdit, Scan, capture_pre_edit,
-    normalize_targeted_rel, scan_workspace_files,
-};
+pub use look::Look;
+use look::{Earlier, Named, Scan, normalize_targeted_rel};
 pub use opened::{FilesHeld, HoldError, hold_files, stores};
 use opened::{Opened, Plan, read_journal};
 use order::Moment;
 pub use rewind::{RewoundFiles, Since, files_since, missed_text, rewind_files};
-use std::collections::{BTreeMap, HashSet};
+pub use start::{
+    Changed, ChangedFile, Now, TakeBackError, changed_file, changed_files, keep_changes, take_back,
+};
+use std::collections::HashSet;
 pub use unfinished::{CutOff, cut_off_text};
+pub use watch::{Changes, FileSeen, View, Watch};
 use write::{Change, State};
 
 const MAX_UNDO_ENTRIES: usize = 100;
@@ -132,6 +137,9 @@ struct TurnUndoJournal {
     /// When the newest entry was made that is no longer kept. Before that, nothing is certain.
     #[serde(default)]
     dropped_ms: u64,
+    /// Since when changes count for somebody who compares with how the files were.
+    #[serde(default, skip_serializing_if = "start::Start::is_empty")]
+    start: start::Start,
 }
 
 impl TurnUndoJournal {
@@ -151,6 +159,7 @@ impl TurnUndoJournal {
         let excess = self.undo_stack.len().saturating_sub(MAX_UNDO_ENTRIES);
         for dropped in self.undo_stack.drain(..excess) {
             self.dropped_ms = self.dropped_ms.max(dropped.created_ms);
+            self.start.take_in(&dropped);
         }
     }
 
@@ -335,16 +344,26 @@ pub struct TurnUndoGuard {
     started_ms: u64,
     /// The number of its start, for [`order`].
     started: u64,
+    look: Look,
     before: Arc<Scan>,
     /// Files outside the initial 1,500-file / 16 MiB snapshot captured right before a tool edits them.
-    targeted: BTreeMap<String, PreEdit>,
-    targeted_bytes: usize,
+    named: Named,
+    /// Whether the call that begins next named a file.
+    names_a_file: bool,
+    /// Nobody looks at the project after a call that named no file, and there was one.
+    is_in_doubt: bool,
     /// What is on disk about the turn while it runs. `None` when that cannot be written.
     record: Option<unfinished::Record>,
+    watching: Option<watch::Watching>,
 }
 
 impl TurnUndoGuard {
     pub fn capture(project_root: &Path, base_undo_dir: &Path, label: &str) -> Self {
+        Self::capture_by(project_root, base_undo_dir, label, Look::Project)
+    }
+
+    /// Like [`TurnUndoGuard::capture`], with a choice of how much is looked at.
+    pub fn capture_by(project_root: &Path, base_undo_dir: &Path, label: &str, look: Look) -> Self {
         let clipped_label: String = label
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -370,30 +389,41 @@ impl TurnUndoGuard {
             message: None,
             started_ms,
             started: order::next(&bucket_dir),
-            before: Arc::new(scan_workspace_files(project_root, Earlier::None)),
-            targeted: BTreeMap::new(),
-            targeted_bytes: 0,
+            look,
+            before: Arc::new(look.at(project_root, Earlier::None)),
+            named: Named::default(),
+            names_a_file: false,
+            is_in_doubt: false,
             record,
+            watching: None,
         }
+    }
+
+    /// How `files` are now, for somebody who writes them after making sure that no turn is at work: this is not noted as
+    /// one. Nothing is entered when the program ends before the guard is dropped.
+    pub fn of_files(
+        project_root: &Path,
+        base_undo_dir: &Path,
+        label: &str,
+        files: &[PathBuf],
+    ) -> Self {
+        let mut guard = Self::capture_by(project_root, base_undo_dir, label, Look::NamedFiles);
+        if let Some(record) = guard.record.take() {
+            record.settled().remove();
+        }
+        for file in files {
+            guard.capture_before_edit(&file.to_string_lossy());
+        }
+        guard
     }
 
     /// Captures `path`'s pre-edit state on demand when it was not already covered by the initial
     /// workspace snapshot (for example in projects with more than 1,500 files). Only the first
     /// call for a given path during the turn records it, preserving the true pre-turn state.
     pub fn capture_before_edit(&mut self, path: &str) {
-        let Some(rel) = normalize_targeted_rel(&self.project_root, path) else {
-            return;
-        };
-        if self.before.content(&rel).is_some()
-            || self.targeted.contains_key(&rel)
-            || self.targeted.len() >= MAX_TARGETED_FILES
-        {
-            return;
-        }
-        let room = MAX_TARGETED_BYTES.saturating_sub(self.targeted_bytes);
-        if let Some((pre, len)) = capture_pre_edit(&self.project_root, &rel, room) {
-            self.targeted_bytes = self.targeted_bytes.saturating_add(len);
-            self.targeted.insert(rel, pre);
+        if let Some(rel) = normalize_targeted_rel(&self.project_root, path) {
+            self.names_a_file = true;
+            self.named.add(&self.project_root, rel, &self.before);
         }
     }
 
@@ -411,6 +441,9 @@ impl TurnUndoGuard {
 
     fn finalize(&mut self) {
         let record = self.record.take().map(unfinished::Record::settled);
+        if let Some(watching) = &mut self.watching {
+            watching.settled();
+        }
         // A record that stays is entered in the journal by the next one who looks there.
         if self.enter().is_ok()
             && let Some(record) = record
@@ -421,16 +454,21 @@ impl TurnUndoGuard {
 
     /// Enter in the journal what the turn changed.
     fn enter(&self) -> Result<(), String> {
-        let mut after = scan_workspace_files(&self.project_root, Earlier::Compared(&self.before));
+        let earlier = Earlier::Compared(&self.before);
+        let mut after = self.look.at(&self.project_root, earlier);
         let blobs_dir = self.bucket_dir.join("blobs");
         let (deltas, mut missed) = self.before.diff_with_targeted(
-            &self.targeted,
+            &self.named,
             &mut after,
             &self.project_root,
             &blobs_dir,
             &blobs_dir,
         );
-        if deltas.is_empty() && missed.is_empty() {
+        if let Some(watching) = &self.watching {
+            let looks = (&*self.project_root, &*self.before, &self.named, &after);
+            watch::tell(&*watching.who, None, (&deltas, &missed), looks);
+        }
+        if deltas.is_empty() && missed.is_empty() && !self.is_in_doubt {
             return Ok(());
         }
         // Doubt alone is no change: a folder that is closed would then fill the list with every turn.

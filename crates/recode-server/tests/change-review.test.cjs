@@ -54,6 +54,16 @@ test("files are grouped so code comes before tests, docs, settings and generated
   assert.equal(g("dist/app.min.js"), "generated");
 });
 
+test("pictures, tables and papers are not called code", () => {
+  for (const path of ["photos/cover.png", "budget.csv", "Letters/offer.PDF", "plan.xlsx", "talk.key", "film.mov", "song.mp3"]) {
+    assert.equal(review.fileGroup(path).label, "Other files", path);
+  }
+  assert.equal(review.fileGroup("ui/logo.svg").id, "other");
+  assert.equal(review.fileGroup("Makefile.am").id, "code", "what is not known is looked at first");
+  const order = review.orderChangedFiles([{ path: "a.png", added: 0, removed: 0 }, { path: "Cargo.toml", added: 1, removed: 0 }, { path: "Cargo.lock", added: 9, removed: 0 }, { path: "b.rs", added: 1, removed: 0 }]);
+  assert.deepEqual(order.map((file) => file.path), ["b.rs", "Cargo.toml", "a.png", "Cargo.lock"]);
+});
+
 test("changed files are ordered by group, then by size, then by path", () => {
   const files = [
     { path: "Cargo.lock", added: 900, removed: 10 },
@@ -223,16 +233,19 @@ test("an edit shows unchanged lines as context, not as removed and added", () =>
   assert.ok(shown.includes("+    check()"));
 });
 
-test("a permission request may offer once and no, and one lasting answer about the sandbox", () => {
-  assert.deepEqual(review.permissionAnswers(["Allow once", "Deny"]), { always: null, program: null });
-  assert.deepEqual(
-    review.permissionAnswers(["Allow once", "Always allow gh outside the sandbox", "Deny"]),
-    { always: "Always allow gh outside the sandbox", program: "gh" },
-  );
-  assert.equal(
-    review.permissionAnswers(["Allow once", "Always allow cargo-nextest outside the sandbox", "Deny"]).program,
-    "cargo-nextest",
-  );
+test("a permission request may offer once and no, and lasting answers about the sandbox between them", () => {
+  const NETWORK = "Allow the network in this folder";
+  const program = (name) => `Always allow ${name} outside the sandbox`;
+  for (const [between, network, name] of [
+    [[], false, null],
+    [[program("gh")], false, "gh"],
+    [[program("cargo-nextest")], false, "cargo-nextest"],
+    [[NETWORK], true, null],
+    [[NETWORK, program("npm")], true, "npm"],
+  ]) {
+    const options = ["Allow once", ...between, "Deny"];
+    assert.deepEqual(review.permissionAnswers(options), { network, program: name }, JSON.stringify(options));
+  }
 });
 
 test("any other set of permission answers is refused", () => {
@@ -246,6 +259,9 @@ test("any other set of permission answers is refused", () => {
     ["Allow once", "Always allow ../gh outside the sandbox", "Deny"],
     ["Allow once", "Always allow <b>gh</b> outside the sandbox", "Deny"],
     ["Allow once", "Always allow gh outside the sandbox", "Always allow npm outside the sandbox", "Deny"],
+    ["Allow once", "Allow the network in this folder", "Allow the network in this folder", "Deny"],
+    ["Allow once", "Always allow gh outside the sandbox", "Allow the network in this folder", "Deny"],
+    ["Allow once", "Allow the network in this folder", "Allow write_file for the rest of the take", "Deny"],
     ["Allow once", 7, "Deny"],
   ]) {
     assert.equal(review.permissionAnswers(options), null, JSON.stringify(options));

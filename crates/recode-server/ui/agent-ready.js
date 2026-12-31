@@ -34,15 +34,10 @@
     try {
       localStorage.setItem(CLEAR_LABELS_KEY, on ? "1" : "0");
     } catch {}
-    document.querySelectorAll("[data-clear-labels-toggle]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-      btn.classList.toggle("is-clear-on", on);
-      btn.textContent = on ? "Labels: On" : "Clear Labels";
-    });
     if (announce) {
       showOutcome(
-        on ? "Clear Labels Mode enabled" : "Clear Labels Mode off",
-        on ? "Text labels and persistent controls are now visible on screen." : "Returned to compact icon layout.",
+        on ? "Buttons show their names" : "Buttons show signs only",
+        on ? "Also those that come up under the mouse only." : "Hold the mouse on one to read its name.",
         "ok",
       );
     }
@@ -109,262 +104,31 @@
     return lastOutcome;
   }
 
-  // ---- 3. Plain-English ⌘K Command Palette Items + Tokenized Ranking ----
-  function currentViewLabel() {
-    return (document.getElementById("breadcrumb-view")?.textContent || "Chat").trim();
-  }
-
-  function extraCmdkItems() {
-    const view = currentViewLabel();
-    const clearOn = isClearLabelsOn();
-    const toolsOpen = document.getElementById("rail-tools-toggle")?.getAttribute("aria-expanded") === "true";
-    const isRemoteHttps = (() => {
-      try { return location.protocol === "https:"; } catch { return false; }
-    })();
-
-    const items = [
-      {
-        title: view === "Home" ? "Home (current)" : "Open Home",
-        desc: "See what needs you, running work, preview links, always-on apps and build Macs",
-        cat: "Rebot",
-        keywords: "home rebot dashboard overview status what needs me cloud",
-        run: () => {
-          globalThis.RecodeRebotHome?.open?.();
-          showOutcome("Opened Home", "Showing what needs you, running work, preview links and always-on apps.");
-        },
-      },
-      {
-        title: "What needs me?",
-        desc: "A spoken summary of decisions waiting for you, previews ready to promote, preview links and always-on apps",
-        cat: "Rebot",
-        keywords: "rebot what needs me status briefing summary voice check",
-        run: async () => {
-          globalThis.RecodeRebotHome?.open?.();
-          try {
-            const tok = sessionStorage.getItem("recode-session-token") || "";
-            const headers = { "Content-Type": "application/json" };
-            if (tok) headers.Authorization = `Bearer ${tok}`;
-            const res = await fetch("/api/bots/cloud/rebot", {
-              method: "POST",
-              credentials: "same-origin",
-              headers,
-              body: JSON.stringify({ text: "What needs me?" }),
-            });
-            const data = await res.json().catch(() => ({}));
-            showOutcome("Briefing", data.reply || "All quiet — nothing is waiting on you.");
-          } catch {
-            showOutcome("Briefing", "Opened Home.");
-          }
-        },
-      },
-      {
-        title: view === "Background Runs" ? "Background Runs (Current)" : "Open Background Runs — Parallel Worktrees",
-        desc: "Launch 1–10 isolated Git worktrees with hard spend cap, orbd firewall & Proof Cards",
-        cat: "Background Runs",
-        keywords: "background runs walk away parallel worktree spend fuse cap race proof card launch",
-        run: () => {
-          document.getElementById("nav-walkaway")?.click();
-          showOutcome("Opened Background Runs", "Ready to launch bounded parallel worktree runs.");
-        },
-      },
-      {
-        title: "Add Project or Clone GitHub Repo",
-        desc: "Clone a GitHub repository (owner/repo) onto this host and set it up as a project in one tap",
-        cat: "Projects",
-        keywords: "add project clone github repo repository workspace switch",
-        run: () => {
-          globalThis.RecodeRebotHome?.open?.();
-          void globalThis.RecodeCloudOnboard?.openAddProject?.();
-        },
-      },
-      {
-        title: "Configure Phone Push Alerts (ntfy / Discord / Slack)",
-        desc: "Buzz your iPhone or Android when the assistant finishes a job, opens a preview link, or needs an answer",
-        cat: "Alerts",
-        keywords: "phone push alerts notifications ntfy discord slack ping iphone buzz",
-        run: () => {
-          globalThis.RecodeRebotHome?.open?.();
-          void globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
-        },
-      },
-      {
-        title: "Send Test Phone Push Ping",
-        desc: "Deliver an immediate test alert to your configured ntfy, Discord, or Slack channel",
-        cat: "Alerts",
-        keywords: "test ping push alert notification phone verify",
-        run: async () => {
-          try {
-            await globalThis.RecodeCloudOnboard?.sendTestPing?.();
-          } catch (e) {
-            showOutcome("Alert not configured yet", e.message, "warn");
-            void globalThis.RecodeCloudOnboard?.openPhoneAlerts?.();
-          }
-        },
-      },
-      {
-        title: "Create a preview link (tap to comment)",
-        desc: "Expose a dev server port over HTTPS where you can tap to comment",
-        cat: "Preview links",
-        keywords: "new portal create live preview url dev port tap comment share",
-        run: () => {
-          globalThis.RecodeRebotHome?.openNewPortal?.();
-        },
-      },
-      {
-        title: "Create an always-on app",
-        desc: "Host a persistent web app, dashboard, or wiki on your cloud server",
-        cat: "Always-on apps",
-        keywords: "new box create always on host service app dashboard wiki",
-        run: () => {
-          globalThis.RecodeRebotHome?.openNewBox?.();
-        },
-      },
-      {
-        title: "Connect a Mac for builds",
-        desc: "Mint a one-time enrollment command to link your Mac Mini for native macOS/iOS builds",
-        cat: "Build Macs",
-        keywords: "connect mac mini satellite enroll ios xcode runner tailscale",
-        run: () => {
-          globalThis.RecodeRebotHome?.openEnrollMac?.();
-        },
-      },
-      {
-        title: clearOn ? "Turn Off Clear Labels Mode (Currently On)" : "Turn On Clear Labels Mode (Make Actions Visually Recognizable)",
-        desc: "Show explicit text labels on icon buttons and keep hover controls permanently visible",
-        cat: "Accessibility",
-        keywords: "clear labels accessible vision agent skydive readable text buttons hover",
-        run: () => setClearLabels(!isClearLabelsOn(), true),
-      },
-      {
-        title: "Connect or Switch AI Model (ChatGPT, Claude, DeepSeek)",
-        desc: "Open Models sheet to manage ChatGPT plan, Claude plan, DeepSeek V4.1 Flash, or API keys",
-        cat: "Models",
-        keywords: "models connect chatgpt claude deepseek openai gemini api key provider switch",
-        run: () => {
-          document.getElementById("models-trigger")?.click();
-          showOutcome("Opened Models", "Connect or switch your active AI provider.");
-        },
-      },
-      {
-        title: "Start New Conversation in Chat",
-        desc: "Open Chat and begin a fresh coding conversation",
-        cat: "Chat",
-        keywords: "new chat conversation fresh thread prompt message",
-        run: () => {
-          document.getElementById("rail-new-chat-btn")?.click();
-          showOutcome("Started new conversation", "Chat composer is ready.");
-        },
-      },
-      {
-        title: "Change Permission Mode (Ask / Dev Allowlist / Workspace Auto / Full)",
-        desc: "Open permission settings for file edits and shell commands",
-        cat: "Safety",
-        keywords: "permissions gate safety ask auto workspace full access allowlist",
-        run: () => {
-          document.getElementById("perm-trigger")?.click();
-          showOutcome("Opened Permissions", "Select how agents ask before editing or running commands.");
-        },
-      },
-      {
-        title: toolsOpen ? "Collapse Tools Folder in Sidebar" : "Expand Tools Folder in Sidebar",
-        desc: "Toggle visibility of Bots, Swarms, Pressings, Sandbox, Browser, CLI & Labs",
-        cat: "Layout",
-        keywords: "tools folder sidebar bots swarms pressings sandbox cli labs expand collapse",
-        run: () => {
-          document.getElementById("rail-tools-toggle")?.click();
-          showOutcome(toolsOpen ? "Collapsed Tools folder" : "Expanded Tools folder");
-        },
-      },
-    ];
-
-    if (isRemoteHttps) {
-      items.push({
-        title: "Copy Private Cloud Link",
-        desc: "Copy your private Tailscale HTTPS link (with token) for iPhone or Mac app sign-in",
-        cat: "Cloud",
-        keywords: "copy cloud link token iphone qr tailscale url",
-        run: async () => {
-          const tok = sessionStorage.getItem("recode-session-token") || "";
-          if (!tok) {
-            showOutcome("No cloud token loaded", "Sign in using your private link first.", "warn");
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(`${location.origin}/#${tok}`);
-            showOutcome("Copied private cloud link", "Paste into iPhone Safari or Mac app (⌘⇧K).");
-          } catch {
-            showOutcome("Clipboard blocked", "Open More → Copy Private Cloud Link.", "warn");
-          }
-        },
-      });
-    }
-    return items;
-  }
-
-  function filterCmdk(catalog, rawQuery) {
-    const q = String(rawQuery || "").trim().toLowerCase();
-    if (!q) return catalog;
-    const tokens = q.split(/\s+/).filter(Boolean);
-    const scored = [];
-    for (const item of catalog) {
-      const title = String(item.title || "").toLowerCase();
-      const desc = String(item.desc || "").toLowerCase();
-      const cat = String(item.cat || "").toLowerCase();
-      const kw = String(item.keywords || "").toLowerCase();
-      const haystack = `${title} ${desc} ${cat} ${kw}`;
-      if (!tokens.every((tok) => haystack.includes(tok))) continue;
-      let score = 0;
-      if (title === q) score += 100;
-      else if (title.startsWith(q)) score += 60;
-      else if (title.includes(q)) score += 40;
-      for (const tok of tokens) {
-        if (title.includes(tok)) score += 15;
-        if (cat.includes(tok)) score += 8;
-        if (kw.includes(tok)) score += 5;
-      }
-      scored.push({ item, score });
-    }
-    scored.sort((a, b) => b.score - a.score);
-    return scored.map((entry) => entry.item);
-  }
-
   // ---- 4. Single-Layer Escape Stack Guard (No Double-Escape Collisions) ----
   function handleEscape(event) {
     const isVisible = (el) => Boolean(el && !el.hidden && el.offsetParent !== null);
 
-    // 1) Topmost Rebot sheet
-    const rebotSheet = document.querySelector(".rebot-sheet");
-    if (rebotSheet) {
+    // 1) A sheet
+    if (document.querySelector(".sheet")) {
       event?.preventDefault?.();
-      rebotSheet.querySelector(".rebot-sheet-head button")?.click();
+      closeSheet();
       return true;
     }
-    // 2) Bots sheet
-    const botsSheet = document.querySelector(".bots-sheet");
-    if (botsSheet) {
-      event?.preventDefault?.();
-      botsSheet.querySelector(".bots-sheet-close, button[aria-label='Close']")?.click();
-      return true;
-    }
-    // 3) ⌘K Command Palette
+    // 2) Search
     const cmdk = document.getElementById("cmdk-modal");
     if (cmdk && !cmdk.hidden) {
       event?.preventDefault?.();
-      cmdk.hidden = true;
-      document.getElementById("rail-cmdk-btn")?.focus();
+      globalThis.closeCmdk?.();
       return true;
     }
-    // 4) Specific open modal/popover (close ONLY the single topmost one)
+    // 3) A panel over the page: only the one on top
     const closers = [
-      ["shortcuts-modal", "shortcuts-close-btn"],
       ["models-modal", "models-close"],
       ["changes-modal", "changes-close"],
       ["handoff-modal", "handoff-close"],
       ["workspace-popover", "workspace-close"],
       ["theme-popover", "theme-close"],
       ["perm-popover", "perm-close"],
-      ["vault-popover", "vault-close"],
-      ["memory-popover", "memory-close"],
     ];
     for (const [modalId, closeBtnId] of closers) {
       const m = document.getElementById(modalId);
@@ -374,7 +138,7 @@
         return true;
       }
     }
-    // 5) Dropdown menus / mobile drawer
+    // 4) The side bar on a phone
     const shell = document.querySelector(".app-shell");
     if (shell?.classList.contains("mobile-rail-open")) {
       event?.preventDefault?.();
@@ -441,6 +205,10 @@
   }
 
   // ---- 6. Extended WebMCP Registration (Rebot + Walk Away + Portals + Boxes) ----
+  function currentViewLabel() {
+    return (document.getElementById("breadcrumb-view")?.textContent || "Chat").trim();
+  }
+
   function registerAgentTools() {
     const tools = [
       {
@@ -469,14 +237,14 @@
       },
       {
         name: "recode.open_walkaway",
-        description: "Open Walk Away to launch or inspect parallel isolated Git worktrees with hard spend caps and orbd egress firewall.",
+        description: "Open Background runs, to start or look at work that goes on in separate copies of the project, each with a spending limit.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
-        execute: async () => { document.getElementById("nav-walkaway")?.click(); showOutcome("Opened Walk Away"); return { ok: true, view: "Walk Away" }; },
+        execute: async () => { document.getElementById("nav-walkaway")?.click(); showOutcome("Opened Background runs"); return { ok: true, view: "Background runs" }; },
       },
       {
         name: "recode.set_clear_labels",
-        description: "Enable or disable Clear Labels Mode (adds text labels to icon buttons and keeps hover controls visible).",
+        description: "Show or hide the names of the buttons (text beside the signs, and the buttons that come up under the mouse only).",
         readOnlyHint: false,
         inputSchema: { type: "object", properties: { enabled: { type: "boolean" } }, required: ["enabled"] },
         execute: async (args) => ({ ok: true, clear_labels: setClearLabels(Boolean(args?.enabled), true) }),
@@ -497,7 +265,7 @@
       },
       {
         name: "recode.get_ui_state",
-        description: "Inspect current Recodeing UI view, Clear Labels state, last action outcome, and accessibility health.",
+        description: "Inspect current Recodeing UI view, whether buttons show their names, last action outcome, and accessibility health.",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },
         execute: async () => ({
@@ -561,8 +329,8 @@
       return {
         kind: "is-perm",
         title: "Permission needed to make changes",
-        body: "This session is in Ask mode. Switch to Workspace Auto so agents can edit files and run checks cleanly.",
-        primary: { label: "Change Permissions", action: () => document.getElementById("perm-trigger")?.click() },
+        body: "This session is in Ask mode. Switch to This project and it can edit files here and run checks without asking.",
+        primary: { label: "Change it", action: () => document.getElementById("perm-trigger")?.click() },
       };
     }
     if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {
@@ -640,18 +408,16 @@
   function decorateQuestionButtons(container) {
     if (!container) return;
     const buttons = Array.from(container.querySelectorAll?.("button") || []);
-    let choiceIdx = 0;
+    let place = 0;
     for (const b of buttons) {
+      place += 1;
       if (b.dataset?.rcKeycap === "1") continue;
       const label = (b.textContent || "").trim();
       let hint = "";
       if (label === "Allow once") hint = "⌘↵";
       else if (label === "Deny") hint = "N";
       else if (label === "Dismiss") hint = "Esc";
-      else if (choiceIdx < 5) {
-        choiceIdx += 1;
-        hint = String(choiceIdx);
-      }
+      else if (place <= 5) hint = String(place);
       if (!hint) continue;
       b.dataset.rcKeycap = "1";
       b.dataset.rcOptionLabel = label;
@@ -701,7 +467,7 @@
           const m = document.getElementById(id);
           if (m && !m.hidden) return false;
         }
-        const dismissBtn = findByLabel("Dismiss");
+        const dismissBtn = findByLabel("Dismiss") ?? findByLabel("Deny");
         if (dismissBtn) {
           ev.preventDefault();
           dismissBtn.click();
@@ -782,8 +548,6 @@
     isClearLabelsOn,
     setClearLabels,
     showOutcome,
-    extraCmdkItems,
-    filterCmdk,
     handleEscape,
     hardenAccessibility,
     auditAccessibility,

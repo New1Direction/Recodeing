@@ -164,7 +164,7 @@ fn spent(own: &Totals, overdubs: &Totals, settled: &[SettledClaim]) -> Totals {
             cache_write: add(own.usage.cache_write, overdubs.usage.cache_write),
             reasoning: add(own.usage.reasoning, overdubs.usage.reasoning),
             // A take keeps what searches cost, not how many there were.
-            web_searches: None,
+            ..Usage::default()
         },
         known_cost_micro_usd: add(
             add(own.known_cost_micro_usd, overdubs.known_cost_micro_usd),

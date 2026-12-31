@@ -25,6 +25,7 @@ Depends on `recode-core` only. Everything below is re-exported from the crate ro
 | --- | --- | --- |
 | `Store::open(path)` | `Store` | Creates the file and its directory, sets WAL and `synchronous=FULL`, applies migrations. A new or empty file is set to mode 0600 (its `-wal` and `-shm` follow); a database that already holds data keeps its mode. `NewerSchema` if a newer build wrote it, `NotAStore` if it is not ours; neither changes the file |
 | `Store::open_in_memory()` | `Store` | Private, for tests |
+| `store.keep_at_most(kib)` | `()` | How much of the database this store keeps in memory, 16 MiB unless told otherwise |
 | `.with_clock(fn() -> u64)` | `Store` | Replace the clock (tests) |
 | `.path()`, `.owner()`, `.now_ms()`, `.schema_version()`, `.applied_migrations()` | | |
 
@@ -52,6 +53,8 @@ share, state, created_ms, updated_ms, message_count, totals }` (serde).
 | `set_title`, `add_tag`, `remove_tag`, `set_tags`, `set_pinned`, `set_shelved`, `set_hold`, `set_share`, `set_state` | `()` |
 | `tags_in_use()` | `Vec<(String, u64)>`, most used first |
 | `alt_take(&source, &upto_message, title)` | `Take` of kind `Alt` holding a copy of the history up to that message (same ids, numbers, bytes, bounce points, index text) |
+| `branch_take(&source, Option<&upto_message>, folder, title, tag)` | `Take` of kind `Main` without a parent, whose directory is `folder`, a copy of the project: a copy of the history up to that message as in `alt_take`, then one harness message that says where the work goes on; empty without a message. Its totals and its ceiling begin at nothing. `bad_take` for a relative folder or a history that would end between a call and its result |
+| `is_answered(&take, &upto_message)` | Whether the history of a branch can end with that message: every call until there has its result |
 | `take_before(&source, &message)` | `Take` of kind `Alt` holding a copy of the history before that message; empty when it is the first |
 
 Tags: lowercase, at most `MAX_TAGS` (20) per take, `MAX_TAG_CHARS` (64) each, no spaces, colons,

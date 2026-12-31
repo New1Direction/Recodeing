@@ -339,7 +339,7 @@ pub(crate) async fn exec_sandbox(
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
-            json!({ "error": "sandbox_not_running", "message": "Sandbox is off. Click Start Sandbox first." }),
+            json!({ "error": "sandbox_not_running", "message": "The sandbox is off. Start it first." }),
         );
     };
 

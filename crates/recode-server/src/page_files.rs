@@ -41,6 +41,8 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/dashboard.css", get(page_file!("dashboard.css", CSS)))
         .route("/dashboard.js", get(script))
         .route("/dollars.js", get(page_file!("dollars.js", JS)))
+        .route("/history.js", get(page_file!("history.js", JS)))
+        .route("/history.css", get(page_file!("history.css", CSS)))
         .route("/backdrop.js", get(page_file!("backdrop.js", JS)))
         .route("/wallpaper.js", get(page_file!("wallpaper.js", JS)))
         .route("/material.css", get(page_file!("material.css", CSS)))
@@ -60,6 +62,7 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
             "/models-panel.css",
             get(page_file!("models-panel.css", CSS)),
         )
+        .route("/dropdown.js", get(page_file!("dropdown.js", JS)))
         .route("/models-panel.js", get(page_file!("models-panel.js", JS)))
         .route("/commands.js", get(page_file!("commands.js", JS)))
         .route("/webmcp.js", get(page_file!("webmcp.js", JS)))
@@ -84,6 +87,77 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         )
         .route("/sw.js", get(page_file!("sw.js", JS)))
         .route("/orb.png", get(page_file!("orb.png", "image/png")))
+        // Changes loads these when it opens, and the Board and a shared chat draw their changes with two of them.
+        .route("/diff-view.js", get(page_file!("diff-view.js", JS)))
+        .route("/diff-view.css", get(page_file!("diff-view.css", CSS)))
+        .route("/changes-view.js", get(page_file!("changes-view.js", JS)))
+        .route(
+            "/changes-view.css",
+            get(page_file!("changes-view.css", CSS)),
+        )
+        .route("/changes-tabs.js", get(page_file!("changes-tabs.js", JS)))
+        .route("/librarian.js", get(page_file!("librarian.js", JS)))
+        // The debugger loads these when it opens.
+        .route("/debugger.js", get(page_file!("debugger.js", JS)))
+        .route("/debugger-time.js", get(page_file!("debugger-time.js", JS)))
+        .route(
+            "/debugger-words.js",
+            get(page_file!("debugger-words.js", JS)),
+        )
+        .route("/debugger-data.js", get(page_file!("debugger-data.js", JS)))
+        .route("/debugger-dock.js", get(page_file!("debugger-dock.js", JS)))
+        .route(
+            "/debugger-lanes.js",
+            get(page_file!("debugger-lanes.js", JS)),
+        )
+        .route("/debugger-list.js", get(page_file!("debugger-list.js", JS)))
+        .route(
+            "/debugger-parts.js",
+            get(page_file!("debugger-parts.js", JS)),
+        )
+        .route("/debugger-step.js", get(page_file!("debugger-step.js", JS)))
+        .route(
+            "/debugger-context.js",
+            get(page_file!("debugger-context.js", JS)),
+        )
+        .route(
+            "/debugger-profile.js",
+            get(page_file!("debugger-profile.js", JS)),
+        )
+        .route(
+            "/debugger-problems.js",
+            get(page_file!("debugger-problems.js", JS)),
+        )
+        .route(
+            "/debugger-moment.js",
+            get(page_file!("debugger-moment.js", JS)),
+        )
+        .route("/debugger-fork.js", get(page_file!("debugger-fork.js", JS)))
+        .route(
+            "/debugger-branches.js",
+            get(page_file!("debugger-branches.js", JS)),
+        )
+        .route(
+            "/debugger-branch.js",
+            get(page_file!("debugger-branch.js", JS)),
+        )
+        .route(
+            "/debugger-compare.js",
+            get(page_file!("debugger-compare.js", JS)),
+        )
+        .route(
+            "/debugger-bring.js",
+            get(page_file!("debugger-bring.js", JS)),
+        )
+        .route("/debugger.css", get(page_file!("debugger.css", CSS)))
+        .route(
+            "/debugger-parts.css",
+            get(page_file!("debugger-parts.css", CSS)),
+        )
+        .route(
+            "/debugger-branches.css",
+            get(page_file!("debugger-branches.css", CSS)),
+        )
         // The page loads these four in every build. They do nothing until the labs features are on.
         .route("/walkaway.js", get(page_file!("walkaway.js", JS)))
         .route("/orb-fleet.js", get(page_file!("orb-fleet.js", JS)))

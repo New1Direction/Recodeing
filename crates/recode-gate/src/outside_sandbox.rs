@@ -6,6 +6,10 @@
 //! command, or say "always allow `gh` outside the sandbox", after which later `gh` commands
 //! leave without a question.
 //!
+//! Most commands that ask want the network and nothing else. Where the caller says that it would count, the
+//! person can answer "allow the network in this folder" instead: the command then stays in the sandbox, with
+//! the network on, and so do later ones. The caller does that and keeps the answer; nothing is remembered here.
+//!
 //! What "always" covers is decided here by reading the command line with [`crate::shell`]:
 //!
 //! - Every command in the line must be a plainly named program (`gh`, not `./gh`, `$TOOL` or
@@ -38,7 +42,14 @@
 //!   [`recode_core::CallFacts::outside_sandbox`], which the caller sets only when the command
 //!   would otherwise run confined.
 
+use crate::approvals::CommandKey;
+use crate::gate::Gate;
 use crate::shell::{Node, RedirOp, Redirect, Simple, Word, parse};
+use recode_core::CallFacts;
+use std::path::Path;
+
+/// The answer that keeps a command in the sandbox and turns the network on for the commands of the folder.
+pub const OPTION_ALLOW_NETWORK: &str = "Allow the network in this folder";
 
 /// The tape event of the question.
 pub(crate) const ASK_EVENT: &str = "sandbox.leave";
@@ -97,10 +108,35 @@ pub(crate) fn judge(command: Option<&str>, allowed: &[String]) -> Leaving {
     }
 }
 
-/// What to tell the model when the question cannot be put to anyone.
-pub(crate) fn nobody_to_ask(tool: &str) -> String {
+impl Gate {
+    /// Whether the person already said that this command may run outside the sandbox: its programs for good, or
+    /// this exact command for the rest of the take. `root` is where it runs when it names no folder.
+    pub fn may_leave_sandbox(&self, tool: &str, facts: &CallFacts, root: &Path) -> bool {
+        let Some(command) = &facts.command else {
+            return false;
+        };
+        let approvals = self.approvals();
+        let key = CommandKey {
+            tool: tool.to_string(),
+            command: command.clone(),
+            cwd: Some(facts.command_cwd.as_deref().unwrap_or(root).to_path_buf()),
+        };
+        approvals.has_outside_sandbox_command(&key)
+            || judge(Some(command), &approvals.outside_sandbox_programs()) == Leaving::Covered
+    }
+}
+
+/// What to tell the model when the question cannot be put to anyone. `offers_network` is as in
+/// [`crate::GateRequest`].
+pub(crate) fn nobody_to_ask(tool: &str, offers_network: bool) -> String {
+    let network = match offers_network {
+        true => {
+            ", or, if the network is all it needs, run `recode access network on` in this folder"
+        }
+        false => "",
+    };
     format!(
-        "`{tool}` did not run. Running a command outside the sandbox needs the person's approval, and nobody can be asked in this session. If the command can work inside the sandbox, send it again without `outside_sandbox`. Otherwise carry on without it and say in your answer that this step needs the person: they can approve it in an interactive session, or allow the program outside the sandbox."
+        "`{tool}` did not run. Running a command outside the sandbox needs the person's approval, and nobody can be asked in this session. If the command can work inside the sandbox, send it again without `outside_sandbox`. Otherwise carry on without it and say in your answer that this step needs the person: they can approve it in an interactive session, or allow the program outside the sandbox{network}."
     )
 }
 

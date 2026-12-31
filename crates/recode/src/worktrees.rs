@@ -475,6 +475,10 @@ pub(crate) fn prune_managed_worktrees(
 }
 
 pub(crate) fn run(action: Action) -> Result<()> {
+    // The copies of a folder without a repository are of one that Recodeing keeps.
+    if let Ok(dirs) = recode_core::paths::Dirs::from_env() {
+        recode_tools::folder_copies::begin(&dirs.data);
+    }
     match action {
         Action::List { project, json } => {
             let project_dir = project

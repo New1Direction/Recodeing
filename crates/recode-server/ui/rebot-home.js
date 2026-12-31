@@ -1,28 +1,27 @@
 "use strict";
-// Flagship open-canvas Home front door (consumer + pro developer), collapsible Tools
-// sidebar folder, and friendly 1-click Action Cards (pure DOM nodes only).
+// Home: where work starts and where it is picked up again. Its message box is the chat's, and what is typed there begins
+// a chat of its own. A part that has nothing to say is not drawn. Also the Tools folder of the side bar.
 (() => {
   const TOOLS_KEY = "recode.rail.tools.open";
   const HOME_POLL_MS = 5000;
-  const SVG_NS = "http://www.w3.org/2000/svg";
   const TOOL_NAV_IDS = ["nav-walkaway", "nav-swarms", "nav-pressings", "nav-swarm", "nav-sandbox", "nav-field", "nav-cli", "nav-labs"];
-  const ICONS = {
-    mic: ["M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z", "M19 10v1a7 7 0 0 1-14 0v-1", "M12 18v4", "M8 22h8"],
-    folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"],
-    plus: ["M12 5v14", "M5 12h14"],
-    diff: ["M12 3v18", "M5 8h5", "M7.5 5.5v5", "M14 16h5"],
-    compass: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z", "m16.2 7.8-2.4 6-6 2.4 2.4-6 6-2.4Z"],
-    check: ["m9 12 2 2 4-4", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"],
-    branch: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 9a9 9 0 0 1-9 9"],
-    chat: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
-    chev: ["m6 9 6 6 6-6"],
+  // Where a task from Home can run. `starts` says what the button does.
+  const WAYS = {
+    chat: { label: "Chat", starts: "Send, in a new chat", asks: "Describe a task or ask a question" },
+    walkaway: { label: "Background", starts: "Set up the background run", asks: "Describe a task to do in the background, in a copy of this project" },
+    swarm: { label: "Swarm", starts: "Start the swarm", asks: "Describe a goal for several agents, each in a copy of its own" },
+    orb: { label: "Remote agent", starts: "Set up the remote agent", asks: "Describe a task for an agent on another computer. This one can be closed" },
   };
-  const MODE_META = {
-    chat: { label: "Chat", cta: "Start →", placeholder: "Describe what to build, fix a bug, or ask anything about this project…" },
-    walkaway: { label: "Background", cta: "Configure run →", placeholder: "Describe a self-contained background task for an isolated git worktree…" },
-    swarm: { label: "Coordinator", cta: "Plan & delegate →", placeholder: "Describe a multi-part goal for parallel agents working in isolated branches…" },
-    orb: { label: "Remote agent", cta: "Launch remote agent →", placeholder: "Describe a task for a remote agent on an isolated VM (safe to close your laptop)…" },
+  // How a run, a swarm or a remote agent stands. A state that this page does not know is shown as it came.
+  const STANDS = {
+    running: "Working", resumed: "Working", working: "Working", provisioning: "Starting", queued: "Waiting to start",
+    waiting: "Waiting for you", fuse_blown: "At its spending limit", idle: "Idle", done: "Finished", completed: "Finished",
+    stopped: "Stopped", failed: "Failed",
   };
+  function standing(status) {
+    const word = String(status || "unknown").toLowerCase();
+    return STANDS[word] || `${word.charAt(0).toUpperCase()}${word.slice(1).replaceAll("_", " ")}`;
+  }
   /** A Walk Away run for the cards: its state, whether it is at work, and what it spent of its ceiling. */
   function describeRun(run) {
     const state = run.state || "unknown";
@@ -31,8 +30,8 @@
     const spend = `${text(run.fuse?.spent_micro_usd)} / ${text(run.fuse?.cap_micro_usd, "exact")}`;
     return { state, tone, active: state === "RUNNING" || state === "RESUMED", spend };
   }
-  globalThis.RecodeHomeRuns = { describe: describeRun };
-  let homeOpen = false, pollTimer = null, sheetEl = null, cloudAvailable = null, runMode = "swarm", draftText = "";
+  globalThis.RecodeHomeRuns = { describe: describeRun, standing };
+  let cloudAvailable = null, runMode = "chat", draftText = "";
 
   function isCloudHost() {
     try {
@@ -71,24 +70,6 @@
     return node;
   }
 
-  function icon(name, size = 15) {
-    const paths = ICONS[name] || ICONS.chat;
-    if (typeof document.createElementNS !== "function") return make("span", "rebot-ico");
-    const svg = document.createElementNS(SVG_NS, "svg");
-    const attrs = {
-      width: String(size), height: String(size), viewBox: "0 0 24 24", fill: "none",
-      stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round",
-      "stroke-linejoin": "round", "aria-hidden": "true",
-    };
-    for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
-    for (const d of paths) {
-      const p = document.createElementNS(SVG_NS, "path");
-      p.setAttribute("d", d);
-      svg.append(p);
-    }
-    return svg;
-  }
-
   function btn(label, cls, onClick, ariaLabel) {
     const node = make("button", cls || "button quiet", label);
     node.type = "button";
@@ -105,63 +86,24 @@
     return a;
   }
 
-  function field(placeholder, opts = {}) {
-    const input = make(opts.textarea ? "textarea" : "input", "rebot-input");
-    if (!opts.textarea) input.type = opts.type || "text";
-    for (const k of ["rows", "min", "max", "required"]) if (opts[k]) input[k] = opts[k];
-    input.placeholder = placeholder;
-    input.setAttribute("aria-label", opts.label || placeholder);
-    return input;
+  /** A model as the message box names it, without where it comes from. */
+  function modelName(model) {
+    const id = String(model || "").split("/").pop();
+    return typeof friendlyModelName === "function" ? friendlyModelName(id) : id;
   }
+  const age = (ms) => (typeof formatRelativeAge === "function" ? formatRelativeAge(ms) : "");
 
-  function formatRelativeTime(ms) {
-    if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
-    const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-    if (sec < 60) return "Just now";
-    if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-    if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
-    const days = Math.floor(sec / 86400);
-    return days === 1 ? "Yesterday" : days < 14 ? `${days}d ago` : "";
-  }
-
-  function shortModelName(model) {
-    if (typeof model !== "string" || !model.trim()) return "";
-    return model.trim().replace(/^claude-/, "").replace(/^gemini-/, "gemini ").slice(0, 22);
-  }
-
-  function closeSheet() {
-    if (sheetEl) { sheetEl.remove(); sheetEl = null; }
-  }
-
-  function openSheet(title, content) {
-    closeSheet();
-    const wrap = make("div", "rebot-sheet");
-    const card = make("div", "rebot-sheet-card");
-    const head = make("div", "rebot-sheet-head");
-    head.append(make("h3", null, title), btn("✕", "button quiet", closeSheet, "Close"));
-    card.append(head, content);
-    wrap.append(card);
-    wrap.addEventListener("click", (ev) => { if (ev.target === wrap) closeSheet(); });
-    document.body.append(wrap);
-    sheetEl = wrap;
-    card.querySelector("input, textarea, button")?.focus?.();
-  }
-
-  async function ensureDefaultBot() {
-    const res = await api("POST", "/api/bots/cloud/ensure-bot", {});
-    return res?.bot?.id || null;
-  }
-
-  function jumpTo(navId) { setHomeActive(false); document.getElementById(navId)?.click(); }
+  function jumpTo(navId) { document.getElementById(navId)?.click(); }
   function putText(box, text) { box.value = text; box.dispatchEvent(new Event("input", { bubbles: true })); }
 
-  function startInChat(text, submitNow = true) {
+  /** Sends `text` in a new chat, so that nothing gets between a chat that is open and its agent. */
+  function startInChat(text) {
     jumpTo("nav-session");
+    if (typeof startNewChat === "function" && sessionMode === "live") startNewChat();
     const prompt = document.getElementById("prompt"), composer = document.getElementById("composer");
     if (!prompt || !composer) return;
     putText(prompt, text);
-    const busy = !document.getElementById("send-later")?.hidden || document.getElementById("send")?.disabled;
-    if (!submitNow || busy) prompt.focus(); else composer.requestSubmit();
+    if (document.getElementById("send")?.disabled) prompt.focus(); else composer.requestSubmit();
   }
 
   function startInBackground(text) {
@@ -182,8 +124,8 @@
     draftText = "";
     if (runMode === "walkaway") startInBackground(text);
     else if (runMode === "orb") globalThis.RecodeOrbFleet?.open?.(text, "orbs");
-    else if (runMode === "swarm") startInChat(/^\/swarm(?:\s|$)/.test(text) ? text : `/swarm ${text}`, true);
-    else startInChat(text, true);
+    else if (runMode === "swarm") startInChat(/^\/swarm(?:\s|$)/.test(text) ? text : `/swarm ${text}`);
+    else startInChat(text);
     return true;
   }
 
@@ -213,145 +155,16 @@
     obs.observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] });
   }
 
-  function stopPoll() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  }
+  const isHomeOpen = () => document.getElementById("home-view")?.hidden === false;
 
-  function setHomeActive(active) {
-    const navHome = document.getElementById("nav-home");
-    const homeView = document.getElementById("home-view");
-    const views = document.getElementById("workspace-views");
-    if (!navHome || !homeView || !views) return;
-    homeOpen = active;
-    homeView.hidden = !active;
-    views.classList.toggle("rebot-home-active", active);
-    document.body.classList.toggle("rebot-home-open", active);
-    navHome.classList.toggle("active", active);
-    navHome.setAttribute("aria-selected", active ? "true" : "false");
-    if (!active) { stopPoll(); return; }
-    views.classList.remove("wa-active");
-    document.body.classList.remove("wa-view-open");
-    document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
-      item.classList.remove("active");
-      item.setAttribute("aria-selected", "false");
-    });
-    const crumb = document.getElementById("breadcrumb-view");
-    if (crumb) crumb.textContent = "Home";
-    document.querySelector(".app-shell")?.classList.remove("mobile-rail-open");
-    void refreshHome();
-    stopPoll();
-    pollTimer = setInterval(() => {
-      if (!homeOpen || document.hidden) return;
-      if (homeView.contains?.(document.activeElement) || homeView.querySelector?.("details[open]")) return;
+  /** Home says how things are now for as long as it is on the screen, but never under the person's hands. */
+  function keepFresh() {
+    setInterval(() => {
+      const view = document.getElementById("home-view");
+      if (!isHomeOpen() || document.hidden) return;
+      if (view.contains?.(document.activeElement) || view.querySelector?.("details[open]")) return;
       void refreshHome();
     }, HOME_POLL_MS);
-  }
-
-  function runSheetForm(form, submitBtn, errEl, work, successTitle) {
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      errEl.hidden = true;
-      submitBtn.disabled = true;
-      submitBtn.setAttribute("aria-busy", "true");
-      try {
-        await work();
-        closeSheet();
-        if (successTitle) globalThis.RecodeAgentReady?.showOutcome?.(successTitle);
-        await refreshHome();
-      } catch (e) {
-        errEl.textContent = e.message;
-        errEl.hidden = false;
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.removeAttribute("aria-busy");
-      }
-    });
-  }
-
-  function makeFormErr() {
-    const err = make("div", "rebot-card-meta");
-    err.style.color = "var(--coral)";
-    err.hidden = true;
-    return err;
-  }
-
-  function openNewPortalModal(ports) {
-    const form = make("form", "rebot-form");
-    const nameIn = field("Preview name (e.g. Checkout App)", { required: true });
-    const portIn = field("Dev server port (e.g. 3000 or 5173)", { type: "number", min: "1024", max: "65535", required: true });
-    const pills = make("div", "rebot-card-actions");
-    for (const p of ports || []) {
-      pills.append(btn(`:${p.port}`, "button quiet", () => {
-        portIn.value = String(p.port);
-        if (!nameIn.value.trim()) nameIn.value = `Dev :${p.port}`;
-      }));
-    }
-    const err = makeFormErr();
-    const submit = btn("Open preview link", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not set up the assistant.");
-      await api("POST", `/api/bots/${encodeURIComponent(botId)}/portals`, { name: nameIn.value.trim(), target_port: Number(portIn.value) });
-    }, "Preview link created");
-    form.append(nameIn, portIn);
-    if (pills.childNodes.length) form.append(make("div", "rebot-card-meta", "Detected listening ports:"), pills);
-    form.append(err, submit);
-    openSheet("New preview link", form);
-  }
-
-  function openNewBoxModal() {
-    const form = make("form", "rebot-form");
-    const nameIn = field("App name (e.g. Team Dashboard)", { required: true });
-    const slugIn = field("URL slug (e.g. dashboard → /box/dashboard/)", { required: true });
-    const cmdIn = field("Start command (uses $PORT, e.g. python3 -m http.server $PORT)", { required: true });
-    const err = makeFormErr();
-    const submit = btn("Create and start app", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const botId = await ensureDefaultBot();
-      if (!botId) throw new Error("Could not set up the assistant.");
-      await api("POST", `/api/bots/${encodeURIComponent(botId)}/boxes`, {
-        name: nameIn.value.trim(), slug: slugIn.value.trim(), command: cmdIn.value.trim(), auto_start: true,
-      });
-    }, "Always-on app started");
-    form.append(nameIn, slugIn, cmdIn, err, submit);
-    openSheet("New always-on app", form);
-  }
-
-  function openBoxEditModal(box) {
-    const form = make("form", "rebot-form");
-    const area = field(`Say how to change ${box.name}…`, { textarea: true, rows: 3, required: true });
-    const err = makeFormErr();
-    const submit = btn("Send", "button primary");
-    submit.type = "submit";
-    runSheetForm(form, submit, err, async () => {
-      const instruction = area.value.trim();
-      if (instruction) await api("POST", `/api/bots/cloud/boxes/${encodeURIComponent(box.slug)}/edit`, { instruction });
-    }, `Change sent (${box.name})`);
-    form.append(area, err, submit);
-    openSheet(`Change ${box.name}`, form);
-  }
-
-  async function openEnrollMacModal() {
-    try {
-      const minted = await api("POST", "/api/bots/cloud/satellites/token", { name: "mac-mini", ttl_secs: 1800 });
-      const body = make("div", "rebot-form");
-      body.append(
-        make("div", "rebot-card-meta", "Run this one-time command on your Mac to connect native macOS/iOS builds over Tailscale:"),
-        make("pre", "rebot-code", minted.command || ""),
-        btn("Copy command", "button primary", async (b) => {
-          try {
-            await navigator.clipboard.writeText(minted.command || "");
-            b.textContent = "Copied";
-            setTimeout(() => { b.textContent = "Copy command"; }, 1600);
-          } catch {}
-        }),
-      );
-      openSheet("Connect a Mac for builds", body);
-    } catch (e) {
-      openSheet("Connect a Mac for builds", make("div", "rebot-card-meta", e.message));
-    }
   }
 
   function makePanel(id, title, headAction, full) {
@@ -380,121 +193,94 @@
     return card;
   }
 
-  function buildVoiceButton(area, form) {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) return null;
-    let activeRec = null;
-    const b = make("button", "rebot-icon-btn is-voice");
-    b.type = "button";
-    b.title = "Dictate with voice";
-    b.setAttribute("aria-label", "Dictate with voice");
-    b.append(icon("mic", 15));
-    b.addEventListener("click", () => {
-      if (activeRec) {
-        try { activeRec.stop(); } catch {}
-        activeRec = null;
-        b.classList.remove("is-listening");
-        return;
-      }
-      const rec = new SpeechRec();
-      rec.lang = navigator.language || "en-US";
-      rec.interimResults = true;
-      activeRec = rec;
-      b.classList.add("is-listening");
-      rec.onresult = (ev) => {
-        let txt = "";
-        for (let i = ev.resultIndex; i < ev.results.length; i += 1) txt += ev.results[i][0]?.transcript || "";
-        area.value = txt.trim();
-        draftText = area.value;
-        if (ev.results[ev.results.length - 1]?.isFinal && area.value) form.requestSubmit();
-      };
-      const stop = () => { activeRec = null; b.classList.remove("is-listening"); };
-      rec.onend = stop;
-      rec.onerror = stop;
-      try { rec.start(); } catch { stop(); }
-    });
+  /** One line of a list: what it is, what is known about it, and at its end how it stands or how old it is. */
+  function row({ title, meta, side, tone, hint }, open) {
+    const line = btn("", "home-row", open);
+    const end = make("span", "home-row-side", side);
+    if (tone) end.dataset.tone = tone;
+    line.append(make("span", "home-row-title", title), make("span", "home-row-meta", meta), end);
+    if (hint) line.title = hint;
+    return line;
+  }
+
+  function section(title, rows, ...actions) {
+    const sec = make("section", "home-sec");
+    const head = make("div", "home-sec-head");
+    head.append(make("h2", null, title), ...actions);
+    sec.append(head);
+    if (rows.length) {
+      const list = make("div", "home-rows");
+      list.append(...rows);
+      sec.append(list);
+    }
+    return sec;
+  }
+
+  const quiet = (label, run, hint) => Object.assign(btn(label, "pill-btn", run), { title: hint || "" });
+
+  function buildVoiceButton(area) {
+    const Listener = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Listener) return null;
+    let hears = null;
+    const b = btn("", "pill-btn mic-pill", () => {
+      if (hears) { hears.stop(); return; }
+      const before = area.value ? `${area.value.trimEnd()} ` : "";
+      const now = new Listener();
+      Object.assign(now, { lang: navigator.language || "en-US", interimResults: true, continuous: true });
+      now.onresult = (ev) => putText(area, before + Array.from(ev.results, (part) => part[0]?.transcript || "").join(""));
+      now.onend = now.onerror = () => { hears = null; b.classList.remove("is-recording"); };
+      try { now.start(); hears = now; b.classList.add("is-recording"); } catch { hears = null; }
+    }, "Voice dictation");
+    b.title = "Voice dictation (click to start or stop)";
+    const mic = globalThis.rcIcon?.("voice", 16);
+    if (mic) b.append(mic);
     return b;
   }
 
-  function buildStarterTile(icoName, title, sub, onClick) {
-    const tile = make("button", "rebot-starter-tile");
-    tile.type = "button";
-    const icoWrap = make("span", "rebot-starter-ico");
-    icoWrap.append(icon(icoName, 15));
-    const body = make("span", "rebot-starter-body");
-    body.append(make("strong", "rebot-starter-title", title), make("span", "rebot-starter-sub", sub));
-    tile.append(icoWrap, body);
-    tile.addEventListener("click", onClick);
-    return tile;
+  /** The first steps that an empty chat offers. Here they fill Home's box. */
+  function firstSteps(area, openChanges) {
+    const steps = make("div", "suggestions home-steps");
+    if (openChanges > 0) {
+      const what = `Review ${openChanges} ${openChanges === 1 ? "change" : "changes"}`;
+      steps.append(btn(what, "suggestion", () => document.getElementById("changes-trigger")?.click()));
+    }
+    for (const step of document.querySelectorAll("#suggestions .suggestion")) {
+      steps.append(btn(step.textContent.trim(), "suggestion", () => { putText(area, step.dataset.prompt || ""); area.focus(); }));
+    }
+    return steps;
   }
 
-  function renderLocalSections(shell, ws, runs, takes, openChanges) {
-    const starters = make("div", "rebot-starters");
-    starters.append(
-      openChanges > 0
-        ? buildStarterTile("diff", `Review ${openChanges} ${openChanges === 1 ? "change" : "changes"}`, "Inspect uncommitted diffs & checks", () => document.getElementById("changes-trigger")?.click())
-        : buildStarterTile("compass", "Explore codebase", "Map architecture & key files", () => startInChat("Explain how this project is structured and where the key logic lives.", true)),
-      buildStarterTile("check", "Run & fix tests", "Verify checks or record E2E proof", () => startInChat("Run the project's tests, diagnose any failures, and suggest or fix what is broken.", false)),
-      buildStarterTile("branch", "Background branch", "Parallel worktree with spend cap", () => jumpTo("nav-walkaway")),
-    );
-    shell.append(starters);
+  const STEPS_ON_HOME = 6;
+  const shortPath = (path) => String(path || "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
 
-    const recentWorkspaces = (ws?.recent || []).filter((item) => item && item.exists !== false);
-    if (recentWorkspaces.length > 0 || ws) {
-      const projSec = make("section", "rebot-flat-sec"), projHead = make("div", "rebot-flat-head"), projActs = make("div", "rebot-head-pills");
-      const newAppBtn = Object.assign(make("button", "rebot-flat-action"), { type: "button" });
-      newAppBtn.append(icon("plus", 12), make("span", null, "New app…"));
-      newAppBtn.addEventListener("click", () => globalThis.RecodeAppCreator?.openNewApp?.(draftText));
-      const openBtn = Object.assign(make("button", "rebot-flat-action"), { type: "button" });
-      openBtn.append(icon("plus", 12), make("span", null, "Open folder…"));
-      openBtn.addEventListener("click", openFolderChooser);
-      projActs.append(newAppBtn, openBtn);
-      projHead.append(make("span", "rebot-flat-label", "Projects"), projActs);
-      const chips = make("div", "rebot-proj-chips");
-      for (const item of recentWorkspaces.slice(0, 6)) {
-        const chip = Object.assign(make("button", `rebot-proj-chip${item.current ? " is-current" : ""}`), { type: "button", title: item.path || item.name });
-        chip.append(icon("folder", 13), make("span", null, item.name || "Project"));
-        chip.addEventListener("click", async () => {
-          if (item.current || !item.path) return;
-          if (typeof globalThis.recodeSwitchWorkspace === "function") await globalThis.recodeSwitchWorkspace(item.path);
-          else await api("POST", "/api/workspaces/switch", { path: item.path }).catch(() => {});
-          await refreshHome();
-        });
-        chips.append(chip);
-      }
-      projSec.append(projHead, chips);
-      shell.append(projSec);
-    }
+  function chatRow(take) {
+    const count = Number(take.message_count || 0);
+    const works = take.open?.state === "working";
+    return row({
+      title: take.title || take.preview || "Saved conversation",
+      meta: [modelName(take.model), `${count} ${count === 1 ? "message" : "messages"}`].filter(Boolean).join(", "),
+      side: works ? "Working" : age(take.updated_ms || take.created_ms),
+      tone: works ? "run" : "",
+    }, () => {
+      if (typeof globalThis.recodeResumeTake === "function") globalThis.recodeResumeTake(take.id);
+      else jumpTo("nav-session");
+    });
+  }
 
-    if (runs.length === 0 && takes.length === 0) return;
-    const feedSec = make("section", "rebot-flat-sec"), feedHead = make("div", "rebot-flat-head"), list = make("div", "rebot-activity-list");
-    feedHead.append(make("span", "rebot-flat-label", "Recent sessions"), btn("All history →", "rebot-flat-action", () => jumpTo("nav-sessions")));
+  function folderRow(item) {
+    return row({ title: item.name || "Project", meta: shortPath(item.path), side: "", hint: item.path }, async () => {
+      if (await globalThis.recodeSwitchWorkspace(item.path)) await refreshHome();
+    });
+  }
 
-    for (const r of runs.slice(0, 2)) {
-      const row = Object.assign(make("button", "rebot-activity-row is-run"), { type: "button" });
-      const ico = make("span", "rebot-activity-ico is-mint");
-      ico.append(icon("branch", 14));
-      const run = describeRun(r);
-      row.append(ico, make("span", "rebot-activity-title", r.title || r.prompt || r.id), make("span", "rebot-activity-meta", `${run.state} · ${run.spend}`), make("span", "rebot-activity-cta", "Inspect →"));
-      row.addEventListener("click", () => jumpTo("nav-walkaway"));
-      list.append(row);
+  function renderLocalSections(shell, ws, takes) {
+    if (takes.length) {
+      shell.append(section("Recent chats", takes.slice(0, STEPS_ON_HOME).map(chatRow), quiet("All chats", () => jumpTo("nav-sessions"))));
     }
-    for (const t of takes.slice(0, 5)) {
-      const row = Object.assign(make("button", "rebot-activity-row"), { type: "button" });
-      const ico = make("span", `rebot-activity-ico${t.verified_pass ? " is-mint" : ""}`);
-      ico.append(icon(t.verified_pass ? "check" : "chat", 14));
-      const count = Number(t.message_count || 0);
-      const parts = [shortModelName(t.model), `${count} ${count === 1 ? "msg" : "msgs"}`, formatRelativeTime(t.updated_ms || t.created_ms)].filter(Boolean);
-      row.append(ico, make("span", "rebot-activity-title", t.title || t.preview || "Untitled conversation"), make("span", "rebot-activity-meta", parts.join(" · ")), make("span", "rebot-activity-cta", "Resume →"));
-      row.addEventListener("click", () => {
-        setHomeActive(false);
-        if (typeof globalThis.recodeResumeTake === "function") globalThis.recodeResumeTake(t.id);
-        else jumpTo("nav-session");
-      });
-      list.append(row);
-    }
-    feedSec.append(feedHead, list);
-    shell.append(feedSec);
+    const others = (ws?.recent || []).filter((item) => item && item.path && item.exists !== false && !item.current);
+    shell.append(section("Folders", others.slice(0, STEPS_ON_HOME).map(folderRow),
+      quiet("New app…", () => globalThis.RecodeAppCreator?.openNewApp?.(draftText), "Start an app in a folder of its own"),
+      quiet("Open folder…", openFolderChooser, "Work in any folder on this computer")));
   }
 
   function renderCloudBento(shell, data, home, runs) {
@@ -506,21 +292,21 @@
       bento.append(projSec);
     }
 
-    const work = makePanel("rebot-sec-work", "Active Work", btn("+ Walk Away", "button quiet btn-xs", () => jumpTo("nav-walkaway")));
+    const work = makePanel("rebot-sec-work", "In progress", btn("New background run", "button quiet btn-xs", () => jumpTo("nav-walkaway")));
     for (const r of runs.slice(0, 4)) {
       const run = describeRun(r);
-      work.list.append(makeCard(r.title || r.prompt || r.id, run.state, run.tone, `Spend ${run.spend} · ${r.branch || "isolated worktree"}`));
+      work.list.append(makeCard(r.title || r.prompt || r.id, standing(run.state), run.tone, `${run.spend}, ${r.branch || "in a copy of the project"}`));
     }
     for (const t of (home.working || []).slice(0, 4)) {
-      work.list.append(makeCard(`${t.bot_name} · ${t.title}`, t.state || "working", "run"));
+      work.list.append(makeCard(t.title, standing(t.state || "working"), "run", t.bot_name));
     }
     if (!work.list.childNodes.length) work.list.append(make("div", "rebot-empty", "Nothing running. Describe a task above to start one."));
     bento.append(work.sec);
 
-    const portals = makePanel("rebot-sec-portals", "Preview links", btn("+ New preview link", "button quiet btn-xs", () => openNewPortalModal(data.ports), "Create a new preview link"));
+    const portals = makePanel("rebot-sec-portals", "Preview links", btn("New preview link", "button quiet btn-xs", () => void openCloudSheet("previewLink", { ports: data.ports, done: refreshHome })));
     for (const p of home.portals || []) {
       portals.list.append(makeCard(`${p.name} (:${p.target_port})`, "Live", "ok", null, [
-        extLink("Open & Comment", withToken(p.url), "button primary btn-xs", `Open ${p.name}`),
+        extLink("Open and comment", withToken(p.url), "button primary btn-xs", `Open ${p.name}`),
         btn("Stop", "button quiet btn-xs", async (b) => {
           b.disabled = true;
           try {
@@ -530,16 +316,16 @@
         }),
       ]));
     }
-    if (!portals.list.childNodes.length) portals.list.append(make("div", "rebot-empty", "Expose a dev server port over private HTTPS with Tap-to-Comment."));
+    if (!portals.list.childNodes.length) portals.list.append(make("div", "rebot-empty", "See a page from your dev server on your phone, and tap it to leave a comment."));
     bento.append(labsOnly(portals.sec));
 
-    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("+ New app", "button quiet btn-xs", openNewBoxModal, "Create a new always-on app"));
+    const boxes = makePanel("rebot-sec-boxes", "Always-on apps", btn("New app", "button quiet btn-xs", () => void openCloudSheet("alwaysOnApp", { done: refreshHome }), "New always-on app"));
     for (const b of home.boxes || []) {
       const tone = b.state === "running" ? "ok" : b.state === "failed" ? "bad" : "wait";
       const acts = [];
       if (b.state === "running") acts.push(extLink("Open", withToken(b.url), "button primary btn-xs"));
       acts.push(
-        btn("Change by chat", "button quiet btn-xs", () => openBoxEditModal(b)),
+        btn("Change by chat", "button quiet btn-xs", () => void openCloudSheet("changeApp", { app: b, done: refreshHome })),
         btn(b.state === "running" ? "Restart" : "Start", "button quiet btn-xs", async (el) => {
           el.disabled = true;
           try {
@@ -548,16 +334,16 @@
           } finally { el.disabled = false; }
         }),
       );
-      boxes.list.append(makeCard(b.name, b.state, tone, `/box/${b.slug}/ · :${b.port}`, acts));
+      boxes.list.append(makeCard(b.name, standing(b.state), tone, `/box/${b.slug}/, port ${b.port}`, acts));
     }
-    if (!boxes.list.childNodes.length) boxes.list.append(make("div", "rebot-empty", "Keep internal dashboards or mini web apps running on your server."));
+    if (!boxes.list.childNodes.length) boxes.list.append(make("div", "rebot-empty", "Keep a dashboard or a small web app running on your server."));
     bento.append(boxes.sec);
 
-    const sats = makePanel("rebot-sec-sats", "Macs for builds", btn("+ Connect Mac", "button quiet btn-xs", openEnrollMacModal));
+    const sats = makePanel("rebot-sec-sats", "Macs for builds", btn("Connect a Mac", "button quiet btn-xs", () => void openCloudSheet("buildMac")));
     for (const s of home.satellites || []) {
-      sats.list.append(makeCard(s.name, s.online ? "Online" : "Offline", s.online ? "ok" : "wait", `${s.os || "macOS"}/${s.arch || "arm64"} · busy: ${s.busy || 0}`));
+      sats.list.append(makeCard(s.name, s.online ? "Online" : "Offline", s.online ? "ok" : "wait", `${s.os || "macOS"} on ${s.arch || "arm64"}, ${s.busy || 0} at work`));
     }
-    if (!sats.list.childNodes.length) sats.list.append(make("div", "rebot-empty", "Connect a Mac over Tailscale for remote macOS and iOS builds."));
+    if (!sats.list.childNodes.length) sats.list.append(make("div", "rebot-empty", "Build for macOS and iOS on a Mac that is reached over Tailscale."));
     bento.append(sats.sec);
     shell.append(bento);
   }
@@ -566,7 +352,7 @@
   const compose = (text) => { runMode = "chat"; draftText = text; void refreshHome().then(() => document.querySelector(".rebot-prompt-area")?.focus()); };
   let refreshId = 0;
   const board = globalThis.RecodeProjectTools?.createBoard({
-    api, refreshHome, isHomeOpen: () => homeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink,
+    api, refreshHome, isHomeOpen, jumpTo, make, makePanel, makeCard, btn, pill, extLink, row, section, standing,
   });
 
   function renderHome(data) {
@@ -578,7 +364,6 @@
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const takes = Array.isArray(data.takes) ? data.takes : [];
     const ws = data.workspaces || null;
-    const runningRuns = runs.filter((r) => describeRun(r).active);
     const trippedRuns = runs.filter((r) => r.state === "FUSE_BLOWN");
     const question = document.getElementById("question");
     const pending = Boolean(question && !question.hidden);
@@ -588,53 +373,56 @@
     const reviews = typeof threadsState === "undefined" ? [] :
       threadsState.filter(t => ["verified_ready","needs_review"].includes(t.status));
     const needsCount = reviews.length + Number(fieldPending) + inbox.length + Number(pending) + (counts.needs_you || 0) + (counts.staged_promote || 0) + trippedRuns.length;
-    const activeWorkCount = (counts.working || 0) + runningRuns.length;
-
     const badge = document.getElementById("rail-home-badge");
     if (badge) { badge.textContent = String(needsCount); badge.hidden = needsCount === 0; }
 
     const shell = make("div", `rebot-shell${cloudMode ? " is-cloud" : " is-local"}`);
-    const header = make("header", "rebot-canvas-head");
-    const orb = make("div", "rebot-canvas-orb");
-    const orbImg = make("img", "hero-orb-img");
-    orbImg.src = "/orb.png";
-    orbImg.alt = "";
-    orb.append(orbImg);
-
-    const proj = ws?.current_name || home.project_name || document.getElementById("workspace-name")?.textContent || "Workspace";
-    const projPill = make("button", "rebot-project-pill");
-    projPill.type = "button";
-    projPill.title = ws?.current || "Switch project folder";
-    projPill.append(icon("folder", 13), make("span", null, proj), icon("chev", 12));
-    projPill.addEventListener("click", openFolderChooser);
-
-    const headPills = make("div", "rebot-head-pills");
-    headPills.append(projPill);
-    if (needsCount > 0 || activeWorkCount > 0) {
-      const statusText = needsCount > 0 ? `${needsCount} need you` : `${activeWorkCount} running`;
-      headPills.append(make("span", `rebot-status-pill${needsCount > 0 ? " is-alert" : ""}`, statusText));
-    }
-    header.append(orb, make("h1", "rebot-canvas-title", "What should we build?"), headPills);
+    const header = make("header", "home-head");
+    const orb = Object.assign(make("img", "hero-orb-img"), { src: "/orb.png", alt: "", width: 48, height: 48 });
+    header.append(orb, make("h1", null, document.getElementById("empty-title")?.textContent || "What are we building?"));
+    // Such as that it is the home folder, or read-only.
+    if (ws?.notices?.length) header.append(make("p", "home-note", ws.notices.join(" ")));
     shell.append(header);
 
-    const form = make("form", "rebot-composer-card");
+    const connected = (data.providers?.providers || []).filter((p) => p.connected);
+    if (data.providers && connected.length === 0) {
+      const card = make("section", "home-connect");
+      card.append(
+        make("strong", null, "Connect a model"),
+        make("span", null, "Sign in with your Claude, ChatGPT or Gemini plan, or add an API key."),
+        btn("Connect a model", "button primary btn-xs", () => document.getElementById("models-trigger")?.click()),
+      );
+      shell.append(card);
+    }
+
+    const form = make("form", "composer home-box");
     const area = make("textarea", "rebot-prompt-area");
     area.rows = 2;
     area.value = draftText;
     area.setAttribute("aria-label", "Describe a task");
-    area.placeholder = (MODE_META[runMode] || MODE_META.chat).placeholder;
-
-    const sendBtn = btn((MODE_META[runMode] || MODE_META.chat).cta, "rebot-send-btn", null, "Start task");
+    const sendBtn = btn("", "button primary composer-send-btn", null);
     sendBtn.type = "submit";
+    const arrow = globalThis.rcIcon?.("send", 15);
+    if (arrow) sendBtn.append(arrow);
 
-    const syncAreaHeight = () => {
+    const take = (way) => {
+      runMode = way;
+      area.placeholder = WAYS[way].asks;
+      sendBtn.title = WAYS[way].starts;
+      sendBtn.setAttribute("aria-label", WAYS[way].starts);
+      for (const [key, choice] of ways) {
+        choice.classList.toggle("is-active", key === way);
+        choice.setAttribute("aria-selected", key === way ? "true" : "false");
+      }
+    };
+    const syncArea = () => {
       draftText = area.value;
       area.style.height = "auto";
-      const sh = Number(area.scrollHeight || 0);
-      if (sh > 0) area.style.height = `${Math.min(168, Math.max(52, sh))}px`;
-      sendBtn.classList.toggle("is-ready", Boolean(area.value.trim()));
+      const tall = Number(area.scrollHeight || 0);
+      if (tall > 0) area.style.height = `${Math.min(180, Math.max(54, tall))}px`;
+      sendBtn.disabled = !area.value.trim();
     };
-    area.addEventListener("input", syncAreaHeight);
+    area.addEventListener("input", syncArea);
     area.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
@@ -647,37 +435,23 @@
     reply.setAttribute("aria-live", "polite");
     reply.hidden = true;
 
-    const bar = make("div", "rebot-prompt-bar");
-    const left = make("div", "rebot-prompt-left");
-    const voiceBtn = buildVoiceButton(area, form);
-    if (voiceBtn) left.append(voiceBtn);
-
     const seg = make("div", "rebot-mode-seg");
     seg.setAttribute("role", "tablist");
-    seg.setAttribute("aria-label", "Execution mode");
-    const modeBtns = [];
-    for (const key of ["swarm", "chat", "walkaway", "orb"]) {
-      const m = MODE_META[key];
-      const mode = btn(m.label, `rebot-mode-opt${runMode === key ? " is-active" : ""}`, () => {
-        runMode = key;
-        area.placeholder = m.placeholder;
-        sendBtn.textContent = m.cta;
-        for (const [k, el] of modeBtns) {
-          el.classList.toggle("is-active", k === key);
-          el.setAttribute("aria-selected", k === key ? "true" : "false");
-        }
-        area.focus();
-      });
-      mode.setAttribute("role", "tab");
-      mode.setAttribute("aria-selected", runMode === key ? "true" : "false");
-      modeBtns.push([key, mode]);
-      seg.append(mode);
-    }
-    left.append(seg);
+    seg.setAttribute("aria-label", "Where it runs");
+    const ways = Object.keys(WAYS).map((key) => {
+      const choice = btn(WAYS[key].label, "rebot-mode-opt", () => { take(key); area.focus(); });
+      choice.setAttribute("role", "tab");
+      seg.append(choice);
+      return [key, choice];
+    });
+    take(runMode);
 
-    const right = make("div", "rebot-prompt-right");
+    const bar = make("div", "compose-bottom");
+    const left = make("div", "compose-controls");
+    const right = make("div", "compose-actions");
+    left.append(seg);
     if (cloudMode) {
-      right.append(btn("Ask assistant", "rebot-chip-btn", async () => {
+      right.append(btn("Ask the assistant", "pill-btn", async () => {
         const text = area.value.trim();
         if (!text) { area.focus(); return; }
         sendBtn.disabled = true;
@@ -685,45 +459,42 @@
           const res = await api("POST", "/api/bots/cloud/rebot", { text });
           reply.textContent = res.reply || "On it.";
           reply.hidden = false;
-          area.value = "";
-          draftText = "";
+          putText(area, "");
           void refreshHome();
         } catch (e) {
           reply.textContent = e.message;
           reply.hidden = false;
-        } finally { sendBtn.disabled = false; }
-      }, "Ask the cloud assistant"));
+        } finally { sendBtn.disabled = !area.value.trim(); }
+      }));
     }
+    const voiceBtn = buildVoiceButton(area);
+    if (voiceBtn) right.append(voiceBtn);
     right.append(sendBtn);
     bar.append(left, right);
     form.append(area, bar);
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (!dispatchTask(area.value)) { area.focus(); return; }
-      area.value = "";
-      syncAreaHeight();
+      putText(area, "");
     });
-    shell.append(form, reply);
-    globalThis.RecodeProjectTools?.mount(shell, area);
+    const steps = firstSteps(area, readOpenChangesCount());
+    shell.append(form, reply, steps);
 
-    const connected = (data.providers?.providers || []).filter((p) => p.connected);
-    if (data.providers && connected.length === 0) {
-      const banner = make("section", "rebot-connect-banner");
-      const info = make("div");
-      info.append(
-        make("strong", null, "Connect a model to start building"),
-        make("span", null, "Sign in with your Claude, Gemini, or ChatGPT plan, or add an API key."),
-      );
-      banner.append(info, btn("Models", "button primary btn-xs", () => document.getElementById("models-trigger")?.click()));
-      shell.append(banner);
-    }
+    const foot = make("footer", "home-foot");
+    const panel = quiet("New panel…", () => globalThis.RecodePanels?.begin(compose), "A page of your own on Home, with live data");
+    panel.classList.add("home-new-panel");
+    foot.append(panel);
+    globalThis.RecodeProjectTools?.mount(steps, foot, area);
 
     board?.render(shell, data, { cloudMode, home, needsCount, fieldPending, reviews, pending, inbox, trippedRuns });
-    if (!cloudMode) renderLocalSections(shell, ws, [], takes, readOpenChangesCount());
+    shell.append(make("div", "home-rest"));
+    if (!cloudMode) renderLocalSections(shell, ws, takes);
     else renderCloudBento(shell, data, home, runs);
+    board?.renderRest(shell, foot, data);
+    if (foot.childNodes.length) shell.append(foot);
     const place = !cloudMode && globalThis.RecodeProjectTools?.placeHome;
-    if (place) place(view, shell, { api, compose, isOpen: () => homeOpen }); else view.replaceChildren(shell);
-    syncAreaHeight();
+    if (place) place(view, shell, { api, compose, isOpen: isHomeOpen }); else view.replaceChildren(shell);
+    syncArea();
   }
 
   async function refreshHome() {
@@ -747,13 +518,14 @@
       cloudGet("/api/bots/cloud/alerts", null),
       api("GET", "/api/swarms?current_project=true").catch(() => null),
       api("GET", "/api/orbs?current_project=true").catch(() => null),
-      api("GET", "/api/bots/inbox").catch(() => null),
+      // Bots that are switched off have no inbox. That is no failure.
+      api("GET", "/api/bots/inbox").catch((e) => (e.status === 404 ? { items: [] } : null)),
     ]);
     if (id !== refreshId) return;
     if (homeRes) cloudAvailable = true;
     const runs = Array.isArray(runsRes) ? runsRes : runsRes?.runs || [];
     const takes = Array.isArray(takesRes?.takes) ? takesRes.takes : [];
-    if (homeOpen) {
+    if (isHomeOpen()) {
       renderHome({
         isCloud, home: homeRes, ports: portsRes?.ports || [], runs: runsRes ? runs : null, takes,
         teams: swarmRes?.swarms, remote: remoteRes?.orbs, inbox,
@@ -762,33 +534,31 @@
     }
   }
 
+  const openHome = () => switchView("home");
+
   function boot() {
     setupToolsFolder();
 
-    document.getElementById("nav-home")?.addEventListener("click", () => setHomeActive(true));
-    document.querySelectorAll(".rail-nav .rail-item:not(#nav-home)").forEach((item) => {
-      item.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
-    });
-    document.getElementById("rail-new-chat-btn")?.addEventListener("click", () => { if (homeOpen) setHomeActive(false); });
-    if (isCloudHost() && token()) setHomeActive(true);
-    else if (typeof linkToken === "string" && !location.search) {
-      document.addEventListener("recode-project-ready", () => setHomeActive(true), { once: true });
-      if (document.body.dataset.projectReady === "true") setHomeActive(true);
-    }
+    keepFresh();
 
     globalThis.RecodeRebotHome = {
-      open: () => setHomeActive(true),
-      close: () => setHomeActive(false),
-      isOpen: () => homeOpen,
+      open: openHome,
+      isOpen: isHomeOpen,
       refresh: refreshHome,
+      openFolder: openFolderChooser,
       openNewPortal: async () => {
-        setHomeActive(true);
+        openHome();
         const portsRes = await api("GET", "/api/bots/cloud/ports").catch(() => ({ ports: [] }));
-        openNewPortalModal(portsRes?.ports || []);
+        await openCloudSheet("previewLink", { ports: portsRes?.ports, done: refreshHome });
       },
-      openNewBox: () => { setHomeActive(true); openNewBoxModal(); },
-      openEnrollMac: () => { setHomeActive(true); void openEnrollMacModal(); },
+      openNewBox: () => { openHome(); void openCloudSheet("alwaysOnApp", { done: refreshHome }); },
+      openEnrollMac: () => { openHome(); void openCloudSheet("buildMac"); },
     };
+    if (isCloudHost() && token()) openHome();
+    else if (typeof linkToken === "string" && !location.search) {
+      document.addEventListener("recode-project-ready", openHome, { once: true });
+      if (document.body.dataset.projectReady === "true") openHome();
+    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });

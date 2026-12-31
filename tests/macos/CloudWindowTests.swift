@@ -114,7 +114,7 @@ enum CloudWindowTestRunner {
             pumpUntil { app.origin == "http://127.0.0.1:45123" && app.server?.isRunning == true },
             "local dashboard server did not start for project-one")
         check(
-            app.window.title == "Recodeing — project-one",
+            app.window.title == "project-one",
             "unexpected initial window title: \(app.window.title)")
         check(
             RecodeingCloud.bookmark.read()?.absoluteString == tailscaleURL.absoluteString,
@@ -132,7 +132,7 @@ enum CloudWindowTestRunner {
             },
             "switching to project-two did not start a fresh local server")
         check(
-            app.window.title == "Recodeing — project-two",
+            app.window.title == "project-two",
             "unexpected switched window title: \(app.window.title)")
         check(
             Launch.read().directory.standardizedFileURL == projectTwo.standardizedFileURL,
@@ -235,7 +235,7 @@ enum CloudWindowTestRunner {
             pumpUntil { app.origin == "http://127.0.0.1:45123" && app.server?.isRunning == true },
             "restarted app did not boot local dashboard server")
         check(
-            app.window.title == "Recodeing — project-two",
+            app.window.title == "project-two",
             "restarted app did not preserve project-two: \(app.window.title)")
         let localPID = app.server!.processIdentifier
 

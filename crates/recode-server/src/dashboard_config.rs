@@ -28,7 +28,7 @@ pub struct DashboardConfig {
     pub intro: SessionIntro,
     /// Optional path to the persistent SQLite store (`recode.db`) in live mode.
     pub db_path: Option<PathBuf>,
-    /// Selectable model options in live mode.
+    /// Models to offer beside those of the connected accounts, which the dashboard reads itself.
     pub available_models: Vec<ModelOption>,
     /// Port on 127.0.0.1, or zero for an available port.
     pub port: u16,
@@ -97,6 +97,9 @@ pub enum DashboardError {
     /// Bots could not start (set `RECODE_BOTS=0` to disable them).
     #[error("bots could not start: {0}")]
     Bots(String),
+    /// Commands could not be kept from the dashboard.
+    #[error(transparent)]
+    Servers(#[from] recode_ext::own_servers::ServersError),
 }
 
 impl Coded for DashboardError {
@@ -105,6 +108,7 @@ impl Coded for DashboardError {
             Self::Random => "dashboard_random_unavailable",
             Self::Listener(_) => "dashboard_listener_failed",
             Self::Bots(_) => "dashboard_bots_failed",
+            Self::Servers(error) => error.code(),
         }
     }
 }

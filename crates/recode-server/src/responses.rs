@@ -35,10 +35,15 @@ pub(crate) fn status_response(state: &Shared, status: StatusCode) -> Response {
 }
 
 pub(crate) fn json_response(state: &Shared, status: StatusCode, body: Value) -> Response {
+    json_text(state, status, body.to_string())
+}
+
+/// As [`json_response`], for a body that is JSON already.
+pub(crate) fn json_text(state: &Shared, status: StatusCode, body: String) -> Response {
     let mut response = (
         status,
         [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
-        body.to_string(),
+        body,
     )
         .into_response();
     apply_security_headers(&mut response, state);

@@ -7,8 +7,10 @@ function renderCliToolAndModeButtons() {
     btn.classList.toggle("active", btn.dataset.cliMode === selectedCliMode);
   });
   if (ui["cli-run-btn"]) {
-    ui["cli-run-btn"].textContent =
-      cliRunning && selectedCliMode === "interactive" ? "Send" : "Run";
+    ui["cli-run-btn"].textContent = selectedCliMode !== "interactive" ? "Run" : cliRunning ? "Send" : "Start";
+  }
+  if (ui["cli-input"]) {
+    ui["cli-input"].placeholder = selectedCliMode === "interactive" ? "What to type in its terminal" : "What should it do?";
   }
 }
 
@@ -17,22 +19,22 @@ function renderCliState(data) {
   cliRunning = Boolean(data.running);
   if (ui["cli-status-pill"]) {
     ui["cli-status-pill"].textContent = cliRunning
-      ? `Running · ${safe(data.tool || selectedCliTool)}`
-      : data.exit_code !== null && data.exit_code !== undefined
-        ? `Exited (${data.exit_code})`
-        : "Idle";
+      ? "Running"
+      : data.exit_code === 0
+        ? "Finished"
+        : data.exit_code !== null && data.exit_code !== undefined
+          ? `Ended with status ${data.exit_code}`
+          : "Not running";
   }
   if (ui["cli-cwd-label"] && data.project) {
-    ui["cli-cwd-label"].textContent = `Workspace: ${safe(data.project)}`;
+    ui["cli-cwd-label"].textContent = safe(data.project);
   }
   if (ui["cli-perm-badge"] && data.gate_mode) {
-    ui["cli-perm-badge"].textContent = permissionModeLabel(data.gate_mode);
+    ui["cli-perm-badge"].textContent = `Permissions: ${permissionModeLabel(data.gate_mode)}`;
   }
   if (Array.isArray(data.tools) && ui["cli-detected-hint"]) {
-    const summary = data.tools
-      .map((t) => `${safe(t.label)}: ${t.installed ? "installed" : "missing"}`)
-      .join(" · ");
-    ui["cli-detected-hint"].textContent = summary;
+    const missing = data.tools.filter((tool) => !tool.installed).map((tool) => safe(tool.label));
+    ui["cli-detected-hint"].textContent = missing.length > 0 ? `Not on this computer: ${missing.join(", ")}` : "";
   }
   if (ui["cli-stop-btn"]) ui["cli-stop-btn"].disabled = !cliRunning;
   if (ui["cli-ctrlc-btn"]) {
@@ -84,13 +86,13 @@ async function runCliCommand(tool, mode, prompt) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["cli-feedback"], safe(data.error || "Could not start CLI."), "error");
+      setBanner(ui["cli-feedback"], safe(data.message || data.error || "It did not start."), "error");
       return;
     }
     if (ui["cli-input"]) ui["cli-input"].value = "";
     renderCliState(data);
   } catch {
-    setBanner(ui["cli-feedback"], "Could not start CLI process.", "error");
+    setBanner(ui["cli-feedback"], "The dashboard did not answer, so nothing was started.", "error");
   }
 }
 
@@ -104,13 +106,13 @@ async function sendCliInput(input, signal = null) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["cli-feedback"], safe(data.error || "Could not send input."), "error");
+      setBanner(ui["cli-feedback"], safe(data.message || data.error || "It was not sent."), "error");
       return;
     }
     if (!signal && ui["cli-input"]) ui["cli-input"].value = "";
     renderCliState(data);
   } catch {
-    setBanner(ui["cli-feedback"], "Could not send input to CLI.", "error");
+    setBanner(ui["cli-feedback"], "The dashboard did not answer, so nothing was sent.", "error");
   }
 }
 
@@ -132,7 +134,7 @@ async function stopCliProcess() {
 async function clearCliConsole() {
   cliLastOutputText = "";
   if (ui["cli-console"]) {
-    ui["cli-console"].textContent = "Console cleared.";
+    ui["cli-console"].textContent = "";
   }
   try {
     await fetch("/api/cli/clear", {
@@ -174,46 +176,14 @@ ui["composer-unplugged"]?.addEventListener("click", (event) => {
 ui["perm-unplugged"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ unplugged: Boolean(ev.target.checked) });
 });
+ui["perm-network"]?.addEventListener("change", (ev) => {
+  void updatePermissionFlags({ network: ev.target.checked ? "folder_on" : "folder_off", network_folder: networkFolder });
+});
 ui["perm-no-push"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });
 });
 
-ui["vault-trigger"]?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  if (ui["vault-popover"]?.hidden) openVaultPopover();
-  else closeVaultPopover();
-});
-ui["vault-close"]?.addEventListener("click", closeVaultPopover);
-[
-  "vault-enabled",
-  "vault-cadence",
-  "vault-license",
-  "vault-anon-paths",
-  "vault-scrub-pii",
-  "vault-only-new",
-].forEach((id) => {
-  ui[id]?.addEventListener("change", () => {
-    void saveTraceVaultConfig();
-  });
-});
-ui["vault-export-now"]?.addEventListener("click", () => {
-  void exportTraceVault(null);
-});
-ui["vault-export-all"]?.addEventListener("click", () => {
-  void exportTraceVault(false);
-});
-ui["vault-sync-memory"]?.addEventListener("click", () => {
-  void syncMemoryIndex();
-});
-ui["vault-open-memory"]?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  openMemoryPopover("");
-});
-ui["memory-close"]?.addEventListener("click", closeMemoryPopover);
-ui["memory-search-form"]?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  void runMemorySearch();
-});
+ui["history-export"]?.addEventListener("click", () => void withHistory((history) => history.openExport()));
 ui["main-chat-resume-btn"]?.addEventListener("click", () => {
   if (latestMainTakeId) {
     void resumeTake(latestMainTakeId);
@@ -255,7 +225,7 @@ ui["cli-send-thread-btn"]?.addEventListener("click", () => {
   const snippet = (cliLastOutputText || ui["cli-console"]?.textContent || "").trim();
   if (!snippet) return;
   const bounded = snippet.length > 6000 ? snippet.slice(-6000) : snippet;
-  ui.prompt.value = `Review output from ${selectedCliTool} CLI:\n\`\`\`\n${bounded}\n\`\`\`\n`;
+  ui.prompt.value = `This is what ${{ claude: "Claude Code", codex: "Codex", pi: "Pi" }[selectedCliTool] || selectedCliTool} said:\n\`\`\`\n${bounded}\n\`\`\`\n`;
   switchView("session");
   ui.prompt.focus();
 });

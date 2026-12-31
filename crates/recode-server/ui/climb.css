@@ -1,16 +1,4 @@
-/* Climb (climb.js): Uphill's scores for the open project. The panel takes the Models panel's
-   container (.models-modal), so it gets the same glass and materials. */
-
-.climb-panel {
-  width: min(520px, calc(100vw - 24px));
-  gap: 12px;
-  font-size: 12px;
-}
-
-.climb-body {
-  display: grid;
-  gap: 12px;
-}
+/* Project scores (climb.js), in the shared sheet: what Uphill measured in the open project. */
 
 .climb-row {
   display: flex;
@@ -25,20 +13,6 @@
   gap: 6px;
   color: var(--muted);
   line-height: 1.45;
-}
-
-.climb-notice p {
-  margin: 0;
-}
-
-.climb-notice code {
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  color: var(--text);
-}
-
-.climb-notice.is-warning {
-  color: var(--amber, #fbbf24);
 }
 
 .climb-run {
@@ -63,7 +37,7 @@
   margin: 6px 0 0;
   padding: 8px;
   overflow: auto;
-  border-radius: 8px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
   font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -75,39 +49,16 @@
   color: var(--coral, #f87171);
 }
 
-/* Uphill's bands: the shape carries the band, the colour repeats it. */
 .climb-score {
   flex: none;
   min-width: 3.4em;
-  font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-.climb-score.is-good {
-  color: var(--mint, #4ade80);
-}
-
-.climb-score.is-work {
-  color: var(--amber, #fbbf24);
-}
-
-.climb-score.is-poor {
-  color: var(--coral, #f87171);
-}
-
-.climb-score.is-none {
-  color: var(--dim);
+  text-align: center;
 }
 
 .climb-total {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-2);
   border: 1px solid var(--border);
-}
-
-.climb-total .climb-score {
-  font-size: 20px;
-  min-width: 2.6em;
 }
 
 .climb-total strong {
@@ -193,26 +144,15 @@
 }
 
 .climb-label {
-  color: var(--dim);
-  font-size: 10.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
 }
 
-.climb-target-input {
+.climb-label .field-input {
   width: 8.5em;
-  padding: 3px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
-  color: var(--text);
-  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.climb-target-input[aria-invalid="true"] {
-  border-color: var(--coral, #f87171);
-}
-
-.climb-target-input:disabled {
-  opacity: 0.6;
 }
 
 .climb-target-note {
@@ -239,15 +179,6 @@
   gap: 6px;
   border-top: 1px solid var(--border);
   padding-top: 8px;
-}
-
-.climb-heading {
-  margin: 0;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--dim);
 }
 
 .climb-opportunities {
@@ -281,17 +212,3 @@
   color: var(--mint, #4ade80);
 }
 
-.climb-status {
-  min-height: 1.4em;
-  margin: 0;
-  color: var(--muted);
-}
-
-.climb-status[data-tone="error"] {
-  color: var(--coral, #f87171);
-}
-
-.climb-panel :focus-visible {
-  outline: 2px solid var(--mint, #4ade80);
-  outline-offset: 1px;
-}

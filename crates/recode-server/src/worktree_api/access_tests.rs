@@ -48,7 +48,7 @@ async fn a_thread_that_waited_starts_with_the_stricter_level() {
     assert_eq!(gates(&run), ["workspace"]);
     let note = run.thread().access_note.expect("the card says it");
     assert!(
-        note.contains("Full Access") && note.contains("Guarded"),
+        note.contains("Full access") && note.contains("Ask first"),
         "{note}"
     );
 }

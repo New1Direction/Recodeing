@@ -5,7 +5,7 @@
 // Every site on the same origin shares one set of caches (on GitHub Pages, that is every
 // project under the same account), so cleanup only ever touches caches with this prefix.
 const CACHE_PREFIX = "recodeing-browser-os-";
-const CACHE_NAME = "recodeing-browser-os-v57";
+const CACHE_NAME = "recodeing-browser-os-v58";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -32,6 +32,7 @@ const CORE_ASSETS = [
   "./appearance-gallery.js",
   "./appearance-hover-panel.js",
   "./models-panel.css",
+  "./dropdown.js",
   "./models-panel.js",
   "./provider-connect.js",
   "./bots.css",
@@ -43,7 +44,7 @@ const CORE_ASSETS = [
   "./studio-fullstack.css",
   "./builder-launch.css",
   "./mobile.css",
-  // Loaded when Climb or Swarms first open, not with the page; cached so they open offline too.
+  // Loaded when Climb, Swarms or Changes first open, not with the page; cached so they open offline too.
   "./climb.js",
   "./climb.css",
   "./swarms.js",
@@ -51,6 +52,12 @@ const CORE_ASSETS = [
   "./jam.js",
   "./jam.css",
   "./swarms.css",
+  "./changes-view.js",
+  "./changes-view.css",
+  "./changes-tabs.js",
+  "./diff-view.js",
+  "./diff-view.css",
+  "./librarian.js",
   "./walkaway.js",
   "./walkaway.css",
   "./walkaway-app.js",
@@ -60,6 +67,7 @@ const CORE_ASSETS = [
   "./bots-panels.js",
   "./bots-settings.js",
   "./bots-cloud.js",
+  "./cloud-sheets.js",
   "./commands.js",
   "./webmcp.js",
   "./field.js",
@@ -85,7 +93,6 @@ const CORE_ASSETS = [
   "./panels.css",
   "./corrections.js",
   "./agent-ready.js",
-  "./file-tour.js",
   "./orb-fleet.js",
   "./multiplayer.js",
   "./shared-room.js",
@@ -105,6 +112,8 @@ const CORE_ASSETS = [
   "./business-starters.js",
   "./experience-mode.js",
   "./studio-hub.js",
+  "./history.js",
+  "./history.css",
   "./plugins.js",
   "./plugins.css",
   "./coop-browser.js",

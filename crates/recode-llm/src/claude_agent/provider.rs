@@ -7,7 +7,7 @@ use super::protocol::{
     SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
     model_matches_requested, original_tool_name, tool_input_from_cli, tool_result_to_mcp,
 };
-use super::{CONNECTION, ClaudeAgentConfig, FAMILY};
+use super::{CONNECTION, ClaudeAgentConfig, ClaudeModelInfo, FAMILY, full_name};
 use crate::caps::{self, Vendor};
 use crate::sent_history::SentHistory;
 use async_trait::async_trait;
@@ -66,6 +66,8 @@ struct LiveSession {
 #[derive(Debug)]
 pub struct ClaudeAgentProvider {
     config: ClaudeAgentConfig,
+    /// What the program said it has when it was last asked. Empty when it never was.
+    models: Vec<ClaudeModelInfo>,
     live: Arc<Mutex<Option<LiveSession>>>,
     /// Where `claude` keeps its temporary files, among them the scratchpad its prompt offers the
     /// model (`CLAUDE_CODE_TMPDIR`). Made with the provider in the system temporary folder and
@@ -82,6 +84,7 @@ impl ClaudeAgentProvider {
         let temp = temp.canonicalize().unwrap_or(temp);
         Self {
             config,
+            models: Vec::new(),
             live: Arc::new(Mutex::new(None)),
             scratch: tempfile::Builder::new()
                 .prefix("recode-scratch-")
@@ -90,19 +93,15 @@ impl ClaudeAgentProvider {
         }
     }
 
+    /// The provider with what `claude` said its names stand for, for the limits and the price of
+    /// a model that is chosen by a short name.
+    pub fn with_models(mut self, models: Vec<ClaudeModelInfo>) -> Self {
+        self.models = models;
+        self
+    }
+
     pub fn config(&self) -> &ClaudeAgentConfig {
         &self.config
-    }
-}
-
-fn map_alias_for_caps(model: &str) -> &str {
-    let base = model.trim().split('[').next().unwrap_or(model.trim());
-    match base.to_ascii_lowercase().as_str() {
-        "opus" | "default" => "claude-opus-5-5",
-        "sonnet" => "claude-sonnet-5-5",
-        "haiku" => "claude-haiku-5-5",
-        "fable" => "claude-fable-5-2",
-        _ => base,
     }
 }
 
@@ -121,7 +120,7 @@ impl Provider for ClaudeAgentProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        let mapped = map_alias_for_caps(model);
+        let mapped = full_name(model, &self.models);
         let mut caps = caps::caps_for_vendor(Vendor::Anthropic, mapped);
         caps.price = None;
         if mapped != model && caps::lookup_vendor(Vendor::Anthropic, mapped).is_some() {
@@ -345,32 +344,13 @@ enum BlockKind {
 }
 
 #[derive(Default, Clone, Debug)]
-struct MsgUsage {
-    input: Option<u64>,
-    output: Option<u64>,
-    cache_read: Option<u64>,
-    cache_write: Option<u64>,
-    thinking: Option<u64>,
-}
+struct MsgUsage(Usage);
 
 impl MsgUsage {
-    fn update_from(&mut self, value: &Value) {
-        let take_max = |slot: &mut Option<u64>, key: &str| {
-            if let Some(n) = value.get(key).and_then(Value::as_u64) {
-                *slot = Some(slot.map_or(n, |cur| cur.max(n)));
-            }
-        };
-        take_max(&mut self.input, "input_tokens");
-        take_max(&mut self.output, "output_tokens");
-        take_max(&mut self.cache_read, "cache_read_input_tokens");
-        take_max(&mut self.cache_write, "cache_creation_input_tokens");
-        if let Some(n) = value
-            .get("output_tokens_details")
-            .and_then(|d| d.get("thinking_tokens"))
-            .and_then(Value::as_u64)
-        {
-            self.thinking = Some(self.thinking.map_or(n, |cur| cur.max(n)));
-        }
+    fn update_from(&mut self, value: &Value, at_start: bool) {
+        crate::counts::anthropic(&mut self.0, value, at_start);
+        // The plan adapter disables Claude's own tools.
+        self.0.web_searches = None;
     }
 }
 
@@ -517,7 +497,7 @@ impl TurnPump {
                         self.usage_by_msg
                             .entry(self.current_msg_id.clone())
                             .or_default()
-                            .update_from(usage);
+                            .update_from(usage, true);
                     }
                 }
                 self.block_kinds.clear();
@@ -669,7 +649,7 @@ impl TurnPump {
                     self.usage_by_msg
                         .entry(self.current_msg_id.clone())
                         .or_default()
-                        .update_from(usage);
+                        .update_from(usage, false);
                 }
                 if let Some(sr) = event
                     .get("delta")
@@ -722,7 +702,7 @@ impl TurnPump {
             self.usage_by_msg
                 .entry(msg_id.clone())
                 .or_default()
-                .update_from(usage);
+                .update_from(usage, false);
         }
         let already_streamed = !msg_id.is_empty() && self.streamed_ids.contains(&msg_id);
         let Some(content) = inner.get("content").and_then(Value::as_array) else {
@@ -890,7 +870,7 @@ impl TurnPump {
                     self.current_msg_id.clone()
                 })
                 .or_default()
-                .update_from(usage);
+                .update_from(usage, false);
         }
 
         let stop_raw = msg
@@ -982,15 +962,7 @@ impl TurnPump {
     fn aggregate_usage(&self) -> Usage {
         let mut total = Usage::default();
         for item in self.usage_by_msg.values() {
-            total.add(&Usage {
-                input: item.input,
-                output: item.output,
-                cache_read: item.cache_read,
-                cache_write: item.cache_write,
-                reasoning: item.thinking,
-                // Claude Code runs on a plan and does not report searches.
-                web_searches: None,
-            });
+            total.add(&item.0);
         }
         total
     }

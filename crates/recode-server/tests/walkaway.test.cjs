@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const drawer = require("../ui/walkaway-drawer.js");
 
-test("Walk Away UI scripts parse cleanly with valid JS syntax", () => {
+test("the scripts of Background runs parse and stay small", () => {
   const uiDir = path.join(__dirname, "..", "ui");
   for (const [name, maxBytes] of [
     ["walkaway.js", 10000],
@@ -24,22 +24,22 @@ test("Walk Away UI scripts parse cleanly with valid JS syntax", () => {
   }
 });
 
-test("Spend Fuse and Egress Pill formatters match exact HUD chrome contract", () => {
+test("a run says what it spent and what it was kept from in plain words", () => {
   assert.equal(drawer.formatMicroUsd(1840000), "$1.84");
   assert.equal(drawer.formatMicroUsd(100000), "$0.10");
   assert.equal(drawer.formatMicroUsd(null), "unknown");
 
   assert.equal(
     drawer.formatFuseHeader({ spent_micro_usd: 1840000, cap_micro_usd: 5000000 }),
-    "$1.84 / $5.00 HARD CAP"
+    "$1.84 of $5.00"
   );
   assert.equal(
     drawer.formatEgressPill({ egress_allowed: 1, egress_blocked: 1, gate_blocked: 0 }),
-    "orbd: 1 allowed · 1 blocked"
+    "1 request allowed, 1 blocked"
   );
   assert.equal(
     drawer.formatEgressPill({ egress_allowed: 3, egress_blocked: 2, gate_blocked: 1 }),
-    "orbd: 3 allowed · 2 blocked · 1 gated"
+    "3 requests allowed, 2 blocked, 1 command refused"
   );
 });
 
@@ -81,7 +81,7 @@ test("P4 event coalescer merges rapid spend ticks without dropping critical stat
   assert.equal(coalesced.spendTicks[0].fuse.spent_micro_usd, 29000);
 
   const svg = drawer.renderSparklineSvg([0, 30000, 60000, 90000], 100000, true);
-  assert.ok(svg.includes("<polyline") && svg.includes("#f59e0b"));
+  assert.ok(svg.includes("<polyline") && svg.includes("var(--amber)"));
 });
 
 test("the race panel says what the tests said, and crowns nobody before there is a winner", () => {
@@ -101,7 +101,7 @@ test("the race panel says what the tests said, and crowns nobody before there is
   assert.match(decided, />Winner</);
   assert.match(decided, />tests passed</);
   assert.match(decided, />tests failed</);
-  assert.match(decided, /Pick This Arm Instead/);
+  assert.match(decided, /Take this one instead/);
   assert.doesNotMatch(decided, /0 pass/, "a count nobody made is not shown as zero");
 
   const untested = panel([{ check: "unknown", check_note: "<b>why", winner: true }]);
@@ -110,7 +110,7 @@ test("the race panel says what the tests said, and crowns nobody before there is
 
   const running = panel([{ check: "passed", winner: false }, { winner: false }]);
   assert.doesNotMatch(running, /Winner/);
-  assert.doesNotMatch(running, /Instead/);
+  assert.doesNotMatch(running, /instead/i);
 });
 
 test("a cost that is not known is not added up as zero", () => {
@@ -129,11 +129,11 @@ test("a run that ended with an unknown cost did not blow its fuse, and says why 
   const page = (own) => proof.renderInspectorHtml({ ...run, ...own }, "proof", 0);
 
   const failed = page({ state: "FAILED", error_message: "interrupted: <b>" });
-  assert.doesNotMatch(failed, /FUSE TRIPPED|data-bump-usd/, "it cannot be resumed");
+  assert.doesNotMatch(failed, /stopped at its spending limit|data-bump-usd/, "it cannot be resumed");
   assert.match(failed, /interrupted: &lt;b&gt;/);
-  assert.match(failed, /unknown \/ \$5\.00/);
-  assert.doesNotMatch(page({ state: "COMPLETED" }), /FUSE TRIPPED|role="alert"/);
-  assert.match(page({ state: "FUSE_BLOWN" }), /FUSE TRIPPED/);
+  assert.match(failed, /unknown of \$5\.00/);
+  assert.doesNotMatch(page({ state: "COMPLETED" }), /stopped at its spending limit|role="alert"/);
+  assert.match(page({ state: "FUSE_BLOWN" }), /It stopped at its spending limit/);
 });
 
 test("a run that stopped at its cap can go on only when its cost is known", () => {
@@ -168,7 +168,7 @@ test("a run whose agent has not said a cost yet shows none, and no line at zero"
     assert.match(page, /unknown/);
     assert.doesNotMatch(page, /\$0\.00|<polyline/);
   }
-  assert.equal(drawer.formatFuseHeader(null), "unknown / unknown HARD CAP");
+  assert.equal(drawer.formatFuseHeader(null), "unknown of unknown");
   const said = { ...run, fuse: { ...fuse, spent_micro_usd: 100000, spend_ticks_micro_usd: [100000] } };
   assert.match(drawer.renderFleetCardHtml(said), /\$0\.10.*<polyline/s);
 });
@@ -192,4 +192,20 @@ test("an unknown cost is not replaced by an earlier number", () => {
   const later = laterFuse(fuse(900000, [1, 2]), fuse(600000, [1]));
   assert.deepEqual([later.spent_micro_usd, later.spend_ticks_micro_usd], [900000, [1, 2]]);
   assert.equal(laterFuse(null, fuse(5, [])).spent_micro_usd, 5);
+});
+
+test("a run in a folder without a repository offers no push, but to bring its changes into the folder", () => {
+  global.window = { RecodeWalkAwayDrawer: drawer };
+  const proof = require("../ui/walkaway-proof.js");
+  const finish = (run) => {
+    const part = { addEventListener() {}, setAttribute() {}, getAttribute: () => "" };
+    const container = { innerHTML: "", querySelector: () => part, querySelectorAll: () => [] };
+    const card = { tests_status: "not tested", tests_passed: 0, tests_failed: 0, branch: "recode/x" };
+    proof.renderProofCardPanel(container, { id: "wa-0", proof_card: card, ...run }, {}, {});
+    return container.innerHTML.slice(container.innerHTML.indexOf("wa-finish-bar"));
+  };
+  const inFolder = finish({ in_folder: true });
+  assert.match(inFolder, />Bring the changes into the folder</);
+  assert.doesNotMatch(inFolder, /push|pull request|commit|branch/i);
+  assert.match(finish({}), />Commit, push and open a pull request</);
 });

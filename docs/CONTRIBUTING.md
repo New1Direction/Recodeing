@@ -205,6 +205,24 @@ The test starts loopback-only servers and uses temporary project and home direct
 contact a model or a real provider. Refresh the dashboard screenshot in `docs/assets/` when its
 appearance changes; the screenshot represents the scripted mock, not a model-quality result.
 
+## How the app looks and writes
+
+- Buttons, fields, tabs, tags, panels and sheets are shared parts. Their look is in the "Parts" block of
+  `crates/recode-server/ui/dashboard.css`, and a screen never gives one a look of its own.
+- A script opens a sheet with `openSheet` and fills it with `sheetForm`, `sheetField`, `textField`, `choiceField` and
+  `copyButton` (`ui/dashboard/03-sheets.js`). `ui/orb-fleet.js` is a good example.
+- A name begins with a capital and goes on in small letters: "Start agent". Names of products keep theirs.
+- Say what a person gets, not how it is built: "Runs on", not "Execution driver".
+- Write commas and full stops. Signs such as `·`, `—`, `→`, `↗`, `✓` and `+` do not stand for words.
+- A button says what happens when it is pressed. A sheet has one main button, at its end.
+- Every field has its name above it. A placeholder is an example or a hint, never the name.
+- What went wrong stands where the person pressed, in a sentence.
+- An empty place says what it is for and how to begin.
+- The names are: chat, background run, swarm, remote agent, folder (not workspace), Recent chats, History, Board, Rules and
+  tools, Labs, Bots, Plugins, Pressings, Sandbox, CLI, Browser.
+
+`tests/one-look.test.cjs`, `tests/screens.test.cjs` and `tests/sheets.test.cjs` in `crates/recode-server` check this.
+
 ## Limits
 
 Passing tests does not prove a model response is correct or make untrusted code safe. The VM and

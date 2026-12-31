@@ -1,7 +1,8 @@
 "use strict";
 // Helps a person review changes.
 // - orderChangedFiles: puts the files that explain a change first (code, then tests, docs,
-//   settings, and generated or lock files last), largest change first within each group.
+//   settings, pictures and papers, and generated or lock files last), largest change first
+//   within each group.
 // - parseProposedCall / proposedChanges: turn the exact tool call in an approval request into
 //   a list of files with the lines that would be removed and added.
 // - permissionAnswers: which answers an approval request may offer.
@@ -12,7 +13,8 @@ const GROUPS = Object.freeze({
   tests: { id: "tests", rank: 1, label: "Tests" },
   docs: { id: "docs", rank: 2, label: "Docs" },
   config: { id: "config", rank: 3, label: "Settings and build files" },
-  generated: { id: "generated", rank: 4, label: "Generated and lock files" },
+  other: { id: "other", rank: 4, label: "Other files" },
+  generated: { id: "generated", rank: 5, label: "Generated and lock files" },
 });
 
 const LOCK_FILES = new Set([
@@ -73,6 +75,9 @@ const CONFIG_NAMES = new Set([
 ]);
 const CONFIG_FILE = /\.(toml|ya?ml|ini|cfg|conf|json|jsonc|plist|xcconfig|env\.example)$/;
 
+const OTHER_FILE =
+  /\.(png|jpe?g|gif|webp|avif|heic|svg|ico|bmp|tiff?|psd|pdf|csv|tsv|xlsx?|ods|numbers|docx?|odt|rtf|pages|pptx?|key|mp[34]|m4[av]|wav|mov|webm|zip|woff2?|ttf|otf)$/;
+
 /** Which review group a changed path belongs to. */
 function fileGroup(path) {
   const lower = String(path || "").toLowerCase();
@@ -88,7 +93,7 @@ function fileGroup(path) {
   if (CONFIG_NAMES.has(base) || CONFIG_FILE.test(base) || lower.startsWith(".github/")) {
     return GROUPS.config;
   }
-  return GROUPS.code;
+  return OTHER_FILE.test(base) ? GROUPS.other : GROUPS.code;
 }
 
 function changedLines(file) {
@@ -426,7 +431,8 @@ function renderReviewDetail(doc, detail) {
         continue;
       }
     }
-    const line = el(doc, "div", all[i].trim() ? "review-line" : "review-line review-blank");
+    const isItem = all[i].startsWith("- ");
+    const line = el(doc, "div", isItem ? "review-line review-item" : all[i].trim() ? "review-line" : "review-line review-blank");
     appendInline(doc, line, all[i]);
     wrap.append(line);
   }
@@ -434,16 +440,20 @@ function renderReviewDetail(doc, detail) {
 }
 
 // The answers a permission request may offer: "Allow once" and "Deny", and between them, for a
-// command that asks to run outside the sandbox, "Always allow <program> outside the sandbox".
-// Returns null for any other set, so the page never shows an answer it cannot explain.
+// command that asks to run outside the sandbox, the network for the folder and then
+// "Always allow <program> outside the sandbox". Says which of these two are there. Returns null
+// for any other set, so the page never shows an answer it cannot explain.
+const NETWORK_HERE = "Allow the network in this folder";
 const ALWAYS_OUTSIDE_SANDBOX = /^Always allow ([A-Za-z0-9][A-Za-z0-9._+-]{0,63}) outside the sandbox$/;
 
 function permissionAnswers(options) {
   if (!Array.isArray(options) || options[0] !== "Allow once" || options[options.length - 1] !== "Deny") return null;
-  if (options.length === 2) return { always: null, program: null };
-  const middle = options.length === 3 && typeof options[1] === "string" ? options[1] : "";
-  const program = ALWAYS_OUTSIDE_SANDBOX.exec(middle)?.[1];
-  return program ? { always: middle, program } : null;
+  const lasting = options.slice(1, -1);
+  const network = lasting[0] === NETWORK_HERE;
+  if (network) lasting.shift();
+  if (!lasting.length) return { network, program: null };
+  const program = lasting.length === 1 && ALWAYS_OUTSIDE_SANDBOX.exec(lasting[0])?.[1];
+  return program ? { network, program } : null;
 }
 
 const ChangeReview = {

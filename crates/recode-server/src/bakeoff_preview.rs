@@ -1,6 +1,6 @@
 //! Live HTML/CSS/JS preview serving helpers for `bakeoff_api.rs`.
 
-use crate::{Shared, status_response};
+use crate::Shared;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::path::Path;
@@ -18,9 +18,9 @@ pub(super) fn serve_worktree_file(
         return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
-    let bytes = match crate::preview_files::read(Path::new(wt_str), rel) {
+    let bytes = match crate::preview_files::read(state, Path::new(wt_str), rel) {
         Ok(bytes) => bytes,
-        Err(code) => return status_response(state, code),
+        Err(refused) => return refused.answer(state),
     };
     let ext = rel
         .extension()

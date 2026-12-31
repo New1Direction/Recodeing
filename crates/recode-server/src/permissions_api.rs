@@ -1,10 +1,12 @@
-//! Live session permission tier & browser safety policy API.
+//! Live session permission tier & browser safety policy API. `network` in it is the current project's own
+//! ([`crate::folder_network`]); everything else holds for the whole dashboard.
 
 use crate::{Shared, api_authenticated, status_response};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use recode_core::Coded;
 use recode_ext::access::{self, Access};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -53,7 +55,7 @@ impl PermissionState {
         Self::at_start(&intro.gate, &intro.booth)
     }
 
-    /// What the dashboard starts with. No questions (`free`) is Full Access only without the sandbox.
+    /// What the dashboard starts with. No questions (`free`) is Full access only without the sandbox.
     pub(crate) fn at_start(gate: &str, booth: &str) -> Self {
         let resolved = valid_gate_mode(gate).unwrap_or("ask").to_string();
         let full = resolved == "free" && booth == "off";
@@ -73,7 +75,7 @@ impl PermissionState {
     }
 
     /// The agent asks nothing, and its commands stay in the sandbox: the person's settings say so,
-    /// and nobody chose Full Access here.
+    /// and nobody chose Full access here.
     pub(crate) fn free_in_sandbox(&self) -> bool {
         self.gate_mode == "free" && !self.full_access_confirmed
     }
@@ -82,25 +84,22 @@ impl PermissionState {
 pub(crate) fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
     match mode {
         "dev" => (
-            "Dev Allowlist",
-            "Auto-approve workspace edits and safe dev commands (`rg`, `git status`, `cargo test`); hard-deny secret reads.",
+            "Safe commands",
+            "Edits files here and runs known build and test commands. Asks before the rest.",
         ),
         "workspace" => (
-            "Workspace Auto",
-            "Edit files inside this workspace automatically; still confirms risky shell commands.",
+            "This project",
+            "Works freely in this folder. Commands run in a sandbox and ask before they leave it.",
         ),
         "full_auto" => (
-            "Full Auto · Sandboxed",
-            "Autonomous sandboxed execution (`--booth required`): hard-denied secret reads and blocked `git push`.",
+            "On its own",
+            "Never asks and never leaves the sandbox. It cannot push to a remote.",
         ),
         "free" => (
-            "Full Access",
-            "Unrestricted file edits and terminal commands, with no prompts and no sandbox.",
+            "Full access",
+            "Never asks. Commands can change whatever you can change, and use the internet.",
         ),
-        _ => (
-            "Guarded · Ask",
-            "Ask for confirmation before applying file edits, commands, or web actions.",
-        ),
+        _ => ("Ask first", "Asks before every change and every command."),
     }
 }
 
@@ -119,37 +118,65 @@ fn available_modes_json() -> serde_json::Value {
     json!([
         {
             "id": "ask",
-            "label": "Guarded (Ask)",
-            "description": "Confirm before every file change, command, or web mutation."
+            "label": "Ask first",
+            "description": "Asks before every change and every command."
         },
         {
             "id": "dev",
-            "label": "Dev Allowlist",
-            "description": "Auto-allow workspace edits and safe dev commands; hard-deny secret reads."
+            "label": "Safe commands",
+            "description": "Edits files here and runs known build and test commands. Asks before the rest."
         },
         {
             "id": "workspace",
-            "label": "Workspace Auto",
-            "description": "Allow edits within the active project directory automatically."
+            "label": "This project",
+            "description": "Works freely in this folder. Commands run in a sandbox and ask before they leave it."
         },
         {
             "id": "full_auto",
-            "label": "Full Auto (Sandboxed)",
-            "description": "Seatbelt-confined autonomous mode with secret-read hard-deny and blocked git push."
+            "label": "On its own",
+            "description": "Never asks and never leaves the sandbox. It cannot push to a remote."
         },
         {
             "id": "free",
-            "label": "Full Access",
-            "description": "Run tools, shell commands, and CLI helpers without permission prompts and without the sandbox."
+            "label": "Full access",
+            "description": "Never asks. Commands can change whatever you can change, and use the internet."
         }
     ])
+}
+
+fn failed(error: &crate::folder_network::NetworkError) -> Response {
+    let status = match error {
+        crate::folder_network::NetworkError::OtherFolder => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    let body = Json(json!({ "error": error.to_string(), "code": error.code() }));
+    (status, body).into_response()
+}
+
+/// The answer to both requests.
+async fn permission_answer(
+    state: &Arc<Shared>,
+    perm: &PermissionState,
+    restarted: bool,
+    kept: Option<bool>,
+) -> Response {
+    let network = match crate::folder_network::shown(state).await {
+        Ok(network) => network,
+        Err(error) => return failed(&error),
+    };
+    let mut answer = permission_payload(perm, restarted);
+    answer["network"] = network.json();
+    if let Some(kept) = kept {
+        answer["kept"] = json!(kept);
+    }
+    Json(answer).into_response()
 }
 
 fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Value {
     let (label, description) = if perm.free_in_sandbox() {
         (
-            "No Questions · Sandboxed",
-            "Works without prompts, as your settings say. Commands run in the sandbox.",
+            "No questions, in the sandbox",
+            "Never asks, as your settings say. Commands run in the sandbox.",
         )
     } else {
         gate_label_and_desc(&perm.gate_mode)
@@ -185,7 +212,7 @@ pub(crate) async fn get_permissions(
                 .into_response();
         }
     };
-    Json(permission_payload(&snapshot, false)).into_response()
+    permission_answer(&state, &snapshot, false, None).await
 }
 
 #[derive(Deserialize)]
@@ -197,6 +224,10 @@ pub(crate) struct UpdatePermissionRequest {
     ultraspeed: Option<bool>,
     no_push: Option<bool>,
     unplugged: Option<bool>,
+    /// `folder_on` or `folder_off`: whether commands in this project may use the network.
+    network: Option<String>,
+    /// The project that `network` is for, as the answer to a request named it.
+    network_folder: Option<String>,
 }
 
 pub(crate) async fn set_permissions(
@@ -226,7 +257,7 @@ pub(crate) async fn set_permissions(
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({
-                "error": "Full Access requires explicit confirmation (`confirm_full_access: true`)."
+                "error": "Full access requires explicit confirmation (`confirm_full_access: true`)."
             })),
         )
             .into_response();
@@ -244,6 +275,33 @@ pub(crate) async fn set_permissions(
             }
         },
         None => None,
+    };
+
+    let network_changed = match body.network.as_deref() {
+        None => false,
+        Some(raw) => {
+            let Some(allowed) = crate::folder_network::valid_choice(raw) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(
+                        json!({ "error": "Unsupported network (use `folder_on` or `folder_off`)." }),
+                    ),
+                )
+                    .into_response();
+            };
+            let Some(folder) = body.network_folder.as_deref() else {
+                let error = "Say which folder the network is for (`network_folder`).";
+                return (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response();
+            };
+            if state.config.intro.mode != "live" {
+                let error = "The demo keeps no answer about the network.";
+                return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+            }
+            match crate::folder_network::keep(&state, folder, allowed).await {
+                Ok(changed) => changed,
+                Err(error) => return failed(&error),
+            }
+        }
     };
 
     let (snapshot, session_flags_changed) = match state.permission_state.lock() {
@@ -301,7 +359,10 @@ pub(crate) async fn set_permissions(
     };
 
     let mut restarted = false;
-    if session_flags_changed && let Some(manager) = state.live_manager.as_ref() {
+    // An agent reads the folder's answer when it starts.
+    if (session_flags_changed || network_changed)
+        && let Some(manager) = state.live_manager.as_ref()
+    {
         if let Err(err) = manager
             .update_session_flags(
                 &state,
@@ -325,9 +386,7 @@ pub(crate) async fn set_permissions(
         Some(gate) => keep(&state, gate).await,
         None => false,
     };
-    let mut answer = permission_payload(&snapshot, restarted);
-    answer["kept"] = json!(kept);
-    Json(answer).into_response()
+    permission_answer(&state, &snapshot, restarted, Some(kept)).await
 }
 
 /// Keep the chosen level for the next start, here and in the terminal. `dev` and `full_auto` have no

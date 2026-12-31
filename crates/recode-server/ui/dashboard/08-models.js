@@ -30,54 +30,58 @@ function closeModelsModal() {
   }
 }
 
-// Climb loads its script and stylesheet the first time it opens, so the page does not carry them.
-let climbLoading = null;
+const partFiles = new Map();
 
-function loadClimb() {
-  climbLoading ||= new Promise((resolve, reject) => {
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "./climb.css";
-    document.head.append(style);
-    const script = document.createElement("script");
-    script.src = "./climb.js";
-    script.onload = () => resolve();
-    script.onerror = () => {
-      climbLoading = null;
-      script.remove();
-      reject(new Error("climb.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return climbLoading;
+/** Loads a script or a style, once. One that did not come can be asked for again. */
+function loadFile(where) {
+  if (!partFiles.has(where)) {
+    partFiles.set(where, new Promise((resolve, reject) => {
+      const file = where.endsWith(".css")
+        ? Object.assign(document.createElement("link"), { rel: "stylesheet", href: where })
+        : Object.assign(document.createElement("script"), { src: where });
+      file.onload = () => resolve();
+      file.onerror = () => {
+        partFiles.delete(where);
+        file.remove();
+        reject(new Error(`${where.slice(2)} did not load`));
+      };
+      document.head.append(file);
+    }));
+  }
+  return partFiles.get(where);
 }
 
-let pressingsLoading = null;
-
-/** Loads ui/pressings-view.js the first time Pressings opens. */
-function loadPressings() {
-  pressingsLoading ||= new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "./pressings-view.js";
-    script.onload = () => resolve();
-    script.onerror = () => {
-      pressingsLoading = null;
-      script.remove();
-      reject(new Error("pressings-view.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return pressingsLoading;
+/** Loads a part of the page that has files of its own (ui/<name>.js, and ui/<name>.css), the first time it is needed. */
+function loadPart(name, { hasStyle = false } = {}) {
+  return Promise.all([loadFile(`./${name}.js`), ...(hasStyle ? [loadFile(`./${name}.css`)] : [])]);
 }
 
-let swarmsLoading = null;
-let swarmsInitialized = false;
+/** Opens a sheet of cloud-sheets.js: `previewLink`, `alwaysOnApp`, `changeApp` or `buildMac`. */
+async function openCloudSheet(name, options) {
+  try {
+    await loadPart("cloud-sheets");
+    await globalThis.RecodeCloudSheets[name](options);
+  } catch (error) {
+    openSheet("This could not be opened", textIn("p", error.message));
+  }
+}
 
-/** Loads ui/swarms.css and ui/swarms.js the first time Swarms opens or runs. */
+/** Opens the debugger above the chat, or closes it. With `of`, the id of a message or a call, it opens at that. */
+async function toggleDebugger(of) {
+  try {
+    await loadPart("debugger", { hasStyle: true });
+    await globalThis.RecodeDebugger.toggle(of);
+  } catch (error) {
+    openSheet("The debugger could not be opened", textIn("p", error.message));
+  }
+}
+
+let swarmsReady = null;
+
+/** Loads Swarms the first time it opens or runs. */
 function ensureSwarmsLoaded() {
-  if (globalThis.RecodeSwarms) {
-    if (!swarmsInitialized) {
-      swarmsInitialized = true;
+  swarmsReady ??= loadPart("swarms", { hasStyle: true })
+    .then(() => {
       globalThis.RecodeSwarms.init({
         apiHeaders,
         nav: ui["nav-swarms"],
@@ -92,28 +96,13 @@ function ensureSwarmsLoaded() {
         onSwarmUpdate: (swarm, metrics, createIfMissing) =>
           upsertSwarmChatCard(swarm, metrics, createIfMissing),
       });
-    }
-    return Promise.resolve(globalThis.RecodeSwarms);
-  }
-  swarmsLoading ||= new Promise((resolve, reject) => {
-    const style = document.createElement("link");
-    style.rel = "stylesheet";
-    style.href = "./swarms.css";
-    document.head.append(style);
-    const script = document.createElement("script");
-    script.src = "./swarms.js";
-    script.onload = () => {
-      void ensureSwarmsLoaded().then(resolve, reject);
-    };
-    script.onerror = () => {
-      swarmsLoading = null;
-      style.remove();
-      script.remove();
-      reject(new Error("swarms.js did not load"));
-    };
-    document.head.append(script);
-  });
-  return swarmsLoading;
+      return globalThis.RecodeSwarms;
+    })
+    .catch((error) => {
+      swarmsReady = null;
+      throw error;
+    });
+  return swarmsReady;
 }
 
 function openSwarms() {
@@ -124,7 +113,7 @@ function openSwarms() {
 
 /** Frames the Pressings gallery. Its "Ask an agent" fills the message box; it never sends. */
 function openPressings() {
-  loadPressings()
+  loadPart("pressings-view")
     .then(() =>
       globalThis.RecodePressings?.open(ui["pressings-view"], {
         apiHeaders,
@@ -135,9 +124,35 @@ function openPressings() {
     .catch((error) => showMagicToast("Pressings did not open", error.message, "error"));
 }
 
+/** Loads History the first time it is needed, and does `work` with it. */
+async function withHistory(work) {
+  try {
+    await loadPart("history", { hasStyle: true });
+    return await work(globalThis.RecodeHistory);
+  } catch (error) {
+    showMagicToast("That did not work", error.message, "error");
+  }
+}
+
+/** `/librarian words`, asked in the chat that `here` belongs to. */
+async function askLibrarian(words, here) {
+  try {
+    await loadPart("librarian");
+    await here(() => globalThis.RecodeLibrarian.ask(words));
+  } catch (error) {
+    here(() => entry("warning", "Librarian", "", error.message));
+  }
+}
+
+function openPlugins() {
+  loadPart("plugins", { hasStyle: true })
+    .then(() => globalThis.RecodePlugins?.open())
+    .catch((error) => showMagicToast("Plugins did not open", error.message, "error"));
+}
+
 function openClimb() {
   closeTransientPopovers("climb");
-  loadClimb()
+  loadPart("climb", { hasStyle: true })
     .then(() => globalThis.RecodeClimb?.open())
     .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
 }
@@ -160,10 +175,7 @@ function closeTransientPopovers(except = "") {
   if (except !== "workspace-popover") closeWorkspacePopover();
   if (except !== "changes-modal") closeChangesModal();
   if (except !== "perm-popover") closePermPopover();
-  if (except !== "vault-popover") closeVaultPopover();
-  if (except !== "memory-popover") closeMemoryPopover();
   if (except !== "handoff-modal") closeHandoffModal();
-  if (except !== "shortcuts-modal") closeShortcutsModal();
   if (except !== "cmdk-modal") closeCmdk();
 }
 globalThis.RecodeClosePopovers = closeTransientPopovers;
@@ -192,19 +204,20 @@ function formatModelMixSummary(data) {
     data?.orchestrator_model ||
     (ui["model"]?.textContent && ui["model"].textContent !== "—" ? ui["model"].textContent : "") ||
     "Default";
-  const subModel = data?.subagent_model ? data.subagent_model : "Same as Lead";
+  const subModel = data?.subagent_model ? data.subagent_model : "the same";
   if (ui["insp-orch-models"]) {
-    ui["insp-orch-models"].textContent = safe(`Lead: ${leadModel} · Helpers: ${subModel}`);
+    ui["insp-orch-models"].textContent = safe(`Lead: ${leadModel}, helpers: ${subModel}`);
   }
 }
 
+/** `allowSame` offers a first choice without a model of its own; as text it is the name of that choice. */
 function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel, allowSame) {
   if (!selectEl) return;
   selectEl.replaceChildren();
   if (allowSame) {
     const sameOpt = document.createElement("option");
     sameOpt.value = "";
-    sameOpt.textContent = "Same as lead";
+    sameOpt.textContent = allowSame === true ? "Same as lead" : allowSame;
     selectEl.append(sameOpt);
   }
 
@@ -279,12 +292,8 @@ function drawPair() {
 /** `data` is what the dashboard answered about the chat at hand. */
 function renderProvidersModal(data) {
   if (!data) return;
-  const opusNeonActive =
-    isPairOpus(data.orchestrator_provider, data.orchestrator_model) &&
-    isPairNeon(data.subagent_model);
-  const neonOpusActive =
-    isPairNeon(data.orchestrator_model) && isPairOpus(data.subagent_provider, data.subagent_model);
-  activeFrontierPair = opusNeonActive ? "opus-neon" : neonOpusActive ? "neon-opus" : null;
+  followModelLists(data);
+  activeFrontierPair = activePairIn(data);
   helperInUse = { provider: data.subagent_provider, model: data.subagent_model };
   if (isAway()) return;
   providersState = data;
@@ -306,6 +315,7 @@ function renderProvidersModal(data) {
   );
   syncEscalationSelect(data.models, orchConfigState?.verification);
   syncArenaMixSelects(data.models);
+  drawPairNames(data);
   drawPair();
 
   globalThis.RecodeModelsPanel?.render(data.providers, {
@@ -339,7 +349,8 @@ function renderProvidersModal(data) {
   }
 }
 
-async function loadProviders(syncToolbar = false, known = availableModels) {
+/** Reads the accounts and their models. `isLate` says whether the answer came too late to be shown. `true` when it was shown. */
+async function loadProviders(syncToolbar = false, isLate = () => false) {
   const here = globalThis.stayHere?.() ?? ((run) => run());
   // The answer says which model the chat has. One that is only just being opened has no name to ask with yet.
   await globalThis.whenConnected?.();
@@ -348,17 +359,17 @@ async function loadProviders(syncToolbar = false, known = availableModels) {
       credentials: "same-origin",
       headers: here(() => apiHeaders(false)),
     });
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const data = await res.json();
+    if (isLate()) return false;
     here(() => {
-      renderProvidersModal(data);
-      if (syncToolbar && Array.isArray(data.available_models) && data.available_models.length > 0) {
-        const merged = mergeAvailableModels(known, data.available_models);
-        syncModelSwitcher(data.orchestrator_provider || merged[0]?.provider || "", data.orchestrator_model || merged[0]?.model || "", merged);
-      }
+      if (syncToolbar && Array.isArray(data.available_models)) showProviders(data);
+      else renderProvidersModal(data);
     });
+    return true;
   } catch {
     // Non-fatal UI refresh failure.
+    return false;
   }
 }
 
@@ -369,6 +380,7 @@ function providerDisplayName(id) {
   return found?.name || id;
 }
 
+/** Saves or removes an account. `true` when it was saved. */
 async function connectProvider(payload) {
   const here = stayHere();
   try {
@@ -382,19 +394,9 @@ async function connectProvider(payload) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       setModelsFeedback(data.message || `Could not save provider (${res.status}).`, "error");
-      return;
+      return false;
     }
-    here(() => {
-      renderProvidersModal(data);
-      const merged = mergeAvailableModels(availableModels, data.available_models);
-      if (merged.length > 0) {
-        syncModelSwitcher(
-          data.orchestrator_provider || merged[0].provider,
-          data.orchestrator_model || merged[0].model,
-          merged,
-        );
-      }
-    });
+    here(() => showProviders(data));
     // The first account becomes the model in use: the default model's own account is not connected.
     if (!payload.clear) await activateConnectedProviderIfInterrupted(payload.provider);
     setModelsFeedback(
@@ -413,8 +415,10 @@ async function connectProvider(payload) {
     if (typeof data.chatgpt_notice === "string" && data.chatgpt_notice) {
       setModelsFeedback(data.chatgpt_notice, "error");
     }
+    return true;
   } catch {
     setModelsFeedback("Network error while saving provider credentials.", "error");
+    return false;
   } finally {
     here(() => { pendingAction = null; });
   }
@@ -437,17 +441,7 @@ async function manageCustomModel(action, provider, model) {
     if (action === "add" && ui["custom-model-id"]) {
       ui["custom-model-id"].value = "";
     }
-    here(() => {
-      renderProvidersModal(data);
-      const merged = mergeAvailableModels(availableModels, data.available_models);
-      if (merged.length > 0) {
-        syncModelSwitcher(
-          data.orchestrator_provider || merged[0].provider,
-          data.orchestrator_model || merged[0].model,
-          merged,
-        );
-      }
-    });
+    here(() => showProviders(data));
     setModelsFeedback(
       action === "add"
         ? `Added custom model ${provider} / ${model}.`
@@ -499,15 +493,7 @@ async function applyOrchestratorModels() {
     const nextProvider = data.orchestrator_provider || provider;
     const nextModel = data.orchestrator_model || model;
     here(() => {
-      renderProvidersModal(data);
-      const merged = mergeAvailableModels(availableModels, data.available_models);
-      if (merged.length > 0) {
-        syncModelSwitcher(
-          nextProvider || merged[0].provider,
-          nextModel || merged[0].model,
-          merged,
-        );
-      }
+      showProviders({ ...data, orchestrator_provider: nextProvider, orchestrator_model: nextModel });
       if (nextProvider && nextModel && ui.model) {
         ui.model.textContent = safe(`${nextProvider} / ${nextModel}`);
       }
@@ -531,30 +517,12 @@ async function applyOrchestratorModels() {
   }
 }
 
-function findFrontierPairingChoices(models) {
-  const list = Array.isArray(models) ? models : [];
-  const opus =
-    list.find((m) => m.connected && m.provider === "anthropic" && m.model === "claude-opus-5-5") ||
-    list.find(
-      (m) =>
-        m.connected && m.provider === "claude-agent" && isPairOpus(m.provider, m.model),
-    ) ||
-    list.find((m) => (m.connected || m.custom) && isPairOpus("", m.model)) ||
-    null;
-  const neon =
-    list.find((m) => m.connected && m.provider === "gemini" && isPairNeon(m.model)) ||
-    list.find((m) => m.connected && m.provider === "gemini-agent" && isPairNeon(m.model)) ||
-    list.find((m) => (m.connected || m.custom) && isPairNeon(m.model)) ||
-    null;
-  return { opus, neon };
-}
-
 async function applyFrontierPairing(direction, opts = {}) {
   const here = globalThis.stayHere?.() ?? ((run) => run());
   if (!providersState) {
     await loadProviders(false);
   }
-  const { opus, neon } = findFrontierPairingChoices(providersState?.models);
+  const { opus, neon } = frontierPairOf(usableModels(providersState));
   if (!opus || !neon) {
     if (opts.openModelsOnMissing) {
       openModelsModal();
@@ -563,7 +531,7 @@ async function applyFrontierPairing(direction, opts = {}) {
     if (!opus) missing.push("Claude (or Claude plan)");
     if (!neon) missing.push("Gemini (or Gemini plan)");
     setModelsFeedback(
-      `Connect ${missing.join(" and ")} below to activate Opus 5.5 + Gemini 4 Neon.`,
+      `Connect ${missing.join(" and ")} below to use both together.`,
       "error",
     );
     here(() => { pendingAction = null; });
@@ -572,11 +540,10 @@ async function applyFrontierPairing(direction, opts = {}) {
 
   const lead = direction === "neon-opus" ? neon : opus;
   const partner = direction === "neon-opus" ? opus : neon;
-  const pairTitle =
-    direction === "neon-opus" ? "Gemini 4 Neon + Opus 5.5" : "Opus 5.5 + Gemini 4 Neon";
+  const pairTitle = `${lead.name} + ${partner.name}`;
 
   try {
-    setModelsFeedback(`Activating ${lead.model} + ${partner.model}…`);
+    setModelsFeedback(`Switching to ${pairTitle}…`);
     const modelsRes = await fetch("/api/orchestrator/models", {
       method: "POST",
       credentials: "same-origin",
@@ -621,11 +588,7 @@ async function applyFrontierPairing(direction, opts = {}) {
     }
 
     here(() => {
-      renderProvidersModal(modelsData);
-      const merged = mergeAvailableModels(availableModels, modelsData.available_models);
-      if (merged.length > 0) {
-        syncModelSwitcher(lead.provider, lead.model, merged);
-      }
+      showProviders({ ...modelsData, orchestrator_provider: lead.provider, orchestrator_model: lead.model });
       if (ui.model) {
         ui.model.textContent = safe(pairTitle);
       }
@@ -636,11 +599,11 @@ async function applyFrontierPairing(direction, opts = {}) {
       }
     });
     sayModelsApplied(
-      `SOTA pairing active: ${lead.model} (lead) + ${partner.model} (helpers & escalation).`,
+      `${lead.name} leads now. ${partner.name} helps and steps in when it is stuck.`,
       modelsData,
     );
   } catch {
-    setModelsFeedback("Network error while activating SOTA pairing.", "error");
+    setModelsFeedback("Network error while switching to both models.", "error");
   } finally {
     here(() => { pendingAction = null; });
   }
@@ -664,8 +627,6 @@ async function activateConnectedProviderIfInterrupted(providerId) {
   }
   if (!chosen) chosen = candidates[0];
   await switchModel(providerId, chosen.model);
-  const merged = mergeAvailableModels(availableModels, providersState?.available_models);
-  if (merged.length > 0) {
-    here(() => syncModelSwitcher(providerId, chosen.model, merged));
-  }
+  const now = modelsAfter(providersState);
+  if (now.length > 0) here(() => syncModelSwitcher(providerId, chosen.model, now));
 }

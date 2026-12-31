@@ -20,10 +20,10 @@ use super::checkpoints::{
     self, Answer, Going, bad_request, carry_out, failed, parsed, refusal, to_the_end,
 };
 use super::git::{look, look_raw, look_with, run_git, run_git_into};
-use super::part;
 use super::snapshot::{self, Content, Saved, SnapshotError, Store, make_link, set_run};
-use super::view::{ChangedFileView, Since, collect_changed_files, diff_of};
-use super::{changes_view, is_git_repo, safe_rel_path};
+use super::view::{ChangedFileView, Since, Wanted, collect_changed_files, diff_of};
+use super::{changes_view, safe_rel_path};
+use super::{part, plain};
 use crate::{Shared, api_authenticated, json_response, project_git, status_response};
 use axum::{
     body::Bytes,
@@ -133,10 +133,21 @@ async fn change(state: &Shared, body: &[u8], named: Named) -> Result<Value, Answ
         return Err(checkpoints::files_busy());
     };
     let project = state.current_project();
-    if !is_git_repo(&project).await {
-        let message = "Reverting and staging require a Git workspace.";
-        return Err(refusal(StatusCode::BAD_REQUEST, "not_git_repo", message));
+    if !plain::has_repository(state, &project) {
+        let hunk = match part {
+            Part::File => None,
+            Part::Hunk(hunk) => Some((hunk, None)),
+            Part::Line(hunk, line) => Some((hunk, Some(line))),
+            Part::Staged(_) => {
+                let message =
+                    "Staging belongs to a commit, and this folder is not kept with commits.";
+                return Err(refusal(StatusCode::BAD_REQUEST, "not_available", message));
+            }
+        };
+        let name = path.to_string_lossy();
+        return plain::take_back(state, &project, &name, asked.shown.as_deref(), hunk).await;
     }
+    plain::refuse_without_repository(state, &project, "Nothing was done").await?;
     let file = One {
         project,
         name: path.to_string_lossy().into_owned(),
@@ -155,7 +166,7 @@ fn outdated() -> Answer {
     refusal(StatusCode::CONFLICT, "page_outdated", message)
 }
 
-fn no_such_hunk() -> Answer {
+pub(super) fn no_such_hunk() -> Answer {
     let message = "Requested diff hunk was not found.";
     refusal(StatusCode::BAD_REQUEST, "invalid_hunk", message)
 }
@@ -201,10 +212,9 @@ impl One {
 
     /// The file as it is, if that is what the page showed.
     async fn as_shown(&self) -> Result<ChangedFileView, Answer> {
-        let changed = collect_changed_files(&self.project).await;
-        let (files, _) = changed.map_err(|said| not_done(&said))?;
+        let of_it = collect_changed_files(&self.project, &Wanted::Only(self.name.clone())).await;
+        let of_it = of_it.map_err(|said| not_done(&said))?.into_iter();
         // One that is no longer tracked is there twice: as deleted, and as new.
-        let of_it = files.into_iter().filter(|file| file.path == self.name);
         let (same, others): (Vec<_>, Vec<_>) =
             of_it.partition(|file| file.shown.is_some() && file.shown == self.shown);
         if let Some(file) = same.into_iter().next() {

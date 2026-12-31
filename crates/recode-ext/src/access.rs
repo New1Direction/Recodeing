@@ -41,9 +41,7 @@ impl Access {
     pub fn meaning(self) -> &'static str {
         match self {
             Self::Ask => "asks before every change and command",
-            Self::Project => {
-                "works freely in the project; commands run in the sandbox, without the network"
-            }
+            Self::Project => "works freely in the project; commands run in the sandbox",
             Self::Full => {
                 "no questions and no sandbox: commands can change anything you can, and reach the network"
             }

@@ -11,10 +11,11 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
+use recode_core::home_folder::Wide;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_SCANNED_FILES: usize = 1_600;
@@ -145,8 +146,22 @@ fn extract_symbol_name(trimmed: &str) -> Option<&str> {
     None
 }
 
-fn walk_workspace_candidates(root: &Path, include_symbols: bool) -> Vec<ContextCandidate> {
-    let mut stack = vec![root.to_path_buf()];
+/// The files that can be named. In a home folder (`wide`) nothing is looked through: only the folder that `query` names
+/// is listed, and without one the project itself.
+fn walk_workspace_candidates(
+    root: &Path,
+    wide: Option<Wide>,
+    query: &str,
+    include_symbols: bool,
+) -> Vec<ContextCandidate> {
+    let from = match wide.and(query.rsplit_once('/')) {
+        Some((folder, _)) => match named_folder(root, folder) {
+            Some(folder) => folder,
+            None => return Vec::new(),
+        },
+        None => root.to_path_buf(),
+    };
+    let mut stack = vec![from];
     let mut files_seen = 0usize;
     let mut symbol_files = 0usize;
     let mut out = Vec::new();
@@ -170,7 +185,7 @@ fn walk_workspace_candidates(root: &Path, include_symbols: bool) -> Vec<ContextC
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
             if ft.is_dir() {
-                if !is_ignored_dir(&name_str) {
+                if wide.is_none() && !is_ignored_dir(&name_str) {
                     stack.push(entry.path());
                 }
                 continue;
@@ -231,7 +246,27 @@ fn walk_workspace_candidates(root: &Path, include_symbols: bool) -> Vec<ContextC
     out
 }
 
-pub(crate) fn suggest_in_root(root: &Path, raw_query: &str, limit: usize) -> Vec<ContextCandidate> {
+/// `folder` in the project, when no part of it is a link.
+fn named_folder(root: &Path, folder: &str) -> Option<PathBuf> {
+    let mut at = root.to_path_buf();
+    for part in Path::new(folder).components() {
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        at.push(name);
+        if !fs::symlink_metadata(&at).ok()?.is_dir() {
+            return None;
+        }
+    }
+    Some(at)
+}
+
+pub(crate) fn suggest_in_root(
+    root: &Path,
+    wide: Option<Wide>,
+    raw_query: &str,
+    limit: usize,
+) -> Vec<ContextCandidate> {
     let clamped_limit = limit.clamp(1, 24);
     let query: String = raw_query
         .trim()
@@ -262,7 +297,12 @@ pub(crate) fn suggest_in_root(root: &Path, raw_query: &str, limit: usize) -> Vec
             rank_key: "git commits log branch status".into(),
         });
     }
-    all.extend(walk_workspace_candidates(root, include_symbols));
+    all.extend(walk_workspace_candidates(
+        root,
+        wide,
+        &query,
+        include_symbols,
+    ));
     if all.is_empty() {
         return Vec::new();
     }
@@ -298,7 +338,8 @@ async fn get_context_suggestions(
     let root = state.current_project();
     let limit = q.limit.unwrap_or(10);
     let query = q.q;
-    let items = tokio::task::spawn_blocking(move || suggest_in_root(&root, &query, limit))
+    let wide = state.wide();
+    let items = tokio::task::spawn_blocking(move || suggest_in_root(&root, wide, &query, limit))
         .await
         .unwrap_or_default();
     json_response(&state, StatusCode::OK, json!({ "items": items }))
@@ -323,17 +364,17 @@ mod tests {
         );
         let _ = fs::write(dir.path().join(".env"), "SECRET_KEY=topsecret\n");
 
-        let file_hits = suggest_in_root(dir.path(), "bilen", 8);
+        let file_hits = suggest_in_root(dir.path(), None, "bilen", 8);
         assert!(file_hits.iter().any(|c| c.path == "src/billing_engine.rs"));
 
-        let sym_hits = suggest_in_root(dir.path(), "compute_invoice", 8);
+        let sym_hits = suggest_in_root(dir.path(), None, "compute_invoice", 8);
         assert!(
             sym_hits
                 .iter()
                 .any(|c| c.kind == "symbol" && c.insert_text == "@src/billing_engine.rs:1")
         );
 
-        let env_hits = suggest_in_root(dir.path(), "env", 8);
+        let env_hits = suggest_in_root(dir.path(), None, "env", 8);
         assert!(!env_hits.iter().any(|c| c.path.contains(".env")));
     }
 }

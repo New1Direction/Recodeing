@@ -17,6 +17,7 @@
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
 //! | [`offers`] | The models offered by name, and each connection's default |
+//! | [`live_models`] | What each provider lists now, asked for with the person's own key, and the menus made of it |
 //! | [`http`] | The shared client, the send-once rule, stream decoding |
 //! | [`sse`] | Server-Sent-Events framing and repair |
 //! | [`json`] | Tool-call input accumulation |
@@ -26,11 +27,13 @@
 //!
 //! - The OpenAI Responses adapter buffers replies and does not support images or server-side
 //!   tools. Live providers have not been tested here.
-//! - Nothing here stores, logs or prints a key. Only [`chatgpt`] writes to disk: the ChatGPT
-//!   sign-in file, owner-only, at the path its caller gives.
+//! - Nothing here logs or prints a key. Three parts write to disk, each a file for its owner only:
+//!   [`chatgpt`] the ChatGPT sign-in, at the path its caller gives; [`claude_agent`] and
+//!   [`gemini_agent`] what their program said about the plan; and [`live_models`] the lists of models.
 //! - All async functions must run inside a tokio runtime.
 
 pub mod anthropic;
+mod call_ids;
 pub mod caps;
 mod caps_claude;
 mod caps_deepseek;
@@ -44,12 +47,15 @@ pub mod gemini;
 pub mod gemini_agent;
 pub mod http;
 pub mod json;
+pub mod live_models;
 pub mod mock;
 pub mod offers;
 pub mod openai_chat;
 mod openai_chat_impl;
 pub mod openai_responses;
 mod openai_responses_impl;
+mod owner_file;
+pub mod plan_list;
 pub mod prefix_meter;
 pub mod routing;
 mod routing_tables;
@@ -171,8 +177,15 @@ pub(crate) fn estimate_text_tokens(request: &ModelRequest) -> u64 {
 
 /// The bytes [`estimate_tokens`] counts, and the number of images.
 pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
+    let messages = request.messages.iter().map(counted_message);
+    messages.fold((counted_frame(request), 0), |sum, own| {
+        (sum.0 + own.0, sum.1 + own.1)
+    })
+}
+
+/// The bytes of `request` without its messages: its instructions and its tools.
+pub(crate) fn counted_frame(request: &ModelRequest) -> u64 {
     let mut bytes: u64 = 0;
-    let mut images: u64 = 0;
     for part in &request.system {
         bytes += part.text.len() as u64;
     }
@@ -182,11 +195,15 @@ pub(crate) fn counted(request: &ModelRequest) -> (u64, u64) {
             bytes += json_len(&tool.input_schema);
         }
     }
-    for message in &request.messages {
-        match &message.origin {
-            Some(origin) => bytes += json_len(&origin.wire),
-            None => count_blocks(message, &mut bytes, &mut images),
-        }
+    bytes
+}
+
+/// The bytes of one message, and the number of images in it.
+pub(crate) fn counted_message(message: &Message) -> (u64, u64) {
+    let (mut bytes, mut images) = (0, 0);
+    match &message.origin {
+        Some(origin) => bytes = json_len(&origin.wire),
+        None => count_blocks(message, &mut bytes, &mut images),
     }
     (bytes, images)
 }

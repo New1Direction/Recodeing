@@ -9,6 +9,7 @@
 //! A damaged file of bake-offs is left as it is, and every request here answers with what is wrong.
 
 use crate::changes_api::winner::{Answer, Winner, is_same_folder, keep_winner, to_the_end};
+use crate::folder_copies;
 use crate::state_reply::{Refusal, respond};
 use crate::worktree_api::read_worktree_diff_detail;
 use crate::worktree_commit::{OWN_NAME, commit_all};
@@ -19,9 +20,10 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
+use recode_core::Coded;
 use recode_ext::state_file::{StateFile, StateFileError, Store};
 use recode_gate::programs;
-use recode_tape::checkout::{git_command, said_by};
+use recode_tape::checkout::{git_command_in, said_by};
 use recode_tape::redact::redact_string;
 use recode_tools::HeldFolder;
 use serde::{Deserialize, Serialize};
@@ -83,6 +85,9 @@ struct BakeoffRecord {
     verify_command: Option<String>,
     created_unix: u64,
     applied_winner: Option<String>,
+    /// What is in neither copy of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     variant_a: VariantState,
     variant_b: VariantState,
 }
@@ -188,8 +193,8 @@ use bakeoff_base::{add_worktrees, drop_worktrees, ensure_git_base_sha};
 
 /// Not `worktree_commit::git`: Git can name the reason after a warning for each file, and that would cut it off.
 async fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::from(git_command());
-    command.current_dir(dir).args(args);
+    let mut command = Command::from(git_command_in(dir));
+    command.args(args);
     finish(command).await
 }
 
@@ -331,17 +336,35 @@ async fn start_bakeoff(
             return json_response(
                 &state,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "git_init_failed", "message": e.to_string() }),
+                json!({ "error": "not_started", "message": e.to_string() }),
             );
         }
     };
-    let base_sha = match ensure_git_base_sha(&project, &work, &id).await {
+    let mut note = None;
+    let base_sha = match folder_copies::ready(&state, &project).await {
+        Ok(folder_copies::Start {
+            kept: Some(kept),
+            note: left_out,
+        }) => {
+            note = left_out;
+            Ok(kept)
+        }
+        Ok(_) => ensure_git_base_sha(&project, &work, &id).await,
+        Err(why) => {
+            let message = format!(
+                "Nothing was started: {why}. One agent at a time can work in the folder itself, from the chat."
+            );
+            let answer = json!({ "error": why.code(), "message": message });
+            return json_response(&state, StatusCode::CONFLICT, answer);
+        }
+    };
+    let base_sha = match base_sha {
         Ok(s) => s,
         Err(e) => {
             return json_response(
                 &state,
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "git_init_failed", "message": e }),
+                json!({ "error": "not_started", "message": e }),
             );
         }
     };
@@ -421,6 +444,7 @@ async fn start_bakeoff(
         verify_command: req.verify_command.clone(),
         created_unix: now_unix(),
         applied_winner: None,
+        note,
         variant_a: var_a,
         variant_b: var_b,
     };
@@ -725,6 +749,10 @@ fn serve_bakeoff_preview(
         "b" => &rec.variant_b.worktree_dir,
         _ => return status_response(state, StatusCode::BAD_REQUEST),
     };
+    // Its copies are elsewhere, and have the same files.
+    if state.wide_at(Path::new(&rec.project_path)).is_some() {
+        return crate::preview_files::Refused::HomeFolder.answer(state);
+    }
     serve_worktree_file(state, headers, id, side, wt_str, raw_rel)
 }
 

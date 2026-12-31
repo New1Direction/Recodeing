@@ -5,7 +5,8 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use recode_store::{ReelPage, ReelQuery, Store};
+use recode_core::Coded;
+use recode_store::{ReelPage, ReelQuery, Store, Take};
 use recode_tape::memory::{
     TakeProjectionInput, project_take_to_memory, recent_index_snippet, resolve_memory_dir,
     search_memory,
@@ -33,7 +34,7 @@ fn default_limit() -> usize {
     15
 }
 
-fn resolve_mem_dir(state: &Shared) -> Option<PathBuf> {
+pub(crate) fn resolve_mem_dir(state: &Shared) -> Option<PathBuf> {
     if state.dirs_override.is_some() {
         return state.resolve_dirs().map(|d| d.data.join("memory"));
     }
@@ -109,6 +110,44 @@ pub(crate) async fn get_memory_status(
     }
 }
 
+/// Why a chat could not be written to memory.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct MemoryUnwritten(String);
+
+impl Coded for MemoryUnwritten {
+    fn code(&self) -> &'static str {
+        "memory_unwritten"
+    }
+}
+
+/// Writes what was said in `take` to memory. A chat without a message has no file.
+pub(crate) fn write_to_memory(
+    store: &Store,
+    mem_dir: &Path,
+    take: &Take,
+) -> Result<bool, MemoryUnwritten> {
+    let Ok(stored) = store.messages(&take.id) else {
+        return Ok(false);
+    };
+    if stored.is_empty() {
+        return Ok(false);
+    }
+    let messages: Vec<_> = stored.iter().map(|one| (one.seq, &one.message)).collect();
+    let model = take.model.to_string();
+    let input = TakeProjectionInput {
+        take_id: take.id.as_str(),
+        title: take.title.as_deref(),
+        project_root: &take.project_root,
+        model: &model,
+        created_ms: take.created_ms,
+        updated_ms: take.updated_ms,
+        messages: &messages,
+    };
+    project_take_to_memory(mem_dir, &input).map_err(MemoryUnwritten)?;
+    Ok(true)
+}
+
 pub(crate) async fn backfill_memory(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -145,32 +184,8 @@ pub(crate) async fn backfill_memory(
             .map_err(|err| format!("Failed listing takes: {err}"))?;
         let mut projected = 0usize;
         for entry in entries {
-            let take = &entry.take;
-            if take.message_count == 0 {
-                continue;
-            }
-            let Ok(stored) = store.messages(&take.id) else {
-                continue;
-            };
-            if stored.is_empty() {
-                continue;
-            }
-            let refs: Vec<(u64, &recode_core::Message)> =
-                stored.iter().map(|s| (s.seq, &s.message)).collect();
-            let model_str = take.model.to_string();
-            project_take_to_memory(
-                &mem_dir,
-                &TakeProjectionInput {
-                    take_id: take.id.as_str(),
-                    title: take.title.as_deref(),
-                    project_root: &take.project_root,
-                    model: &model_str,
-                    created_ms: take.created_ms,
-                    updated_ms: take.updated_ms,
-                    messages: &refs,
-                },
-            )?;
-            projected += 1;
+            let written = write_to_memory(&store, &mem_dir, &entry.take);
+            projected += usize::from(written.map_err(|error| error.to_string())?);
         }
         Ok((projected, mem_dir))
     })

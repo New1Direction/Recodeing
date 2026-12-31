@@ -42,6 +42,9 @@ impl Agent {
             messages: Vec::new(),
             checked: crate::checked_history::CheckedHistory::default(),
             failed: false,
+            is_recording: false,
+            room: None,
+            recorder: None,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),
             limits: super::TurnLimits::default(),
@@ -56,6 +59,7 @@ impl Agent {
             withheld_replies: 0,
             execution: recode_tools::ExecutionOptions::default(),
             outside_sandbox: crate::outside_sandbox::OutsideSandbox::default(),
+            folder_network: crate::folder_network::FolderNetwork::default(),
             session: None,
             history_store: None,
             history_read_enabled: false,
@@ -70,6 +74,7 @@ impl Agent {
                 mode: recode_core::config::BounceMode::Deterministic,
             },
             ultraspeed: false,
+            concise_completion: false,
             chat_visuals: std::env::var_os(CHAT_VISUALS_ENV).is_some_and(|value| value == "1"),
             max_parallel_tools: 8,
             server_tools: Vec::new(),
@@ -159,9 +164,11 @@ impl Agent {
             return Ok(());
         }
         on_update(Update::Notice("Agent paused; waiting for resume."));
+        self.record(|recorder| recorder.paused(true));
         loop {
             if !*rx.borrow() {
                 on_update(Update::Notice("Agent resumed."));
+                self.record(|recorder| recorder.paused(false));
                 return Ok(());
             }
             tokio::select! {
@@ -378,6 +385,11 @@ impl Agent {
         self.checklist_path = path.map(|path| path.canonicalize().unwrap_or(path));
     }
 
+    /// Ask for a short reply on verified edits. Set once before the first model request.
+    pub fn set_concise_completion(&mut self, enabled: bool) {
+        self.concise_completion = enabled;
+    }
+
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
     /// static system prefix and raises tool parallelism for read-only batches.
     pub fn set_ultraspeed(&mut self, enabled: bool) {
@@ -467,9 +479,11 @@ impl Agent {
         &self,
         helper: needle::HelperModel,
         root: &Path,
+        (call, kind, task): (&ToolCall, &str, &str),
     ) -> Result<Agent, AgentError> {
         let mut agent = Agent::new_helper(helper, root, &self.home, self.spend_target())?;
         agent.tool_choice = self.tool_choice.clone();
+        agent.record_as_helper(self.recorded_caller(&call.id).as_ref(), kind, task);
         Ok(agent)
     }
 

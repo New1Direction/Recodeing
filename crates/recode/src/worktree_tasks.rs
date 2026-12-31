@@ -17,7 +17,7 @@ use recode_agent::budget::RunBudget;
 use recode_agent::worktree::WorktreeResult;
 use recode_core::config::{BoothNetwork, GateSettings, Settings};
 use recode_core::{Answer, CancellationToken, Coded, Effort, Provider};
-use recode_tools::{Booth, ExecutionOptions};
+use recode_tools::{Booth, ExecutionOptions, folder_copies};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -42,6 +42,15 @@ pub(crate) async fn run(
         connection.pair.as_ref(),
         unused_models::Run::Worktrees,
     );
+    let data = recode_core::paths::Dirs::from_env()?.data;
+    let start = folder_copies::ready(&folders.cwd, Some(&data), Some(&folders.home));
+    let start = start.map_err(|why| {
+        let said = format!("nothing was started: {why}. Without `--worktree-task`, one agent works in the folder itself");
+        anyhow::Error::new(why).context(said)
+    })?;
+    if let Some(note) = start.note {
+        eprintln!("recode: {note}");
+    }
     // Before there is a worktree: a model that cannot be used stops the run.
     let helper = agent_models::helper_model(args, settings, connection, &mut Vec::new())?;
     let interrupts = install_interrupts()?;
@@ -60,6 +69,10 @@ pub(crate) async fn run(
         recode_agent::worktree::WorktreeConfig {
             auto_merge: args.worktree_merge,
             cancel,
+            folders: Some(recode_agent::worktree::Folders {
+                data,
+                home: Some(folders.home.clone()),
+            }),
             ..recode_agent::worktree::WorktreeConfig::default()
         },
         move |path, task| {
@@ -94,6 +107,7 @@ struct Worker {
     /// Bytes kept from the start and the end of a command's output, and where the whole of it goes.
     output: (Option<usize>, Option<usize>, Option<PathBuf>),
     ultraspeed: bool,
+    full_auto: bool,
     effort: Option<Effort>,
     compact_at: Option<u8>,
     fast_model: Option<String>,
@@ -128,10 +142,11 @@ impl Worker {
             booth: perms.booth.into(),
             booth_hint: perms.booth_unavailable_hint(),
             booth_writable: allowed.booth_writable.clone(),
-            network: perms.network,
+            network: perms.run_network,
             launcher: std::env::current_exe().ok(),
             output: resolve_output_options(&settings.tools, args.max_output_bytes),
             ultraspeed: args.ultraspeed,
+            full_auto: args.full_auto,
             effort: args.effort,
             compact_at: args.compact_at,
             fast_model: args.fast_model.clone(),
@@ -156,6 +171,7 @@ impl Worker {
             .set_gate_settings(self.gate.clone())
             .map_err(|e| e.to_string())?;
         agent.set_execution_options(self.execution(path));
+        agent.set_concise_completion(self.full_auto);
         if self.ultraspeed {
             agent.set_ultraspeed(true);
         }

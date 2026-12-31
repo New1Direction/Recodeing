@@ -1,7 +1,7 @@
 //! Changes of a run's state, the workspace checkpoint a pause leaves, and the budget check.
 
 use super::lease::check_lease;
-use super::{Run, emit, history, load};
+use super::{Ctx, Run, agentd, emit, history, load};
 use crate::host::Host;
 use crate::util::now_ms;
 use anyhow::{Context, Result};
@@ -12,19 +12,45 @@ use std::path::Path;
 
 pub(super) fn set_state(
     conn: &Connection,
-    epoch: i64,
+    ctx: &Ctx,
     run: &Run,
     state: &str,
     reason: Option<&str>,
 ) -> Result<()> {
+    // The deadline monitor and the request handlers can both fail a run. Fence the
+    // operation before signalling, then check the lease again inside the commit.
+    // Never keep an SQLite write transaction open while waiting for a process.
+    check_lease(conn, ctx.epoch)?;
+    let changed = agentd::with_stopped_loop(ctx, &run.id, || {
+        publish_state(conn, ctx.epoch, run, state, reason)
+    })?;
+    if changed && state == "Paused" {
+        checkpoint_paused(conn, ctx.epoch, run)?;
+    }
+    Ok(())
+}
+
+fn publish_state(
+    conn: &Connection,
+    epoch: i64,
+    run: &Run,
+    state: &str,
+    reason: Option<&str>,
+) -> Result<bool> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, epoch)?;
     let terminal = matches!(state, "Completed" | "Failed" | "Cancelled");
-    tx.execute(
+    let changed = tx.execute(
         "UPDATE agent_runs SET state = ?1, state_reason = ?2, updated_at = ?3,
-           finished_at = CASE WHEN ?4 THEN ?3 ELSE finished_at END WHERE id = ?5",
+           pause_requested = CASE WHEN ?1 = 'Paused' THEN 0 ELSE pause_requested END,
+           finished_at = CASE WHEN ?4 THEN ?3 ELSE finished_at END
+         WHERE id = ?5 AND state NOT IN ('Failed','Cancelled','Completed')",
         params![state, reason, now_ms(), terminal, run.id],
     )?;
+    if changed == 0 {
+        // Another path finished the run while we waited. Keep its reason and event.
+        return Ok(false);
+    }
     emit(
         &tx,
         &run.id,
@@ -33,10 +59,7 @@ pub(super) fn set_state(
         json!({ "reason": reason }),
     )?;
     tx.commit()?;
-    if state == "Paused" {
-        checkpoint_paused(conn, epoch, run)?;
-    }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn workspace_observation(conn: &Connection, run: &Run) -> Value {

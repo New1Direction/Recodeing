@@ -97,7 +97,11 @@ function applyTheme(theme, fontOverride) {
   }
 
   const themeUi = theme.ui || {};
-  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+  // A theme can say something under the name. Without one there is nothing to say.
+  if (ui["brand-subtitle"]) {
+    ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+    ui["brand-subtitle"].hidden = ui["brand-subtitle"].textContent === DEFAULT_SUBTITLE;
+  }
   if (ui["empty-title"]) ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
   if (ui.prompt) ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
 
@@ -130,8 +134,8 @@ function applyTheme(theme, fontOverride) {
   }
 
   if (ui["theme-active-summary"]) {
-    const fontName = FONT_LABELS[root.dataset.font] || "Clean Sans";
-    ui["theme-active-summary"].textContent = `${safe(theme.name)} · ${fontName}`;
+    const fontName = FONT_LABELS[root.dataset.font] || "Clean sans";
+    ui["theme-active-summary"].textContent = `${safe(theme.name)}, ${fontName}`;
   }
   renderThemePopoverControls();
 }
@@ -172,7 +176,7 @@ function renderThemePopoverControls() {
           tag.textContent = "Scene";
         } else {
           tag.className = "theme-tag";
-          tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+          tag.textContent = theme.ascii?.art ? "Banner" : theme.source && theme.source !== "builtin" ? safe(theme.source) : "";
         }
         top.append(dots, tag);
 
@@ -184,8 +188,8 @@ function renderThemePopoverControls() {
         meta.className = "theme-swatch-meta";
         meta.textContent = safe(
           theme.source && theme.source !== "builtin"
-            ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
-            : FONT_LABELS[theme.font] || "Clean Sans",
+            ? `${theme.source}, ${FONT_LABELS[theme.font] || "Clean sans"}`
+            : FONT_LABELS[theme.font] || "Clean sans",
         );
 
         btn.append(top, name, meta);

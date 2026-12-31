@@ -45,25 +45,25 @@ function syncComposerReadyState() {
 function offlineWords(ended, hadConnection) {
   if (ended) {
     return {
-      placeholder: "Session ended — start a new session or click Use Browser OS",
-      bar: "This server session ended.",
+      placeholder: "This session has ended. Start Recodeing again, or work in the browser",
+      bar: "This session has ended.",
     };
   }
   if (hadConnection && globalThis.joinsAgain?.()) {
     return {
-      placeholder: "Disconnected — connecting again. You can go on writing",
-      bar: "Connection lost. Connecting again. What the agent did meanwhile is unknown until then, and nothing is resent.",
+      placeholder: "Connecting again. You can go on writing",
+      bar: "The connection is lost and is being made again. What the agent did meanwhile is not known until then, and nothing is sent again by itself.",
     };
   }
   if (hadConnection) {
     return {
-      placeholder: "Disconnected — reload the page to rejoin the session",
-      bar: "Connection lost. Whether the last run finished is unknown, and nothing is resent. Reload the page to rejoin, and check the chat before sending again.",
+      placeholder: "Not connected. Load the page again to go on",
+      bar: "The connection is lost. Whether the last answer was finished is not known, and nothing is sent again by itself. Load the page again, and look at the chat before you send.",
     };
   }
   return {
-    placeholder: "Session link expired or missing — open the terminal link or click Use Browser OS",
-    bar: "Session link expired or missing after server restart.",
+    placeholder: "Open the link that Recodeing shows in the terminal, or work in the browser",
+    bar: "This page has no session: Recodeing was started again, or the address has no key in it.",
   };
 }
 
@@ -77,7 +77,7 @@ function controls() {
   const locked = finishing || ended || !(isChat || canSend);
   // A message to a chat that does not connect again by itself connects it. While that happens nothing is sent.
   ui.send.disabled = locked || !(isChat ? connected || !joinsAgain() : canSend || pendingAction);
-  ui.send.title = active ? "Steer (Enter) · queue for after (⌘Enter)" : "Send (Enter)";
+  ui.send.title = active ? "Send to the agent at work (Enter), or for after it is done (⌘Enter)" : "Send (Enter)";
   if (ui["send-later"]) {
     ui["send-later"].hidden = !active;
     ui["send-later"].disabled = locked;
@@ -164,15 +164,45 @@ function closeOrchestratorMenu() {
   ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
 }
 
-function setLabsExpanded(expanded) {
-  if (ui["rail-labs-list"]) ui["rail-labs-list"].hidden = !expanded;
-  if (ui["rail-labs-toggle"]) {
-    ui["rail-labs-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
-  }
+/** The head of a screen that a script draws: what it is, one sentence, and what can be done. index.html has the same. */
+function screenHead(title, text, ...actions) {
+  const head = document.createElement("header");
+  head.className = "secondary-head";
+  const words = document.createElement("div");
+  words.append(textIn("h1", title), textIn("p", text));
+  head.append(words, ...actionRow(actions));
+  return head;
 }
 
+/** What a screen shows when there is nothing in it yet: what it is for, and how to begin. */
+function emptyScreen(title, text, ...actions) {
+  const empty = document.createElement("div");
+  empty.className = "screen-empty";
+  empty.append(textIn("h2", title), textIn("p", text), ...actionRow(actions));
+  return empty;
+}
+
+function textIn(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function actionRow(actions) {
+  if (actions.length === 0) return [];
+  const row = document.createElement("div");
+  row.className = "secondary-actions";
+  row.append(...actions);
+  return [row];
+}
+
+/** Every screen, with its entry in the side bar. */
 function getViewMap() {
   return {
+    home: { nav: ui["nav-home"], panel: ui["home-view"], label: "Home", shortLabel: "Home" },
+    board: { nav: ui["nav-board"], panel: ui["board-view"], label: "Board", shortLabel: "Board" },
+    walkaway: { nav: ui["nav-walkaway"], panel: ui["walkaway-view"], label: "Background runs", shortLabel: "Background" },
+    plugins: { nav: ui["nav-plugins"], panel: ui["plugins-view"], label: "Plugins", shortLabel: "Plugins" },
     session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Chat", shortLabel: "Chat" },
     sessions: {
       nav: ui["nav-sessions"],
@@ -180,8 +210,8 @@ function getViewMap() {
       label: "History",
       shortLabel: "History",
     },
-    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules & Tools", shortLabel: "Rules" },
-    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Automations", shortLabel: "Arena" },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules and tools", shortLabel: "Rules" },
+    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Labs", shortLabel: "Labs" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
     field: { nav: ui["nav-field"], panel: ui["field-view"], label: "Browser", shortLabel: "Browser" },
@@ -193,6 +223,10 @@ function getViewMap() {
 }
 
 function ensureViewLoaded(view) {
+  if (view === "home") void globalThis.RecodeRebotHome?.refresh();
+  if (view === "board") void globalThis.RecodeCoordinator?.open();
+  if (view === "walkaway") void globalThis.RecodeWalkAway?.load();
+  if (view === "plugins") openPlugins();
   if (view === "bots") {
     void globalThis.RecodeBots?.open();
   }
@@ -200,10 +234,7 @@ function ensureViewLoaded(view) {
     openSwarms();
   }
   if (view === "pressings") openPressings();
-  if (view === "sessions") {
-    loadSavedTakes();
-    void loadThreads();
-  }
+  if (view === "sessions") void withHistory((history) => history.load());
   if (view === "swarm") {
     void loadToolbox();
     void loadOrchestratorConfig();
@@ -310,7 +341,7 @@ function syncSplitLayout() {
   }
 
   if (ui["split-label"]) {
-    ui["split-label"].textContent = secondary ? `Split: ${map[secondary]?.shortLabel || secondary}` : "Split";
+    ui["split-label"].textContent = secondary ? `With ${map[secondary]?.shortLabel || secondary}` : "Split";
   }
   if (ui["split-trigger"]) {
     ui["split-trigger"].classList.toggle("active", Boolean(secondary));
@@ -318,7 +349,7 @@ function syncSplitLayout() {
   if (ui["split-bar-label"] && secondary) {
     const leftName = map[currentView]?.label || currentView;
     const rightName = map[secondary]?.label || secondary;
-    ui["split-bar-label"].textContent = `${leftName}  |  ${rightName}`;
+    ui["split-bar-label"].textContent = `${leftName} and ${rightName}`;
   }
   document.querySelectorAll(".split-choice").forEach((btn) => {
     btn.classList.toggle("active", Boolean(secondary && btn.dataset.splitTarget === secondary));
@@ -412,11 +443,67 @@ function setSplitView(targetView) {
   saveLayoutState();
 }
 
+/** Chat and Files have no head of their own, so the top bar names them. Every other screen names itself. */
+function markScreen(view) {
+  document.documentElement.dataset.screen = view === "session" || view === "files" ? "" : "named";
+}
+
+/** Each panel that opens over the page, with the button it belongs to. */
+const PANEL_BUTTONS = {
+  "models-modal": "models-trigger",
+  "theme-popover": "theme-trigger",
+  "perm-popover": "perm-trigger",
+  "workspace-popover": "workspace-trigger",
+};
+
+/**
+ * Puts an open panel next to its button and inside the window: under a button in the upper half, above one in the lower
+ * half, and beside the side bar when the button is there. A phone has sheets instead, placed by mobile.css.
+ */
+function placePanel(panel, button) {
+  for (const side of ["top", "right", "bottom", "left", "maxHeight"]) panel.style[side] = "";
+  const at = button?.getBoundingClientRect();
+  // A panel can be asked for by a command while its button is out of sight. It stays where its style puts it.
+  if (panel.hidden || !at?.width || innerWidth <= 780) return;
+  const gap = 8;
+  const edge = 12;
+  const rail = button.closest(".rail")?.getBoundingClientRect();
+  const fromRight = !rail && at.left + at.width / 2 > innerWidth / 2;
+  const wished = rail ? rail.right + gap : fromRight ? at.right - panel.offsetWidth : at.left;
+  panel.style.right = "auto";
+  panel.style.left = `${Math.max(edge, Math.min(wished, innerWidth - panel.offsetWidth - edge))}px`;
+  if (!rail && at.top < innerHeight / 2) {
+    panel.style.top = `${at.bottom + gap}px`;
+    panel.style.bottom = "auto";
+    panel.style.maxHeight = `${innerHeight - at.bottom - gap - edge}px`;
+  } else {
+    const below = rail ? edge : innerHeight - at.top + gap;
+    panel.style.top = "auto";
+    panel.style.bottom = `${below}px`;
+    panel.style.maxHeight = `${innerHeight - below - edge}px`;
+  }
+}
+
+function placeOpenPanels() {
+  for (const [panel, button] of Object.entries(PANEL_BUTTONS)) {
+    if (ui[panel] && !ui[panel].hidden) placePanel(ui[panel], ui[button]);
+  }
+}
+
+if (typeof MutationObserver === "function") {
+  const opened = new MutationObserver(placeOpenPanels);
+  for (const panel of Object.keys(PANEL_BUTTONS)) {
+    if (ui[panel]) opened.observe(ui[panel], { attributes: true, attributeFilter: ["hidden"] });
+  }
+  globalThis.addEventListener?.("resize", placeOpenPanels);
+}
+
 function swapSplitPanes() {
   if (!layoutState.splitView || layoutState.splitView === currentView) return;
   const oldPrimary = currentView;
   const oldSecondary = layoutState.splitView;
   currentView = oldSecondary;
+  markScreen(currentView);
   layoutState.splitView = oldPrimary;
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[currentView]) {
@@ -435,10 +522,8 @@ function switchView(view) {
   if (layoutState.splitView === view && previousView !== view) {
     layoutState.splitView = previousView;
   }
-  if (view === "labs") {
-    setLabsExpanded(true);
-  }
   currentView = view;
+  markScreen(view);
   if (appShell) appShell.classList.remove("mobile-rail-open");
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[view]) {

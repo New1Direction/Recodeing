@@ -26,6 +26,15 @@ export class Person {
     return person;
   }
 
+  /** Opens the debugger above the chat, and waits until it shows the chat's steps or that there are none yet. */
+  async openDebugger() {
+    await this.focusBox();
+    await this.tab.press('j', 4);
+    const isOpen = await this.tab.until(() => Boolean(document.querySelector('#debugger .dbg-body, #debugger .dbg-state')), 10_000);
+    if (!isOpen) throw new Error('the debugger did not open');
+    await sleep(300);
+  }
+
   async waitForConnection(ms = 15_000) {
     const ready = await this.tab.until(() => {
       const said = document.getElementById('connection-text')?.textContent?.trim();

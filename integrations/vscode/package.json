@@ -154,7 +154,7 @@
           ],
           "default": "",
           "scope": "machine",
-          "description": "Optional cross-provider SOTA pairing (--pair). When set, overrides provider/model for automatic Opus 5.5 + Gemini 4 Neon orchestration."
+          "description": "Two models working together (--pair): the current Opus and Gemini Neon, one leading and the other helping. When set, it is used instead of the provider and the model."
         }
       }
     }

@@ -31,7 +31,7 @@ const SPECIAL: u32 = 0o7000;
 const ALL_DIGITS: usize = 4;
 
 impl Modes {
-    pub(super) fn of(
+    pub(in crate::changes_api) fn of(
         files: impl Iterator<Item = (PathBuf, u32)>,
         folders: impl Iterator<Item = (PathBuf, u32)>,
     ) -> Self {
@@ -41,6 +41,13 @@ impl Modes {
             has_all_bits: true,
             ..Self::default()
         }
+    }
+
+    /// These, with other permission bits for some files.
+    pub(in crate::changes_api) fn with(mut self, files: BTreeMap<PathBuf, u32>) -> Self {
+        self.named.extend(files);
+        self.has_all_bits = true;
+        self
     }
 
     /// The permission bits of a folder, or `None` when nothing is known about it.

@@ -62,6 +62,7 @@ impl Agent {
         let Decision::Ask { ticket } = decision else {
             return decision;
         };
+        self.record(|recorder| recorder.asked(&call.id, &ticket.question.title));
         let mut answer = if let Some(approvals) = approvals {
             // Modified calls are not dispatched by this agent; never ask to approve one.
             if ticket.input.is_some() {
@@ -70,6 +71,7 @@ impl Agent {
                 match approval::ask(approvals, &ticket.question, call, cancel).await {
                     Ok(answer) => answer,
                     Err(()) => {
+                        self.record(|recorder| recorder.answered(&call.id, false, None));
                         return Decision::Block {
                             code: recode_gate::BlockCode::ApprovalUnavailable,
                             message: "Approval could not be requested because its review details are unsafe, contain recognized credentials, or exceed the size limit; the call did not run. Do not retry it automatically.".into(),
@@ -85,9 +87,14 @@ impl Agent {
             answer = Answer::Unavailable;
         }
         let resolution = self.gate.resolve(&ticket, &answer);
-        self.call_runs(call, matches!(resolution.decision, Decision::Allow));
+        let may_run = matches!(resolution.decision, Decision::Allow);
+        self.record(|recorder| recorder.answered(&call.id, may_run, Some(&answer)));
+        self.call_runs(call, may_run);
         if let Some(program) = &resolution.remembered_outside_sandbox {
             self.outside_sandbox.remember(&self.root, program);
+        }
+        if resolution.network_in_folder {
+            self.folder_network.allow(&self.root, call);
         }
         resolution.decision
     }

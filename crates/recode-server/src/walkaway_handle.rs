@@ -105,6 +105,9 @@ pub struct WalkAwayRunView {
     /// Another dashboard is at work on it, and only that one can stop or discard it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_of_another: bool,
+    /// It has ended, and its changes come into the folder itself: that has no repository to push from.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_folder: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_tool_call: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -504,6 +507,8 @@ impl WalkAwayRunHandle {
             gate_blocked,
             proxy_alive,
             is_of_another: self.is_of_another,
+            in_folder: proof_card.is_some()
+                && recode_tools::folder_copies::is_kept(&self.project_root),
             last_tool_call,
             checkpoint,
             proof_card,

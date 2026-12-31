@@ -63,16 +63,31 @@ function runChoicesBusy() {
   return true;
 }
 
+/** The small menus of the message box, each with the button that opens it. */
+const RUN_CHOICE_MENUS = [
+  ["effort-menu", "effort-btn"],
+  ["keep-rolling-pop", "keep-rolling-btn"],
+  ["composer-plus-menu", "composer-plus-btn"],
+];
+
 function closeRunChoiceMenus(except) {
-  for (const [menuId, buttonId] of [
-    ["effort-menu", "effort-btn"],
-    ["keep-rolling-pop", "keep-rolling-btn"],
-  ]) {
+  for (const [menuId, buttonId] of RUN_CHOICE_MENUS) {
     if (menuId === except) continue;
     const menu = document.getElementById(menuId);
     if (menu) menu.hidden = true;
     document.getElementById(buttonId)?.setAttribute("aria-expanded", "false");
   }
+}
+
+/** Opens a menu of the message box above its button, inside the box. On a phone it goes from edge to edge (mobile.css). */
+function placeOverButton(menu, button) {
+  const box = menu.offsetParent?.getBoundingClientRect?.();
+  const at = button?.getBoundingClientRect?.();
+  if (!box?.width || !at?.width) return;
+  const most = box.width - menu.offsetWidth - 10;
+  const phone = innerWidth <= 780;
+  menu.style.left = phone ? "" : `${Math.max(10, Math.min(at.left - box.left, most))}px`;
+  menu.style.right = phone ? "" : "auto";
 }
 
 function toggleRunChoiceMenu(menuId, buttonId) {
@@ -82,7 +97,9 @@ function toggleRunChoiceMenu(menuId, buttonId) {
   if (opening) globalThis.RecodeClosePopovers?.("run-choices");
   closeRunChoiceMenus(menuId);
   menu.hidden = !opening;
-  document.getElementById(buttonId)?.setAttribute("aria-expanded", String(opening));
+  const button = document.getElementById(buttonId);
+  if (opening) placeOverButton(menu, button);
+  button?.setAttribute("aria-expanded", String(opening));
   return opening;
 }
 
@@ -155,6 +172,15 @@ function initRunChoices() {
       }
     });
   }
+  document.getElementById("composer-plus-btn")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleRunChoiceMenu("composer-plus-menu", "composer-plus-btn");
+  });
+  // Whatever is chosen there, the menu has done its work.
+  document.getElementById("composer-plus-menu")?.addEventListener("click", () => closeRunChoiceMenus("keep-rolling-pop"));
+  document.getElementById("composer-keep-rolling")?.addEventListener("click", () => {
+    document.getElementById("keep-rolling-btn")?.click();
+  });
   document.getElementById("keep-rolling-btn")?.addEventListener("click", (event) => {
     event.stopPropagation();
     if (runChoicesBusy() || !toggleRunChoiceMenu("keep-rolling-pop", "keep-rolling-btn")) return;
@@ -193,7 +219,7 @@ function initRunChoices() {
   });
   document.addEventListener("click", (event) => {
     const path = event.composedPath();
-    for (const [id, btnId] of [["effort-menu", "effort-btn"], ["keep-rolling-pop", "keep-rolling-btn"]]) {
+    for (const [id, btnId] of RUN_CHOICE_MENUS) {
       const menu = document.getElementById(id);
       const btn = document.getElementById(btnId);
       if (menu && !menu.hidden && !path.includes(menu) && !(btn && path.includes(btn))) closeRunChoiceMenus();

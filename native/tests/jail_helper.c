@@ -103,6 +103,24 @@ static int helper_ip(int type, const char *host, const char *port) {
   return result;
 }
 
+/* Connect to each port of the list `ports` ("80,81") at `host`, an IPv4 or IPv6 address, and print a
+ * letter for each: w when it worked, r when it was refused, b for anything else. */
+static int helper_reach(const char *host, const char *ports) {
+  for (const char *p = ports; p != NULL && *p != '\0'; p = strchr(p, ',') != NULL ? strchr(p, ',') + 1 : NULL) {
+    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons((uint16_t)strtoul(p, NULL, 10))};
+    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = v4.sin_port};
+    int is_v4 = inet_pton(AF_INET, host, &v4.sin_addr) == 1;
+    if (!is_v4 && inet_pton(AF_INET6, host, &v6.sin6_addr) != 1) return BROKEN;
+    int fd = socket(is_v4 ? AF_INET : AF_INET6, SOCK_STREAM, 0);
+    int rc = -1;
+    if (fd >= 0) rc = is_v4 ? connect(fd, (struct sockaddr *)&v4, sizeof v4) : connect(fd, (struct sockaddr *)&v6, sizeof v6);
+    putchar("wrb"[verdict(rc)]);
+    if (fd >= 0) close(fd);
+  }
+  putchar('\n');
+  return WORKED;
+}
+
 /* Start a TCP connection without waiting for the answer. That is enough to learn whether the jail
  * lets the attempt leave, and it cannot hang on an address nobody answers at. */
 static int helper_tcp_start(const char *host, const char *port) {
@@ -229,6 +247,26 @@ static int helper_resolve(const char *name) {
   return WORKED;
 }
 
+/* Leave a program running in a session of its own, without a parent, a terminal or an open file, as a
+ * server does that puts itself in the background, and print its id. It ends by itself after a while. */
+static int helper_leave(void) {
+  pid_t pid = fork();
+  if (pid < 0) return verdict(-1);
+  if (pid == 0) {
+    if (setsid() < 0 || chdir("/") != 0) _exit(1);
+    pid_t left = fork();
+    if (left != 0) {
+      printf("%ld\n", (long)left);
+      _exit(fflush(stdout) != 0 || left < 0);
+    }
+    for (int fd = 0; fd < 64; fd++) close(fd);
+    sleep(60);
+    _exit(0);
+  }
+  int status = 0;
+  return waitpid(pid, &status, 0) == pid && status == 0 ? WORKED : BROKEN;
+}
+
 int helper_main(int argc, char **argv) {
   const char *op = argc > 2 ? argv[2] : "";
   const char *a = argc > 3 ? argv[3] : NULL;
@@ -241,6 +279,7 @@ int helper_main(int argc, char **argv) {
   if (strcmp(op, "fds") == 0) return helper_fds();
   if (strcmp(op, "cwd") == 0) return helper_cwd();
   if (strcmp(op, "die") == 0) return verdict(raise(SIGKILL));
+  if (strcmp(op, "leave") == 0) return helper_leave();
   if (a == NULL) return BROKEN;
   if (strcmp(op, "write") == 0) return helper_write(a, O_WRONLY | O_CREAT | O_TRUNC);
   if (strcmp(op, "append") == 0) return helper_write(a, O_WRONLY | O_APPEND);
@@ -267,6 +306,7 @@ int helper_main(int argc, char **argv) {
   if (strcmp(op, "tcp") == 0) return helper_ip(SOCK_STREAM, a, b);
   if (strcmp(op, "udp") == 0) return helper_ip(SOCK_DGRAM, a, b);
   if (strcmp(op, "tcpstart") == 0) return helper_tcp_start(a, b);
+  if (strcmp(op, "reach") == 0) return helper_reach(a, b);
 #ifdef __APPLE__
   /* An atomic exchange of two names: a rename in both directions at once. */
   if (strcmp(op, "swap") == 0) return verdict(renamex_np(a, b, RENAME_SWAP));

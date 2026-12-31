@@ -201,7 +201,8 @@ impl Agent {
                 .await;
         }
         if call.name == "ask_choice" {
-            return ask_choice::call(call, can_ask, ask, choices, cancel).await;
+            let recorder = self.recorder.as_ref();
+            return ask_choice::call(call, can_ask, ask, choices, cancel, recorder).await;
         }
         if recode_press::contract::is_tool(&call.name) {
             return self
@@ -369,7 +370,7 @@ impl Agent {
             let intent = ToolIntent {
                 call_id: call.id.clone(),
                 tool: call.name.clone(),
-                input_hash,
+                input_hash: input_hash.clone(),
                 effect,
             };
             let run = run.clone();
@@ -379,6 +380,7 @@ impl Agent {
             })
             .await?;
         }
+        self.record(|recorder| recorder.tool(call, effect, &input_hash));
         Ok(effect)
     }
 }

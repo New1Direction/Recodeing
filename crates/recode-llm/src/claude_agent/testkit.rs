@@ -54,6 +54,9 @@ pub struct FakeScenario {
     pub thinking_text: Option<String>,
     /// Model id reported inside `message_start` / `assistant` messages.
     pub reported_model: String,
+    /// Extra usage counters on each message_start, usually cache reads and writes.
+    #[serde(default)]
+    pub start_usage: Option<Value>,
     /// Optional tool sequence for the first assistant reply before answering with `reply_text`.
     /// Each item is `(wire_tool_name, tool_call_id, input_json)`.
     pub tool_calls: Vec<(String, String, Value)>,
@@ -64,6 +67,44 @@ pub struct FakeScenario {
     /// `"plan_limit_after_text"` (a plan limit, 429), and `"refusal_after_text"` (the model's
     /// safeguards declined, reported as Claude Code reports it).
     pub error_mode: Option<String>,
+    /// A file removed before `initialize` is answered: what a person does who disconnects the plan
+    /// while its program is being asked.
+    pub removes: Option<PathBuf>,
+}
+
+/// What `claude` 2.1.358 named on 2026-12-30: value, the model behind it, and its name for people.
+const MODELS_OF_DECEMBER: [(&str, &str, &str); 15] = [
+    ("default", "claude-opus-5-6", "Default (recommended)"),
+    ("opus", "claude-opus-5-6", "Opus 5.6"),
+    ("fable", "claude-fable-5-2", "Fable 5.2"),
+    ("sonnet", "claude-sonnet-5-6", "Sonnet 5.6"),
+    ("haiku", "claude-haiku-5-5", "Haiku 5.5"),
+    ("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet 5.5"),
+    ("claude-fable-5-1", "claude-fable-5-1", "Fable 5.1"),
+    (
+        "claude-haiku-4-5-20251001",
+        "claude-haiku-4-5-20251001",
+        "Haiku 4.5",
+    ),
+    ("claude-sonnet-5", "claude-sonnet-5", "Sonnet 5"),
+    ("claude-opus-5", "claude-opus-5", "Opus 5"),
+    ("claude-fable-5", "claude-fable-5", "Fable 5"),
+    ("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8"),
+    ("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7"),
+    ("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6"),
+];
+
+impl FakeScenario {
+    /// A program that was updated since: 2.1.358, with the models it named on 2026-12-30.
+    pub fn updated() -> Self {
+        let model = |(value, resolved, name): &(&str, &str, &str)| json!({ "value": value, "resolvedModel": resolved, "displayName": name });
+        Self {
+            version: "2.1.358".to_string(),
+            models: MODELS_OF_DECEMBER.iter().map(model).collect(),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for FakeScenario {
@@ -107,9 +148,11 @@ impl Default for FakeScenario {
             pause_secs: 0.0,
             thinking_text: None,
             reported_model: "claude-sonnet-5-5".to_string(),
+            start_usage: None,
             tool_calls: Vec::new(),
             unoffered_tool: None,
             error_mode: None,
+            removes: None,
         }
     }
 }
@@ -167,6 +210,9 @@ def save_record():
     os.replace(tmp, record_file)
 
 def emit(obj):
+    event = obj.get("event", {{}})
+    if event.get("type") == "message_start" and cfg.get("start_usage"):
+        event["message"]["usage"].update(cfg["start_usage"])
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
@@ -221,6 +267,8 @@ def main():
             req_id = msg.get("request_id")
             subtype = msg.get("request", {{}}).get("subtype")
             if subtype == "initialize":
+                if cfg.get("removes"):
+                    os.remove(cfg["removes"])
                 emit({{
                     "type": "control_response",
                     "response": {{

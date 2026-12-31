@@ -108,15 +108,15 @@ export function extractOrigin(raw: string): string {
 export function formatControlBadge(mode: string): { label: string; tone: string } {
   switch (mode) {
     case "needs_human":
-      return { label: "Human Action Needed", tone: "needs_human" };
+      return { label: "It needs you", tone: "needs_human" };
     case "takeover":
-      return { label: "Manual Takeover", tone: "takeover" };
+      return { label: "You are in control", tone: "takeover" };
     case "paused":
       return { label: "Paused", tone: "paused" };
     case "agent":
-      return { label: "Agent Active", tone: "agent" };
+      return { label: "The agent is in control", tone: "agent" };
     default:
-      return { label: "Standby", tone: "idle" };
+      return { label: "Not started", tone: "idle" };
   }
 }
 

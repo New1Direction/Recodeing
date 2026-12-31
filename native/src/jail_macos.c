@@ -87,8 +87,16 @@ static const char PROFILE_BASE[] =
  * them would let a server started in the booth be reached from other machines, which is not
  * "limited to this machine". The price is that a command cannot run an IP server of its own in a
  * loopback booth, and that a UDP socket receives only once it is connect()ed to its one peer.
- * Unix sockets under the writable areas (see emit_network) still work. */
-static const char PROFILE_NET_LOOPBACK[] = "(allow network-outbound (remote ip \"localhost:*\"))\n";
+ * Unix sockets under the writable areas (see emit_network) still work.
+ *
+ * The rule names the whole family, and takes listening back in the next line, for the sake of
+ * emit_refused. In a profile that had "(allow network-outbound (remote ip ...))" here and no rule
+ * for a Unix socket after it, a rule that denies a port held for a few numbers and not for most.
+ * After this form, and after "(allow network*)", it held for every port tried, with and without
+ * such rules (macOS 26.5; tests/test_jail_ports.c tries it in the profiles used here). */
+static const char PROFILE_NET_LOOPBACK[] =
+    "(allow network* (remote ip \"localhost:*\"))\n"
+    "(deny network-bind network-inbound (local ip \"*:*\"))\n";
 
 /* Network on: sockets of every kind, plus the services name resolution and TLS trust go through. */
 static const char PROFILE_NET_ALLOW[] =
@@ -113,6 +121,9 @@ static const char PROFILE_NET_ALLOW[] =
  * in a crash. */
 #define SB_MAX_PATH_FILTERS 1024u
 #define SB_MAX_PATH_BYTES 65536u
+/* Refused ports are filters too, though without a parameter. No machine runs this many servers
+ * that a command must be kept from. */
+#define SB_MAX_PORTS 256u
 
 enum { SB_OK = 0, SB_NOMEM = -1, SB_TOO_BIG = -2 };
 
@@ -177,6 +188,28 @@ static void emit_network(seatbelt *sb, int32_t network, const rcn_strlist *areas
     }
   }
   /* Anything else, RCN_NET_DENY included, adds nothing: (deny default) already covers network*. */
+}
+
+/* Servers the command must not reach although its network is on. A port is refused at every address:
+ * "localhost:PORT" would miss 127.0.0.1 written as an IPv6 address (checked on macOS 26.5), and
+ * Seatbelt takes no other host. Last among the network rules, because later rules win. */
+static void emit_refused(seatbelt *sb, const rcn_jail_plan *plan) {
+  if (plan->network == RCN_NET_DENY) return; /* everything is refused already */
+  if (plan->ports.len > SB_MAX_PORTS) sb->too_big = 1;
+  if (plan->ports.len > 0) {
+    sb_emit(sb, "(deny network-outbound");
+    for (size_t i = 0; i < plan->ports.len; i++) {
+      sb_emit(sb, " (remote ip \"*:");
+      sb_emit(sb, plan->ports.items[i]);
+      sb_emit(sb, "\")");
+    }
+    sb_emit(sb, ")\n");
+  }
+  for (size_t i = 0; i < plan->sockets.len; i++) {
+    sb_emit(sb, "(deny network-outbound (remote unix-socket");
+    sb_emit_path(sb, "subpath", plan->sockets.items[i]);
+    sb_emit(sb, "))\n");
+  }
 }
 
 /* Protected paths. Seatbelt judges a path by name, so denying the path alone is not enough: the
@@ -247,6 +280,33 @@ static void emit_git_names(seatbelt *sb, const rcn_strlist *areas) {
   }
 }
 
+/* What stays as it is in the home folder when that is a place the command may write, or lies in one: the entries whose
+ * names start with a dot, with all that is in them, and the paths of `kept`. The first are found by name, so that one
+ * which is not there yet cannot be made either. The pattern tells how many folders deep the home folder is, and the
+ * filter beside it which one it is: no byte of its path is in the profile's text.
+ *
+ * A place of the command that lies in the home folder is then opened again, with git's names kept in it as elsewhere. */
+static void emit_home(seatbelt *sb, const rcn_jail_plan *plan, const char *home, const rcn_strlist *areas) {
+  sb_emit(sb, "(deny file-write* file-write-unlink (require-all");
+  sb_emit_path(sb, "subpath", home);
+  sb_emit(sb, " (regex #\"^");
+  for (const char *slash = strchr(home, '/'); slash != NULL && slash[1] != '\0'; slash = strchr(slash + 1, '/')) {
+    sb_emit(sb, "/[^/]+");
+  }
+  sb_emit(sb, "/\\.\")))\n");
+  sb_emit_rule(sb, "(deny file-write* file-write-unlink", "subpath", &plan->kept);
+
+  rcn_strlist inner = {0};
+  for (size_t i = 0; i < areas->len && !sb->failed; i++) {
+    const char *area = areas->items[i];
+    int in_home = strcmp(area, home) != 0 && rcn_jail_path_within(area, home);
+    if (in_home && rcn_strlist_add(&inner, area) != 0) sb->failed = 1;
+  }
+  sb_emit_rule(sb, "(allow file-write* file-write-unlink", "subpath", &inner);
+  if (plan->git.len > 0) emit_git_names(sb, &inner);
+  rcn_strlist_free(&inner);
+}
+
 /* Add every directory above `path`, the filesystem root excepted, to `parents`. */
 static int add_parents(rcn_strlist *parents, const char *path) {
   char *copy = strdup(path);
@@ -279,9 +339,13 @@ static int add_areas(rcn_strlist *parents, const rcn_strlist *areas) {
   return rc;
 }
 
+static int add_once(rcn_strlist *to, const char *path) {
+  return rcn_strlist_has(to, path) ? 0 : rcn_strlist_add(to, path);
+}
+
 static int add_all(rcn_strlist *to, const rcn_strlist *from) {
   for (size_t i = 0; i < from->len; i++) {
-    if (!rcn_strlist_has(to, from->items[i]) && rcn_strlist_add(to, from->items[i]) != 0) return -1;
+    if (add_once(to, from->items[i]) != 0) return -1;
   }
   return 0;
 }
@@ -294,27 +358,44 @@ static int collect_temp_dirs(const rcn_jail_plan *plan, rcn_strlist *temps) {
   return rcn_jail_add_temp_dir(plan, temps, getenv("TMPDIR"));
 }
 
+/* How rcn_jail_signal knows later what runs in this jail: only here may a program look up a service of this name. Nobody
+ * offers one. */
+static void emit_mark(seatbelt *sb, const rcn_jail_plan *plan) {
+  char name[RCN_JAIL_MARK_CAP], rule[RCN_JAIL_MARK_CAP + 48];
+  if (plan->mode != RCN_JAIL_WORKSPACE_WRITE || plan->roots.len == 0) return;
+  rcn_jail_mark_name(plan->roots.items[0], name);
+  snprintf(rule, sizeof rule, "(allow mach-lookup (global-name \"%s\"))\n", name);
+  sb_emit(sb, rule);
+}
+
 /* Returns SB_OK, SB_NOMEM, or SB_TOO_BIG when the plan does not fit in one profile. */
 static int build_profile(seatbelt *sb, const rcn_jail_plan *plan, const rcn_strlist *temps) {
   /* A protected path costs two filters at the least, an unreadable one three. Saying no here
    * spares a hostile list the work of having its parents collected first. */
-  if (plan->guarded.len + plan->hidden.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
+  if (plan->guarded.len + plan->hidden.len + plan->kept.len + plan->sockets.len > SB_MAX_PATH_FILTERS / 3) return SB_TOO_BIG;
+  const char *home = rcn_jail_home_in_a_root(plan);
   rcn_strlist areas = {0};   /* everywhere the command may write */
-  rcn_strlist pinned = {0};  /* protected and unreadable paths: neither may change or move */
+  rcn_strlist pinned = {0};  /* protected and unreadable paths, and refused sockets: none may change or move */
   rcn_strlist parents = {0}; /* every directory above one of them, and the areas: they stay where they are */
   int bad = (plan->mode == RCN_JAIL_WORKSPACE_WRITE && add_all(&areas, &plan->roots) != 0) ||
             add_all(&areas, temps) != 0 || add_all(&pinned, &plan->guarded) != 0 ||
-            add_all(&pinned, &plan->hidden) != 0;
+            add_all(&pinned, &plan->hidden) != 0 || add_all(&pinned, &plan->sockets) != 0;
   for (size_t i = 0; !bad && i < pinned.len; i++) bad = add_parents(&parents, pinned.items[i]) != 0;
+  /* What is kept in the home folder is known by its path, so the folders on the way to it stay as well. */
+  for (size_t i = 0; !bad && home != NULL && i < plan->kept.len; i++) bad = add_parents(&parents, plan->kept.items[i]) != 0;
+  if (!bad && home != NULL) bad = add_parents(&parents, home) != 0 || add_once(&parents, home) != 0;
   bad = bad || add_areas(&parents, &areas) != 0;
   if (!bad) {
     sb_emit(sb, PROFILE_BASE);
     sb_emit_rule(sb, "(allow file-write*", "subpath", &areas);
     emit_network(sb, plan->network, &areas);
+    emit_refused(sb, plan);
+    emit_mark(sb, plan);
     /* Last, because later rules win: over the writable areas, and over "(allow file-read*)". An
      * unreadable path is pinned as well, or a command that may write around it could move it
      * to a readable name. */
     if (plan->git.len > 0) emit_git_names(sb, &areas);
+    if (home != NULL) emit_home(sb, plan, home, &areas);
     emit_guards(sb, &pinned, &parents);
     sb_emit_rule(sb, "(deny file-read*", "subpath", &plan->hidden);
   }
@@ -385,6 +466,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->net_deny = usable;
   caps->net_loopback = usable;
   caps->hide_reads = usable;
+  caps->net_refuse = usable;
   snprintf(caps->mechanism, sizeof caps->mechanism, "%s", usable ? "seatbelt" : "none");
   snprintf(caps->detail, sizeof caps->detail, "%s", detail);
 }
@@ -419,7 +501,7 @@ int rcn_jail_os_apply(const rcn_jail_plan *plan, char *why, size_t why_cap) {
   } else if (built == SB_NOMEM) {
     snprintf(why, why_cap, "out of memory while building the Seatbelt profile");
   } else if (built == SB_TOO_BIG) {
-    snprintf(why, why_cap, "the roots, protected and unreadable paths are too many or too long for one Seatbelt profile");
+    snprintf(why, why_cap, "the roots, protected and unreadable paths and refused ports are too many or too long for one Seatbelt profile");
   } else {
     rc = enter_sandbox(&sb, why, why_cap);
   }

@@ -384,6 +384,9 @@ async fn deploy_public_app(
         );
     }
 
+    if let Some(refused) = super::refuse_home(&state) {
+        return refused;
+    }
     let project = state.current_project();
     let rep = super::ship_preflight::compute_preflight(&project).await;
     let is_overridden = req.allow_secret_override.unwrap_or(false);

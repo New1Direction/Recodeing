@@ -210,7 +210,7 @@ async function main() {
     await page1.locator("#receipt").waitFor({ state: "visible" });
     assert.equal(
       await page1.locator("#receipt-status").textContent(),
-      "Agent turn ended",
+      "Finished",
     );
     assert.match(
       await page1.locator("#receipt").textContent(),
@@ -265,7 +265,7 @@ async function main() {
       .waitFor();
     assert.equal(
       await disconnectedPage.locator("#receipt-status").textContent(),
-      "Outcome unknown",
+      "Unknown how it ended",
     );
     await disconnectedPage.close();
 

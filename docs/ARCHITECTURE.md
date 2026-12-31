@@ -11,7 +11,7 @@ This document is the map. The two C headers and the `recode-core` crate are the 
 
 | Layer | Language | Lives in | Job | Why this language |
 | --- | --- | --- | --- | --- |
-| Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts), confine them (the booth), and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
+| Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts) and say what they used, confine them (the booth), wait until a file was written to, say how tight memory is, make a copy of a folder that shares its data, and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
 | Engine | C++20 | `engine/` | Regex, parallel code search, globs, fuzzy ranking, diff and patch, HTML to Markdown | CPU-heavy text work over many files: threads, tight loops over bytes, no I/O policy |
 | Core | Rust | `crates/` | Everything else: models, the agent loop, tools, the gate, storage, MCP, the UI | Async I/O, strict types at every boundary, and one place where memory safety is the default |
 | Workspace runtime | Rust and TypeScript | `orbd/` | Durable goals, host control, workspaces and the optional runner | The workspace host's control plane |
@@ -36,7 +36,7 @@ flowchart TD
     program["<b>Programs</b><br/>orbd, recode, wasm, xtask"]
     interface["<b>Interfaces</b><br/>acp (optional), server (optional), tui"]
     runtime["<b>Runtimes</b><br/>agent"]
-    part["<b>Parts</b><br/>orbd-runner, bots (optional), decider, ext, ffi, gate, line, llm, mcp, press, store, studio (optional), tape, tools"]
+    part["<b>Parts</b><br/>orbd-runner, bots (optional), debugger, decider, ext, ffi, gate, line, llm, mcp, press, store, studio (optional), tape, tools"]
     contract["<b>Contracts</b><br/>core, kernel"]
     native["<b>native/</b> in C11, <b>engine/</b> in C++20"]
     solo["<b>recode-solo</b>, an agent of its own in C++20"]
@@ -60,21 +60,22 @@ flowchart TD
 | `recode-core` | Types and traits. No I/O | nothing |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | core |
 | `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), SSE framing and repair, routing, mock provider | core, gate |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, Chat Completions, Gemini), ChatGPT plan sign-in (`chatgpt`), local Claude & Gemini CLI harnesses (`claude-agent`, `gemini-agent`), one provider setup for every front end (`connect`), the models each provider lists now (`live_models`), SSE framing and repair, routing, mock provider | core, gate |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `recode-redact@v1`, the look at what a push sends, commits and merges that lose no work | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core, ffi |
 | `recode-ext` | Settings files, charts, riffs (on disk and built in, with matching and composition), presets, pedals | core |
 | `recode-studio` | The engines behind the built-in riffs: charts, diagrams, scroll scenes, page measurements, evidence checks, experiments, image providers, web reading. Decides no permission | core |
 | `recode-mcp` | MCP client behind one small trait | core, ext, ffi, tape |
+| `recode-debugger` | The Thread Debugger's data: the recording an agent writes while it works (`recode-trace@v1`), and the index that is made from it and from the journal | core, ext, ffi, store, tape |
 | `recode-decider` | Adapter and offline evaluator for a local closed-choice server. The dashboard's `Auto` mode asks it which way to route a prompt; the agent does not use it. See its README for limits | core |
 | `recode-tools` | The built-in tools (`docs/TOOLS.md`), and the browser that opens a project's pages | core, ext, ffi, gate, tape |
 | `recode-press` | Pressings: pages agents publish, kept with every version and served sandboxed | core, tape |
 | `recode-bots` | Persistent coding agents: one lasting conversation, a lead agent and a controller | core, ffi, tape |
-| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
+| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | core, debugger, ext, ffi, gate, kernel, llm, mcp, press, store, studio (optional), tape, tools |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | agent, core, ext, mcp, tape, tools |
-| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | bots, core, debugger, decider, ext, ffi, gate, kernel, line, llm, mcp, press, store, tape, tools |
 | `recode-acp` | Recodeing as an Agent Client Protocol agent, for editors, over stdio | agent, core, ext, gate, tape |
 | `recode` | The binary: argument parsing and wiring | acp (optional), agent, bots (optional), core, ext, ffi, gate, line, llm, mcp, press, server (optional), store, tape, tools, tui |
 | `recode-wasm` | The coding harness inside the in-browser build: files in memory, diffs, checkpoints | nothing |
@@ -172,11 +173,15 @@ what it depends on, its tests and, outside the core, its limits. If it can be le
 | `recode-run-budget@v1` | `crates/recode-tape/tests/recode-run-budget-v1.json`; the rules are in `crates/recode-kernel/src/budget.rs` and `solo/src/client.cpp` | Test cases for both engines: which requests a run may still send, and where the two differ |
 | `recode-going-back@v1` | `crates/recode-tape/tests/recode-going-back-v1.json`; the rules are in `crates/recode-ext/src/turn_undo.rs` with its folder `turn_undo/`, and in `solo/src/restore.cpp` | Test cases for both engines: which files are as before after turns are taken back, which stay because a person changed them, and where the two differ |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
+| `recode-trace@v1` | `spec/recode-trace-v1.md`; written by `crates/recode-debugger/src/trace.rs` | What an agent did in a chat and when, one JSON array a line, only added to; redacted, not authenticated |
+| `recode-debugger-index@v1` | `crates/recode-debugger/src/index/schema.sql` | The index that the debugger makes of a recording and the saved chat. A cache: one of another version is made again |
+| `recode-branches@v1` | `crates/recode-server/src/debugger_api/branches/group.rs` | What a person asked for when they forked a chat in the debugger, and how far each branch is. One of another version is not touched |
 | `recode-cli-capabilities@v59` | `crates/recode/src/line/capabilities.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff, MCP and recovery capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-undo@v1` | `crates/recode/src/undo_cli.rs` | What `recode undo --json` and `recode redo --json` did, refused or listed: turn IDs, the start of the person's message, and file names, never file contents |
 | `recode-chatgpt-auth@v1` | `crates/recode-llm/src/chatgpt/store.rs` | The ChatGPT plan sign-in file: host id, issued client id and tokens, owner-only; plain text, no keychain, not checked with OpenAI when read |
 | `recode-claude-agent@v1` | `crates/recode-llm/src/claude_agent/mod.rs` | Non-secret Claude plan (`claude-agent`) connection state and cached model metadata; credentials stay in Claude Code |
 | `recode-gemini-agent@v1` | `crates/recode-llm/src/gemini_agent/mod.rs` | Non-secret Gemini plan (`gemini-agent`) connection state and cached model metadata; credentials stay in Gemini CLI |
+| `recode-model-lists@v1` | `crates/recode-llm/src/live_models/saved.rs` | The models each provider listed when it was last asked, with the address and the time; in the cache folder, no key in it, checked again when it is read |
 | `recode-dashboard@v2` | `crates/recode-server/src/session_socket.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
 | `recode-editor-context@v1` | `crates/recode/src/dashboard.rs` | One bounded, explicitly selected editor excerpt for review before inclusion in a task; redaction is not guaranteed to find every secret |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |
@@ -379,7 +384,7 @@ The plan report contains metadata, not source text or a dollar-cost estimate.
 
 ## Limits
 
-- Linux code paths in `native/` (Landlock, seccomp, epoll) are written to the documented kernel
-  interfaces and are not exercised on the macOS machine this was developed on.
+- Linux code paths in `native/` (Landlock, seccomp, epoll, inotify, `/proc`, cgroups, `FICLONE`) are written to the documented
+  kernel interfaces and are not exercised on the macOS machine this was developed on.
 - There is no cloud. A booth runs on your hardware; the Control Room is a server you host.
 - The mock provider proves plumbing, not model quality.

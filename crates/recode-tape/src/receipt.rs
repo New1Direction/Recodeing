@@ -58,7 +58,8 @@ pub struct VerificationReceipt {
     pub verified_pass: bool,
 }
 
-fn is_verification_command(cmd: &str) -> bool {
+/// Whether a command looks like a check of the project: its tests, its build or its linter.
+pub fn is_check(cmd: &str) -> bool {
     let low = cmd.to_ascii_lowercase();
     let markers = [
         "cargo test",
@@ -178,7 +179,7 @@ pub fn extract_receipt_iter<'a>(
                             let cmd_text =
                                 input.get("command").and_then(|v| v.as_str()).unwrap_or("");
                             let clean_cmd = truncate_command(cmd_text);
-                            let is_ver = is_verification_command(&clean_cmd);
+                            let is_ver = is_check(&clean_cmd);
                             let idx = commands.len();
                             commands.push(CommandOutcome {
                                 command: clean_cmd,

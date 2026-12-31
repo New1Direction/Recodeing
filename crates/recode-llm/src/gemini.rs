@@ -1,5 +1,6 @@
 //! Google Gemini (`streamGenerateContent?alt=sse`), family `gemini`.
 
+use crate::call_ids;
 use crate::caps;
 use crate::conn::ConnectionSpec;
 use crate::counts;
@@ -65,22 +66,25 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
         ));
     }
 
-    let mut tool_names_by_id: HashMap<&str, &str> = HashMap::new();
-    for msg in &request.messages {
-        for block in &msg.blocks {
-            if let Block::ToolCall { id, name, .. } = block {
-                tool_names_by_id.insert(id.as_str(), name.as_str());
-            }
-        }
-    }
-
+    // What each call so far was named, and which id Gemini gave it, if any. In an older conversation several calls can
+    // share an id of ours, and a result belongs to the last one before it.
+    let mut asked: HashMap<&str, (&str, Option<&str>)> = HashMap::new();
     let mut contents = Vec::new();
     for message in &request.messages {
-        if message.role == Role::Assistant
-            && let Some(origin) = &message.origin
-            && origin.family == FAMILY
-            && origin.wire.is_object()
-        {
+        let sent = message.origin.as_ref().filter(|origin| {
+            message.role == Role::Assistant && origin.family == FAMILY && origin.wire.is_object()
+        });
+        let sent_parts = sent.and_then(|origin| origin.wire["parts"].as_array());
+        let sent_calls = sent_parts.into_iter().flatten();
+        let mut given = sent_calls
+            .filter_map(|part| part.get("functionCall"))
+            .map(|call| call.get("id").and_then(Value::as_str));
+        for block in &message.blocks {
+            if let Block::ToolCall { id, name, .. } = block {
+                asked.insert(id, (name, given.next().flatten()));
+            }
+        }
+        if let Some(origin) = sent {
             contents.push(origin.wire.clone());
             continue;
         }
@@ -130,19 +134,19 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
                             texts.push(text.as_str());
                         }
                     }
-                    let fn_name = tool_names_by_id
-                        .get(call_id.as_str())
-                        .copied()
-                        .unwrap_or("tool");
-                    parts.push(json!({
-                        "functionResponse": {
-                            "name": fn_name,
-                            "response": {
-                                "content": texts.join("\n"),
-                                "is_error": is_error,
-                            }
+                    let call = asked.get(call_id.as_str()).copied();
+                    let (fn_name, given) = call.unwrap_or(("tool", None));
+                    let mut response = json!({
+                        "name": fn_name,
+                        "response": {
+                            "content": texts.join("\n"),
+                            "is_error": is_error,
                         }
-                    }));
+                    });
+                    if let Some(id) = given {
+                        response["id"] = json!(id);
+                    }
+                    parts.push(json!({ "functionResponse": response }));
                 }
                 Block::Thinking { .. } | Block::Opaque { .. } => {}
                 _ => {
@@ -239,7 +243,6 @@ struct GeminiDecoder {
     raw_parts: Vec<Value>,
     usage: Usage,
     finish_reason: Option<String>,
-    tool_seq: u64,
     finished: bool,
 }
 
@@ -256,7 +259,6 @@ impl GeminiDecoder {
             raw_parts: Vec::new(),
             usage: Usage::default(),
             finish_reason: None,
-            tool_seq: 0,
             finished: false,
         }
     }
@@ -321,8 +323,7 @@ impl GeminiDecoder {
 
     fn push_tool_call(&mut self, name: &str, args: Value, out: &mut Vec<StreamEvent>) {
         self.close_active(out);
-        self.tool_seq = self.tool_seq.saturating_add(1);
-        let call_id = format!("gem_call_{}", self.tool_seq);
+        let call_id = call_ids::new("gem_call");
         let parsed = ToolInput::from_value(args);
         let raw_json = parsed
             .block_input()
@@ -447,11 +448,17 @@ impl FrameDecoder for GeminiDecoder {
         if let Some(u) = value.get("usageMetadata") {
             let prompt = u.get("promptTokenCount").and_then(Value::as_u64);
             let cached = u.get("cachedContentTokenCount").and_then(Value::as_u64);
+            let wrote = u.get("candidatesTokenCount").and_then(Value::as_u64);
+            let thought = u.get("thoughtsTokenCount").and_then(Value::as_u64);
             let report = Usage {
                 input: prompt.map(|all| all.saturating_sub(cached.unwrap_or(0))),
-                output: u.get("candidatesTokenCount").and_then(Value::as_u64),
+                // It counts these two apart and is paid for both.
+                output: [wrote, thought]
+                    .into_iter()
+                    .flatten()
+                    .reduce(u64::saturating_add),
                 cache_read: cached,
-                reasoning: u.get("thoughtsTokenCount").and_then(Value::as_u64),
+                reasoning: thought,
                 ..Usage::default()
             };
             self.usage = counts::grown(self.usage, report);
@@ -494,6 +501,16 @@ impl FrameDecoder for GeminiDecoder {
     }
 }
 
+/// The headers of every request: the key, and the ones the person set.
+pub(crate) fn headers(spec: &ConnectionSpec) -> Result<HeaderMap, LlmError> {
+    spec.ready()?;
+    let key = spec.require_key()?;
+    let mut headers = HeaderMap::new();
+    set_header(&mut headers, "x-goog-api-key", key.expose(), true)?;
+    set_extra_headers(&mut headers, &spec.headers, &["x-goog-api-key"])?;
+    Ok(headers)
+}
+
 #[async_trait]
 impl Provider for GeminiProvider {
     fn family(&self) -> &'static str {
@@ -505,7 +522,7 @@ impl Provider for GeminiProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        self.spec.priced(caps::caps(model))
+        self.spec.completed(model, caps::caps(model))
     }
 
     async fn stream(
@@ -513,11 +530,7 @@ impl Provider for GeminiProvider {
         request: ModelRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
-        self.spec.ready()?;
-        let key = self.spec.require_key()?;
-        let mut headers = HeaderMap::new();
-        set_header(&mut headers, "x-goog-api-key", key.expose(), true)?;
-        set_extra_headers(&mut headers, &self.spec.headers, &["x-goog-api-key"])?;
+        let headers = headers(&self.spec)?;
 
         let body_bytes = serde_json::to_vec(&request_body(&request)?)
             .map_err(|_| LlmError::Routing("could not encode Gemini request".into()))?;
@@ -637,8 +650,85 @@ mod tests {
         assert_eq!(completion.stop, StopReason::ToolUse);
         assert_eq!(completion.usage.input, Some(15));
         assert_eq!(completion.usage.cache_read, Some(5));
-        assert_eq!(completion.usage.output, Some(12));
+        // Gemini counts what it thought beside what it wrote, and both are paid for as output.
+        assert_eq!(completion.usage.output, Some(16));
         assert_eq!(completion.usage.reasoning, Some(4));
+    }
+
+    /// What a reply with these `parts` is taken for.
+    fn reply(parts: Value) -> Message {
+        let mut decoder = GeminiDecoder::new("google", "gemini-4-neon");
+        let frame = SseFrame {
+            event: None,
+            data: String::new(),
+            id: None,
+            retry_ms: None,
+            payload: SsePayload::Json(json!({"candidates": [{"content": {"parts": parts}}]})),
+        };
+        let mut events = Vec::new();
+        decoder.frame(frame, &mut events).unwrap();
+        decoder.eof(&mut events).unwrap();
+        let Some(StreamEvent::Done { completion }) = events.pop() else {
+            panic!("expected Done");
+        };
+        completion.message
+    }
+
+    fn call_ids(message: &Message) -> Vec<String> {
+        let ids = message.blocks.iter().filter_map(|block| match block {
+            Block::ToolCall { id, .. } => Some(id.clone()),
+            _ => None,
+        });
+        ids.collect()
+    }
+
+    #[test]
+    fn every_call_of_a_conversation_has_an_id_of_its_own() {
+        let read = json!({"functionCall": {"name": "read_file", "args": {}}});
+        let mut ids = call_ids(&reply(json!([read, read])));
+        ids.extend(call_ids(&reply(json!([read]))));
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+    }
+
+    #[test]
+    fn a_result_names_its_call_and_has_the_id_that_gemini_gave_it() {
+        let result = |id: &str| {
+            Message::user_blocks(vec![Block::ToolResult {
+                call_id: id.into(),
+                is_error: false,
+                parts: vec![Part::text("ok")],
+            }])
+        };
+        let mut read = reply(json!([{"functionCall": {"name": "read_file", "args": {}}}]));
+        let mut change = reply(json!([
+            {"functionCall": {"name": "patch", "args": {}, "id": "fc-7"}}
+        ]));
+        // A chat from before calls had ids of their own.
+        for message in [&mut read, &mut change] {
+            for block in &mut message.blocks {
+                if let Block::ToolCall { id, .. } = block {
+                    *id = "gem_call_1".into();
+                }
+            }
+        }
+        let history = vec![
+            Message::user("hi"),
+            read,
+            result("gem_call_1"),
+            change,
+            result("gem_call_1"),
+        ];
+        let request = ModelRequest::simple("gemini-4-neon", Channel::Main, "", history);
+        let body = request_body(&request).unwrap();
+        let answer = |at: usize| &body["contents"][at]["parts"][0]["functionResponse"];
+        assert_eq!(answer(2)["name"], "read_file");
+        assert_eq!(answer(2).get("id"), None);
+        assert_eq!(
+            (&answer(4)["name"], &answer(4)["id"]),
+            (&json!("patch"), &json!("fc-7"))
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
 "use strict";
-// Instant `<1s` Interactive Business Starter Bundles (`quotes`, `inventory`, `booking`) +
-// RFC-4180 CSV Exporter for both Desktop (`Recodeing.app`) and Standalone Browser Studio.
-// Pure DOM APIs only; zero color emojis.
+// Three apps to start from (quotes, stock, bookings), with their files and their first data, and tables as CSV (RFC 4180).
+// The server has the same apps in src/business_templates.rs; these are for the page without a server.
 (() => {
   const SHARED_CSS = `:root {
   --bg: #0b0e14; --panel: #131822; --panel-2: #19202d; --border: rgba(255,255,255,.1);
@@ -124,18 +123,18 @@ function el(t, c, txt) {
       ];
       const bodyMarkup = `<main class="wrap">
   <header class="top">
-    <div><h1>Client Quotes &amp; Invoices</h1><p class="brand-sub">Create itemized quotes, track Paid vs Pending, and print clean client PDFs.</p></div>
-    <div class="row-actions no-print"><button type="button" id="export-csv">Export CSV</button><button type="button" id="print-btn">Print / PDF</button></div>
+    <div><h1>Quotes and invoices</h1><p class="brand-sub">Write quotes, see what is paid, and print them.</p></div>
+    <div class="row-actions no-print"><button type="button" id="export-csv">Download as CSV</button><button type="button" id="print-btn">Print or save as PDF</button></div>
   </header>
   <section class="kpis" id="kpis"></section>
-  <section class="card no-print"><h2>New Quote / Invoice</h2>
+  <section class="card no-print"><h2>New quote or invoice</h2>
     <form id="add-form" class="grid-form">
-      <input name="client" placeholder="Client Name" required /><input name="service" placeholder="Service / Item" required />
+      <input name="client" placeholder="Client" required /><input name="service" placeholder="Service or item" required />
       <input name="qty" type="number" min="1" value="1" required /><input name="rate" type="number" min="0" step="0.01" placeholder="Rate ($)" required />
-      <input name="tax" type="number" min="0" step="0.1" value="8.25" /><button type="submit" class="primary">+ Create Quote</button>
+      <input name="tax" type="number" min="0" step="0.1" value="8.25" /><button type="submit" class="primary">Create quote</button>
     </form>
   </section>
-  <section class="card"><div class="toolbar"><h2>Quotes &amp; Invoices</h2></div>
+  <section class="card"><div class="toolbar"><h2>Quotes and invoices</h2></div>
     <div class="table-wrap"><table><thead><tr><th>Client</th><th>Item</th><th>Total</th><th>Status</th><th class="no-print">Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 </main>`;
@@ -148,7 +147,7 @@ function render() {
   const kpis = document.getElementById("kpis"); kpis.replaceChildren();
   const paid = items.filter((i) => i.status === "Paid").reduce((s, i) => s + totalOf(i), 0);
   const pend = items.filter((i) => i.status !== "Paid").reduce((s, i) => s + totalOf(i), 0);
-  for (const [l, v] of [["Total Quoted", fmt(paid + pend)], ["Collected (Paid)", fmt(paid)], ["Outstanding", fmt(pend)]]) {
+  for (const [l, v] of [["Quoted in all", fmt(paid + pend)], ["Paid", fmt(paid)], ["Not paid yet", fmt(pend)]]) {
     const c = el("div", "kpi"); c.append(el("span", null, l), el("strong", null, v)); kpis.append(c);
   }
   const tb = document.getElementById("rows"); tb.replaceChildren();
@@ -157,7 +156,7 @@ function render() {
     tr.append(el("td", null, it.client), el("td", null, it.service + " (x" + it.qty + ")"), el("td", null, fmt(totalOf(it))));
     const st = el("td"); st.append(el("span", "pill " + (it.status === "Paid" ? "ok" : "warn"), it.status || "Sent"));
     const act = el("td", "row-actions no-print");
-    const tBtn = el("button", "sm", it.status === "Paid" ? "Mark Sent" : "Mark Paid");
+    const tBtn = el("button", "sm", it.status === "Paid" ? "Mark as sent" : "Mark as paid");
     tBtn.onclick = async () => { await col.update(it.id, { status: it.status === "Paid" ? "Sent" : "Paid" }); await load(); };
     const dBtn = el("button", "sm", "Delete");
     dBtn.onclick = async () => { await col.remove(it.id); await load(); };
@@ -173,7 +172,7 @@ document.getElementById("add-form")?.addEventListener("submit", async (e) => {
 document.getElementById("print-btn")?.addEventListener("click", () => window.print());
 document.getElementById("export-csv")?.addEventListener("click", () => dlCsv("quotes.csv", ["id", "client", "service", "qty", "rate", "tax", "status"], items));
 void load();`;
-      return wrapStarter("quotes", "client-quotes", "Client Quotes & Invoices", "quotes", seedRows, bodyMarkup, appJs,
+      return wrapStarter("quotes", "client-quotes", "Quotes and invoices", "quotes", seedRows, bodyMarkup, appJs,
         "Customize my live Client Quotes & Invoices app: set our company name, brand colors, default tax rate, and payment terms.");
     }
 
@@ -183,17 +182,17 @@ void load();`;
         { id: "inv_2", sku: "VLV-108", name: "Brass Shutoff Valve 3/4in", category: "Plumbing", qty: 3, reorder_at: 5 },
       ];
       const bodyMarkup = `<main class="wrap">
-  <header class="top"><div><h1>Inventory &amp; Order Tracker</h1><p class="brand-sub">Live SKU counts, low-stock reorder alerts, and 1-click CSV export.</p></div><button type="button" id="export-csv">Export CSV</button></header>
+  <header class="top"><div><h1>Stock and orders</h1><p class="brand-sub">See what is in stock, and what to order again.</p></div><button type="button" id="export-csv">Download as CSV</button></header>
   <div id="low-alert" class="banner-warn" hidden></div>
   <section class="kpis" id="kpis"></section>
-  <section class="card"><h2>Add SKU / Product</h2>
+  <section class="card"><h2>New product</h2>
     <form id="add-form" class="grid-form">
-      <input name="sku" placeholder="SKU Code" required /><input name="name" placeholder="Product Name" required />
+      <input name="sku" placeholder="Number (SKU)" required /><input name="name" placeholder="Name" required />
       <input name="category" placeholder="Category" value="Parts" /><input name="qty" type="number" min="0" value="10" required />
-      <input name="reorder_at" type="number" min="0" value="5" required /><button type="submit" class="primary">+ Add SKU</button>
+      <input name="reorder_at" type="number" min="0" value="5" required /><button type="submit" class="primary">Add product</button>
     </form>
   </section>
-  <section class="card"><h2>Stock Ledger</h2>
+  <section class="card"><h2>In stock</h2>
     <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Product</th><th>Stock</th><th>Status</th><th>Adjust</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 </main>`;
@@ -203,17 +202,17 @@ let items = [];
 function render() {
   const low = items.filter((i) => Number(i.qty) <= Number(i.reorder_at));
   const al = document.getElementById("low-alert"); al.hidden = !low.length;
-  if (low.length) al.textContent = "Low-stock reorder alert: " + low.map((i) => i.sku + " (" + i.qty + " left)").join(", ");
+  if (low.length) al.textContent = "Order again soon: " + low.map((i) => i.sku + " (" + i.qty + " left)").join(", ");
   const kpis = document.getElementById("kpis"); kpis.replaceChildren();
   const units = items.reduce((s, i) => s + Number(i.qty || 0), 0);
-  for (const [l, v] of [["Active SKUs", items.length], ["Total Units", units], ["Need Reorder", low.length]]) {
+  for (const [l, v] of [["Products", items.length], ["Pieces in all", units], ["To order again", low.length]]) {
     const c = el("div", "kpi"); c.append(el("span", null, l), el("strong", null, v)); kpis.append(c);
   }
   const tb = document.getElementById("rows"); tb.replaceChildren();
   for (const it of items) {
     const isLow = Number(it.qty) <= Number(it.reorder_at);
     const tr = el("tr"); tr.append(el("td", null, it.sku), el("td", null, it.name), el("td", null, it.qty));
-    const st = el("td"); st.append(el("span", "pill " + (isLow ? "low" : "ok"), isLow ? "Reorder" : "In Stock"));
+    const st = el("td"); st.append(el("span", "pill " + (isLow ? "low" : "ok"), isLow ? "Order again" : "In stock"));
     const act = el("td", "row-actions");
     const m = el("button", "sm", "-1"); m.onclick = async () => { await col.update(it.id, { qty: Math.max(0, Number(it.qty) - 1) }); await load(); };
     const p = el("button", "sm", "+1"); p.onclick = async () => { await col.update(it.id, { qty: Number(it.qty) + 1 }); await load(); };
@@ -229,7 +228,7 @@ document.getElementById("add-form")?.addEventListener("submit", async (e) => {
 });
 document.getElementById("export-csv")?.addEventListener("click", () => dlCsv("inventory.csv", ["id", "sku", "name", "category", "qty", "reorder_at"], items));
 void load();`;
-      return wrapStarter("inventory", "inventory-tracker", "Inventory & Order Tracker", "inventory", seedRows, bodyMarkup, appJs,
+      return wrapStarter("inventory", "inventory-tracker", "Stock and orders", "inventory", seedRows, bodyMarkup, appJs,
         "Customize my live Inventory & Order Tracker: add supplier names, unit cost/margin columns, and our warehouse categories.");
     }
 
@@ -239,20 +238,20 @@ void load();`;
         { id: "bk_2", customer: "Jordan Vance", contact: "jordan@example.com", service: "Consultation (30m) - $75", date: today, slot: "02:00 PM", status: "Requested" },
       ];
       const bodyMarkup = `<main class="wrap">
-  <header class="top"><div><h1>Booking &amp; Lead Portal</h1><p class="brand-sub">Accept client bookings from any phone and manage your schedule.</p></div>
-    <div class="tabs"><button type="button" id="tab-book" class="active">Customer Booking</button><button type="button" id="tab-owner">Owner Schedule</button><button type="button" id="export-csv">Export CSV</button></div>
+  <header class="top"><div><h1>Bookings</h1><p class="brand-sub">Customers book a time, and you confirm it.</p></div>
+    <div class="tabs"><button type="button" id="tab-book" class="active">Book a time</button><button type="button" id="tab-owner">Your schedule</button><button type="button" id="export-csv">Download as CSV</button></div>
   </header>
-  <div id="booked-msg" class="banner-ok" hidden>Booking received — your time slot is requested!</div>
-  <section class="card" id="book-view"><h2>Book an Appointment</h2>
+  <div id="booked-msg" class="banner-ok" hidden>Your booking has come in. The time is yours once it is confirmed.</div>
+  <section class="card" id="book-view"><h2>Book a time</h2>
     <form id="book-form" class="grid-form">
-      <input name="customer" placeholder="Your Full Name" required /><input name="contact" placeholder="Phone or Email" required />
+      <input name="customer" placeholder="Your name" required /><input name="contact" placeholder="Phone or email" required />
       <select name="service"><option>Consultation (30m) - $75</option><option>Standard Service (60m) - $165</option><option>Priority Visit (90m) - $260</option></select>
       <input name="date" type="date" value="${today}" required /><select name="slot"><option>09:00 AM</option><option>11:30 AM</option><option>02:00 PM</option><option>04:30 PM</option></select>
-      <button type="submit" class="primary">Request Booking</button>
+      <button type="submit" class="primary">Ask for this time</button>
     </form>
   </section>
   <section id="owner-view" hidden><div class="kpis" id="kpis" style="margin-bottom:12px"></div>
-    <div class="card"><h2>Incoming Bookings</h2><div class="table-wrap"><table><thead><tr><th>Customer</th><th>Contact</th><th>Service</th><th>When</th><th>Status</th><th>Action</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+    <div class="card"><h2>Bookings</h2><div class="table-wrap"><table><thead><tr><th>Customer</th><th>Contact</th><th>Service</th><th>When</th><th>Status</th><th>Action</th></tr></thead><tbody id="rows"></tbody></table></div></div>
   </section>
 </main>`;
       const appJs = `"use strict";\n${APP_HELPER_JS}\nconst col = globalThis.RecodeDB.collection("bookings");
@@ -265,7 +264,7 @@ function setTab(w) {
 }
 function render() {
   const kpis = document.getElementById("kpis"); kpis.replaceChildren();
-  for (const [l, v] of [["Total Bookings", items.length], ["Awaiting Confirm", items.filter((i) => i.status === "Requested").length], ["Confirmed", items.filter((i) => i.status === "Confirmed").length]]) {
+  for (const [l, v] of [["All bookings", items.length], ["To confirm", items.filter((i) => i.status === "Requested").length], ["Confirmed", items.filter((i) => i.status === "Confirmed").length]]) {
     const c = el("div", "kpi"); c.append(el("span", null, l), el("strong", null, v)); kpis.append(c);
   }
   const tb = document.getElementById("rows"); tb.replaceChildren();
@@ -288,7 +287,7 @@ document.getElementById("book-form")?.addEventListener("submit", async (e) => {
 });
 document.getElementById("export-csv")?.addEventListener("click", () => dlCsv("bookings.csv", ["id", "customer", "contact", "service", "date", "slot", "status"], items));
 void load();`;
-      return wrapStarter("booking", "client-booking", "Booking & Lead Portal", "bookings", seedRows, bodyMarkup, appJs,
+      return wrapStarter("booking", "client-booking", "Bookings", "bookings", seedRows, bodyMarkup, appJs,
         "Customize my live Booking & Lead Portal: set our business name, real services & prices, business hours, and address.");
     }
     return null;

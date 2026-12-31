@@ -63,7 +63,7 @@ test("a layout saved while Field was called Aside opens Field and keeps its widt
 test("styles saved from Pick and Set on the browser's old class names follow the rename", () => {
   const saved = (file, selector) => ({ file, selector, nth: 0, property: "color", value: "red" });
   const kept = pick.validateOverrides([
-    saved("dashboard.css", "#aside-view .button.primary"),
+    saved("dashboard.css", "#aside-view .session-state"),
     saved("dashboard.css", ".workspace-views.is-split .splitter-aside"),
     saved("hover.css", ':root[data-hv-off~="tabs"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .aside-tab-pill, .editor-tab)'),
     saved("dashboard.css", ".rail-item#nav-aside"),
@@ -72,7 +72,7 @@ test("styles saved from Pick and Set on the browser's old class names follow the
   assert.deepEqual(
     kept.map((entry) => entry.selector),
     [
-      "#field-view .button.primary",
+      "#field-view .session-state",
       ".workspace-views.is-split .splitter-field",
       ':root[data-hv-off~="tabs"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .field-tab-pill, .editor-tab)',
       ".rail-item#nav-field",
@@ -80,7 +80,7 @@ test("styles saved from Pick and Set on the browser's old class names follow the
     ],
   );
   // The renamed selectors are rules the page's stylesheets really have.
-  assert.ok(read("dashboard.css").includes("#field-view .button.primary"));
+  assert.ok(read("dashboard.css").includes("#field-view {"));
   assert.ok(read("dashboard.css").includes(".workspace-views.is-split .splitter-field"));
   assert.ok(read("hover.css").includes(kept[2].selector));
 });
@@ -147,13 +147,13 @@ test("field.js gives the page its URL and routine checks", () => {
   const { RecodeField } = runScript("field.js", { URL });
   assert.equal(RecodeField.normalizeUrl("example.com"), "https://example.com/");
   assert.equal(RecodeField.normalizeUrl("javascript:alert(1)"), null);
-  assert.equal(RecodeField.formatControlBadge("agent").label, "Agent Active");
+  assert.equal(RecodeField.formatControlBadge("agent").label, "The agent is in control");
   assert.equal(RecodeField.validateRoutine({ name: "x", steps: [{ action: "fly", target: "" }] }), null);
 });
 
 test("the page, its styles and its requests name the browser Field", () => {
   const html = read("index.html");
-  assert.match(html, /aria-label="Browser \(Field\)"/);
+  assert.match(html, /id="nav-field"[^>]*aria-label="Browser"/);
   assert.match(html, /<script src="\/field\.js" defer><\/script>/);
   assert.match(html, /data-split-target="field"/);
   assert.doesNotMatch(html, /Aside/);

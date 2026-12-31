@@ -31,6 +31,7 @@ pub struct Settings {
     pub tape: TapeSettings,
     pub ui: UiSettings,
     pub limits: Limits,
+    pub debugger: DebuggerSettings,
     pub anthropic: AnthropicSettings,
     /// Named agent definitions. Key is the player's name.
     pub players: BTreeMap<String, Player>,
@@ -390,6 +391,25 @@ impl Default for BounceSettings {
             enabled: true,
             threshold_percent: 90,
             mode: BounceMode::Deterministic,
+        }
+    }
+}
+
+/// What the Thread Debugger is given to show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DebuggerSettings {
+    /// Record when each step of a saved conversation happened, beside the conversation.
+    pub record: bool,
+    /// How much room all recordings may take, in GiB. Those that nobody used for the longest time go first.
+    pub keep_gb: u32,
+}
+
+impl Default for DebuggerSettings {
+    fn default() -> Self {
+        Self {
+            record: true,
+            keep_gb: 5,
         }
     }
 }

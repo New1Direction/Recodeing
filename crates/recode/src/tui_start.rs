@@ -1,6 +1,7 @@
 //! Starting the full-screen terminal with a conversation's agent.
 
 use crate::args::Args;
+use crate::model_list::ModelLists;
 use crate::permissions::Permissions;
 use crate::prompt_context::{PromptContext, add_context};
 use crate::providers::Connection;
@@ -10,6 +11,7 @@ use recode_agent::Agent;
 use recode_core::CancellationToken;
 use recode_core::config::Settings;
 use recode_core::paths::Dirs;
+use recode_ext::own_servers;
 use recode_tui::AccessHook;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,14 +69,21 @@ pub(crate) async fn run(
             recode_core::theme::builtin_themes(),
         )
     };
+    let lists = ModelLists::start(settings, args.mock.is_none());
+    let socket = mcp_socket(args);
+    // Whoever reaches it can press keys here, so commands are kept from it.
+    let _record = match (&socket, Dirs::from_env()) {
+        (Some(socket), Ok(dirs)) => {
+            let server = own_servers::Server::Socket(socket.clone());
+            Some(own_servers::record(&dirs.own_servers_dir(), &server)?)
+        }
+        _ => None,
+    };
     recode_tui::run(
         agent,
         recode_tui::TuiConfig {
-            available_models: model_switch::discover_tui_models(
-                Some(&tui_provider),
-                Some(&tui_model),
-                Some(settings),
-            ),
+            available_models: lists.rows(&tui_provider, &tui_model),
+            model_list: lists.hook(),
             model: tui_model,
             provider: tui_provider,
             gate_mode: gate_label.into(),
@@ -86,7 +95,7 @@ pub(crate) async fn run(
             theme: tui_theme,
             available_themes,
             checklist_path: args.checklist_in(cwd),
-            mcp_socket: mcp_socket(args),
+            mcp_socket: socket,
             unplugged: args.unplugged,
             access: opening.access,
             model_switcher: model_switch::build_tui_hook(

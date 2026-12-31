@@ -13,6 +13,8 @@ use std::path::Path;
 
 const MAX_LOCKED_FILE_BYTES: u64 = 512 * 1024;
 const MAX_LOCKED_FILES: usize = 512;
+/// How many folders deep files are looked for.
+const MOST_DEEP: usize = 10;
 
 const SKIP_PATTERNS: [&str; 6] = [
     "#[ignore",
@@ -33,6 +35,8 @@ struct LockedTestFile {
 pub(crate) struct TestLockSnapshot {
     locked_files: BTreeMap<String, LockedTestFile>,
     source_skip_counts: BTreeMap<String, usize>,
+    /// How many folders deep files were looked for.
+    depth: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,7 +162,9 @@ fn put_back(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 impl TestLockSnapshot {
-    pub(crate) fn capture(root: &Path) -> Self {
+    /// `is_wide`: the folder takes in all that the person has, so only files directly in it are looked at.
+    pub(crate) fn capture(root: &Path, is_wide: bool) -> Self {
+        let depth = if is_wide { 1 } else { MOST_DEEP };
         let project = HeldFolder::open(root).ok();
         let mut locked_files = BTreeMap::new();
         let mut source_skip_counts = BTreeMap::new();
@@ -166,7 +172,7 @@ impl TestLockSnapshot {
         let walker = WalkBuilder::new(root)
             .hidden(false)
             .git_ignore(true)
-            .max_depth(Some(10))
+            .max_depth(Some(depth))
             .build();
 
         for entry in walker.flatten() {
@@ -204,6 +210,7 @@ impl TestLockSnapshot {
         Self {
             locked_files,
             source_skip_counts,
+            depth,
         }
     }
 
@@ -232,7 +239,7 @@ impl TestLockSnapshot {
         let walker = WalkBuilder::new(root)
             .hidden(false)
             .git_ignore(true)
-            .max_depth(Some(10))
+            .max_depth(Some(self.depth))
             .build();
         for entry in walker.flatten() {
             let Ok(meta) = entry.metadata() else {
@@ -282,7 +289,7 @@ mod tests {
         std::fs::write(root.join("tests/auth.test.ts"), "assert(1 === 2);\n").unwrap();
         std::fs::write(root.join("src/lib.rs"), "#[test]\nfn real_check() {}\n").unwrap();
 
-        let snap = TestLockSnapshot::capture(root);
+        let snap = TestLockSnapshot::capture(root, false);
         assert_eq!(snap.locked_count(), 1);
         assert_eq!(snap.verify_and_restore(root), None);
 
@@ -315,7 +322,7 @@ mod tests {
             std::fs::create_dir_all(top.join(folder)).unwrap();
             std::fs::write(top.join(folder).join("a.test.ts"), text).unwrap();
         }
-        let snap = TestLockSnapshot::capture(&top.join("project"));
+        let snap = TestLockSnapshot::capture(&top.join("project"), false);
         assert_eq!(snap.locked_count(), 1);
         (temp, top, snap)
     }
@@ -377,12 +384,29 @@ mod tests {
         let (_temp, top, _) = locked();
         let (root, file) = (top.join("project"), top.join("project/tests/a.test.ts"));
         std::fs::hard_link(&file, top.join("second")).unwrap();
-        let snap = TestLockSnapshot::capture(&root);
+        let snap = TestLockSnapshot::capture(&root, false);
         assert_eq!(snap.verify_and_restore(&root), None);
 
         std::fs::write(top.join("second"), "assert(true);\n").unwrap();
 
         assert!(snap.verify_and_restore(&root).is_some());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), LOCKED);
+    }
+
+    #[test]
+    fn a_home_folder_is_not_looked_through_for_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("tests")).unwrap();
+        for file in ["one_test.rs", "tests/two_test.rs"] {
+            std::fs::write(dir.path().join(file), "#[test]\nfn it_works() {}\n").unwrap();
+        }
+        assert_eq!(
+            TestLockSnapshot::capture(dir.path(), false).locked_count(),
+            2
+        );
+        assert_eq!(
+            TestLockSnapshot::capture(dir.path(), true).locked_count(),
+            1
+        );
     }
 }

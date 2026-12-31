@@ -14,6 +14,9 @@
 //! - New files are held only while they are plain, not private by name ([`sensitive_project_path`]), at
 //!   most 8 MiB each and 64 MiB together. The others are counted. New means that the project's Git does
 //!   not track them.
+//! - In a folder without a repository every file is new, and all of them are held within the limits of
+//!   [`recode_ext::folder_files`]: at most 10,000 files with 256 MiB together. A larger folder has no
+//!   checkpoints. Folders such as `node_modules` are passed over.
 //! - Files the project ignores are held only when going back would write over them. Repositories inside
 //!   the project, submodules too, are not held.
 //! - What cannot be read is not held, and named. Going back leaves it as it is, also when the snapshot
@@ -24,8 +27,9 @@
 //!   and is for the person alone when the snapshot, made by 1.31.0 or earlier, does not know them.
 //! - What the project's last commit has is read from the project's own objects. When that commit is
 //!   dropped and Git has deleted it, the checkpoint is refused as a whole.
-//! - Where upper and lower case are not told apart, a file whose name only changed in that comes back
-//!   with its content, and its name can be in either form.
+//! - Where upper and lower case are not told apart, a file that Git tracks is held by the name that Git
+//!   has for it. When only the case of its name changed since, it comes back with its content, and its
+//!   name can be in either form. The same goes for the two ways to write an accent.
 //! - A program that opened a file before a rewind replaced it, and writes to it after that, writes into
 //!   the old one, which is gone. [`recode_ext::replace`] has the limits of a single write. After a power
 //!   cut right after a rewind some files can be empty: both checkpoints have them.
@@ -38,22 +42,32 @@ mod go;
 mod modes;
 mod moments;
 mod place;
+mod plan;
+mod spelling;
 mod store;
 #[cfg(all(test, unix))]
 mod tests;
 
-use disk::{Disk, Found, Stamp, There};
-pub(super) use disk::{MAX_NEW_FILE_BYTES, is_same_file, make_link, set_run};
-pub(super) use go::{MOST_NAMES, NotBack, go, names, unchanged};
+pub(super) use blob::id_of;
+pub(super) use disk::{Disk, Found, Stamp, There};
+pub(super) use disk::{MAX_NEW_FILE_BYTES, folder_bits, make_link, set_run};
+pub(super) use go::{MOST_NAMES, NotBack, fill, go, names, unchanged};
 pub(super) use modes::Modes;
 #[cfg(test)]
-pub(super) use moments::{Moment, act};
+pub(crate) use moments::{Moment, act};
+use plan::Change;
+pub(super) use plan::{Plan, found_by, plan, plan_for, plan_to, refuse_in_the_way, versions};
 use recode_core::Coded;
+use recode_core::paths::sensitive_project_path;
+use recode_ext::folder_files::{self, FolderError};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use store::in_project;
-pub(super) use store::{Store, first_line, joined, paths};
+pub(super) use store::{
+    Belonging, Store, ask_new, ask_project, ask_project_long, files, first_line, git_path,
+    in_place, joined, paths, quoted, remove,
+};
+use store::{all_in, in_project};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SnapshotError {
@@ -71,6 +85,14 @@ pub(super) enum SnapshotError {
     #[error("Recodeing has no data folder to keep checkpoints in.")]
     NoDataFolder,
     #[error(
+        "This folder is too large for a checkpoint: {0}. Undo and the list of changes work here all the same."
+    )]
+    NoList(#[from] FolderError),
+    #[error(
+        "This computer has no program that saves checkpoints (`git`). Undo and the list of changes work without it."
+    )]
+    NoProgram,
+    #[error(
         "Another Recodeing is saving or putting back this project's files. Try again in a moment."
     )]
     Busy,
@@ -81,6 +103,11 @@ pub(super) enum SnapshotError {
          Nothing was changed."
     )]
     Incomplete,
+    /// A step of a chat.
+    #[error(
+        "The project's Git has deleted a commit that the files of this step were in. Nothing was changed."
+    )]
+    Forgotten,
     #[error(
         "`{}` is in the way: something else is to be there by that name, and writing it would delete this. \
          Move or rename it, then try again. Nothing was changed.",
@@ -115,9 +142,12 @@ impl Coded for SnapshotError {
             Self::TimedOut => "snapshot_timed_out",
             Self::Failed(_) | Self::Index(_) => "snapshot_failed",
             Self::NoDataFolder => "no_data_folder",
+            Self::NoList(why) => why.code(),
+            Self::NoProgram => "no_program",
             Self::Busy => "checkpoints_busy",
             Self::Unsaved(_) => "file_not_saved",
             Self::Incomplete => "checkpoint_incomplete",
+            Self::Forgotten => "files_forgotten",
             Self::InTheWay(_) => "rewind_blocked",
             Self::Unreadable(_) => "file_unreadable",
             Self::Changing(_) | Self::Changed(_) | Self::SetAside { .. } => "files_changing",
@@ -131,8 +161,8 @@ impl Coded for SnapshotError {
 #[derive(Debug)]
 pub(super) struct Saved {
     pub tree: String,
-    /// New files that are not held.
-    pub left_out: usize,
+    /// New files that are not held, and repositories in the project.
+    pub left_out: Vec<PathBuf>,
     /// Files and folders that cannot be read. They are not held either, and nothing is known about them.
     pub unreadable: Vec<PathBuf>,
     /// Of the plain files, not of links.
@@ -152,9 +182,11 @@ impl Saved {
 struct Listed {
     held: BTreeMap<PathBuf, There>,
     new: HashSet<PathBuf>,
-    left_out: usize,
+    left_out: Vec<PathBuf>,
     unreadable: BTreeSet<PathBuf>,
     folders: BTreeMap<PathBuf, u32>,
+    /// The permission bits of files that are held, by other spellings of their names.
+    spelled: Vec<(PathBuf, u32)>,
 }
 
 impl Listed {
@@ -174,12 +206,12 @@ impl Listed {
 
 /// A file as it is, or is to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
+pub(super) struct Entry {
     /// What Git keeps of its kind and permission bits.
-    mode: String,
-    id: String,
+    pub mode: String,
+    pub id: String,
     /// All its permission bits. A link has none of its own.
-    bits: Option<u32>,
+    pub bits: Option<u32>,
 }
 
 impl Entry {
@@ -188,55 +220,18 @@ impl Entry {
     }
 }
 
-type Files = BTreeMap<PathBuf, Entry>;
-
-/// One file to write, or to remove. `None` where it is not there.
-#[derive(Clone, Debug)]
-struct Change {
-    path: PathBuf,
-    old: Option<Entry>,
-    new: Option<Entry>,
-    /// The file that was saved as `old`. `None` when it is not known.
-    seen: Option<Stamp>,
-}
-
-/// What going back changes, with the files saved as they were before it.
-#[derive(Debug)]
-pub(super) struct Plan {
-    pub before: Saved,
-    /// Of the files gone back to.
-    modes: Modes,
-    /// The files to write, then those to remove.
-    steps: Vec<Change>,
-    /// Files that stay although the checkpoint does not have them.
-    pub left_alone: usize,
-}
-
-impl Plan {
-    pub fn written(&self) -> usize {
-        self.steps.len() - self.removed()
-    }
-
-    pub fn removed(&self) -> usize {
-        self.steps.iter().filter(|step| step.new.is_none()).count()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.steps.is_empty()
-    }
-
-    /// The permission bits for a folder that has to be made. The files before the rewind know those that
-    /// it removed.
-    fn folder_bits(&self, folder: &Path) -> Option<u32> {
-        let before = self.before.modes.folder(folder);
-        before.or_else(|| self.modes.folder(folder))
-    }
-}
+pub(super) type Files = BTreeMap<PathBuf, Entry>;
 
 /// Save the files Git tracks, the new ones within the limits, and those in `also` whatever they are.
 pub(super) async fn save(store: &Store, also: &[PathBuf]) -> Result<Saved, SnapshotError> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let mut listed = list(store, also).await?;
+    let mut listed = list(
+        store.project(),
+        store.belonging(),
+        store.all_checkpoints(),
+        also,
+    )
+    .await?;
     let mut is_new_index = false;
     let (tree, left_out) = loop {
         match record(store, &listed).await {
@@ -251,13 +246,14 @@ pub(super) async fn save(store: &Store, also: &[PathBuf]) -> Result<Saved, Snaps
         }
     };
     store.note_look(now.map_or(0, |now| now.as_secs()))?;
-    listed.left_out += left_out;
+    listed.left_out.extend(left_out);
     Ok(saved(tree, listed))
 }
 
 fn saved(tree: String, listed: Listed) -> Saved {
     let modes = listed.held.iter();
     let modes = modes.filter_map(|(path, file)| Some((path.clone(), file.bits?)));
+    let modes = modes.chain(listed.spelled);
     let modes = Modes::of(modes, listed.folders.into_iter());
     let seen = listed.held.into_iter();
     Saved {
@@ -275,10 +271,21 @@ pub(super) async fn save_only(
     folder: &Path,
     paths: &[PathBuf],
 ) -> Result<Saved, SnapshotError> {
+    save_found(store, folder, paths, &[]).await
+}
+
+/// As [`save_only`], for the files that were `found` in the folder and those that are `known` from before. One of these that
+/// was found by another spelling of its name is only held by that one.
+pub(super) async fn save_found(
+    store: &Store,
+    folder: &Path,
+    known: &[PathBuf],
+    found: &[PathBuf],
+) -> Result<Saved, SnapshotError> {
     let store = store.aside(folder)?;
     let mut disk = Disk::new(store.project());
     let mut held = BTreeMap::new();
-    for path in paths {
+    for path in known.iter().chain(found) {
         match disk.file(path) {
             Found::File(file) => {
                 held.insert(path.clone(), file);
@@ -287,12 +294,14 @@ pub(super) async fn save_only(
             Found::Nothing => {}
         }
     }
+    let spelled = spelling::by_one_name(store.project(), &mut held, &found.iter().collect());
     let mut listed = Listed {
         held,
         new: HashSet::new(),
-        left_out: 0,
+        left_out: Vec::new(),
         unreadable: BTreeSet::new(),
         folders: disk.into_folders().collect(),
+        spelled,
     };
     match record(&store, &listed).await {
         Ok((tree, _)) => Ok(saved(tree, listed)),
@@ -305,16 +314,91 @@ pub(super) async fn save_only(
     }
 }
 
-async fn list(store: &Store, also: &[PathBuf]) -> Result<Listed, SnapshotError> {
-    let project = store.project();
+/// What a snapshot of `project` would leave out of its files. Nothing is written. `data` is Recodeing's own folder.
+pub(super) async fn left_out(
+    data: &Path,
+    project: &Path,
+    belonging: Belonging,
+) -> Result<Vec<PathBuf>, SnapshotError> {
+    let listed = list(&in_place(project)?, &belonging, &all_in(data)?, &[]).await?;
+    let unreadable = listed.unreadable.into_iter();
+    Ok(listed.left_out.into_iter().chain(unreadable).collect())
+}
+
+/// The files of a folder without a repository, by their names. `home` is the person's home folder.
+async fn list_by_name(
+    project: &Path,
+    home: Option<PathBuf>,
+    copies: &Path,
+    also: &[PathBuf],
+) -> Result<Listed, SnapshotError> {
+    let folder = project.to_path_buf();
+    let listing = move || folder_files::list(&folder, home.as_deref());
+    let found = tokio::task::spawn_blocking(listing).await;
+    let found = found.map_err(|error| SnapshotError::Files(error.to_string()))??;
+    let mut disk = Disk::new(project);
+    let mut held = BTreeMap::new();
+    let mut left_out = found.too_large;
+    // Written with a `/` at its end, a folder stands for everything in it.
+    let closed = found.closed.iter().map(|folder| folder.join(""));
+    let mut unreadable: BTreeSet<PathBuf> = closed.collect();
+    let asked = but_for(also, &found.files);
+    for path in found.files.into_iter().chain(also.iter().cloned()) {
+        if project.join(&path).starts_with(copies) {
+            continue;
+        }
+        if sensitive_project_path(&path) && !also.contains(&path) {
+            left_out.push(path);
+            continue;
+        }
+        match disk.file(&path) {
+            Found::File(file) => {
+                held.insert(path, file);
+            }
+            Found::Unreadable => {
+                unreadable.insert(path);
+            }
+            Found::Nothing => {}
+        }
+    }
+    let spelled = spelling::by_one_name(project, &mut held, &asked);
+    Ok(Listed {
+        new: held.keys().cloned().collect(),
+        held,
+        left_out,
+        unreadable,
+        folders: disk.into_folders().collect(),
+        spelled,
+    })
+}
+
+/// Those of `also` that are not among the files that are `known`.
+fn but_for<'a>(also: &'a [PathBuf], known: &[PathBuf]) -> HashSet<&'a PathBuf> {
+    let mut asked: HashSet<&PathBuf> = also.iter().collect();
+    if !asked.is_empty() {
+        known.iter().for_each(|path| {
+            asked.remove(path);
+        });
+    }
+    asked
+}
+
+async fn list(
+    project: &Path,
+    belonging: &Belonging,
+    copies: &Path,
+    also: &[PathBuf],
+) -> Result<Listed, SnapshotError> {
+    if let Belonging::Names { home } = belonging {
+        return list_by_name(project, home.clone(), copies, also).await;
+    }
     let mut disk = Disk::new(project);
     let tracked = in_project(project, &["ls-files", "-z", "--cached", "--", "."]).await?;
+    let tracked = paths(&tracked.stdout);
+    let asked = but_for(also, &tracked);
     let mut held = BTreeMap::new();
     let mut unreadable = BTreeSet::new();
-    for path in paths(&tracked.stdout)
-        .into_iter()
-        .chain(also.iter().cloned())
-    {
+    for path in tracked.into_iter().chain(also.iter().cloned()) {
         match disk.file(&path) {
             Found::File(file) => {
                 held.insert(path, file);
@@ -338,7 +422,7 @@ async fn list(store: &Store, also: &[PathBuf]) -> Result<Listed, SnapshotError> 
     let others: Vec<PathBuf> = paths(&others.stdout)
         .into_iter()
         .filter(|path| !held.contains_key(path))
-        .filter(|path| !project.join(path).starts_with(store.all_checkpoints()))
+        .filter(|path| !project.join(path).starts_with(copies))
         .collect();
     let (within, left_out) = disk.within_limits(others, &mut unreadable);
     // The folder stands for everything in it.
@@ -346,12 +430,14 @@ async fn list(store: &Store, also: &[PathBuf]) -> Result<Listed, SnapshotError> 
     unreadable.extend(closed);
     let new = within.iter().map(|(path, _)| path.clone()).collect();
     held.extend(within);
+    let spelled = spelling::by_one_name(project, &mut held, &asked);
     Ok(Listed {
         held,
         new,
         left_out,
         unreadable,
         folders: disk.into_folders().collect(),
+        spelled,
     })
 }
 
@@ -380,12 +466,12 @@ pub(super) async fn closed_folders(
     Ok(own.collect())
 }
 
-/// Bring the index to `listed` and return its tree, and how many of the new files Git left out.
+/// Bring the index to `listed` and return its tree, and the new files that Git left out.
 ///
 /// Git reads a file again when its times, in whole seconds, or its size have changed. An edit of the same
 /// length that keeps the time, as `cp -p` does, cannot be told in the second in which the last look was. So
 /// files that can have changed since then are read whatever Git makes of them.
-async fn record(store: &Store, listed: &Listed) -> Result<(String, usize), SnapshotError> {
+async fn record(store: &Store, listed: &Listed) -> Result<(String, Vec<PathBuf>), SnapshotError> {
     let there = |out: Vec<u8>| paths(&out);
     let before = store.git(&["ls-files", "-z"]).await.map(there);
     let last_look = store.last_look();
@@ -418,7 +504,7 @@ async fn record(store: &Store, listed: &Listed) -> Result<(String, usize), Snaps
         .map(there)?
         .into_iter()
         .collect();
-    let mut left_out = 0;
+    let mut left_out = Vec::new();
     let mut disk = Disk::new(store.project());
     for path in held {
         if kept.contains(path) || !matches!(disk.file(path), Found::File(_)) {
@@ -427,7 +513,7 @@ async fn record(store: &Store, listed: &Listed) -> Result<(String, usize), Snaps
         if !listed.new.contains(path) {
             return Err(SnapshotError::Unsaved(path.clone()));
         }
-        left_out += 1;
+        left_out.push(path.clone());
     }
     Ok((tree, left_out))
 }
@@ -468,7 +554,11 @@ pub(super) fn path_of(name: &[u8]) -> PathBuf {
 }
 
 /// The files of `tree`, each with the permission bits that the first of `known` has for it.
-async fn entries(store: &Store, tree: &str, known: &[&Modes]) -> Result<Files, SnapshotError> {
+pub(super) async fn entries(
+    store: &Store,
+    tree: &str,
+    known: &[&Modes],
+) -> Result<Files, SnapshotError> {
     let listed = store.git(&["ls-tree", "-r", "-z", tree]).await?;
     let mut files = Files::new();
     for line in listed.split(|byte| *byte == 0).filter(|l| !l.is_empty()) {
@@ -489,136 +579,4 @@ async fn entries(store: &Store, tree: &str, known: &[&Modes]) -> Result<Files, S
         files.insert(path, entry);
     }
     Ok(files)
-}
-
-/// What to do to get from the files `there`, which were `seen` like this, to those `wanted`.
-fn between(there: &Files, seen: &HashMap<PathBuf, Stamp>, wanted: &Files) -> Vec<Change> {
-    let paths: BTreeSet<&PathBuf> = there.keys().chain(wanted.keys()).collect();
-    let changes = paths.into_iter().map(|path| Change {
-        path: path.clone(),
-        old: there.get(path).cloned(),
-        new: wanted.get(path).cloned(),
-        seen: seen.get(path).cloned(),
-    });
-    changes.filter(|change| change.old != change.new).collect()
-}
-
-/// Save the files as they are and work out what going back to `target` changes, where the files have the
-/// permission bits `modes`. `brought`, when the target is the copy a rewind made, is what that rewind
-/// went to: the files it brought are removed again, as long as they are exactly as it wrote them.
-pub(super) async fn plan(
-    store: &Store,
-    target: &str,
-    modes: &Modes,
-    brought: Option<&str>,
-) -> Result<Plan, SnapshotError> {
-    store.check(target).await.map_err(|error| match error {
-        SnapshotError::Failed(_) => SnapshotError::Incomplete,
-        other => other,
-    })?;
-    let names = ["ls-tree", "-r", "-z", "--name-only", target];
-    let held = paths(&store.git(&names).await?);
-    let mut brought = match brought {
-        // When this is gone, those files stay and are counted.
-        Some(tree) => entries(store, tree, &[]).await.unwrap_or_default(),
-        None => Files::new(),
-    };
-    for path in &held {
-        brought.remove(path);
-    }
-    let also: Vec<PathBuf> = held.iter().chain(brought.keys()).cloned().collect();
-    let before = save(store, &also).await?;
-    let there = entries(store, &before.tree, &[&before.modes]).await?;
-    let wanted = entries(store, target, &[modes, &before.modes]).await?;
-    // What cannot be read cannot be saved first, so it stays as it is.
-    let is_known = |change: &Change| {
-        let mut unreadable = before.unreadable.iter();
-        !unreadable.any(|closed| change.path.starts_with(closed))
-    };
-    let (write, others): (Vec<Change>, Vec<Change>) = between(&there, &before.seen, &wanted)
-        .into_iter()
-        .filter(is_known)
-        .partition(|change| change.new.is_some());
-    refuse_in_the_way(store, write.iter().map(|change| &change.path))?;
-    let (remove, stay): (Vec<Change>, Vec<Change>) = of_their_own(store.project(), &held, others)
-        .into_iter()
-        .partition(|change| is_as_brought(change, &brought));
-    Ok(Plan {
-        left_alone: stay.len() + before.left_out,
-        before,
-        modes: modes.clone(),
-        steps: write.into_iter().chain(remove).collect(),
-    })
-}
-
-/// Work out what brings `paths`, which are saved in `before`, to how they are in `wanted`. A file that is
-/// there keeps its permission bits, except those that say whether it can be run.
-pub(super) async fn plan_for(
-    store: &Store,
-    before: Saved,
-    wanted: Saved,
-    paths: &[PathBuf],
-) -> Result<Plan, SnapshotError> {
-    let is_closed = |path: &&PathBuf| before.unreadable.iter().any(|by| path.starts_with(by));
-    if let Some(closed) = paths.iter().find(is_closed) {
-        return Err(SnapshotError::Unreadable(closed.clone()));
-    }
-    let asked: HashSet<&PathBuf> = paths.iter().collect();
-    let mut there = entries(store, &before.tree, &[&before.modes]).await?;
-    there.retain(|path, _| asked.contains(path));
-    let known = [&before.modes, &wanted.modes];
-    let new = entries(store, &wanted.tree, &known).await?;
-    let (write, remove): (Vec<Change>, Vec<Change>) = between(&there, &before.seen, &new)
-        .into_iter()
-        .partition(|change| change.new.is_some());
-    refuse_in_the_way(store, write.iter().map(|change| &change.path))?;
-    let held: Vec<PathBuf> = new.into_keys().collect();
-    let remove = of_their_own(store.project(), &held, remove);
-    Ok(Plan {
-        left_alone: 0,
-        before,
-        modes: wanted.modes,
-        steps: write.into_iter().chain(remove).collect(),
-    })
-}
-
-/// Refuse when something else is where one of these files is to be.
-pub(super) fn refuse_in_the_way<'a>(
-    store: &Store,
-    paths: impl IntoIterator<Item = &'a PathBuf>,
-) -> Result<(), SnapshotError> {
-    let mut disk = Disk::new(store.project());
-    for path in paths {
-        if let Some(other) = disk.in_the_way(path)? {
-            return Err(SnapshotError::InTheWay(other));
-        }
-    }
-    Ok(())
-}
-
-/// The files `there` without second names of the same file. Where upper and lower case are not told
-/// apart, a file that was renamed from `a.txt` to `A.txt` is found under both, and `held` has one.
-fn of_their_own(project: &Path, held: &[PathBuf], mut there: Vec<Change>) -> Vec<Change> {
-    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-    let mut first: HashMap<String, PathBuf> = there
-        .iter()
-        .map(|change| (lower(&change.path), change.path.clone()))
-        .collect();
-    for path in held {
-        if let Some(first) = first.get_mut(&lower(path)) {
-            first.clone_from(path);
-        }
-    }
-    there.retain(|Change { path, .. }| {
-        let first = first.get(&lower(path)).filter(|first| *first != path);
-        !first.is_some_and(|first| disk::is_same_file(&project.join(first), &project.join(path)))
-    });
-    there
-}
-
-/// Whether a file that is there is exactly as a rewind brought it.
-fn is_as_brought(there: &Change, brought: &Files) -> bool {
-    let brought = brought.get(&there.path);
-    let same = there.old.as_ref().zip(brought);
-    same.is_some_and(|(there, brought)| there.has_content_of(brought))
 }

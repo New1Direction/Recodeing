@@ -291,7 +291,7 @@ impl Agent {
         let paths: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).collect();
         let existing: Vec<PathBuf> = paths.iter().filter(|path| path.exists()).cloned().collect();
         if let Some(refusal) = self.refusal_until_paths_read(&existing) {
-            return Err(failed(refusal));
+            return Err(failed(refusal.text));
         }
         let root = self.root.clone();
         blocking_work(move || {

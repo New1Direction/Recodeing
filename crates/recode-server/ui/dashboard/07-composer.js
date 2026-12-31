@@ -1,7 +1,9 @@
 
 let atSuggestions = [];
 let atActiveIndex = 0;
-let atFilesLoaded = false;
+let atQuery = "";
+/** How old the list of files may be, in ms, before an @ asks for it again. */
+const FILES_FRESH_MS = 5_000;
 
 function hideAtPalette() {
   const pal = ui["at-palette"];
@@ -17,7 +19,7 @@ function activeAtToken() {
   if (!ta) return null;
   const cursor = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
   const before = ta.value.slice(0, cursor);
-  const m = /(?:^|\s)@([A-Za-z0-9_./-]*)$/.exec(before);
+  const m = /(?:^|\s)@(\S*)$/.exec(before);
   if (!m) return null;
   const start = cursor - m[1].length - 1;
   return { start, end: cursor, query: m[1].toLowerCase() };
@@ -27,8 +29,9 @@ function applyAtSelection(path) {
   const ta = ui.prompt;
   const tok = activeAtToken();
   if (!ta || !tok || !path) return;
-  ta.value = `${ta.value.slice(0, tok.start)}@${path} ${ta.value.slice(tok.end)}`;
-  const nextPos = tok.start + path.length + 2;
+  const name = /\s/.test(path) ? `"${path}"` : path;
+  ta.value = `${ta.value.slice(0, tok.start)}@${name} ${ta.value.slice(tok.end)}`;
+  const nextPos = tok.start + name.length + 2;
   ta.selectionStart = ta.selectionEnd = nextPos;
   hideAtPalette();
   syncPromptRows();
@@ -72,16 +75,12 @@ function updateAtPalette() {
     hideAtPalette();
     return;
   }
-  if (!atFilesLoaded && (!workspaceFilesList || workspaceFilesList.length === 0)) {
-    atFilesLoaded = true;
-    void loadFilesList().then(() => updateAtPalette());
-    return;
-  }
-  const q = tok.query;
-  atSuggestions = (workspaceFilesList || [])
-    .filter((f) => !q || String(f.path || "").toLowerCase().includes(q))
-    .slice(0, 8);
-  atActiveIndex = 0;
+  // What is known stands there at once. A file that was made since comes with the next answer.
+  if (performance.now() - filesReadAt > FILES_FRESH_MS) void readFilesList().then((came) => came && updateAtPalette());
+  const chosen = atSuggestions[atActiveIndex]?.path;
+  atSuggestions = filesLike(tok.query, 8).map(({ file }) => file);
+  atActiveIndex = Math.max(0, tok.query === atQuery ? atSuggestions.findIndex((file) => file.path === chosen) : 0);
+  atQuery = tok.query;
   renderAtPalette();
 }
 
@@ -351,14 +350,19 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
+/** Puts `text` in the message box, in place of what is there, as if it had been typed. */
+function putInBox(text) {
+  ui.prompt.value = text;
+  ui.prompt.dispatchEvent(new Event("input", { bubbles: true }));
+  ui.prompt.focus();
+  ui.prompt.setSelectionRange(text.length, text.length);
+}
+
 ui.suggestions?.addEventListener("click", (event) => {
   const button = event.target?.closest?.(".suggestion");
-  if (!button || !button.dataset.prompt) return;
-  ui.prompt.value = button.dataset.prompt;
-  ui.prompt.focus();
+  if (button?.dataset.prompt) putInBox(button.dataset.prompt);
 });
 ui.cut.addEventListener("click", () => {
-  if (!confirm("Stop the agent? You can go on in this chat. Actions already started may still have effects.")) return;
   if (ralphState.active) stopRalphLoop("Cancelled with Stop.");
   if (!send({ type: "stop_turn" })) {
     entry("warning", "The agent was not stopped", "not sent", "The page is not connected to it.");
@@ -382,6 +386,10 @@ ui.finish.addEventListener("click", () => {
     }
   }
 });
+ui["question-ways"].addEventListener("click", (event) => {
+  event.stopPropagation();
+  openPermPopover();
+});
 ui["other-answer"].addEventListener("submit", (event) => {
   event.preventDefault();
   const value = ui["other-value"].value.trim();
@@ -389,24 +397,9 @@ ui["other-answer"].addEventListener("submit", (event) => {
     answer(value);
 });
 
-ui["nav-session"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("session") : switchView("session")));
-ui["nav-sessions"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sessions") : switchView("sessions")));
-ui["nav-swarm"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarm") : switchView("swarm")));
-ui["rail-labs-toggle"]?.addEventListener("click", () => {
-  const expanded = ui["rail-labs-toggle"]?.getAttribute("aria-expanded") === "true";
-  setLabsExpanded(!expanded);
-});
-ui["nav-labs"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("labs") : switchView("labs")));
-ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
-ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
-ui["nav-field"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("field") : switchView("field")));
-ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
-ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
-ui["nav-swarms"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarms") : switchView("swarms")));
-ui["nav-pressings"]?.addEventListener("click", (e) =>
-  e.shiftKey ? setSplitView("pressings") : switchView("pressings"),
-);
-ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
+for (const [view, { nav }] of Object.entries(getViewMap())) {
+  nav?.addEventListener("click", (event) => (event.shiftKey ? setSplitView(view) : switchView(view)));
+}
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   startNewSession();
 });
@@ -489,9 +482,8 @@ globalThis.RecodeModelsPanel?.init({
   apiHeaders,
   feedback: setModelsFeedback,
   reload: () => loadProviders(true),
-  connect: (payload) => {
-    pendingAction = connectProvider(payload);
-  },
+  refresh: refreshModelLists,
+  connect: (payload) => (pendingAction = connectProvider(payload)),
   onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();
@@ -598,6 +590,7 @@ ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   const open = menu.hidden;
   if (open) closeTransientPopovers("orchestrator-menu");
   menu.hidden = !open;
+  if (open) globalThis.placeOverButton?.(menu, ui["orchestrator-btn"]);
   ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
 });
 
@@ -646,27 +639,15 @@ document.addEventListener("click", (event) => {
   const cMod = ui["changes-modal"];
   const cBtn = ui["changes-trigger"];
   const targetConnected = !(event.target instanceof Node) || event.target.isConnected;
-  if (cMod && !cMod.hidden && targetConnected && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
+  // A sheet that the changes opened stands over them.
+  const isInSheet = Boolean(event.target.closest?.(".sheet"));
+  if (cMod && !cMod.hidden && targetConnected && !isInSheet && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
     closeChangesModal();
   }
   const pPop = ui["perm-popover"];
   const pBtn = ui["perm-trigger"];
   if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
     closePermPopover();
-  }
-  const vPop = ui["vault-popover"];
-  const vBtn = ui["vault-trigger"];
-  if (vPop && !vPop.hidden && !vPop.contains(event.target) && !vBtn?.contains(event.target)) {
-    closeVaultPopover();
-  }
-  const mPop = ui["memory-popover"];
-  if (
-    mPop &&
-    !mPop.hidden &&
-    !mPop.contains(event.target) &&
-    !ui["vault-open-memory"]?.contains(event.target)
-  ) {
-    closeMemoryPopover();
   }
   const hMod = ui["handoff-modal"];
   const hBtn = ui["sidebar-handoff-session"];
@@ -708,9 +689,19 @@ document.addEventListener("keydown", (event) => {
     toggleRail();
     return;
   }
+  if (hasMod && event.shiftKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    globalThis.RecodeVisualIntake?.openAnnotator?.("");
+    return;
+  }
   if (hasMod && !event.shiftKey && event.key.toLowerCase() === "i") {
     event.preventDefault();
     toggleInspector();
+    return;
+  }
+  if (hasMod && !event.shiftKey && event.key.toLowerCase() === "j") {
+    event.preventDefault();
+    void toggleDebugger();
     return;
   }
   if (hasMod && !event.shiftKey && event.key === "\\") {
@@ -735,9 +726,9 @@ document.addEventListener("keydown", (event) => {
       tag === "TEXTAREA" ||
       tag === "SELECT" ||
       Boolean(activeEl?.isContentEditable);
-    if (!isEditable && ui["shortcuts-modal"]?.hidden) {
+    if (!isEditable && !openedSheet) {
       event.preventDefault();
-      openShortcutsModal();
+      openShortcuts();
       return;
     }
   }

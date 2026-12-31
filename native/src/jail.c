@@ -4,7 +4,8 @@
  *   rcn_jail_wrap  turns a request into the launcher command line
  *                      self_exe __jail --mode ro|rw --net deny|loopback|allow
  *                               [--rw ROOT]... [--link DIRECTORY]... [--ro PROTECTED]...
- *                               [--hide UNREADABLE]... [--git ROOT]... -- argv...
+ *                               [--hide UNREADABLE]... [--git ROOT]... [--home HOME] [--keep IN_HOME]...
+ *                               [--no-port PORT]... [--no-socket SOCKET]... -- argv...
  *   rcn_jail_main  runs in that re-executed, single-threaded process: it reads the options back,
  *                  confines itself through the per-OS back end, then execs the command.
  *
@@ -78,6 +79,10 @@ static void plan_free(rcn_jail_plan *plan) {
   rcn_strlist_free(&plan->guarded);
   rcn_strlist_free(&plan->hidden);
   rcn_strlist_free(&plan->git);
+  rcn_strlist_free(&plan->home);
+  rcn_strlist_free(&plan->kept);
+  rcn_strlist_free(&plan->ports);
+  rcn_strlist_free(&plan->sockets);
 }
 
 /* ---- paths ------------------------------------------------------------------------------- */
@@ -94,6 +99,12 @@ int rcn_jail_within_any(const char *path, const rcn_strlist *dirs) {
     if (rcn_jail_path_within(path, dirs->items[i])) return 1;
   }
   return 0;
+}
+
+const char *rcn_jail_home_in_a_root(const rcn_jail_plan *plan) {
+  if (plan->mode != RCN_JAIL_WORKSPACE_WRITE || plan->home.len == 0) return NULL;
+  const char *home = plan->home.items[0];
+  return rcn_jail_within_any(home, &plan->roots) ? home : NULL;
 }
 
 const char *rcn_jail_loose_link(const rcn_strlist *links, const rcn_jail_plan *plan, const rcn_strlist *temps) {
@@ -290,6 +301,24 @@ static rcn_status plan_add(rcn_strlist *list, const char *path, int must_exist) 
   return status;
 }
 
+/* Resolve a path of the home folder that is kept, and add it to the plan, once. Its last name is not followed: when
+ * that is a link, the link is what stays. */
+static rcn_status plan_add_kept(rcn_jail_plan *plan, const char *path) {
+  size_t end = strlen(path);
+  size_t name = last_component_start(path, end);
+  const char *last = path + name;
+  if (path[0] != '/' || *last == '\0' || strcmp(last, ".") == 0 || strcmp(last, "..") == 0) return RCN_E_INVAL;
+  char *above = prefix_copy(path, name), *real = NULL, *joined = NULL;
+  if (above == NULL) return RCN_E_NOMEM;
+  rcn_status status = resolve_lenient(above, &real);
+  if (status == RCN_OK) status = append_missing_tail(real, last, &joined);
+  if (status == RCN_OK) status = list_once(&plan->kept, joined);
+  free(above);
+  free(real);
+  free(joined);
+  return status;
+}
+
 /* Add a writable root. The directories of the links that led to it are kept beside it, because
  * only the launcher knows every place where the command may write. */
 static rcn_status plan_add_root(rcn_jail_plan *plan, const char *path) {
@@ -313,6 +342,17 @@ static rcn_status plan_add_resolved(rcn_jail_plan *plan, const char *path) {
   rcn_strlist_free(&links);
   free(real);
   return status;
+}
+
+/* Add a refused port, written as nothing but its decimal digits: the text goes into the profile. */
+static rcn_status plan_add_port(rcn_jail_plan *plan, const char *text) {
+  size_t len = strlen(text);
+  if (len == 0 || len > 5 || strspn(text, "0123456789") != len) return RCN_E_INVAL;
+  unsigned long port = strtoul(text, NULL, 10);
+  if (port == 0 || port > 65535) return RCN_E_INVAL;
+  char digits[8];
+  snprintf(digits, sizeof digits, "%lu", port);
+  return list_once(&plan->ports, digits);
 }
 
 /* ---- the option encoding ----------------------------------------------------------------- */
@@ -362,6 +402,10 @@ static rcn_status encode(const char *self_exe, const rcn_jail_plan *plan, const 
   for (size_t i = 0; !bad && i < plan->guarded.len; i++) bad = add_pair(out, "--ro", plan->guarded.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->hidden.len; i++) bad = add_pair(out, "--hide", plan->hidden.items[i]) != 0;
   for (size_t i = 0; !bad && i < plan->git.len; i++) bad = add_pair(out, "--git", plan->git.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->home.len; i++) bad = add_pair(out, "--home", plan->home.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->kept.len; i++) bad = add_pair(out, "--keep", plan->kept.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->ports.len; i++) bad = add_pair(out, "--no-port", plan->ports.items[i]) != 0;
+  for (size_t i = 0; !bad && i < plan->sockets.len; i++) bad = add_pair(out, "--no-socket", plan->sockets.items[i]) != 0;
   bad = bad || rcn_strlist_add(out, "--") != 0;
   for (size_t i = 0; !bad && argv[i] != NULL; i++) bad = rcn_strlist_add(out, argv[i]) != 0;
   return bad ? RCN_E_NOMEM : RCN_OK;
@@ -391,6 +435,18 @@ static rcn_status plan_from_opts(const rcn_jail_opts *opts, rcn_jail_plan *plan)
     status = plan_add(&plan->hidden, *p, 0);
   }
   if (status == RCN_OK && known.git_guard_root != NULL) status = plan_add(&plan->git, known.git_guard_root, 1);
+  if (status == RCN_OK && known.home_root != NULL) status = plan_add(&plan->home, known.home_root, 1);
+  for (const char *const *p = known.home_kept; status == RCN_OK && known.home_root != NULL && p != NULL && *p != NULL; p++) {
+    status = plan_add_kept(plan, *p);
+  }
+  for (const uint16_t *p = known.refused_ports; status == RCN_OK && p != NULL && *p != 0; p++) {
+    char digits[8];
+    snprintf(digits, sizeof digits, "%u", (unsigned)*p);
+    status = plan_add_port(plan, digits);
+  }
+  for (const char *const *p = known.refused_sockets; status == RCN_OK && p != NULL && *p != NULL; p++) {
+    status = plan_add(&plan->sockets, *p, 0);
+  }
   return status;
 }
 
@@ -403,6 +459,7 @@ static rcn_status check_enforceable(const rcn_jail_plan *plan) {
   if (plan->network == RCN_NET_DENY && !caps.net_deny) return RCN_E_UNSUPPORTED;
   if (plan->network == RCN_NET_LOOPBACK && !caps.net_loopback) return RCN_E_UNSUPPORTED;
   if (plan->hidden.len > 0 && !caps.hide_reads) return RCN_E_UNSUPPORTED;
+  if (plan->ports.len + plan->sockets.len > 0 && !caps.net_refuse) return RCN_E_UNSUPPORTED;
   return rcn_jail_os_check(plan);
 }
 
@@ -458,6 +515,14 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
     status = plan_add(&plan->hidden, value, 0);
   } else if (strcmp(name, "--git") == 0) {
     status = plan_add(&plan->git, value, 1);
+  } else if (strcmp(name, "--home") == 0) {
+    status = plan->home.len == 0 ? plan_add(&plan->home, value, 1) : RCN_E_INVAL;
+  } else if (strcmp(name, "--keep") == 0) {
+    status = plan_add_kept(plan, value);
+  } else if (strcmp(name, "--no-port") == 0) {
+    status = plan_add_port(plan, value);
+  } else if (strcmp(name, "--no-socket") == 0) {
+    status = plan_add(&plan->sockets, value, 0);
   } else {
     snprintf(why, cap, "unknown option %s", name);
     return -1;
@@ -466,7 +531,7 @@ static int launcher_option(rcn_jail_plan *plan, const char *name, const char *va
   if (status == RCN_E_NOMEM) {
     snprintf(why, cap, "out of memory");
   } else if (status == RCN_E_UNSUPPORTED) {
-    snprintf(why, cap, "more than %u %s paths", JAIL_MAX_PATHS, name);
+    snprintf(why, cap, "%s was given more than %u times", name, JAIL_MAX_PATHS);
   } else if (rcn_last_errno() == ELOOP) {
     snprintf(why, cap, "a link took the place of %s or of a folder above it", value);
   } else if (rcn_last_errno() != 0) {
@@ -526,6 +591,17 @@ static void report(const char *why) {
   }
 }
 
+rcn_status rcn_jail_signal(const char *root, int32_t signo, uint32_t *found) {
+  if (found == NULL) return RCN_E_INVAL;
+  *found = 0;
+  if (root == NULL || signo < 0) return RCN_E_INVAL;
+  char *real = NULL;
+  rcn_status status = resolve_existing(root, &real);
+  if (status == RCN_OK) status = rcn_jail_os_signal(real, signo, found);
+  free(real);
+  return status;
+}
+
 int rcn_jail_main(int argc, char **argv) {
   rcn_jail_plan plan = {0};
   char **command = NULL;
@@ -535,6 +611,7 @@ int rcn_jail_main(int argc, char **argv) {
    * which it runs without the jail in force. */
   if (launcher_parse(argc, argv, &plan, &command, why, sizeof why) == 0 &&
       rcn_jail_os_apply(&plan, why, sizeof why) == 0) {
+    rcn_jail_mark(&plan);
     execvp(command[0], command);
     snprintf(why, sizeof why, "cannot execute %s: %s", command[0], strerror(errno));
     code = EXIT_NOT_EXECUTED;
@@ -552,6 +629,7 @@ void rcn_jail_os_probe(rcn_jail_caps *caps) {
   caps->net_deny = 0;
   caps->net_loopback = 0;
   caps->hide_reads = 0;
+  caps->net_refuse = 0;
   snprintf(caps->mechanism, sizeof caps->mechanism, "none");
   snprintf(caps->detail, sizeof caps->detail, "no sandbox mechanism is implemented for this operating system");
 }

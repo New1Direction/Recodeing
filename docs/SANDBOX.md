@@ -11,7 +11,7 @@ what keeps a command in it is the virtual machine.
 
 There are three ways in:
 
-1. In the **dashboard**, open **Sandbox** in the sidebar and click **Start Sandbox**.
+1. In the **dashboard**, open **Sandbox** in the sidebar and click **Start**.
 2. In the **terminal UI**, `/sandbox start [preset] [--net]` starts one, `/sb <command>` runs a
    command in it (starting `quick`, offline, if none is running), and `/sandbox reset`,
    `/sandbox stop` and `/sandbox` (its status) do what they say.
@@ -21,9 +21,9 @@ There are three ways in:
 
 | Preset | Id | What it is | Memory | Network |
 | --- | --- | --- | --- | --- |
-| **Quick Sandbox** | `quick` | Alpine Linux, downloaded once and cached. Used when no preset, or an unknown one, is named. | 256 MiB | Off |
-| **Full Dev Box** | `full` | Debian, downloaded once and cached. | 512 MiB | Off |
-| **Instant Shell** | `minimal` | No distribution to download: `unkernel`'s own base system. | 128 MiB | Off |
+| **Small Linux** | `quick` | Alpine Linux, downloaded once and cached. Used when no preset, or an unknown one, is named. | 256 MiB | Off |
+| **Full Linux** | `full` | Debian, downloaded once and cached. | 512 MiB | Off |
+| **Bare shell** | `minimal` | No distribution to download: `unkernel`'s own base system. | 128 MiB | Off |
 
 ## What the machine sees
 

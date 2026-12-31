@@ -8,14 +8,15 @@
 //!   until it is done.
 
 use crate::closing;
+use crate::model_lists_api::{self, ModelLists};
 use crate::project_switch::RoutingSelectionState;
 use crate::routes::router;
 use crate::shared::{ThemeSelection, default_agent_run_semaphore, default_http_client};
 use crate::{
     DashboardConfig, DashboardError, Shared, automations_api, bots_api, changes_api, chatgpt_api,
-    claude_agent_api, cli_api, cloud_auth, field_api, gemini_agent_api, labs, permissions_api,
-    provider_detect, sandbox_api, session, swarm_runtime, trace_vault_api, uphill_run,
-    wallpaper_api, worktree_api,
+    claude_agent_api, cli_api, cloud_auth, debugger_api, field_api, gemini_agent_api, labs,
+    permissions_api, provider_detect, sandbox_api, session, swarm_runtime, trace_vault_api,
+    uphill_run, wallpaper_api, worktree_api,
 };
 use recode_gate::end_signals::EndSignals;
 use std::future::IntoFuture as _;
@@ -30,6 +31,8 @@ pub struct Dashboard {
     listener: TcpListener,
     state: Arc<Shared>,
     token: String,
+    /// Keeps commands from the listener while it is open.
+    record: Option<recode_ext::own_servers::Record>,
 }
 
 impl Dashboard {
@@ -58,6 +61,9 @@ impl Dashboard {
             Some(dirs) => Some(dirs.data.clone()),
             None => recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
         };
+        if let Some(data) = &data_dir {
+            crate::folder_copies::begin(data);
+        }
         let live_manager = (config.intro.mode == "live").then(|| {
             Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
@@ -87,6 +93,7 @@ impl Dashboard {
         )
         .map_err(DashboardError::Bots)?;
         let provider_detector = Arc::new(provider_detect::Detector::default());
+        let model_lists = ModelLists::for_mode(&config.intro.mode);
         let state = Arc::new(Shared {
             origin: ep.origin,
             host: ep.host,
@@ -107,6 +114,7 @@ impl Dashboard {
             effort: std::sync::Mutex::new("default".to_string()),
             last_route: std::sync::Mutex::new(None),
             files_gate: changes_api::FilesGate::default(),
+            debugger: debugger_api::Debugger::default(),
             permission_state: std::sync::Mutex::new(initial_perm),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             field_manager: Arc::new(field_api::FieldManager::default()),
@@ -118,19 +126,25 @@ impl Dashboard {
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             uphill_runs: uphill_run::UphillRuns::default(),
             dirs_override,
+            home_override: cloud_opts.home.clone(),
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+            model_lists,
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),
             http_client: default_http_client(),
             bots,
         });
+        let address = ep.listener.local_addr();
+        let port = address.map_err(DashboardError::Listener)?.port();
+        let record = state.note_server(port)?;
         labs::open_saved_runs(&state);
         Ok(Self {
             listener: ep.listener,
             state,
             token,
+            record,
         })
     }
 
@@ -145,6 +159,7 @@ impl Dashboard {
 
     /// Serve until interrupted.
     pub async fn serve(self) -> Result<(), DashboardError> {
+        let _record = self.record;
         let state = self.state;
         let sched_state = state.clone();
         let scheduler_task = tokio::spawn(async move {
@@ -154,12 +169,15 @@ impl Dashboard {
                 ticker.tick().await;
                 automations_api::tick_due_automations(&sched_state).await;
                 trace_vault_api::tick_due_export(&sched_state).await;
+                drop(debugger_api::tidy_when_due(&sched_state));
             }
         });
         let bots_thread = match state.bots.as_ref() {
             Some(bots) => Some(bots.spawn_controller().map_err(DashboardError::Listener)?),
             None => None,
         };
+        // The address is open: the models are asked for beside the first page.
+        model_lists_api::ask_when_due(&state);
         let app = router(state.clone());
         let ends = EndSignals::listen().map_err(DashboardError::Listener)?;
         let (stop_taking, no_more) = tokio::sync::oneshot::channel::<()>();

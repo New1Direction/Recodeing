@@ -86,8 +86,6 @@ static CHANGES_PANEL_JS: CachedAsset =
     CachedAsset::new("changes-panel.js", include_bytes!("../ui/changes-panel.js"));
 static RUN_CHOICES_JS: CachedAsset =
     CachedAsset::new("run-choices.js", include_bytes!("../ui/run-choices.js"));
-static FILE_TOUR_JS: CachedAsset =
-    CachedAsset::new("file-tour.js", include_bytes!("../ui/file-tour.js"));
 static APP_CREATOR_JS: CachedAsset =
     CachedAsset::new("app-creator.js", include_bytes!("../ui/app-creator.js"));
 static WORK_RECEIPT_JS: CachedAsset =
@@ -162,7 +160,6 @@ pub(crate) fn routes() -> Router<Arc<Shared>> {
         .route("/change-review.js", get(change_review_js))
         .route("/changes-panel.js", get(changes_panel_js))
         .route("/run-choices.js", get(run_choices_js))
-        .route("/file-tour.js", get(file_tour_js))
         .route("/app-creator.js", get(app_creator_js))
         .route("/work-receipt.js", get(work_receipt_js))
         .route("/live-steer.js", get(live_steer_js))
@@ -285,10 +282,6 @@ async fn preview_origin_js(State(state): State<Arc<Shared>>, headers: HeaderMap)
 
 async fn ship_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &SHIP_JS)
-}
-
-async fn file_tour_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(&headers, &state, JS, &FILE_TOUR_JS)
 }
 
 async fn app_creator_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

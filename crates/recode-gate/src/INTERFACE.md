@@ -83,6 +83,11 @@ rule waives it, unless every program on its command line is covered by an "alway
 unconfined. When nobody can be asked the call is blocked (`approval_unavailable`) with a message
 that tells the model to send it again without the request.
 
+`GateRequest::offers_network(true)` adds "allow the network in this folder" to that question. Only
+the caller knows whether the network is off and whether such an answer would count, so the gate
+offers it only when told to. `Gate::may_leave_sandbox(tool, facts, root)` says whether the person
+already let this command out, so a caller can keep any other command inside without a question.
+
 | Mode | Behavior |
 | --- | --- |
 | `ask` | Asks about every tool whose effect is not `read_only`, every non-builtin tool, plus everything `workspace` asks about. |
@@ -97,9 +102,10 @@ Records (`GateRecord { event, outcome, code, message, data }`, serde): `workspac
 
 ## Asking and remembering
 
-`AskTicket { question, reasons: Vec<AskReason>, tool, call_id, input, modified_by, command, offers_tool, outside_sandbox_program }`
+`AskTicket { question, reasons: Vec<AskReason>, tool, call_id, input, modified_by, command, offers_tool, outside_sandbox_program, offers_network }`
 
-Options in the question, in order: `OPTION_ALLOW_ONCE`; `OPTION_ALLOW_COMMAND` (only when the
+Options in the question, in order: `OPTION_ALLOW_ONCE`; `OPTION_ALLOW_NETWORK` (only for a call
+that asks to leave the sandbox, when the caller offers it); `OPTION_ALLOW_COMMAND` (only when the
 call has a command); `option_allow_tool(tool)` (only when the mode is the sole reason);
 `option_allow_outside_sandbox(program)` (only for a call that asks to leave the sandbox and
 names one plain program; `outside_sandbox_option_program` reads the program back);
@@ -111,9 +117,12 @@ line breaks and other control characters are written out as `\n`, `\u{1b}`, and 
 code spans that their own backticks cannot close. `AskReason.text` is one line too. A file name
 or an argument cannot add lines of its own to the question.
 
-`Gate::resolve(&AskTicket, &Answer) -> Resolution { decision, record, remembered_outside_sandbox }`.
+`Gate::resolve(&AskTicket, &Answer) -> Resolution { decision, record, remembered_outside_sandbox, network_in_folder }`.
 Sync. `remembered_outside_sandbox` names the program the person chose to always allow outside
-the sandbox, for the caller to save; the gate keeps it for its own lifetime only. Accepts the
+the sandbox, for the caller to save; the gate keeps it for its own lifetime only.
+`network_in_folder` means that the call runs in the sandbox with the network on, although the
+decision is `Allow` and the call asked to leave; running it there and keeping the answer is the
+caller's job, and the gate remembers nothing. Accepts the
 option text or `yes/y/ok/allow/approve`. `Dismissed` is `denied`; `Unavailable` is
 `approval_unavailable`.
 

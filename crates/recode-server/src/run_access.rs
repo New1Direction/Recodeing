@@ -36,7 +36,7 @@ impl Access {
     fn in_force(state: &Shared) -> Self {
         let chosen = state.permission_state.lock();
         let chosen = chosen.unwrap_or_else(PoisonError::into_inner);
-        // The dashboard starts without the sandbox in Full Access only, so a safer level brings it back, as it does
+        // The dashboard starts without the sandbox in Full access only, so a safer level brings it back, as it does
         // for the chat (`session_args`).
         let booth = match (chosen.gate_mode.as_str(), state.config.intro.booth.as_str()) {
             ("free", booth) => booth,

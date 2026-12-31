@@ -129,7 +129,7 @@ async fn text_only() {
                 cache_read: Some(0),
                 cache_write: Some(0),
                 reasoning: None,
-                web_searches: None,
+                ..Usage::default()
             }
         })
     );
@@ -145,7 +145,7 @@ async fn text_only() {
             cache_read: Some(0),
             cache_write: Some(0),
             reasoning: None,
-            web_searches: None,
+            ..Usage::default()
         }
     );
     assert_eq!(
@@ -246,7 +246,7 @@ async fn thinking_with_signatures_and_redacted_thinking() {
             cache_read: Some(40960),
             cache_write: Some(2051),
             reasoning: Some(120),
-            web_searches: None,
+            ..Usage::default()
         }
     );
     assert_eq!(completion.usage.context_tokens(), Some(12 + 40960 + 2051));

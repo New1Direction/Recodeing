@@ -360,3 +360,64 @@ fn missed_text_names_snapshot_file_and_size_limits() {
     assert!(text.contains("16 MB"), "{text}");
     assert!(text.contains("512 KB"), "{text}");
 }
+
+/// The names in a folder.
+fn names(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).unwrap().flatten();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Most disks of a Mac find `README.md` by this name too. Elsewhere it is a new file.
+#[test]
+fn a_file_that_is_named_in_another_spelling_goes_back() {
+    for is_a_turn in [true, false] {
+        let (_tmp, project, undo) = place();
+        fs::write(project.join("README.md"), "before").unwrap();
+        let mut guard = match is_a_turn {
+            true => TurnUndoGuard::capture(&project, &undo, "say it better"),
+            false => TurnUndoGuard::of_files(&project, &undo, "a branch", &["readme.md".into()]),
+        };
+        guard.capture_before_edit("readme.md");
+        fs::write(project.join("readme.md"), "after").unwrap();
+        drop(guard);
+        let is = names(&project);
+        undo_with_base(&project, &undo, None).unwrap();
+        assert_eq!(names(&project), ["README.md"]);
+        let text = || fs::read_to_string(project.join("README.md")).unwrap();
+        assert_eq!(text(), "before");
+        redo_with_base(&project, &undo).unwrap();
+        assert_eq!(names(&project), is);
+        let now = fs::read_to_string(project.join("readme.md")).unwrap();
+        assert_eq!(now, "after");
+    }
+}
+
+#[test]
+fn a_folder_with_another_spelling_gets_its_own_back() {
+    let (_tmp, project, undo) = place();
+    fs::create_dir(project.join("src")).unwrap();
+    fs::write(project.join("src/lib.rs"), "before").unwrap();
+    let files = ["Src/lib.rs", "src/lib.rs"].map(PathBuf::from);
+    let guard = TurnUndoGuard::of_files(&project, &undo, "a branch", &files);
+    fs::rename(project.join("src"), project.join("Src")).unwrap();
+    fs::write(project.join("Src/lib.rs"), "after").unwrap();
+    drop(guard);
+    // Where a disk tells the two names apart, a folder without files is left behind.
+    let is_one = project.join("SRC").exists();
+    let text = |folder: &str| fs::read_to_string(project.join(folder).join("lib.rs")).ok();
+    let proves = |name: &str, other: &str, content: &str| {
+        assert_eq!(text(name).as_deref(), Some(content));
+        match is_one {
+            true => assert_eq!(names(&project), [name]),
+            false => assert_eq!(text(other), None),
+        }
+    };
+    undo_with_base(&project, &undo, None).unwrap();
+    proves("src", "Src", "before");
+    redo_with_base(&project, &undo).unwrap();
+    proves("Src", "src", "after");
+}

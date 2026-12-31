@@ -2,10 +2,11 @@
 
 use super::disk::{self, Disk};
 use super::place::{Places, is_as_known};
+use super::spelling;
 use super::store::{Contents, Store};
 use super::{Change, Plan, SnapshotError};
 use std::fmt::{Display, Formatter};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How many files a message names. It counts the others.
 pub(in crate::changes_api) const MOST_NAMES: usize = 10;
@@ -56,16 +57,71 @@ pub(in crate::changes_api) fn unchanged(store: &Store, plan: &Plan) -> Result<()
 /// which that did not work.
 pub(in crate::changes_api) async fn go(store: &Store, plan: &Plan) -> Result<(), SnapshotError> {
     let mut places = Places::new(store.project(), plan);
-    let mut done = Vec::new();
-    let Err(cause) = carry_out(store, &plan.steps, &mut places, &mut done).await else {
+    let (mut done, mut named) = (Vec::new(), Vec::new());
+    let went = carry_out(store, &plan.steps, &mut places, &mut done).await;
+    let went = went.and_then(|()| spelling::give(store.project(), &plan.names, &mut named));
+    let Err(cause) = went else {
         return Ok(());
     };
     let cause = Box::new(cause);
-    let left = put_back(store, &done, &mut places).await;
+    let mut not_named = NotBack::default();
+    spelling::give_back(store.project(), &named, &mut not_named);
+    let mut left = put_back(store, &done, &mut places).await;
+    left.0.extend(not_named.0);
     Err(match left.0.is_empty() {
         true => SnapshotError::PutBack(cause),
         false => SnapshotError::HalfWay(cause, left),
     })
+}
+
+/// Write the files of a plan that has nothing else into a folder that nobody else knows of, to places where nothing is. That
+/// is much faster than [`go`] with many files. When one fails, the folder is empty.
+pub(in crate::changes_api) async fn fill(store: &Store, plan: &Plan) -> Result<(), SnapshotError> {
+    let mut places = Places::new(store.project(), plan);
+    let filled = fill_all(store, &plan.steps, &mut places).await;
+    if filled.is_err() {
+        empty(store.project());
+    }
+    filled
+}
+
+async fn fill_all(
+    store: &Store,
+    steps: &[Change],
+    places: &mut Places<'_>,
+) -> Result<(), SnapshotError> {
+    let mut contents = contents_for(store, steps).await?;
+    for step in steps {
+        places.fill(step, &mut contents)?;
+        tokio::task::yield_now().await;
+    }
+    closed(places)
+}
+
+/// Remove everything in `folder`.
+fn empty(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let place = entry.path();
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let gone = match is_folder {
+            true => std::fs::remove_dir_all(&place),
+            false => std::fs::remove_file(&place),
+        };
+        if let Err(error) = gone {
+            tracing::warn!(%error, "a file that was written half way stays");
+        }
+    }
+}
+
+/// Give the folders that were made their permission bits.
+fn closed(places: &Places<'_>) -> Result<(), SnapshotError> {
+    match &places.close_folders()[..] {
+        [] => Ok(()),
+        open => Err(SnapshotError::Files(format!(
+            "the permission bits of {} could not be set",
+            names(open)
+        ))),
+    }
 }
 
 /// Take `steps` one after another and stop at the first that fails, which changed nothing. Those that
@@ -88,13 +144,7 @@ async fn carry_out(
         // Many files take a while, and the dashboard has more to do.
         tokio::task::yield_now().await;
     }
-    match &places.close_folders()[..] {
-        [] => Ok(()),
-        open => Err(SnapshotError::Files(format!(
-            "the permission bits of {} could not be set",
-            names(open)
-        ))),
-    }
+    closed(places)
 }
 
 async fn contents_for(store: &Store, steps: &[Change]) -> Result<Contents, SnapshotError> {

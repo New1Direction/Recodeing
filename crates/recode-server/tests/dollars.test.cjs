@@ -64,9 +64,9 @@ test("no page script writes an amount of its own", () => {
   assert.deepEqual(found, []);
 });
 
-test("a small cost is not shown as nothing on the home page, in Walk Away and on the bots' page", () => {
+test("a small cost is not shown as nothing on the home page and in Background runs", () => {
   const drawer = require("../ui/walkaway-drawer.js");
-  assert.equal(drawer.formatFuseHeader({ spent_micro_usd: 9000, cap_micro_usd: 2_005_000 }), "$0.0090 / $2.005 HARD CAP");
+  assert.equal(drawer.formatFuseHeader({ spent_micro_usd: 9000, cap_micro_usd: 2_005_000 }), "$0.0090 of $2.005");
   const document = { readyState: "loading", addEventListener() {}, getElementById: () => null };
   const page = vm.createContext({ document, location: { hostname: "127.0.0.1", protocol: "http:" } });
   for (const name of ["dollars.js", "rebot-home.js"]) vm.runInContext(ui(name), page, { filename: name });

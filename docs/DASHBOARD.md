@@ -1,6 +1,6 @@
 # Live dashboard, Mac app, and editor launchers
 
-The dashboard (`recode dashboard`) and the **Recodeing** Mac app (`Recodeing.app` / `recode open`) provide the full local graphical workspace on `127.0.0.1`. Alongside single-agent chat conversations (with questions, approvals, worktree threads, inline/code-block copy controls, and receipts), it includes **Multi-Agent Swarms** (`/swarm`), **Bots**, **Pressings**, **Files** IDE, **Browser** (Field), **Climb** (Uphill score targets), **12 Looks**, and **24 live wallpapers**. Heavy panels such as **Swarms**, **Pressings**, and **Climb** lazy-load on first use to keep startup fast.
+The dashboard (`recode dashboard`) and the **Recodeing** Mac app (`Recodeing.app` / `recode open`) provide the full local graphical workspace on `127.0.0.1`. Alongside single-agent chat conversations (with questions, approvals, worktree threads, inline/code-block copy controls, and receipts), it includes **Multi-Agent Swarms** (`/swarm`), **Bots**, **Pressings**, **Files** IDE, **Browser** (Field), **Project scores** (Uphill score targets), **12 Looks**, and **24 live wallpapers**. Heavy panels such as **Swarms**, **Pressings**, and **Project scores** lazy-load on first use to keep startup fast.
 
 ![The Recodeing dashboard showing the workspace sidebar, looks/wallpaper surface, and structured turn view.](assets/live-dashboard.png)
 
@@ -60,6 +60,41 @@ are connected.
 The lockbox is `~/.local/share/recode/secrets.json`, mode `0600`. A key set in the environment
 wins over a stored one. The panel shows a key only in masked form. Disconnecting removes the
 stored key or sign-in.
+
+### Which models are offered
+
+The lists of models follow what your accounts offer now. You do not have to connect an account again
+to get a new model. The terminal's `/model` has the same list.
+
+| When | What is asked |
+| --- | --- |
+| The dashboard or the terminal has started | Every connected account, in the background |
+| The page reads the lists, or `/model` is opened, ten minutes or more after that | The same. What is known is shown at once, and the open list changes in place |
+| An account was connected, or a key saved | That account |
+| **Refresh** in the Models panel (`POST /api/models/refresh`) | Every connected account. The answer waits up to 35 seconds for them |
+
+Each account is asked at the address that its requests go to, with its own key or sign-in: a key for
+`GET /v1/models` or the same of its provider, a ChatGPT plan with its sign-in, and a Claude plan by
+starting `claude` for a moment, which costs no tokens. No other server is asked. The panel says when that
+was, and why it failed if it did; the list before it stays. `GET /api/providers` has the same for each
+account in `list`: `asked_at` and `answered_at` in seconds since 1970, `asking`, and `problem`.
+
+First come the models that Recodeing knows to be good, then the others that the account lists, newest
+first. A model has one row, whatever it is called. A list of twelve or more has a search box, and in the
+terminal typing searches.
+
+**Limits**
+
+- `RECODE_NO_MODEL_CHECK=1` turns the asking off, but not **Refresh**. A dashboard with `--demo` or
+  `--mock` never asks.
+- OpenAI lists models that cannot hold a conversation, such as those for speech and pictures, without
+  saying so. They are left out by their names, so a new kind can slip through until its name is known here.
+  From OpenRouter only the models that can use tools are listed.
+- Only Anthropic says when a model was shut down. A name that another provider no longer has goes from
+  Recodeing's own rows with a new version.
+- A Gemini plan's program does not name its models. Its list is the one that comes with Recodeing.
+- The lists are saved in `model-lists.json` in the cache folder, without keys. A price in it, which
+  OpenRouter gave, counts for a spend limit when Recodeing has none for that model.
 
 There is no field for a Claude subscription token. Anthropic does not allow those tokens in
 other tools, so the panel stores what you paste for Claude as an API key. A token already in
@@ -137,9 +172,9 @@ rejoins the running chat. Open the same checkout as the project and the agent ca
 page you are using, and you see each change on ⌘R. A **Live UI** pill in the top bar says the
 mode is on, and the terminal or the app's log names the folder.
 
-To change a value yourself, ⌥-click the part of the page: **Pick and Set** lists the rules that
+To change a value yourself, ⌥-click the part of the page: **Restyle one part of the page** lists the rules that
 style it with file and line, and **Save** writes your values into that rule in the folder's
-file. See [Pick and Set](MATERIALS.md#pick-and-set).
+file. See [Restyle one part of the page](MATERIALS.md#restyle-one-part-of-the-page).
 
 The page's main script is written in parts, the files in the `dashboard` folder there. The page gets them as one
 `/dashboard.js`, joined in the order of their names, so an error in the browser counts its lines over all of them.
@@ -308,10 +343,10 @@ Verified with `crates/recode-server/src/changes_api/checkpoint_tests/programs.rs
 
 ### Checkpoints
 
-`/checkpoint [note]`, or **Checkpoint** in **Changes**, saves the project's files as they are, byte for
-byte: the ones Git tracks and the new ones. `/rewind` puts the files of the chosen checkpoint back, with
-the permission bits they had then: a file you made readable for everyone since is private again, and so is
-a private folder that was deleted since. Neither changes your repository: what is staged, its commits and
+`/checkpoint [note]`, or **Save a checkpoint** on the page **Checkpoints** of **Changes**, saves the project's
+files as they are, byte for byte: the ones Git tracks and the new ones. **Go back to it** at a checkpoint puts
+its files back, and `/rewind` those of the newest one, with the permission bits they had then: a file you made
+readable for everyone since is private again, and so is a private folder that was deleted since. Neither changes your repository: what is staged, its commits and
 its objects stay as they are.
 
 **A rewind can be undone.** Before it writes anything, it saves every file it is about to change, ignored
@@ -355,7 +390,8 @@ undo a rewind.
 
 Limits:
 
-- It needs a Git repository. A commit is not needed.
+- A commit is not needed, nor is a repository: see
+  [folders without one](#any-folder-with-or-without-a-repository) for how much of such a folder is saved.
 - New files that look private (`.env`, keys), are over 8 MiB or go past 64 MiB together are not in a
   checkpoint; the message counts them. Files Git ignores and does not track are not in it either, and are
   not counted. Repositories inside the project, submodules too, are not saved.
@@ -393,17 +429,20 @@ matters. A full disk, and a disk on which files cannot change places, are only i
 
 ### Take back a file, a hunk or a line
 
-**Revert**, **Revert hunk** and **Undo** at a line in **Changes** take back what they stand beside, and
-**Delete** removes a new file. **Stage hunk** puts one hunk into Git's index.
+**Revert** in **Changes** takes back what it stands beside: the whole file at its name, one group of lines (a
+hunk) at the line above it, and one line at the line you point at. **Delete** removes a new file and **Bring
+back** restores a deleted one. **Stage** puts one group of lines into Git's index.
 
 **Only what you see is changed.** Each request says which state of the file the page shows. If you, an editor
 or the agent changed the file since, or it was committed or staged, nothing is done, and the list is drawn
 again. So is one that changes at the very moment it is written: it is written with the same care as in a
 [rewind](#checkpoints). A page that was open since before an update has to be reloaded once.
 
-**It can be undone.** The file is copied first, and the message says which checkpoint has the copy: `Before
-reverting src/main.rs`. Going back to that one touches no other file. When no copy can be made, nothing is
-done. That is so for a new file over 8 MiB, and for one that cannot be read.
+**It can be undone.** The message that says it is done has an **Undo** button. The file is copied first, into a
+checkpoint named after it, `Before reverting src/main.rs`, which stays on the page **Checkpoints** and touches no
+other file when you go back to it. When no copy can be made, nothing is done. That is so for a new file over
+8 MiB, and for one that cannot be read. In a folder without a repository the revert is a turn of its own, and
+**Undo** takes back that one, whatever the agent did after it.
 
 **Lines end as they do in the file**, and its other bytes stay as they are, also when it is not UTF-8. When a
 part of the changes does not fit the file line by line, as in a file in UTF-16, it is refused and you can
@@ -420,14 +459,15 @@ Limits:
 - A new file goes together with the folders that this leaves empty. They come back with the copy.
 - When Git converts the line ends of a file and only those changed, the page does not show it, and a request
   is not refused because of it.
-- Only the first 40 changed files are listed, so only they can be reverted here.
+- Up to 500 changed files are listed, so only they can be reverted here. The list says how many more there are.
 - When the project is a folder of a larger repository, only the files in that folder are listed and can be
   reverted or staged. The panel says how many others have changed, as a commit takes them along.
-- The in-browser build keeps no copy and does not look whether the file changed. The message there says that
-  it cannot be undone.
+- The in-browser build has its copies in the page's memory, and does not look whether the file changed since the
+  page showed it.
 
 Verified with `crates/recode-server/src/changes_api/checkpoint_tests/reverts.rs`, the tests in
-`crates/recode-server/src/changes_api/part.rs`, and `crates/recode-server/tests/reverts.test.cjs`.
+`crates/recode-server/src/changes_api/part.rs`, and `reverts.test.cjs`, `changes-view.test.cjs` and
+`browser-version.test.cjs` in `crates/recode-server/tests/`.
 
 ### Keep a variant of a bake-off
 
@@ -444,7 +484,8 @@ finished, what was written is put back.
 
 It waits for a rewind that is under way, and it is refused while the agent works. A variant can be kept only
 in the project that the bake-off was started in. The dialog shows the newest bake-off of the open project.
-A folder that is a part of a larger repository gets no bake-off; open the folder of that repository.
+A folder that is a part of a larger repository gets no bake-off; open the folder of that repository. A
+folder without a repository gets [none for now](#any-folder-with-or-without-a-repository) either.
 
 Limits:
 
@@ -458,20 +499,89 @@ Limits:
 Verified with `crates/recode-server/src/changes_api/checkpoint_tests/winners.rs` and
 `crates/recode-server/tests/bakeoff.test.cjs`.
 
+### Any folder, with or without a repository
+
+You can open any folder: an empty one, one without a Git repository, a folder inside a larger repository, one
+that you can only read, and your home folder. Recodeing puts no `.git` into a folder, except when you commit with **Ship**.
+
+**Changes** lists the files that agents changed in a folder without a repository, each compared with how it
+was before an agent first changed it. You can take back a file, a hunk or a line. **Keep changes** makes the
+files as they are now the new start. There is no commit, push or pull request. For this, Recodeing looks at the files
+that agents changed and at no others, so the size of the folder does not matter, and it starts no other program.
+
+**Checkpoints** are kept in Recodeing's data folder, as for any project.
+
+**One agent at a time** should work beside your chat, in the folder itself: a thread, or a swarm worker that works in the
+project itself. Nothing holds a second one back, and all of them change the same files. What needs a copy of the project for each agent is refused with a message for now, and leaves nothing in
+the folder: threads and swarm workers with a copy of their own, bake-offs, Walk Away runs and `recode --worktree-task`.
+They work in a project with Git that has a commit. The branches of the [Thread Debugger](DEBUGGER.md) do work here. Each
+has a copy in Recodeing's data folder, and what you bring in from one is in **Changes** and can be undone.
+
+**Your home folder** works too, and one line says what that means: agents can reach everything in it that is
+not [protected](SAFETY.md#when-the-project-is-your-home-folder). A folder in it is safer. Nothing looks through a home
+folder. File lists and searches cover the files directly in it and say so.
+
+Limits:
+
+- **Changes** cannot show how a file was that is over 512 KiB, is a link, or was one of too many that changed at once
+  (over 1,500 files or 16 MiB in one turn). The panel names such files. In a home folder it also cannot tell what
+  commands changed, and says that. Your own edits of a file that an agent changed are part of what is shown.
+- A checkpoint is of at most 10,000 files and 256 MiB together. For a larger folder, and for a home folder,
+  there is none, and the message says which limit it is.
+- Files over 8 MiB, and files that look private (`.env`, keys), are in no checkpoint, and Recodeing says how
+  many it left out. Neither is what a program can make again: `node_modules`, `target`, `.venv`, `dist` and folders like
+  them, and what a `.gitignore` in the folder names. Of a repository inside the folder, the files are in it and the
+  history is not.
+- Checkpoints are made with the program Git. On a Mac without Apple's developer tools Recodeing does
+  not start it, because macOS would only offer to install them, and says that there can be none. **Changes** and undo work.
+- When you make a repository in the folder yourself, that one counts from then on.
+
+Verified with `crates/recode-server/tests/any_folder_http.rs`, `crates/recode-server/tests/changes-without-git.test.cjs`,
+`crates/recode-server/tests/threads.test.cjs` and `crates/recode/tests/limits_cli.rs`, on macOS and Linux as far as each of
+them runs there.
+
 ### Review and tidy the changes
 
-**Changes** lists files in review order: code first, then tests, docs, settings and build files,
-and generated or lock files last, with headings when there is more than one kind. Within a
-group, the file with the most changed lines comes first. The view opens on the top file until
-you pick another. The team (swarm) diff uses the same order.
+**Changes** opens at the right edge of the page and has four pages.
+
+- **Files** has the list on the left and the lines of one file on the right. The files stand in review order:
+  code first, then tests, docs, settings and build files, pictures and papers, and generated or lock files last,
+  with headings when there is more than one kind. Within a group, the file with the most changed lines comes
+  first. The first one is open until you pick another, with a press or with the arrow keys. In a line that
+  changed, the words that differ are marked. A long change is drawn in parts, and one that is longer than the
+  first 1,000 lines says so and has a button for the rest.
+- **Step by step** shows the same changes one file at a time, in the order in which they build on each other, also
+  for commits that you name, such as `HEAD~3..HEAD`. **Summarize** asks your model for a few sentences about them.
+  **Open in editor** opens the file in Cursor, Zed or VS Code, at the first line that changed. Where none of them is
+  found, the file opens in **Files**.
+- **Problems** looks for known patterns in the lines that were added: a key or a password, text that is run as
+  code, what can stop the whole program, and leftovers such as `TODO`. No model is asked. A problem can be sent to
+  the agent. `/review [file]` opens this page.
+- **Checkpoints** is described [above](#checkpoints).
+
+**Comments.** A press on the number of a line opens a field for a comment. Comments stand under their lines until
+**Send to the chat** sends all of them to the agent as one message. **Quote in chat** puts one line into the
+message box instead.
+
+The Board and a shared room show changes in the same way. On the Board a comment is saved with its task. The diff of
+a team (swarm) is plain text, with the files in the same order.
 
 **Tidy into commits** asks the agent, as a normal task in the chat, to split your uncommitted
 changes into a few clean commits with clear messages. It is told not to edit files, push, or
 rewrite existing commits, and to show the new commits when done.
 
-Limits: the order is a rule of thumb from file names and sizes, not an understanding of the
-change. Tidy runs under your permission mode like any task; the instructions are a request to
-the model, not a guarantee, so check `git log` afterwards. It works on uncommitted changes only.
+Limits:
+
+- The order is a rule of thumb from file names and sizes, not an understanding of the change.
+- Changes are shown one below the other, not side by side.
+- Comments that were not sent are in the page only, and are gone when you load it again.
+- **Problems** knows a short list of patterns and stops at 24 of them. That it found none does not say that the
+  change is right.
+- Tidy runs under your permission mode like any task; the instructions are a request to the model, not a
+  guarantee, so check `git log` afterwards. It works on uncommitted changes only.
+
+Verified with `changes-view.test.cjs`, `changes-tabs.test.cjs`, `diff-view.test.cjs`, `screens.test.cjs` and
+`shared-room.test.cjs` in `crates/recode-server/tests/`.
 
 ### How a turn reads in the chat
 
@@ -679,7 +789,13 @@ The left rail and chat workspace now expose several workflow controls:
 - **Memory Search (`/recall <query>`)**: Searches local projected Markdown transcripts with literal or regex matching across the current project or all workspaces, showing exact `take#seq` pointers with one-click **Open**.
 - **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).
 - **Effort and Keep rolling**: the effort pill beside the mode opens a menu: **Auto** (no effort is sent, so the connection's default applies), Low, Medium, High, Extra high and Max. **Keep rolling** next to it takes a check command and a time limit; the chat's agent then works until the check passes (see [Keep rolling](REFERENCE.md#keep-rolling-until-a-check-passes)). Either change restarts the chat's agent with `--effort` or `--until`, and it resumes the take; neither can change while a turn runs. `GET /api/orchestrator` reports both. Limits: they last until the dashboard stops; nothing saves them.
-- **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full Access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints), **Unplugged** (`--unplugged`, see [UNPLUGGED.md](UNPLUGGED.md); while on, the pill says `· Unplugged`, an Unplugged chip sits next to the effort pill and the latest meter line shows above the message box) and **Block `git push`** toggles.
+- **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints), **Unplugged** (`--unplugged`, see [UNPLUGGED.md](UNPLUGGED.md); while on, the pill says `· Unplugged`, an Unplugged chip sits next to the effort pill and the latest meter line shows above the message box) and **Block `git push`** toggles.
+
+## What an agent did, step by step
+
+`⌘J` (`Ctrl+J` on Linux) opens the **debugger** above a chat: every step with its time, its cost and what the
+model was given, what went wrong first, and the way back to an earlier step. From there up to 30 agents can go on in
+other ways, each in a copy of the project of its own. See [Thread Debugger](DEBUGGER.md).
 
 ## Forking a conversation
 
@@ -696,8 +812,9 @@ original stays as it is in **History**, and you can open it and go on in it at a
 Limits:
 
 - **The files are not copied.** Both conversations work in the same project folder, and it stays as it
-  is now, also when you fork from an earlier reply. To try something with files of its own, use a
-  [Walk Away race](STUDIO_AND_CLOUD.md) or a worktree.
+  is now, also when you fork from an earlier reply. To try something with files of its own, as they were
+  then or as they are now, fork [in the debugger](DEBUGGER.md#go-on-in-other-ways). A
+  [Walk Away race](STUDIO_AND_CLOUD.md) or a worktree has files of its own too.
 - You cannot fork while the chat's agent works, because the copy takes the place of the original and the turn
   would be cut off. Wait for it or stop it.
 - A turn that was cut off while its tools ran cannot be the end of a copy. Fork from an earlier reply.
@@ -705,12 +822,12 @@ Limits:
   fork. A fork does not give the money back.
 - The demo saves nothing, so there a fork starts from an excerpt of the page's text.
 
-## Climb: the project's scores
+## Project scores
 
-**Climb: Project Scores** in the command palette shows the open project's
+**Project scores** in the command palette shows the open project's
 [Uphill](https://github.com/wevm/uphill) scores: each metric's value against the target you set.
-You type exact targets, run Uphill or one category, and **Climb this** puts one opportunity, with
-its numbers and rule, in the message box for you to send. See [Uphill and Climb](UPHILL.md), which
+You type exact targets, run Uphill or one category, and **Improve this** puts one opportunity, with
+its numbers and rule, in the message box for you to send. See [Uphill](UPHILL.md), which
 also lists its limits.
 
 ## Pressings: pages agents publish
@@ -783,14 +900,13 @@ is set, because a browser sends cookies to every other server on `127.0.0.1`. `r
 hands the browser a private file that forwards to the link, so the secret is not in any
 process's arguments. The demo serves one browser connection at a time. The link itself stays valid
 until the command exits: do not share it or publish the launching terminal's output. The
-dashboard will not switch its workspace to the filesystem root, your home directory, or a folder
-that contains it. These measures reduce accidental
+dashboard opens [any folder](#any-folder-with-or-without-a-repository). These measures reduce accidental
 cross-site access; they do not protect against malicious software or browser extensions running
 as the same user. Do not expose or proxy the listener to a network.
 
 ### What runs commands, and when
 
-| Path | Guarded · Ask | Full Access |
+| Path | Guarded · Ask | Full access |
 | --- | --- | --- |
 | Agent tool calls | The agent asks before changes. | Allowed. |
 | Commands the agent runs | In the sandbox the dashboard was started with (on by default, network off). A command can ask to leave it, and you answer in the chat. | No sandbox: commands run with your ordinary permissions and the network. Applies from the next message. |
@@ -823,7 +939,7 @@ When an E2E verification command (`playwright`, `cypress`, `maestro`, `vitest`, 
 under `.recode/captures/`) produces recordings or failure screenshots, the page surfaces an
 evidence card directly in the chat timeline. Video cards support HTTP `Range` scrubbing
 (`206 Partial Content`), playback speed controls (`0.5×`, `1×`, `2×`), single-frame stepping
-(`◀ Frame` / `Frame ▶`), and **Grab frame to chat**, which snapshots the current decoded `<video>`
+(**Frame back**, **Frame on**), and **Add this frame to the message**, which snapshots the current decoded `<video>`
 frame as a PNG attachment in the composer.
 
 **Limits:** Only plain project-relative paths without symbolic links and outside protected
@@ -837,16 +953,16 @@ during live sessions only.
 
 ### Studio Hub, remote agents, Multiplayer Rooms, and App Builder
 
-The top bar groups advanced creation, review, cloud, and shipping tools under the **✦ Studio**
-popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **⚡ Bake-Off**,
-**☁️ Remote agents**, **👥 Share**) visible whenever a feature is active:
+The top bar groups advanced creation, review, cloud, and shipping tools under **More**
+(and **`⌘K`**) while keeping active status badges (standing checks, bake-offs, remote agents and
+shared rooms) visible whenever a feature is active:
 
-- **✨ New App & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
+- **New app & Built-In Full-Stack Store (`/api/apps/*`, `/recode-app-sdk.js`):** Scaffolds a
   runnable application in `~/RecodeingApps/<slug>` without requiring an existing Git repository,
-  opens a live split preview with **🎯 Tap to Edit** and closed-loop runtime error capture
+  opens a live split preview with **Change a part** and closed-loop runtime error capture
   (`/api/telemetry/runtime`), and provides zero-setup per-app JSON collections, key-value state and
   live Server-Sent Events sync, stored in Recodeing's data folder (`app-dbs/<name>.json`, `0600`).
-- **📸 Screen Snap & 🌐 URL Blueprint Cloner (`/api/intake/*`):** Captures an interactive macOS
+- **Draw on a screenshot & Take the look of a page (`/api/intake/*`):** Captures an interactive macOS
   screen region (`screencapture -i`) or fetches a public `http`/`https` page's structural design
   tokens (colors, fonts, headings, landmarks) into an HTML5 annotation canvas before attaching the
   annotated image and brief to the composer.
@@ -864,19 +980,19 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 - **👥 Live Multiplayer Rooms (`/shared/{token}`, `/api/multiplayer/*`):** Shares a live read-only
   or comment-enabled room with instant presence, SSE timeline updates, file-line review notes, and
   1-click handoff or revocation.
-- **📱 QR Phone Pairing (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
+- **Connect a phone (`/api/phone-pair/*`):** Generates a local ISO 18004 SVG QR code
   for a single-use 5-minute pairing ticket over Tailscale MagicDNS or the same Wi-Fi LAN without
   exposing the dashboard's loopback bearer token. Scanning opens **Pocket Remote** (`/mobile`) with
   an `HttpOnly` device session cookie (`recode_phone_session`) for live workspace status, physical
-  phone `/app-preview/` testing, 1-tap Behavioral Pins checks, and prompt dispatch to Mac Chat or
+  phone `/app-preview/` testing, the standing checks, and tasks for the chat on the computer or
   background remote agents, with 1-click per-device revocation or full bridge shutdown.
-- **📚 External-Repo Librarian (`/api/librarian/*`) & 🗺️ Commit-Range File Tour (`/api/tour`):**
+- **📚 External-Repo Librarian (`/api/librarian/*`) & Step by step (`/api/tour`):**
   Clones upstream public repositories with `--filter=blob:none --no-checkout` into an isolated cache
   for read-only `file:line` citation answers, and groups commit ranges into a 5-chapter architectural
   reading tour with editor deep links (`/api/workspace/open`, `/api/workspace/events`).
-- **🧾 Proof-Carrying Work Receipts, 📌 Behavioral Pins, 🧠 Verified Lessons, and 🚀 1-Click Ship:**
-  Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with 1-click behavioral
-  regression pins (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)
+- **🧾 Proof-Carrying Work Receipts, Standing checks, 🧠 Verified Lessons, and Publish:**
+  Turns verified runs into canonical `WorkReceipt` cards (`receipt.js`) with standing
+  checks (`.recode/pins.json`), persists verified project lessons (`.recode/lessons.json`)
   across context auto-compaction, streams redacted live command output (`/api/tools/live`), and runs
   secret/verification preflight checks before publishing a static bundle or opening a pull request.
 
@@ -884,22 +1000,22 @@ popover (and **`⌘K`**) while keeping active status badges (**📌 Pins**, **�
 collections and 200 keys, and keeps each app's data in one JSON file on local disk, not a multi-node
 SQL cluster. The file is outside the project, so Git, `/undo` and `/rewind` do not touch it. Its name is
 the project folder's; a second project with the same folder name gets a file and a published address of
-its own. URL Blueprint cloning blocks
+its own. Taking the look of a page blocks
 loopback, link-local, RFC1918 private, and `.local`/`.internal` hosts (SSRF guard) and extracts CSS
 and HTML tokens rather than executing third-party JavaScript. Interactive screen capture requires
 macOS Screen Recording permission. The SSH and Fly.io remote agent drivers and GitHub PR creation
-require the corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Behavioral
-pins run inside the workspace with a 30-second timeout per pin and run as your local user.
+require the corresponding local CLI credentials (`docker`, `ssh`, `flyctl`, or `gh`). Standing
+checks run inside the workspace with a 30-second timeout each and run as your local user.
 
 Field keeps a project's notes (`memory.md`), saved routines (`routines.json`) and, with **Keep
 session** on, its Chrome profile in `.recode/field/`. Field used to be called Aside and kept them
 in `.recode/aside/`; the first time Field opens that folder after the rename, it moves
-`.recode/aside/` to `.recode/field/`. A split layout and Pick and Set styles saved under the old
+`.recode/aside/` to `.recode/field/`. A split layout and styles of your own saved under the old
 name are read under the new one. The tools the page offers WebMCP agents are now
 `recode.field_navigate`, `recode.field_action` and `recode.field_extract`; `/browser` and
 `/field` open Field, and `/split field` puts it beside the chat.
 
-**Limits:** Switching to Full Access and approving a browser tool call are requests sent by the
+**Limits:** Switching to Full access and approving a browser tool call are requests sent by the
 page itself, so they are choices recorded by the server, not checks it can verify. The browser
 address filter allows `localhost` and private-network addresses on purpose, and it does not check
 where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while

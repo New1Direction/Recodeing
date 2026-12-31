@@ -1,12 +1,12 @@
 # App Studio, remote agents, Multiplayer & Phone Remote
 
-Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** inside both the native macOS app (`Recodeing.app`) and the browser dashboard (`recode desktop`). Everything secondary lives inside the top-bar **✦ Studio** menu (or **`⌘K`**), so your workspace stays uncluttered until you open a tool.
+Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** inside both the native macOS app (`Recodeing.app`) and the browser dashboard (`recode desktop`). Everything secondary is in the **More** menu of the top bar (or **`⌘K`**), so your workspace stays uncluttered until you open a tool.
 
 ![Recodeing v1.9 App Studio, remote agents, Multiplayer Rooms, and QR Phone Pairing architecture.](assets/studio-and-cloud.svg)
 
 ![Recodeing v1.9 App Studio running a multi-file coding turn alongside Live Split App Preview and RecodeDB.](assets/hero-studio-v19.png)
 
-![The remote agents window, with dirty-tree teleportation, beside QR Phone Pairing.](assets/cloud-orbs-and-phone.png)
+![The remote agents window, with dirty-tree teleportation, beside Connect a phone.](assets/cloud-orbs-and-phone.png)
 
 ---
 
@@ -14,10 +14,10 @@ Recodeing pairs its local CLI and OS sandbox with a calm visual **Studio** insid
 
 You do not need an existing Git repository, Postgres server, or API keys to build a working full-stack application:
 
-1. Click **✨ New App** in the top bar (or press **`⌘K`** → *New App*).
-2. Describe what you want to build. Recodeing scaffolds a clean project in `~/RecodeingApps/<slug>`, initializes Git automatically, and opens **Live Split App Preview** beside the chat.
-3. **🎯 Tap to Edit:** Click **Tap to Edit** above the preview and click any button, card, or heading to attach its exact DOM selector and text to your next prompt.
-4. **Closed-Loop Runtime Auto-Fix:** Uncaught JavaScript exceptions, `console.error` calls, and failed `fetch` requests inside the preview surface an **Auto-Fix Runtime Errors** banner and feed directly into headless Chrome visual audits.
+1. Press **New app** in the top bar (or press **`⌘K`** and choose *New app*).
+2. Describe what you want to build. Recodeing scaffolds a clean project in `~/RecodeingApps/<slug>`, initializes Git automatically, and opens a live preview of the app beside the chat.
+3. **Change a part:** Press **Change a part** above the preview and click any button, card, or heading. Its exact DOM selector and text go into the message box, where you write what should change.
+4. **Errors:** Uncaught JavaScript exceptions, `console.error` calls, and failed `fetch` requests inside the preview are listed under it, with **Fix** for one and **Fix all**, and feed directly into headless Chrome visual audits.
 
 ### Persist data with `/recode-app-sdk.js`
 
@@ -41,21 +41,25 @@ RecodeDB.subscribe((event) => {
 });
 ```
 
-Open the **Data** tab in the preview toolbar at any time to inspect collections and keys stored in your app database.
+Press **Data** above the preview at any time to look at the collections and keys in your app's database, and to download them.
 
-### Zero-Install Browser Studio: Real Local Folders & Live BYOK
+### The browser version: a folder of your computer, and a model with your key
 
-Inside standalone [**Browser Studio**](https://new1direction.github.io/Recodeing/app/), click the **`📂 Open Local Folder · 🔑 Connect AI`** pill in the bottom-right corner to:
+In the [browser version](https://new1direction.github.io/Recodeing/app/), press **Folder and model** in the bottom-right corner to:
 
-- **Mount a real folder on your laptop (`readwrite`):** Uses the browser File System Access API (`window.showDirectoryPicker({ mode: "readwrite" })`) in Chrome, Edge, or Arc so file edits and **✨ New App** creations write directly back to disk with zero CLI installed.
-- **Connect your own live model (`sessionStorage` only):** Connect **Google Gemini**, **OpenRouter**, **Anthropic**, **OpenAI**, or **Local Ollama (`http://127.0.0.1:11434`)** directly from your browser tab—keys stay in `sessionStorage` and never transit a Recodeing proxy.
+- **Open a folder of your computer:** Uses the browser File System Access API (`window.showDirectoryPicker({ mode: "readwrite" })`) in Chrome, Edge, or Arc, so what you change and what **New app** makes is written into the folder at once. Up to 200 text files are opened, each up to 256 KB. A file that could not be written is named on the button and in the sheet.
+- **Connect a model (`sessionStorage` only):** **Google Gemini**, **OpenRouter**, **Anthropic**, **OpenAI**, or **Ollama on this computer (`http://127.0.0.1:11434`)**, directly from your browser tab. The key stays in `sessionStorage` and never goes through a Recodeing proxy. The company charges you for what you use.
+
+Remote agents, phones, shared rooms, two versions side by side, publishing, reading other pages and checks that run a
+command need Recodeing on your computer. The browser version says so when you ask for one of them. Without a model it
+answers with what you can do there, and makes an example of a change in its sample project only.
 
 ---
 
-## 2. Visual Intake: Screen Snap, URL Blueprint & 2x Bake-Off
+## 2. Draw on a screenshot, take the look of a page & 2x Bake-Off
 
-- **📸 Snap Screen & Draw-Over (`⌘⇧S` or macOS `◉` Menu Bar Orb):** Capture an interactive macOS screen region (`screencapture -i`) or snapshot the current preview into an HTML5 annotation canvas. Draw arrows, boxes, and callout labels before sending the image straight into chat.
-- **🌐 URL Blueprint Cloner:** Paste any public `https://` URL in Visual Intake to extract its structural palette, typography, headings, and layout landmarks as a clean design brief.
+- **Draw on a screenshot (`⌘⇧S` or macOS `◉` Menu Bar Orb):** Capture an interactive macOS screen region (`screencapture -i`), take a picture of the preview, or choose a file. Draw arrows, boxes, and numbers on it, write what should change, and add the picture to the message.
+- **Take the look of a page:** Paste any public `https://` URL under **New app** and press **Take its look**: its palette, typography, headings, and layout landmarks become a short design brief for the app.
 - **⚡ 2x Parallel Bake-Off (`✦ Studio` → *2x Parallel Bake-Off*):** Spawn two isolated Git worktrees side by side to compare two models (for example Claude Opus vs. Gemini) or two UI directions with live side-by-side preview iframes, then keep the winner in one click. Only [what it changed](DASHBOARD.md#keep-a-variant-of-a-bake-off) comes into your project, after a checkpoint, and a file that you changed since is not replaced without asking.
 
 ---
@@ -87,32 +91,32 @@ For a dedicated 24/7 self-hosted Linux server behind Tailscale HTTPS with persis
 
 ---
 
-## 4. Live Multiplayer, Librarian & 5-Chapter File Tour
+## 4. Live Multiplayer, Librarian & Step by step
 
 - **👥 Live Multiplayer Rooms (`✦ Studio` → *Live Multiplayer Room*):** Generate a capability link (`/shared/{token}`) with read-only or comment permissions. Teammates see live SSE turn progress, presence avatars, and can leave `file:line` review notes that route straight back to your session — revocable in one click.
 - **📚 External-Repo Librarian (`/librarian owner/repo question`):** Type `/librarian tokio-rs/axum how does Router::merge work?` in chat. Recodeing shallow-clones the upstream repository (`--filter=blob:none --no-checkout`) into an isolated read-only cache and answers with exact `file:line` citations.
-- **🧭 5-Chapter Commit-Range File Tour (`✦ Studio` → *5-Chapter File Tour*):** Instead of reading diffs alphabetically, review any working tree or commit range in architectural order:
-  1. *Entrypoints & Contracts*
-  2. *Core Logic*
-  3. *UI & Wiring*
-  4. *Tests & Proofs*
-  5. *Config & Build*
+- **Step by step** (a page of **Changes**, also in the **More** menu): Go through your uncommitted changes, or those of any commits, one file at a time, in the order in which they build on each other:
+  1. *Data and settings*
+  2. *The main code*
+  3. *How it is called*
+  4. *What people see*
+  5. *Tests and documents*
 
-  Clicking any `file:line` badge jumps directly to that line in Cursor, VS Code, Zed, or Xcode, while external editor saves hot-reload the live preview automatically.
+  **Open in editor** opens the file in Cursor, Zed or VS Code, at the first line that changed. When you save there, the live preview loads again by itself.
 
 ---
 
-## 5. Proofs, Behavioral Pins & 1-Click Ship
+## 5. Proofs, Standing checks & Publish
 
-- **🧾 Proof-Carrying Work Receipts, 1-Click Per-Turn Undo/Redo & Inline E2E Videos:** Completed turns summarize verified file edits, test/E2E exit codes, and metered spend, with a 1-click **`↩ Undo Turn` / `↪ Redo Turn`** button backed by content-addressed per-turn file checkpoints (`/api/undo*`, not of an app's saved data; stored outside your project directory so `git status` stays untouched and non-Git `~/RecodeingApps/` folders undo cleanly). The agent also includes a built-in loopback-only `verify_ui` tool for headless Chromium desktop/mobile visual & console self-verification into `.recode/captures/`. Playwright, Cypress, Maestro, Vitest, Pytest, and `.recode/captures/` videos play inline in chat with HTTP `206` byte-range scrubbing, single-frame stepping, and **Grab frame to chat**.
-- **🔌 1-Click Integrations Catalog (`✦ Studio` → *1-Click Integrations (MCP)*):** Install, pause, or remove verified MCP servers (`github`, `playwright`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, `recode-tui`) in one click while keeping API tokens inside the owner-only (`0600`) `mcp-secrets.json` lockbox—never in `settings.json`.
-- **📌 1-Click Behavioral Pins (`✦ Studio` → *Behavioral Pins*):** Pin critical DOM landmarks or shell assertions on any Work Receipt so future edits continuously verify zero regressions.
+- **🧾 Proof-Carrying Work Receipts, 1-Click Per-Turn Undo/Redo & Inline E2E Videos:** Completed turns summarize verified file edits, test/E2E exit codes, and metered spend, with a 1-click **`↩ Undo Turn` / `↪ Redo Turn`** button backed by content-addressed per-turn file checkpoints (`/api/undo*`, not of an app's saved data; stored outside your project directory so `git status` stays untouched and non-Git `~/RecodeingApps/` folders undo cleanly). The agent also includes a built-in loopback-only `verify_ui` tool for headless Chromium desktop/mobile visual & console self-verification into `.recode/captures/`. Playwright, Cypress, Maestro, Vitest, Pytest, and `.recode/captures/` videos play inline in chat with HTTP `206` byte-range scrubbing, single-frame stepping, and **Add this frame to the message**.
+- **Connected tools** (in the **More** menu): Install, pause, or remove verified MCP servers (`github`, `playwright`, `postgres`, `sqlite`, `linear`, `sentry`, `stripe`, `recode-tui`) in one click while keeping API tokens inside the owner-only (`0600`) `mcp-secrets.json` lockbox—never in `settings.json`.
+- **Standing checks** (in the **More** menu): Say what should stay true: a page keeps its text, or a command runs without an error. Recodeing looks again after later changes and shows each check as *Holds* or *Broken*.
 - **🧠 Verified Project Lessons (`✦ Studio` → *Project Lessons & Bounce*):** Save verified repository facts (`.recode/lessons.json`) that survive automatic context compaction.
-- **🚀 1-Click Ship, Public URL Hosting & Shared Cloud `RecodeDB` (`🚀 Ship` button in the top bar):** Scans every file that would be sent for credentials (the web app's, the uncommitted ones and those of commits not pushed yet), [checks a push again](SAFETY.md#before-anything-is-pushed) right before it, names the files it does not publish, publishes a capability-shared web app (`/published/{slug}/` + `.tar.gz`), deploys a live public `https://` URL via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), and optionally wires **Shared Multi-User Cloud `RecodeDB`** (either 1-click auto-provisioned **Cloudflare Worker KV** via `wrangler` or **BYO Supabase / REST URL**—zero app code changes and zero platform markup).
+- **Publish: a public address, a pull request & Shared Cloud `RecodeDB`** (**Publish** in the top bar): Scans every file that would be sent for credentials (the web app's, the uncommitted ones and those of commits not pushed yet), [checks a push again](SAFETY.md#before-anything-is-pushed) right before it, names the files it does not publish, publishes a capability-shared web app (`/published/{slug}/` + `.tar.gz`), deploys a live public `https://` URL via **GitHub Pages** (`gh`), **Cloudflare Pages** (`wrangler`), or **Vercel** (`vercel`), and optionally wires **Shared Multi-User Cloud `RecodeDB`** (either 1-click auto-provisioned **Cloudflare Worker KV** via `wrangler` or **BYO Supabase / REST URL**—zero app code changes and zero platform markup).
 - **⬆️ 1-Click Self-Update & Hot-Relaunch (`⬆ Update to vX.Y.Z` top-bar pill & `✦ Studio` → *Check for Updates*):** Whenever a newer GitHub Release is available, an emerald **⬆ Update to vX.Y.Z** pill appears in the Studio top bar (and in macOS **Recodeing → Check for Updates…** and the `◉` Menu Bar Orb). One click downloads and SHA-256-verifies the official CLI and `Recodeing.app` bundles (`/api/update/apply`) and automatically relaunches `Recodeing.app` or hot-restarts `recode dashboard` on the same port and session token (`/api/update/relaunch`). When `recode update` finds that it was installed by Homebrew, it runs `brew upgrade recode` and then updates `Recodeing.app`.
-- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode`):** Install `recodeing-1.36.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour**, **Run Task in a Background Worktree**, **Generate PR Proof Receipt**, and **⬆ 1-Click Update Recodeing**.
-- **⚡ Live Dev-Server Proxy, Server Logs & Auto-Attach (`/api/dev-servers`, `/api/dev-servers/logs`, `/dev-proxy/{port}/*`):** Live App Preview automatically detects running Vite (`:5173`), Next.js (`:3000`), Astro (`:4321`), FastAPI (`:8000`), or custom localhost servers (and offers 1-click **Start Dev** with redacted live `stdout`/`stderr` **Logs** + **Fix Server Error in Chat**), proxying them same-origin with **Tap to Edit**, **Runtime Error Telemetry**, and **Phone Bridge** support.
-- **🎬 Interactive Multi-Step `verify_ui` & Executable Plan Cards:** `verify_ui` executes real multi-step browser journeys (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) over local Chrome DevTools Protocol into `.recode/captures/` (PNG + `.mp4` inline proof), while **Plan** mode replies render interactive **Executable Plan** cards with checkboxes, inline step edits, and 1-click **Approve & Build**.
+- **🧩 VS Code, Cursor & Windsurf Studio Extension (`integrations/vscode`):** Install `recodeing-1.36.0.vsix` (`python3 scripts/package_vscode.py`) for an in-editor Activity Bar Studio panel, **Fix Active Problems** (compiler/linter diagnostics repair), **5-Chapter File Tour** (the walk that the page calls *Step by step*), **Run Task in a Background Worktree**, **Generate PR Proof Receipt**, and **⬆ 1-Click Update Recodeing**.
+- **⚡ Live Dev-Server Proxy, Server Logs & Auto-Attach (`/api/dev-servers`, `/api/dev-servers/logs`, `/dev-proxy/{port}/*`):** Live App Preview automatically detects running Vite (`:5173`), Next.js (`:3000`), Astro (`:4321`), FastAPI (`:8000`), or custom localhost servers (and offers **Start the app** with redacted live `stdout`/`stderr` under **Output**, and **Fix** for an error in it), proxying them same-origin with **Change a part**, the list of errors, and **Connect a phone** support.
+- **🎬 Interactive Multi-Step `verify_ui` & Executable Plan Cards:** `verify_ui` executes real multi-step browser journeys (`click`, `fill`, `press`, `wait_for`, `assert_text`, `screenshot`) over local Chrome DevTools Protocol into `.recode/captures/` (PNG + `.mp4` inline proof), while **Plan** mode replies end with a card, **The plan**, with checkboxes, steps you can change, and **Build these steps**.
 - **🔌 1-Click Model Readiness, Home Quick Connect & `Builder | Dev` Mode (`Home`, `Publish`, & `Models`):** Toggle between everyday **Builder** mode (Chat, Preview App, Phone QR, Publish, **Records & CSV** customer submission export, and 3 pre-built working business apps) and **Dev** mode anytime. Publish exports a local snapshot (`.tar.gz`) or deploys with your own `gh`, `wrangler` or `vercel` CLI; the hosted trial gateway and its one-click publish were removed.
 - **✂️ Surgical Hunk Stage, Single-Line Undo & Zero-Turn `@file:line` / `@diff` / `@git` Mentions:** Stage or revert individual diff hunks, undo a single `+`/`-` line with content verification, click **Ask @line** to quote `@file:line` into Chat (expanded zero-turn alongside `@path:start-end`, `@diff`, and `@git`), and paste multi-line stack traces as clean removable chips.
 
@@ -142,15 +146,15 @@ are not committed in its own folder, the answer names it.
 
 ---
 
-## 6. QR Phone Pairing (`📱 Pair Phone`)
+## 6. Connect a phone
 
 Test your live app on physical iPhone or Android hardware — or steer your Mac from the couch — without setting up a cloud server first:
 
-1. Open **✦ Studio** → **QR Phone Pairing**.
+1. Open **More** → **Connect a phone** and press **Make a code**.
 2. Recodeing generates a crisp local ISO 18004 SVG QR code (no external QR service is contacted) for **Tailscale MagicDNS** (if running) or **Same Wi-Fi (LAN)**.
 3. Point your phone camera at the QR code. The **single-use 5-minute pairing ticket** is consumed immediately and exchanged for a per-device `HttpOnly` cookie (`recode_phone_session`), opening **Pocket Remote** (`/mobile`).
-4. From your phone you can tap **⚡ Open Live App on Phone** (testing real touch viewports and live `/recode-app-sdk.js` sync), run **📌 Behavioral Pins**, send prompts straight into your Mac chat, or launch a background **☁️ remote agent**.
-5. Click **Revoke** beside any device — or **Stop Bridge & Revoke All** — to close the ephemeral bridge listener immediately (`0` open LAN ports by default).
+4. From your phone you can open the app (testing real touch viewports and live `/recode-app-sdk.js` sync), run the standing checks, send a task straight into the chat on your computer, or start a **remote agent**.
+5. Press **Disconnect** beside a phone to end only that one, or **Turn off** to disconnect every phone and close the ephemeral bridge listener immediately (`0` open LAN ports by default).
 
 ---
 
@@ -231,8 +235,8 @@ when the dashboard stopped has failed and cannot go on. Its work stays in its fo
 
 - **Labs switch:** Phone pairing, shared rooms, jam links and preview links are off until you turn them on. Open **Labs** in the dashboard and turn on **Labs features**, or start with `RECODE_LABS=1`. While the switch is off their routes answer `403 labs_off` and their buttons are hidden. The choice is saved in `labs.json` in Recodeing's data folder; `RECODE_LABS=1` or `RECODE_LABS=0` sets it for one run, and the page then cannot change it. A build without the part `labs` has none of them, and neither remote agents nor Walk Away ([smaller builds](REFERENCE.md#smaller-builds)). The switch covers routes by path, so it is not a sandbox: it keeps these features from running by accident, and each one keeps the limit listed on the Labs page once it is on.
 - **Previews run on their own origin:** Live Preview, the dev-server proxy and bake-off previews are served on `http://localhost:PORT`, while the dashboard is on `http://127.0.0.1:PORT`. A browser treats those as different origins, so a script in the app being previewed cannot read the dashboard's session token or call its API. This rests on the browser's same-origin rule and is not authentication: a program on the same machine can still fetch the previewed files. A preview gives only files that are in the project, none whose name says that it holds a secret, and none over 12 MB. `localhost` must reach the dashboard's listener, and previews do not load when the dashboard is opened under another host name (for example through `recode cloud serve`). Published apps (`/published/{slug}/`) and preview links are still served on the dashboard's origin.
-- **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you explicitly open **Pair Phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
+- **Loopback-first Phone Bridge:** `recode dashboard` listens only on `127.0.0.1` until you make a code under **Connect a phone**. The Phone Bridge expires automatically after 60 minutes (or when stopped) and requires Tailscale or same-LAN client isolation off (guest Wi-Fi networks that block peer-to-peer traffic should use Tailscale).
 - **Single-node local, portable static & BYO Cloud App DB:** `/recode-app-sdk.js` stores up to 32 collections (500 documents each, 32 KiB per document) and 200 KV keys in local JSON storage (`0600`) when served by Recodeing, falls back to per-browser `localStorage` + `BroadcastChannel` on static hosts by default, and supports shared multi-user persistence when configured with a Cloudflare Worker KV or Supabase PostgREST endpoint (`globalThis.__RECODE_CLOUD_DB__`). Never embed a privileged Supabase `service_role` secret in client bundles—use only a public `anon` key with Row-Level Security (RLS) policies. Recodeing refuses a key that says itself that it is a secret one. On GitHub Pages it asks once about every other key that does not say itself that it is public ([how](SAFETY.md#keys-in-an-app-that-you-publish)).
-- **Browser Studio File System Access & CORS boundaries:** Direct local-disk read/write mounting requires a browser supporting `window.showDirectoryPicker` (Chromium-based browsers; Safari/Firefox use OPFS + `.zip` export), and Local Ollama browser calls require `OLLAMA_ORIGINS=*` when invoked from an HTTPS origin.
+- **Browser version, File System Access & CORS boundaries:** Direct local-disk read/write mounting requires a browser supporting `window.showDirectoryPicker` (Chromium-based browsers; Safari/Firefox use OPFS + `.zip` export), and Local Ollama browser calls require `OLLAMA_ORIGINS=*` when invoked from an HTTPS origin.
 - **Host CLI prerequisites for remote targets:** Remote agents on Fly.io or an SSH Docker host, 1-click public URL deploys, and automated GitHub PR creation use your local `flyctl`, `ssh`, `docker`, `gh`, `wrangler`, or `vercel` binaries and logged-in credentials when selected.
-- **SSRF & read-only boundaries:** URL Blueprint intake refuses loopback, RFC1918 private-network, and link-local addresses and parses HTML/CSS tokens without executing third-party scripts. External-Repo Librarian clones public HTTPS repositories read-only (up to 50 sparse-checkout files) and runs no shell commands.
+- **SSRF & read-only boundaries:** Taking the look of a page refuses loopback, RFC1918 private-network, and link-local addresses and parses HTML/CSS tokens without executing third-party scripts. External-Repo Librarian clones public HTTPS repositories read-only (up to 50 sparse-checkout files) and runs no shell commands.

@@ -44,7 +44,7 @@ async fn a_member_that_waited_starts_with_the_stricter_level_and_says_so() {
     assert_eq!(gate, "workspace");
     let note = note.expect("the card says it");
     assert!(
-        note.contains("Full Access") && note.contains("Guarded"),
+        note.contains("Full access") && note.contains("Ask first"),
         "{note}"
     );
 }
