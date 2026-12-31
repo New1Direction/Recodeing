@@ -493,10 +493,11 @@
         dock.say(error.message);
       }
     },
-    /** Looks at the steps of a branch. The chat on the screen stays there. */
-    visit(take, name) {
+    /** Looks at the steps of a branch, at the one that is called `of` in its chat when there is one. The chat on the screen
+     *  stays there. */
+    visit(take, name, of) {
       visit = { take, name, of: onScreen() };
-      void show(take);
+      void show(take, of);
     },
     endVisit,
     toChat: (event) => toRow(event),

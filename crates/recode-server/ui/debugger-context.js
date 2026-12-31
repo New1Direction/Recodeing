@@ -40,8 +40,10 @@
 
   const isAgain = (event) => (event.by === 0 ? "the main agent" : "this helper");
 
-  function settingOf(value) {
+  function settingOf(value, name = "") {
     if (value === null || value === undefined) return "Not set";
+    if (name === "effort") return Words.EFFORTS[value] ?? value;
+    if (name === "model") return Words.modelOf(value);
     if (typeof value === "boolean") return value ? "Yes" : "No";
     if (Array.isArray(value)) return value.length ? value.map((one) => (typeof one === "string" ? one : one?.tool ?? JSON.stringify(one)).replaceAll("_", " ")).join(", ") : "None";
     return typeof value === "number" ? value.toLocaleString("en-US") : String(typeof value === "object" ? JSON.stringify(value) : value);
@@ -67,6 +69,68 @@
     return before && before.turn === turn ? [before, "The last request before this step."] : [null, ""];
   }
 
+  /** The first words of a message, or what it asked for or answers. */
+  function gist(item, seat) {
+    const known = (one) => {
+      const call = one.event && seat.thread.known(one.event);
+      return call ? `${Words.named(call).title} ${Words.named(call).about}` : Words.verbOf(one.tool ?? "call", false);
+    };
+    const said = item.pieces.find((one) => one.piece === "text")?.text;
+    if (item.sort === "guidance") return "What applies here, such as AGENTS.md";
+    if (said) return Words.plain(said.slice(0, 200).replace(/\s+/g, " "));
+    const calls = item.pieces.filter((one) => one.piece === "call" || one.piece === "result");
+    return `${calls.slice(0, 2).map(known).join(", ")}${calls.length > 2 ? ` and ${calls.length - 2} more` : ""}`;
+  }
+
+  /** One message of `request`, which opens to all of its words. `pick(event)` leads to a step in it. */
+  function messageRow(item, seat, request, pick, mark = "") {
+    const [, title, look] = SORTS[item.sort] ?? ["", "Message", "grey"];
+    const isCut = item.pieces.some((one) => one.is_cut);
+    const name = item.sort === "you" && request.by !== 0 ? "What it was told" : item.sort === "results" ? Words.many(item.pieces.length, "result") : title;
+    const body = make("div", "dbg-message-body");
+    const it = make("details", `dbg-message${mark === "gone" ? " is-gone" : ""}`,
+      make("summary", "", make("span", `dbg-key look-${look}`), make("span", "dbg-row-title", name), make("span", "dbg-row-about", gist(item, seat)),
+        make("span", "dbg-row-facts", [mark, isCut && "cut by a tool", Words.bytes(item.bytes)].filter(Boolean).join(", "))), body);
+    const draw = (one) => {
+      const notes = {
+        differs: "It was sent in another form than the one that is saved here.",
+        missing: "Nobody has the words of this message any more.",
+      };
+      body.replaceChildren(...[
+        notes[one.source] && text(notes[one.source]),
+        pieces(one.pieces, pick, seat, () => { void whole(); }),
+      ].filter(Boolean));
+    };
+    const whole = async () => {
+      try {
+        const [all] = await read(seat, request, item.place, 1, "&whole=true");
+        if (all) draw(all);
+      } catch (error) {
+        body.append(text(`The rest could not be read. ${error.message}`));
+      }
+    };
+    it.addEventListener("toggle", () => { if (it.open && !body.childNodes.length) draw(item); });
+    return it;
+  }
+
+  const read = async (seat, request, from, limit = PAGE, more = "") => (await seat.thread.ask(`/requests/${request.id}/messages?from=${from}&limit=${limit}${more}`)).messages;
+
+  /** The messages at these places of a request, and the last of them when they are many. They mostly stand together at the end. */
+  async function messagesAt(seat, request, places) {
+    if (!places.length) return [];
+    const those = new Set(places);
+    const from = places.at(-Math.min(places.length, PAGE));
+    return (await read(seat, request, from, Math.min(200, places.at(-1) - from + 1))).filter(({ place }) => those.has(place));
+  }
+
+  /** How many tokens a request had by the count of the provider, and which share of its window that is. `null`: nobody knows. */
+  function sizeOf({ numbers }) {
+    const { usage, context } = numbers ?? {};
+    const isKnown = Object.values(usage ?? {}).some((one) => one !== null && one !== undefined);
+    const tokens = isKnown ? (usage.input ?? 0) + (usage.cache_read ?? 0) + (usage.cache_write ?? 0) : null;
+    return { usage, context, tokens, share: tokens !== null && context ? tokens / context : null };
+  }
+
   function tab(hands) {
     const head = make("header", "dbg-head");
     const rest = make("div", "dbg-rest");
@@ -77,51 +141,7 @@
     let against = null;
     let asking = null;
 
-    /** The first words of a message, or what it asked for or answers. */
-    function gist(item, seat) {
-      const known = (one) => {
-        const call = one.event && seat.thread.known(one.event);
-        return call ? `${Words.named(call).title} ${Words.named(call).about}` : Words.verbOf(one.tool ?? "call", false);
-      };
-      const said = item.pieces.find((one) => one.piece === "text")?.text;
-      if (item.sort === "guidance") return "What applies here, such as AGENTS.md";
-      if (said) return Words.plain(said.slice(0, 200).replace(/\s+/g, " "));
-      const calls = item.pieces.filter((one) => one.piece === "call" || one.piece === "result");
-      return `${calls.slice(0, 2).map(known).join(", ")}${calls.length > 2 ? ` and ${calls.length - 2} more` : ""}`;
-    }
-
-    /** One message, which opens to all of its words. */
-    function row(item, seat, request, { mark = "" } = {}) {
-      const [, title, look] = SORTS[item.sort] ?? ["", "Message", "grey"];
-      const isCut = item.pieces.some((one) => one.is_cut);
-      const name = item.sort === "you" && request.by !== 0 ? "What it was told" : item.sort === "results" ? Words.many(item.pieces.length, "result") : title;
-      const body = make("div", "dbg-message-body");
-      const it = make("details", `dbg-message${mark === "gone" ? " is-gone" : ""}`,
-        make("summary", "", make("span", `dbg-key look-${look}`), make("span", "dbg-row-title", name), make("span", "dbg-row-about", gist(item, seat)),
-          make("span", "dbg-row-facts", [mark, isCut && "cut by a tool", Words.bytes(item.bytes)].filter(Boolean).join(", "))), body);
-      const draw = (one) => {
-        const notes = {
-          differs: "It was sent in another form than the one that is saved here.",
-          missing: "Nobody has the words of this message any more.",
-        };
-        body.replaceChildren(...[
-          notes[one.source] && text(notes[one.source]),
-          pieces(one.pieces, hands.pick, seat, () => { void whole(); }),
-        ].filter(Boolean));
-      };
-      const whole = async () => {
-        try {
-          const { messages } = await seat.thread.ask(`/requests/${request.id}/messages?from=${item.place}&limit=1&whole=true`);
-          if (messages[0]) draw(messages[0]);
-        } catch (error) {
-          body.append(text(`The rest could not be read. ${error.message}`));
-        }
-      };
-      it.addEventListener("toggle", () => { if (it.open && !body.childNodes.length) draw(item); });
-      return it;
-    }
-
-    const read = async (seat, request, from, limit = PAGE) => (await seat.thread.ask(`/requests/${request.id}/messages?from=${from}&limit=${limit}`)).messages;
+    const row = (item, seat, request, mark) => messageRow(item, seat, request, hands.pick, mark);
 
     // ---- how full the window was, and with what ----
 
@@ -141,10 +161,7 @@
     }
 
     function size(said) {
-      const { usage, context } = said.numbers ?? {};
-      const isKnown = Object.values(usage ?? {}).some((one) => one !== null && one !== undefined);
-      const tokens = isKnown ? (usage.input ?? 0) + (usage.cache_read ?? 0) + (usage.cache_write ?? 0) : null;
-      const share = tokens !== null && context ? tokens / context : null;
+      const { usage, context, tokens, share } = sizeOf(said);
       const meter = share === null ? null : make("div", "dbg-meter", make("span", share > 0.8 ? "look-bad" : "look-models"));
       if (meter) {
         meter.firstElementChild.style.width = `${Math.min(100, Math.max(0.5, share * 100)).toFixed(1)}%`;
@@ -192,7 +209,7 @@
         it.changed.length && `${Words.many(it.changed.length, "message")} went in another form than before.`,
         it.instructions.length && `Instructions, ${changes(it.instructions, INSTRUCTIONS)}.`,
         it.tools.length && `Tools, ${changes(it.tools)}.`,
-        ...it.settings.map(([name, was, is]) => `${SETTINGS[name] ?? name}: ${settingOf(was)} before, ${settingOf(is)} now.`),
+        ...it.settings.map(([name, was, is]) => `${SETTINGS[name] ?? name}: ${settingOf(was, name)} before, ${settingOf(is, name)} now.`),
       ].filter(Boolean);
       const news = make("div", "dbg-messages");
       const gone = make("div", "dbg-messages");
@@ -203,7 +220,7 @@
           try {
             const those = new Set(it.gone);
             const items = await read(seat, said.against, it.gone[0], Math.min(200, it.gone.at(-1) - it.gone[0] + 1));
-            gone.append(...items.filter((item) => those.has(item.place)).slice(0, PAGE).map((item) => row(item, seat, said.against, { mark: "gone" })));
+            gone.append(...items.filter((item) => those.has(item.place)).slice(0, PAGE).map((item) => row(item, seat, said.against, "gone")));
           } catch (error) {
             gone.append(text(`That could not be read. ${error.message}`));
           }
@@ -211,12 +228,8 @@
         box.append(showGone, gone);
       }
       void (async () => {
-        if (!it.added.length) return;
-        const those = new Set(it.added);
-        // They mostly stand together at the end.
-        const from = it.added.at(-Math.min(it.added.length, PAGE));
-        const items = await read(seat, event, from, Math.min(200, it.added.at(-1) - from + 1));
-        news.append(...items.filter((item) => those.has(item.place)).map((item) => row(item, seat, event, { mark: "new" })));
+        const items = await messagesAt(seat, event, it.added);
+        news.append(...items.map((item) => row(item, seat, event, "new")));
         if (it.added.length > PAGE) news.prepend(text(`The last ${PAGE} of them.`));
       })().catch((error) => news.append(text(`They could not be read. ${error.message}`)));
       void others(seat, event, said.against, choice);
@@ -279,7 +292,7 @@
           "details", "dbg-message", make("summary", "", make("code", "dbg-row-title", one.name), make("span", "dbg-row-about", one.about), make("span", "dbg-row-facts", [one.is_hidden && "only found by a search", Words.bytes(one.bytes)].filter(Boolean).join(", "))),
           make("p", "", one.about)))));
       }
-      if (settings) parts.push(fold("Settings", { isFolded: true }, facts(Object.entries(settings).map(([name, value]) => [SETTINGS[name] ?? name.replaceAll("_", " "), settingOf(value)]))));
+      if (settings) parts.push(fold("Settings", { isFolded: true }, facts(Object.entries(settings).map(([name, value]) => [SETTINGS[name] ?? name.replaceAll("_", " "), settingOf(value, name)]))));
       if (said.is_recorded && !instructions) parts.push(text("Its instructions were not kept."));
       return parts;
     }
@@ -367,5 +380,5 @@
     return { node, show };
   }
 
-  globalThis.RecodeDebuggerContext = { tab };
+  globalThis.RecodeDebuggerContext = { tab, messageRow, messagesAt, requestsBy, settingOf, sizeOf, SETTINGS, INSTRUCTIONS, PAGE };
 })();

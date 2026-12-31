@@ -294,6 +294,17 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
         }
         found.add(name, &said);
     }
+    // Another chat in which somebody said the same.
+    let (other, project) = (new_take(&chat.store, &chat.project), chat.project.clone());
+    chat.within(other.clone(), &project, |chat| {
+        chat.begin(events[0]["label"].as_str().unwrap());
+        chat.asks(vec![Block::text("I know what it is.")]);
+        chat.end();
+    });
+    let rest = format!("/requests/{}?against=3&of={other}", requests[0]);
+    let said = chat.get(&rest).await;
+    assert_eq!(said["difference"]["alike"], json!([[0, 0]]), "{said}");
+    found.add("/requests/*", &said);
     // Somebody else changes a file, so going back is refused at first.
     chat.write("a.txt", "mine\n");
     let moment = format!("/api/debugger/threads/{}/moment/{changing}", chat.take);

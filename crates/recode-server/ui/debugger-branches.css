@@ -288,6 +288,15 @@
   max-height: 180px;
 }
 
+.dbg-beside .dbg-messages {
+  margin: 0;
+}
+
+/* What is said of a message begins where the other words of its column do. */
+.dbg-beside .dbg-message > summary {
+  padding: 0;
+}
+
 /* The steps of one, as long as its part of the longest time. */
 .dbg-strip-of {
   position: relative;
@@ -320,6 +329,11 @@
 
 .dbg-compare-files h3 {
   margin: 0;
+}
+
+.dbg-compare > .dbg-part .rebot-mode-seg {
+  width: fit-content;
+  margin-bottom: 10px;
 }
 
 /* ---- one of them on its way into the folder (debugger-bring.js) ---- */

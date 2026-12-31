@@ -511,3 +511,55 @@ fn two_requests_are_compared() {
     assert_eq!(index.request_before(event(ids[1])).unwrap(), Some(ids[0]));
     assert_eq!(index.request_before(event(ids[0])).unwrap(), None);
 }
+
+/// Two chats that begin with the same message, and in each of which the model read the same file by itself.
+#[test]
+fn two_chats_are_compared_by_what_their_messages_say() {
+    let first = Message::user("Find the bug");
+    let reads = |id: &str, thought: &str| {
+        let mut asks = calls("read_file", id);
+        asks.blocks[0] = Block::Thinking {
+            text: thought.into(),
+        };
+        (asks, answers(id, "a text"))
+    };
+    let (asks, has) = reads("c1", "This first.");
+    let (asks_too, has_too) = reads("toolu_22", "Something else.");
+    let again = |_: u32| note("Go on");
+    let (again, again_too, once_more) = (again(1), again(2), again(3));
+    let failed = Message::tool_results(vec![Block::tool_result_text("toolu_3", "a text", true)]);
+    let failed = failed.with_kind(MessageKind::ToolResults);
+    let other = answers("toolu_4", "another text");
+    // Nobody has the words of these, so nobody can say that they are the same.
+    let (lost, lost_too) = (Message::user("lost"), Message::user("lost"));
+
+    let (mut one, mut two) = (chat(), chat());
+    let of_one = [&first, &asks, &has, &again, &lost];
+    let of_two = [
+        &first, &failed, &asks_too, &has_too, &other, &again_too, &once_more, &lost_too,
+    ];
+    let mut told = Vec::new();
+    for (chat, messages) in [(&mut one, &of_one[..]), (&mut two, &of_two[..])] {
+        for message in &messages[..messages.len() - 1] {
+            chat.store.append_message(&chat.take, message).unwrap();
+        }
+        recorded(chat, &[(messages, &[], &[], "low")]);
+        let index = chat.index();
+        let carried = index.carried(&chat.store, requests(&index)[0]);
+        told.push((index, carried.unwrap().unwrap()));
+    }
+    let [(index, before), (other_index, now)] = &told[..] else {
+        unreachable!()
+    };
+    let none = Given::default();
+    let mut it = Difference::between((before, &none), (now, &none));
+    assert_eq!((it.same, it.added.len(), it.gone.len()), (1, 7, 4));
+    let had = index.says(&one.store, before, &it.gone);
+    let has = other_index.says(&two.store, now, &it.added);
+    it.pair(&had, &has);
+    // The call and its answer, and one of the two notes.
+    assert_eq!(it.alike, [(1, 2), (2, 3), (3, 5)]);
+    assert_eq!(it.gone, [4]);
+    assert_eq!(it.added, [1, 4, 6, 7]);
+    assert_eq!(it.same, 1);
+}

@@ -1,12 +1,12 @@
 "use strict";
 // Two branches of a chat beside each other: what they were told, what a check said of them, what they took and how they went
-// about it, and their files against each other or against those they began with.
+// about it, their files against each other or against those they began with, and what only one of their models was given.
 (() => {
   const Time = globalThis.RecodeDebuggerTime;
   const Words = globalThis.RecodeDebuggerWords;
   const Data = globalThis.RecodeDebuggerData;
   const { tagOf, timeOf, hasEnded, factsOf, noteOf } = globalThis.RecodeDebuggerBranches;
-  const { make, press, text, code, fileChange } = globalThis.RecodeDebuggerParts;
+  const { make, press, text, fold, code, fileChange, percent } = globalThis.RecodeDebuggerParts;
 
   /** How many steps of each are drawn at most, one by one. What is closer together than that is drawn as one. */
   const MOST_STEPS = 150;
@@ -24,6 +24,25 @@
     let same = 0;
     while (same < Math.min(a.length, b.length) && a[same] === b[same]) same += 1;
     return [a.slice(0, same), a.slice(same), b.slice(same)].map((parts) => parts.join("\n\n"));
+  }
+
+  const nameOf = ({ n, name }) => `${n} ${name}`;
+
+  /** A line of a table, with what is said of the one and of the other. */
+  function row(name, cells) {
+    const head = make("th", "", name);
+    head.scope = "row";
+    return make("tr", "", head, ...cells.map((cell) => make("td", "", ...[cell].flat())));
+  }
+
+  function table(heads, rows) {
+    const all = make("table", "dbg-beside", make("thead", "", make("tr", "", make("td", ""), ...heads.map((head) => make("th", "", head)))), make("tbody", "", ...rows));
+    // A narrow page lays its lines out anew, and a browser then no longer says by itself that this is a table.
+    all.setAttribute("role", "table");
+    for (const [which, role] of [["tr", "row"], ["td", "cell"], ["thead th", "columnheader"], ["tbody th", "rowheader"]]) {
+      for (const one of all.querySelectorAll(which)) one.setAttribute("role", role);
+    }
+    return all;
   }
 
   /** The steps of a branch on a line. Its length is its part of the longest time, so that two can be compared. */
@@ -65,17 +84,79 @@
     }
   }
 
-  /** Compares two branches of `group`. `bring(branch)` brings one into the folder, and `step()` leads to where they began. */
-  function open(group, pair, { bring, step }) {
+  /** The chat of a branch, as far as its messages lead to steps. */
+  function chatOf({ take }) {
+    const events = new Map();
+    const thread = { ask: (rest) => Data.ask(take, rest), known: (id) => events.get(id), now: Date.now() * 1000 };
+    /** Reads the steps that these messages are about, so that they can be called by their names. */
+    const learn = async (items) => {
+      const ids = items.flatMap(({ pieces }) => pieces).map(({ event }) => event).filter(Boolean);
+      if (!ids.length) return;
+      const { events: all } = await thread.ask(`/events?after=${Math.min(...ids) - 1}&limit=500`);
+      for (const event of all) events.set(event.id, event);
+    };
+    return { thread, learn };
+  }
+
+  /** What the first or the last request of each had that the other's had not. `look(branch, event)` leads to a step. */
+  async function givenOf(pair, isFirst, look) {
+    const { messageRow, messagesAt, requestsBy, settingOf, sizeOf, SETTINGS, INSTRUCTIONS, PAGE } = globalThis.RecodeDebuggerContext;
+    const chats = pair.map(chatOf);
+    const found = await Promise.all(chats.map(({ thread }) => thread.ask(`/jump?${isFirst ? "from=0&to=next" : "to=previous"}&filter=${requestsBy(0)}`)));
+    const without = pair.find((_, which) => !found[which]);
+    if (without) return [text(`${nameOf(without)} sent no request to a model.`)];
+    const said = await Promise.all([
+      chats[0].thread.ask(`/requests/${found[0].id}`),
+      chats[1].thread.ask(`/requests/${found[1].id}?against=${found[0].id}&of=${encodeURIComponent(pair[0].take)}`),
+    ]);
+    const { difference: it } = said[1];
+
+    const lists = await Promise.all([it.gone, it.added].map(async (places, which) => {
+      if (!places.length) return "Nothing more";
+      const { thread, learn } = chats[which];
+      const items = await messagesAt({ thread }, found[which], places);
+      await learn(items);
+      const rows = items.map((item) => messageRow(item, { thread }, found[which], (event) => look(pair[which], event)));
+      return [places.length > PAGE && text(`The last ${PAGE} of ${places.length.toLocaleString("en-US")}.`), make("div", "dbg-messages", ...rows)].filter(Boolean);
+    }));
+
+    const both = it.same + it.changed.length;
+    const names = (list, which) => list.filter(([, became]) => became === which).map(([name]) => name);
+    const also = ["gone", "added"].map((which) => names(it.tools, which)).map((tools) => (tools.length ? `Also ${tools.join(", ")}` : ""));
+    const other = it.instructions.map(([name]) => INSTRUCTIONS[name] ?? name);
+    const isOne = it.alike.length === 1;
+    const sentences = [
+      `Both had the same ${Words.many(both, "message")}${it.alike.length ? `, and ${it.alike.length.toLocaleString("en-US")} more ${isOne ? "says" : "say"} the same in both` : ""}.`,
+      it.changed.length && `${Words.many(it.changed.length, "message")} went to one of them in another form.`,
+      other.length && `Instructions that differ: ${other.join(", ")}.`,
+      names(it.tools, "changed").length && `Tools with another description: ${names(it.tools, "changed").join(", ")}.`,
+      ...pair.filter((_, which) => !said[which].is_recorded).map((one) => `Nobody took the request of ${nameOf(one)} down. Its instructions, tools and settings are not known.`),
+    ].filter(Boolean);
+    const sizes = said.map(sizeOf).map(({ tokens, share, context }) => (tokens === null ? "Tokens not known"
+      : `${Words.tokens(tokens)} tokens${share === null ? "" : `, ${percent(share)} of ${Words.tokens(context)}`}`));
+    return [
+      ...sentences.map((one) => make("p", "dbg-sentence", one)),
+      make("div", "dbg-beside-box", table(pair.map(nameOf), [
+        row("Read", sizes), row("Messages", said.map(({ messages }) => messages.toLocaleString("en-US"))),
+        ...it.settings.map(([name, was, is]) => row(SETTINGS[name] ?? name, [was, is].map((value) => settingOf(value, name)))),
+        ...(also.some(Boolean) ? [row("Tools", also)] : []), row("Only it had", lists),
+      ])),
+    ];
+  }
+
+  /** Compares two branches of `group`. `bring(branch)` brings one into the folder, `step()` leads to where they began, and
+   *  `look(branch, event)` to a step of one of them. */
+  function open(group, pair, { bring, step, look }) {
     const node = make("div", "dbg-compare");
     let [one, other] = pair.map(({ n }) => n);
     /** Which change of the files is shown: that from the one to the other, or what one of them did, by its number. */
     let what = "between";
+    /** Which request of each is compared: their first ones, or their last. */
+    let isFirst = false;
     let drawn = "";
     isBeside ??= !globalThis.matchMedia("(max-width: 780px)").matches;
 
     const byNumber = (n) => group.branches.find((it) => it.n === n);
-    const nameOf = ({ n, name }) => `${n} ${name}`;
 
     function choice(which) {
       const mine = which === 0 ? one : other;
@@ -94,13 +175,7 @@
     }
 
     /** The table: a line for each thing that is known of one of them and says something. */
-    function table(a, b, own) {
-      const heads = [make("td", ""), ...[0, 1].map((which) => make("th", "", choice(which)))];
-      const row = (name, cells) => {
-        const head = make("th", "", name);
-        head.scope = "row";
-        return make("tr", "", head, ...cells.map((cell) => make("td", "", ...[cell].flat())));
-      };
+    function outcomes(a, b, own) {
       const [left, right] = [a, b].map((it) => new Map(factsOf(it).map((fact) => [fact[0], fact])));
       const facts = [...left.keys()].filter((name) => ![left, right].every((side) => side.get(name)[2])).map((name) => row(name, [left, right].map((side) => side.get(name)[1])));
       const said = (of, draw) => (of(a) || of(b) ? [[a, b].map((it) => (of(it) ? draw(of(it)) : ""))] : []);
@@ -108,28 +183,29 @@
       const longest = Math.max(1, timeOf(a) ?? 0, timeOf(b) ?? 0);
       void drawSteps(steps[0], a, longest);
       void drawSteps(steps[1], b, longest);
-      const all = make("table", "dbg-beside", make("thead", "", make("tr", "", ...heads)), make("tbody", "",
+      return table([0, 1].map(choice), [
         ...(own.some(Boolean) ? [row("Told", own.map((words) => words || "Nothing more"))] : []),
         row("Check", [tagOf(a), tagOf(b)]), ...facts, row("Steps", steps),
         ...said(({ verdict }) => verdict?.text, code).map((cells) => row("What the check said", cells)),
         ...said((it) => it.said, (words) => words).map((cells) => row("What they say themselves", cells)),
         row("", [a, b].map((it) => (hasEnded(it) && it.files?.changed ? press("button tiny", () => bring(it), `Bring ${it.n} into the folder…`) : ""))),
-      ));
-      // A narrow page lays its lines out anew, and a browser then no longer says by itself that this is a table.
-      all.setAttribute("role", "table");
-      for (const [which, role] of [["tr", "row"], ["td", "cell"], ["thead th", "columnheader"], ["tbody th", "rowheader"]]) {
-        for (const one of all.querySelectorAll(which)) one.setAttribute("role", role);
-      }
-      return all;
+      ]);
     }
 
     // ---- their files ----
 
+    /** One of a few. Its buttons stay where they are, and with them the keys. */
     function segment(label, names, chosen, choose) {
+      const mark = (button, isIt) => {
+        button.classList.toggle("is-active", isIt);
+        button.setAttribute("aria-pressed", String(isIt));
+      };
       const box = make("div", "rebot-mode-seg", ...names.map(([value, name]) => {
-        const button = press("rebot-mode-opt", () => choose(value), name);
-        button.classList.toggle("is-active", value === chosen);
-        button.setAttribute("aria-pressed", String(value === chosen));
+        const button = press("rebot-mode-opt", () => {
+          for (const one of box.children) mark(one, one === button);
+          choose(value);
+        }, name);
+        mark(button, value === chosen);
         return button;
       }));
       box.setAttribute("role", "group");
@@ -161,14 +237,43 @@
           if (isWanted()) list.replaceChildren(text(`What they changed could not be read. ${error.message}`));
         }
       };
-      const again = () => box.replaceWith(files(a, b));
       box.append(make("div", "dbg-head-line", make("h3", "", "Files"),
-        segment("Which change", [["between", "Between them"], [a.n, `What ${a.n} changed`], [b.n, `What ${b.n} changed`]], what, (next) => { what = next; again(); }),
+        segment("Which change", [["between", "Between them"], [a.n, `What ${a.n} changed`], [b.n, `What ${b.n} changed`]], what, (next) => { what = next; void show(); }),
         make("span", "dbg-room"),
-        segment("How it is shown", [[true, "Side by side"], [false, "One column"]], isBeside, (next) => { isBeside = next; again(); })), list);
+        segment("How it is shown", [[true, "Side by side"], [false, "One column"]], isBeside, (next) => { isBeside = next; void show(); })), list);
       // It has to be in its place first: what comes for a list that is gone is not shown.
       queueMicrotask(() => { void show(); });
       return box;
+    }
+
+    // ---- what their models were given ----
+
+    /** It is read when somebody opens it. */
+    function given(a, b) {
+      const body = make("div", "");
+      const part = fold("What they were given", { isFolded: true }, body);
+      const show = async () => {
+        const early = [a, b].find((it) => !hasEnded(it));
+        if (early) return body.replaceChildren(text(`${nameOf(early)} is still at work, so this is not compared yet.`));
+        const list = make("div", "", text("Reading"));
+        const read = async () => {
+          const asked = isFirst;
+          let parts;
+          try {
+            if (!globalThis.RecodeDebuggerContext) await loadPart("debugger-context");
+            parts = await givenOf([a, b], isFirst, look);
+          } catch (error) {
+            parts = [text(`What they were given could not be read. ${error.message}`)];
+          }
+          if (asked === isFirst) list.replaceChildren(...parts);
+        };
+        body.replaceChildren(segment("Which request", [[true, "At the start"], [false, "At the end"]], isFirst, (next) => { isFirst = next; void read(); }), list);
+        return read();
+      };
+      const begin = () => { if (part.open && !body.childNodes.length) void show(); };
+      part.addEventListener("toggle", begin);
+      begin();
+      return part;
     }
 
     function draw() {
@@ -177,7 +282,7 @@
       const [both, ...own] = apart(a.instruction, b.instruction);
       node.replaceChildren(
         make("p", "", "Both begin at ", press("dbg-link", step, `step ${group.event}`), both ? " and were told: " : ".", both ? make("span", "dbg-both", both) : ""),
-        make("div", "dbg-beside-box", table(a, b, own)), files(a, b),
+        make("div", "dbg-beside-box", outcomes(a, b, own)), files(a, b), given(a, b),
       );
     }
 

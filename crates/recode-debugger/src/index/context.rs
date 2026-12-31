@@ -21,7 +21,7 @@ use recode_store::Store;
 use rusqlite::{OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// How many messages of a conversation are asked for at once.
 const PAGE: u32 = 1_000;
@@ -159,6 +159,8 @@ pub struct Difference {
     pub gone: Vec<u64>,
     /// The same message in another form: its place in the earlier one and in the later one.
     pub changed: Vec<(u64, u64)>,
+    /// Messages of two chats that say the same, such as that each has read the same file, by their places in both.
+    pub alike: Vec<(u64, u64)>,
     /// Whether the later one has a summary that the earlier one had not, in the place of what is gone.
     pub is_summarized: bool,
     pub instructions: Vec<(String, Became)>,
@@ -227,6 +229,26 @@ impl Difference {
             }
         }
         it
+    }
+
+    /// Of the messages that only one of the two has, those that say the same are alike. `gone` and `added` have what
+    /// [`Index::says`] says of them.
+    pub fn pair(&mut self, gone: &[Option<String>], added: &[Option<String>]) {
+        let mut open: HashMap<&str, VecDeque<u64>> = HashMap::new();
+        for (says, place) in gone.iter().zip(&self.gone) {
+            if let Some(says) = says {
+                open.entry(says).or_default().push_back(*place);
+            }
+        }
+        for (says, place) in added.iter().zip(&self.added) {
+            let found = says
+                .as_deref()
+                .and_then(|says| open.get_mut(says)?.pop_front());
+            self.alike.extend(found.map(|before| (before, *place)));
+        }
+        let (before, now): (HashSet<u64>, HashSet<u64>) = self.alike.iter().copied().unzip();
+        self.gone.retain(|place| !before.contains(place));
+        self.added.retain(|place| !now.contains(place));
     }
 
     fn of_messages(before: &Carried, now: &Carried) -> Self {
@@ -434,6 +456,34 @@ impl Index {
             });
         }
         Ok(items)
+    }
+
+    /// What each of the messages at these `places` of a request says, as a word that two messages share when they say the
+    /// same, whatever their names and whatever the model thought first. `None` when nobody knows what was sent.
+    pub fn says(&self, journal: &Store, carried: &Carried, places: &[u64]) -> Vec<Option<String>> {
+        let says = |place: &u64| {
+            let sent = carried.messages.get(usize::try_from(*place).ok()?)?;
+            let (message, source) = self.message_of(journal, sent);
+            let blocks = message.filter(|_| source != Source::Differs)?.blocks;
+            let own = blocks.into_iter().filter_map(|block| match block {
+                Block::Thinking { .. } => None,
+                Block::ToolCall { name, input, .. } => {
+                    let id = String::new();
+                    Some(Block::ToolCall { id, name, input })
+                }
+                Block::ToolResult {
+                    is_error, parts, ..
+                } => Some(Block::ToolResult {
+                    call_id: String::new(),
+                    is_error,
+                    parts,
+                }),
+                block => Some(block),
+            });
+            let own: Vec<Block> = own.collect();
+            Some(digest(&serde_json::to_vec(&(sent.sort, own)).ok()?))
+        };
+        places.iter().map(says).collect()
     }
 
     /// The message that `event` is, or the reply to it when it is a request, each text cut off after `most` bytes. `None`

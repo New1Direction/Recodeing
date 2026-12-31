@@ -7,7 +7,6 @@
   const { make, press, text, line, unknowns, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
   const COUNTS = [1, 5, 10, 30];
-  const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   /** What a branch may spend when nobody knows what the chat itself cost from there. */
   const UNKNOWN_COST = 500_000;
   const CENT = 10_000;
@@ -69,7 +68,7 @@
     populateRoutingSelect(field, (providersState?.models ?? []).filter((one) => `${one.provider}/${one.model}` !== not), "", "", first);
     return field;
   }
-  const effortField = (first) => choiceField([["", first], ...Object.entries(EFFORTS)]);
+  const effortField = (first) => choiceField([["", first], ...Object.entries(Words.EFFORTS)]);
 
   /** The tools of an agent: a button that says which ones it has, and a tick for each. As long as nothing was chosen here,
    *  `above()` counts, and the button says `same`. */
@@ -149,7 +148,7 @@
     const not = plan.has_price === false ? plan.model : null;
     const noPrice = (name) => `Nobody knows what ${(name && Words.modelOf(name)) || "the model of this chat"} costs, so a branch with it cannot be held to a limit.`;
     const model = modelField(not ? "Choose a model" : chat(own), not);
-    const effort = effortField(chat(EFFORTS[plan.effort]));
+    const effort = effortField(chat(Words.EFFORTS[plan.effort]));
     const tools = toolsField(plan.tools);
 
     // ---- how they differ ----

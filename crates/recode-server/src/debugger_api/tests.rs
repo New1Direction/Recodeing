@@ -191,6 +191,20 @@ impl Recorded {
         stored.message.id.to_string()
     }
 
+    /// Records in the chat `take`, which works in `folder`, what `work` does, as the process of its agent would.
+    fn within(&mut self, take: TakeId, folder: &Path, work: impl FnOnce(&mut Self)) {
+        let own = recode_debugger::folder(&self.store, &take).unwrap();
+        let trace = Trace::open(&own, &take, folder).unwrap();
+        let main = (
+            std::mem::replace(&mut self.take, take),
+            std::mem::replace(&mut self.trace, trace),
+            std::mem::replace(&mut self.sent, 0),
+        );
+        work(self);
+        (self.take, self.trace, self.sent) = main;
+        self.turn = None;
+    }
+
     /// The person says something, and a turn begins.
     fn begin(&mut self, words: &str) {
         let run = RunId::new();

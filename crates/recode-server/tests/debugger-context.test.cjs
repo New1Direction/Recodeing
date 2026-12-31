@@ -91,10 +91,11 @@ test("changed settings, tools and instructions are named", async () => {
   const page = await openAt(second.id, {
     say: (one) => request(one, {
       against: first,
-      difference: difference({ settings: [["effort", "low", "high"]], tools: [["patch", "added"], ["glob", "gone"]], instructions: [["memory", "changed"]] }),
+      difference: difference({ settings: [["effort", "low", "xhigh"], ["model", "claude-sonnet-5-5", "claude-opus-5-6"]], tools: [["patch", "added"], ["glob", "gone"]], instructions: [["memory", "changed"]] }),
     }),
   });
-  assert.match(page.said(), /Effort: low before, high now\./);
+  assert.match(page.said(), /Effort: Low before, Extra high now\./);
+  assert.match(page.said(), /Model: Claude Sonnet 5\.5 before, Claude Opus 5\.6 now\./);
   assert.match(page.said(), /Tools, new: patch; no longer there: glob\./);
   assert.match(page.said(), /Instructions, changed: Memory\./);
 });

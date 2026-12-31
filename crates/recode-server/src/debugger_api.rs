@@ -156,14 +156,23 @@ async fn answer<T: Serialize>(
     take: &str,
     ask: impl FnOnce(&mut Looking<'_>) -> Answer<T> + Send + 'static,
 ) -> Response {
-    if !api_authenticated(headers, state, false) {
-        return status_response(state, StatusCode::FORBIDDEN);
-    }
     let said = async {
         let viewed = viewed::open(state, take).await?;
         let asked = viewed.ask(|looking| Ok(serde_json::to_string(&ask(looking)?)?));
         asked.await
     };
+    answer_with(state, headers, said).await
+}
+
+/// Answers the owner of the dashboard with what `said` comes to. For anybody else it does not begin.
+async fn answer_with(
+    state: &Arc<Shared>,
+    headers: &HeaderMap,
+    said: impl Future<Output = Answer<String>>,
+) -> Response {
+    if !api_authenticated(headers, state, false) {
+        return status_response(state, StatusCode::FORBIDDEN);
+    }
     match said.await {
         Ok(text) => json_text(state, StatusCode::OK, text),
         Err(refusal) => refusal.respond(state),

@@ -67,6 +67,9 @@
     return globalThis.friendlyModelName?.(id) ?? id;
   }
 
+  /** How much a model thinks, as the page names it. */
+  const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+
   /** What a call did, or does: the same verbs as in the chat. */
   function verbOf(tool, isOpen) {
     const said = globalThis.RecodeChatActivity?.describeStep(tool, {}, isOpen ? "running" : "done");
@@ -138,5 +141,5 @@
   /** `3 steps`, `1 step`. */
   const many = (count, one, more = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : more}`;
 
-  return { KINDS, STATES, plain, modelOf, verbOf, named, whose, isCheckpoint, stateOf, money, tokens, bytes, many };
+  return { KINDS, STATES, EFFORTS, plain, modelOf, verbOf, named, whose, isCheckpoint, stateOf, money, tokens, bytes, many };
 });

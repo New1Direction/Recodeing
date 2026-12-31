@@ -8,7 +8,6 @@
   const Data = globalThis.RecodeDebuggerData;
   const { make, press, text, tick, amount, inFives } = globalThis.RecodeDebuggerParts;
 
-  const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   const CHANGES = { added: "New", deleted: "Deleted", changed: "", permissions: "Permissions" };
 
   const AT_WORK = ["preparing", "working", "checking"];
@@ -94,7 +93,7 @@
     const of = (say) => (totals ? say(totals) : none);
     return [
       ["Model", ...asInChat(model && Words.modelOf(model))],
-      ["Effort", ...asInChat(effort && (EFFORTS[effort] ?? effort))],
+      ["Effort", ...asInChat(effort && (Words.EFFORTS[effort] ?? effort))],
       ["Tools", ...asInChat(without.length ? `Without ${without.join(", ")}` : null)],
       ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
       ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],
@@ -301,8 +300,17 @@
     const canCompare = (group) => group.branches.filter(({ take }) => take).length > 1 && group.branches.some(hasEnded);
     async function compare(chat, group, branch) {
       if (!globalThis.RecodeDebuggerCompare) await loadPart("debugger-compare");
-      globalThis.RecodeDebuggerCompare.open(group, [branch, rivalOf(group, branch)], { bring: (one) => { void bring(chat, group, one); }, step: () => toStart(chat, group) });
+      globalThis.RecodeDebuggerCompare.open(group, [branch, rivalOf(group, branch)], {
+        bring: (one) => { void bring(chat, group, one); },
+        step: () => toStart(chat, group),
+        look(one, event) {
+          closeSheet();
+          visit(one, event.of);
+        },
+      });
     }
+
+    const visit = (branch, of) => hands.visit(branch.take, `Branch ${branch.n}, ${branch.name}`, of);
 
     // ---- drawing ----
 
@@ -447,7 +455,7 @@
         },
         stop: () => stop(chat, group, branch.n),
         goOn: () => goOn(chat, group, branch),
-        look: () => hands.visit(branch.take, `Branch ${branch.n}, ${branch.name}`),
+        look: () => visit(branch),
         bring: () => { void bring(chat, group, branch); },
         compare: branch.take && canCompare(group) ? () => { void compare(chat, group, branch); } : null,
       };

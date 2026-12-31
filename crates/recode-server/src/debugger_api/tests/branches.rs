@@ -238,17 +238,19 @@ impl Recorded {
     }
 }
 
+/// The chat of `branch`, and the folder it works in.
+fn chat_of(branch: &Value) -> (TakeId, PathBuf) {
+    let take = TakeId::parse(branch["take"].as_str().unwrap()).unwrap();
+    (take, PathBuf::from(branch["folder"].as_str().unwrap()))
+}
+
 /// The branch does everything that a number is known of.
 async fn is_busy(chat: &mut Recorded, branch: &Value) {
-    let take = TakeId::parse(branch["take"].as_str().unwrap()).unwrap();
-    let folder = recode_debugger::folder(&chat.store, &take).unwrap();
-    let own = PathBuf::from(branch["folder"].as_str().unwrap());
-    let trace = Trace::open(&folder, &take, &own).unwrap();
-    let main = (
-        std::mem::replace(&mut chat.take, take),
-        std::mem::replace(&mut chat.trace, trace),
-        std::mem::replace(&mut chat.sent, 0),
-    );
+    let (take, folder) = chat_of(branch);
+    chat.within(take, &folder, works_hard);
+}
+
+fn works_hard(chat: &mut Recorded) {
     chat.usage = Usage {
         cache_read: Some(5),
         cache_write: Some(4),
@@ -274,8 +276,6 @@ async fn is_busy(chat: &mut Recorded, branch: &Value) {
         peak: Some(6),
     });
     chat.ends("d1", "failed", End::Failed);
-    (chat.take, chat.trace, chat.sent) = main;
-    chat.turn = None;
 }
 
 fn states(group: &Value) -> Vec<&str> {

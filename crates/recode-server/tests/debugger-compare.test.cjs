@@ -2,9 +2,10 @@
 // Two branches of a chat beside each other: what they were told, what came of it, how they went about it, and their files.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { STEPS, line, recorded } = require("./debugger_page.cjs");
+const { STEPS, difference, line, message, recorded, request, saying } = require("./debugger_page.cjs");
 const { MADE, branch, files, group, opened, totals, verdict, working } = require("./debugger_branches.cjs");
 const { words } = require("./at_the_page.cjs");
+const { Event } = require("./small_dom.cjs");
 
 const TWO = () => [
   branch(1, { instruction: "Fix it.\n\nBy hand", totals: totals({ cost_micro_usd: 30_000 }) }),
@@ -17,9 +18,9 @@ const CHANGES = {
   ], count: n === 2 || against ? 2 : 1 }),
 };
 
-/** The sheet, open for the two best. */
-async function compared(branches = TWO(), more = {}, group_ = {}) {
-  const own = (n) => recorded(STEPS.map((event) => ({ ...event, start: (MADE + 1000) * 1000 + event.id * 100_000, end: (MADE + 1000) * 1000 + event.id * 100_000 + 50_000 })), { "": () => ({ n }) });
+/** The sheet, open for the two best. `asks(n)` answers what is asked of the chat of a branch. */
+async function compared(branches = TWO(), more = {}, group_ = {}, asks = () => ({})) {
+  const own = (n) => recorded(STEPS.map((event) => ({ ...event, start: (MADE + 1000) * 1000 + event.id * 100_000, end: (MADE + 1000) * 1000 + event.id * 100_000 + 50_000 })), asks(n));
   const page = await opened([group(branches, group_)], { ...CHANGES, ...more }, { threads: { tk_b1: own(1), tk_b2: own(2), tk_b3: own(3) } });
   await page.press("Compare…");
   const sides = () => page.sheet().querySelectorAll("select").slice(0, 2);
@@ -28,12 +29,18 @@ async function compared(branches = TWO(), more = {}, group_ = {}) {
   const names = () => page.sheet().querySelectorAll(".dbg-change summary").map(line);
   const openFile = async (at_) => {
     const it = page.sheet().querySelectorAll(".dbg-change")[at_];
-    it.open = true;
-    it.dispatchEvent(new (require("./small_dom.cjs").Event)("toggle"));
-    await page.pass(200);
-    return it;
+    return unfold(page, it);
   };
   return { ...page, sides, table, names, openFile };
+}
+
+/** Opens what is folded, as a browser does. */
+async function unfold(page, it) {
+  it.querySelector("summary").dispatchEvent(new Event("click", { bubbles: true }));
+  it.open = true;
+  it.dispatchEvent(new Event("toggle"));
+  await page.pass(200);
+  return it;
 }
 
 test("the two best stand beside each other, and any two can be chosen", async () => {
@@ -162,6 +169,129 @@ test("what cannot be read is said where it would stand", async () => {
   const page = await compared(TWO(), { "GET /changes": () => ({ code_: 500, said_: { error: "store", message: "The disk is full." } }) });
   assert.match(words(page.sheet()), /What they changed could not be read\. The disk is full\./);
   assert.deepEqual(page.table().Cost, ["$0.0300", "$0.0090"], "the rest is there");
+});
+
+// ---- what their models were given ----
+
+const result = (place, event, text) => message(place, "results", [{ piece: "result", id: `call_${event}`, event, tool: "read_file", is_error: false, is_cut: false, text, bytes: text.length, pictures: 0 }]);
+/** What each had after the two messages of the chat. Both read the same file, each by itself, and only the first ran something. */
+const LISTS = {
+  1: [message(2, "you", [saying("By hand")]), result(3, 4, "1 line"), result(4, 6, "1 failed")],
+  2: [message(2, "you", [saying("With a library")]), result(3, 4, "1 line")],
+};
+const DIFFERENT = {
+  same: 2, alike: [[3, 3]], gone: [2, 4], added: [2], tools: [["patch", "added"], ["browse", "gone"]], settings: [["effort", "high", "low"]], instructions: [["project_root", "changed"]],
+};
+
+/** The sheet, with that part of it open. `says(n, id)` takes the place of what a request of that branch is answered with. */
+async function withGiven({ says = () => undefined, branches, more = {} } = {}) {
+  const asked = [];
+  const page = await compared(branches, {}, branches ? { state: "working" } : {}, (n) => ({
+    "/requests/": (query, rest) => {
+      const [id, part] = rest.split("/");
+      asked.push([n, rest, query]);
+      if (part) return { messages: LISTS[n].filter(({ place }) => place >= Number(query.from)).slice(0, Number(query.limit)), count: 5 };
+      return says(n, Number(id)) ?? request(STEPS[Number(id) - 1], { messages: 7 - n, ...(query.of ? { against: STEPS[Number(query.against) - 1], difference: difference(DIFFERENT) } : {}) });
+    },
+    ...more,
+  }));
+  const part = () => page.sheet().querySelectorAll(".dbg-part").find((one) => /^What they were given/.test(words(one.querySelector("summary"))));
+  const requests = () => asked.filter(([, rest]) => !rest.includes("/"));
+  const rows = () => Object.fromEntries(part().querySelectorAll("tbody tr").map((row) => [words(row.children[0]), row.children.slice(1)]));
+  return { ...page, asked, part, requests, rows, open: () => unfold(page, part()) };
+}
+
+test("what their models were given is compared once somebody wants to see it", async () => {
+  const page = await withGiven();
+  assert.deepEqual(page.asked, [], "nobody asked for it yet");
+  await page.open();
+  assert.deepEqual(page.requests(), [[1, "8", {}], [2, "8", { against: "8", of: "tk_b1" }]], "the last request of each");
+  assert.match(words(page.part()), /Both had the same 2 messages, and 1 more says the same in both\./);
+  assert.match(words(page.part()), /Instructions that differ: Where the project is\./);
+  const rows = page.rows();
+  const said = (name) => rows[name].map(words);
+  assert.deepEqual(said("Read"), ["9,200 tokens, 5 % of 200k", "9,200 tokens, 5 % of 200k"]);
+  assert.deepEqual(said("Messages"), ["6", "5"]);
+  assert.deepEqual(said("Effort"), ["High", "Low"]);
+  assert.deepEqual(said("Tools"), ["Also browse", "Also patch"]);
+  const own = rows["Only it had"].map((cell) => cell.querySelectorAll(".dbg-message summary").map(line));
+  assert.deepEqual(own, [["You By hand 400 B", "1 result Ran node --test 400 B"], ["You With a library 400 B"]]);
+});
+
+test("their first requests can be compared too, and the keys stay where they were", async () => {
+  const page = await withGiven();
+  await page.open();
+  page.asked.length = 0;
+  // Somebody who came to it with the keys presses it.
+  const byKeys = async (name) => {
+    page.button(name).focus();
+    await page.inSheet(name);
+    assert.equal(words(page.document.activeElement), name);
+    assert.equal(page.button(name).getAttribute("aria-pressed"), "true");
+  };
+  await byKeys("At the start");
+  assert.deepEqual(page.requests(), [[1, "3", {}], [2, "3", { against: "3", of: "tk_b1" }]]);
+  assert.equal(page.button("At the end").getAttribute("aria-pressed"), "false");
+  await byKeys("One column");
+  await byKeys("What 1 changed");
+});
+
+test("an answer that comes late does not take the place of what is asked for now", async () => {
+  let late;
+  const page = await withGiven({ says: (n, id) => (n === 1 && id === 8 ? new Promise((done) => { late = () => done(request(STEPS[7], { messages: 88 })); }) : undefined) });
+  await page.open();
+  await page.inSheet("At the start");
+  assert.deepEqual(page.rows()["Messages"].map(words), ["6", "5"]);
+  late();
+  await page.pass(200);
+  assert.deepEqual(page.rows()["Messages"].map(words), ["6", "5"]);
+});
+
+test("a message opens to its words, and a step in it leads to that step of the branch", async () => {
+  const page = await withGiven();
+  await page.open();
+  const [, ran] = page.rows()["Only it had"][0].querySelectorAll(".dbg-message");
+  await unfold(page, ran);
+  assert.match(words(ran), /1 failed/);
+  ran.querySelector(".dbg-link").click();
+  await page.pass(300);
+  assert.equal(page.sheet(), null, "the sheet is closed");
+  assert.match(words(page.find(".dbg-visit")), /Branch 1, Way 1/);
+  assert.equal(page.step(), "Ran");
+});
+
+test("when both were given the same there is nothing more to show", async () => {
+  const page = await withGiven({ says: () => request(STEPS[7], { against: STEPS[7], difference: difference({ same: 3, added: [], changed: [[1, 1]] }) }) });
+  await page.open();
+  const said = words(page.part());
+  assert.match(said, /Both had the same 4 messages\./);
+  assert.match(said, /1 message went to one of them in another form\./);
+  assert.deepEqual(page.rows()["Only it had"].map(words), ["Nothing more", "Nothing more"]);
+  assert.doesNotMatch(said, /Instructions|Tools|Effort/);
+});
+
+test("where nobody took a request down that is said, and what is not known is not said to be the same", async () => {
+  const page = await withGiven({ says: (n) => (n === 2 ? request(STEPS[7], { is_recorded: false, numbers: null, against: STEPS[7], difference: difference() }) : undefined) });
+  await page.open();
+  assert.match(words(page.part()), /Nobody took the request of 2 Way 2 down\. Its instructions, tools and settings are not known\./);
+  assert.deepEqual(page.rows()["Read"].map(words), ["9,200 tokens, 5 % of 200k", "Tokens not known"]);
+});
+
+test("one that sent no request says so, and what cannot be read is said there", async () => {
+  const without = await withGiven({ more: { "/jump": () => null } });
+  await without.open();
+  assert.match(words(without.part()), /1 Way 1 sent no request to a model\./);
+  const broken = await withGiven({ says: (n) => (n === 2 ? { code_: 500, said_: { error: "store", message: "The disk is full." } } : undefined) });
+  await broken.open();
+  assert.match(words(broken.part()), /What they were given could not be read\. The disk is full\./);
+});
+
+test("what one was given that is still at work is not compared yet", async () => {
+  const page = await withGiven({ branches: [...TWO(), working(4)] });
+  await page.choose(page.sides()[1], "4");
+  await page.open();
+  assert.deepEqual(page.asked, []);
+  assert.match(words(page.part()), /4 Way 4 is still at work, so this is not compared yet\./);
 });
 
 test("from here either of them can be brought into the folder", async () => {

@@ -121,6 +121,94 @@ async fn what_the_branches_made_is_compared_when_their_folders_are_gone() {
     }
 }
 
+/// Each of the two reads the same file, and then one that the other does not read.
+#[tokio::test]
+async fn what_two_branches_were_given_is_compared() {
+    let mut chat = went().await;
+    chat.agent("waits_for go; says 'done' 1");
+    let event = chat.event_of("c3").await;
+    let id = chat.begins(event, json!({ "branches": many(2) })).await;
+    let work = |group: &Value| states(group) == ["working"; 2];
+    let group = chat.until(&id, "both work", work).await;
+    let mut asked = Vec::new();
+    for (branch, own) in [(0, "src/lib.rs"), (1, "run.sh")] {
+        let branch = &group["branches"][branch];
+        let read = |id: &str, path: &str| {
+            let id = format!("{id} of {}", branch["n"]);
+            (id.clone(), call(&id, "read_file", json!({ "path": path })))
+        };
+        let (take, folder) = chat_of(branch);
+        chat.within(take, &folder, |chat| {
+            chat.begin("go on");
+            for (id, asks) in [read("first", "a.txt"), read("second", own)] {
+                let answer = fs::read_to_string(chat.project.join(asks_for(&asks))).unwrap();
+                chat.asks(vec![asks]);
+                chat.runs(&id, |_| {}, &answer, End::Done);
+            }
+            chat.asks(vec![Block::text("Done.")]);
+        });
+        let take = branch["take"].as_str().unwrap().to_owned();
+        let filter = "/events?filter=%7B%22kinds%22:[%22request%22]%7D";
+        let (_, said) = chat.asked(Some("secret"), &take, filter).await;
+        let last = said["events"].as_array().unwrap().last().unwrap()["id"].clone();
+        asked.push((take, last.as_i64().unwrap()));
+    }
+    let [(one, before), (other, now)] = &asked[..] else {
+        unreachable!()
+    };
+
+    let shared = chat.get(&format!("/fork/{event}")).await["messages"]
+        .as_u64()
+        .unwrap();
+    let rest = format!("/requests/{now}?against={before}&of={one}");
+    let (status, said) = chat.asked(Some("secret"), other, &rest).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(said["against"]["id"], *before);
+    let it = &said["difference"];
+    assert_eq!(it["same"], shared, "{it}");
+    // What it was told, and the first file with the call for it.
+    let alike: Vec<_> = (shared + 1..shared + 4).map(|at| (at, at)).collect();
+    assert_eq!(it["alike"], json!(alike), "{it}");
+    // Where its own copy is, and the second file.
+    let own = json!([shared, shared + 4, shared + 5]);
+    assert_eq!((&it["added"], &it["gone"]), (&own, &own), "{it}");
+    // Compared with itself there is nothing.
+    let rest = format!("/requests/{now}?against={now}&of={other}");
+    let (_, said) = chat.asked(Some("secret"), other, &rest).await;
+    assert_eq!(said["difference"]["same"], shared + 6, "{said}");
+
+    let here = format!("against={before}");
+    for (more, status) in [
+        (format!("{here}&of=tk_nobody"), StatusCode::NOT_FOUND),
+        (format!("against=9999&of={one}"), StatusCode::NOT_FOUND),
+        (format!("against=1&of={one}"), StatusCode::NOT_FOUND),
+        (format!("of={one}"), StatusCode::BAD_REQUEST),
+    ] {
+        let rest = format!("/requests/{now}?{more}");
+        let (is, said) = chat.asked(Some("secret"), other, &rest).await;
+        assert_eq!(is, status, "{more}: {said}");
+    }
+    let rest = format!("/requests/{now}?{here}&of={one}");
+    let (status, _) = chat.asked(None, other, &rest).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // A chat of another project is not told of, also not by way of one of this project.
+    let elsewhere = chat.at("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let far = new_take(&chat.store, &elsewhere);
+    let rest = format!("/requests/{now}?{here}&of={far}");
+    let (status, _) = chat.asked(Some("secret"), other, &rest).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    chat.mark("go");
+    chat.ended(&id).await;
+}
+
+fn asks_for(call: &Block) -> &str {
+    let Block::ToolCall { input, .. } = call else {
+        unreachable!()
+    };
+    input["path"].as_str().unwrap()
+}
+
 /// The repository of a branch says that Git is to fetch what is missing with a program of the agent's, and to ask another
 /// one what changed. Its last commit is missing.
 const TRAP: &str = r#"

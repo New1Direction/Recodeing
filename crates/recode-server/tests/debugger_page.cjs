@@ -47,7 +47,7 @@ const request = (event, more = {}) => ({
   against: null, difference: null, ...more,
 });
 /** What is new against an earlier request. */
-const difference = (more = {}) => ({ same: 2, added: [2], gone: [], changed: [], is_summarized: false, instructions: [], tools: [], settings: [], ...more });
+const difference = (more = {}) => ({ same: 2, added: [2], gone: [], changed: [], alike: [], is_summarized: false, instructions: [], tools: [], settings: [], ...more });
 /** A message as a request carried it. */
 const message = (place, sort, pieces, more = {}) => ({ place, message: `msg_${place}`, sort, bytes: 400, source: "sent", pieces, ...more });
 const saying = (text, bytes = text.length) => ({ piece: "text", text, bytes });

@@ -6,8 +6,8 @@
 //! - A search for what went wrong goes on for a moment with each question. It says when it is not at the end.
 
 use super::look::slim;
-use super::viewed::{Looking, now};
-use super::{Answer, Refusal, answer, clean};
+use super::viewed::{self, Looking, now};
+use super::{Answer, Refusal, answer, answer_with, clean};
 use crate::Shared;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -23,12 +23,17 @@ use std::sync::Arc;
 /// How much of each text of a message comes at first, and when the whole text is wanted, in bytes.
 const FIRST_TEXT: usize = 2 * 1024;
 const WHOLE_TEXT: usize = 4 * 1024 * 1024;
+/// How many messages of each of two chats are read to find those that say the same.
+const MOST_READ: usize = 2_000;
 
 #[derive(Deserialize)]
 pub(super) struct WhichRequest {
     /// The request to compare it with. Without one, the one that the same agent sent before it.
     #[serde(default)]
     against: Option<i64>,
+    /// The chat that one belongs to, when it is another chat. Two branches are compared like that.
+    #[serde(default)]
+    of: Option<String>,
 }
 
 /// What a request carried, but for the messages.
@@ -53,42 +58,105 @@ pub(super) async fn request(
     Query(which): Query<WhichRequest>,
     headers: HeaderMap,
 ) -> Response {
+    if let Some(of) = which.of.filter(|of| *of != take) {
+        let said = between(&state, (&of, which.against), (&take, id));
+        return answer_with(&state, &headers, said).await;
+    }
     let ask = move |it: &mut Looking<'_>| {
-        let event = it.index.event(id)?.ok_or_else(Refusal::no_event)?;
-        let (carried, given) = given_of(it, id)?.ok_or_else(Refusal::no_event)?;
+        let now = Request::of(it, id)?.ok_or_else(Refusal::no_event)?;
         let against = match which.against {
             Some(against) => Some(against),
-            None => it.index.request_before(&event)?,
+            None => it.index.request_before(&now.event)?,
         };
-        let before = against.map_or(Ok(None), |against| given_of(it, against))?;
-        let difference = before
-            .as_ref()
-            .map(|(before, had)| Difference::between((before, had), (&carried, &given)));
-        clean(&Asked {
-            numbers: it.index.request(id)?,
-            is_recorded: carried.is_recorded,
-            messages: carried.messages.len() as u64,
-            bytes: carried.messages.iter().map(|sent| sent.body.bytes).sum(),
-            groups: carried.groups(),
-            against: match before {
-                Some((before, _)) => it.index.event(before.event)?,
-                None => None,
-            },
-            given,
-            event,
-            difference,
-        })
+        let before = against.map_or(Ok(None), |against| Request::of(it, against))?;
+        let difference = before.as_ref().map(|before| now.against(before));
+        clean(&now.told(before, difference))
     };
     answer(&state, &headers, &take, ask).await
 }
 
-/// The messages of the request `id` and what came with them. `None` when that is no request.
-fn given_of(it: &Looking<'_>, id: i64) -> Answer<Option<(Carried, Given)>> {
-    let carried = it.index.carried(it.store, id)?;
-    Ok(carried.map(|carried| {
+/// The request `id` of the chat `take` against one of another chat.
+async fn between(
+    state: &Arc<Shared>,
+    (other, against): (&str, Option<i64>),
+    (take, id): (&str, i64),
+) -> Answer<String> {
+    let against = against.ok_or_else(|| {
+        Refusal::bad("Say with `against` which request of the other chat is meant.")
+    })?;
+    let (other, this) = (
+        viewed::open(state, other).await?,
+        viewed::open(state, take).await?,
+    );
+    // Never both at once: two who hold one each would wait for each other.
+    let find = move |it: &mut Looking<'_>| Request::of(it, against)?.ok_or_else(Refusal::no_event);
+    let before = Arc::clone(&other).ask(find).await?;
+    let compare = move |it: &mut Looking<'_>| {
+        let now = Request::of(it, id)?.ok_or_else(Refusal::no_event)?;
+        let difference = now.against(&before);
+        let has = now.says(it, &difference.added);
+        Ok((before, now, difference, has))
+    };
+    let (before, now, mut difference, has) = this.ask(compare).await?;
+    let read = move |it: &mut Looking<'_>| {
+        let had = before.says(it, &difference.gone);
+        difference.pair(&had, &has);
+        let told = clean(&now.told(Some(before), Some(difference)))?;
+        Ok(serde_json::to_string(&told)?)
+    };
+    other.ask(read).await
+}
+
+/// A request to a model with all that it carried.
+struct Request {
+    event: Event,
+    numbers: Option<Numbers>,
+    carried: Carried,
+    given: Given,
+}
+
+impl Request {
+    /// `None` when `id` is no request.
+    fn of(it: &Looking<'_>, id: i64) -> Answer<Option<Self>> {
+        let (Some(event), Some(carried)) = (it.index.event(id)?, it.index.carried(it.store, id)?)
+        else {
+            return Ok(None);
+        };
         let given = carried.rest.as_ref().map(|rest| it.index.given(rest));
-        (carried, given.unwrap_or_default())
-    }))
+        Ok(Some(Self {
+            numbers: it.index.request(id)?,
+            event,
+            given: given.unwrap_or_default(),
+            carried,
+        }))
+    }
+
+    fn against(&self, before: &Self) -> Difference {
+        Difference::between(
+            (&before.carried, &before.given),
+            (&self.carried, &self.given),
+        )
+    }
+
+    fn says(&self, it: &Looking<'_>, places: &[u64]) -> Vec<Option<String>> {
+        let those = &places[..places.len().min(MOST_READ)];
+        it.index.says(it.store, &self.carried, those)
+    }
+
+    fn told(self, against: Option<Self>, difference: Option<Difference>) -> Asked {
+        let messages = &self.carried.messages;
+        Asked {
+            is_recorded: self.carried.is_recorded,
+            messages: messages.len() as u64,
+            bytes: messages.iter().map(|sent| sent.body.bytes).sum(),
+            groups: self.carried.groups(),
+            event: self.event,
+            numbers: self.numbers,
+            given: self.given,
+            against: against.map(|before| before.event),
+            difference,
+        }
+    }
 }
 
 #[derive(Deserialize)]
