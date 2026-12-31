@@ -52,7 +52,7 @@
 1130 crates/recode-store/src/journal.rs
 896 crates/recode-store/src/messages.rs
 823 crates/recode-store/src/query.rs
-1092 crates/recode-store/src/takes.rs
+1063 crates/recode-store/src/takes.rs
 1085 crates/recode-store/tests/suite/journal.rs
 1057 crates/recode-store/tests/suite/reel.rs
 1409 crates/recode-store/tests/suite/review.rs

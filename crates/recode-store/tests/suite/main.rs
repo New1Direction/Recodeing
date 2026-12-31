@@ -5,6 +5,7 @@
 
 mod common;
 
+mod branch;
 mod claims;
 mod compaction;
 mod durability;

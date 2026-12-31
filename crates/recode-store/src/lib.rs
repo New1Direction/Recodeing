@@ -9,6 +9,7 @@
 //! | `schema` | Numbered migrations and the schema version check |
 //! | `takes` | [`Take`] and everything you can set on one: title, tags, pin, shelve, hold, share, state |
 //! | `messages` | Append-only messages, bounce points, `context` versus `messages`, alt takes |
+//! | `branch` | A take that begins with a part of another one's history and goes on in another folder |
 //! | `flush` | Which commits are synced at once and which wait for the next one that is |
 //! | `journal` | Runs, model calls (`sent` then `completed`, `failed` or `lost`), tool calls, recovery |
 //! | `query` | The reel query language, parsed without touching the database |
@@ -81,6 +82,7 @@ macro_rules! text_enum {
     };
 }
 
+mod branch;
 mod claims;
 mod compaction;
 mod error;
