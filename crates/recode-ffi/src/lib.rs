@@ -8,6 +8,8 @@ mod engine;
 pub mod groups;
 #[cfg(unix)]
 mod process;
+#[cfg(unix)]
+mod watch;
 
 pub use engine::{
     EngineError, FUZZY_MAX_CANDIDATES, FUZZY_MAX_INPUT_BYTES, FUZZY_MAX_QUERY_BYTES,
@@ -24,3 +26,5 @@ pub use process::{
     run_streaming, sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail,
     wrap_jail_with_policy, wrap_jail_with_protected,
 };
+#[cfg(unix)]
+pub use watch::{Watch, Woken};

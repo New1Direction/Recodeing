@@ -12,6 +12,7 @@
  *   tape   korg-ledger@v1: canonical JSON, SHA-256, HMAC-SHA256, chain and DAG verification.
  *          A from-scratch implementation that must reproduce the frozen conformance vectors.
  *   files  inspect filesystem metadata needed to avoid unsafe replacements.
+ *   watch  wait until one file was written to, without looking at it again and again.
  *
  * ABI rules
  *   - Every function returns rcn_status unless documented otherwise. 0 is success, negative is failure.
@@ -386,6 +387,46 @@ rcn_status rcn_tape_verify_chain(const char *jsonl, size_t len, const uint8_t *k
  *   "seq ?: triggered_by T cannot be ordered (seq_id is not an integer)"
  * in journal order. */
 rcn_status rcn_tape_verify_dag(const char *jsonl, size_t len, rcn_buf *errors);
+
+/* ============================================================================================
+ * watch
+ * ========================================================================================== */
+
+typedef struct rcn_watch rcn_watch;
+
+/* Watch one regular file. What happens to it after this call returned is kept until a wait reports it, however long
+ * that takes. So read the file after this call and again after each report, and nothing is missed.
+ *
+ * A link in the last part of the path is not followed. It gives RCN_E_INVAL, as does a directory or anything else that
+ * is not a regular file, and none of them is opened. A file that is not there gives RCN_E_SYS (errno ENOENT). On
+ * failure *out is NULL. The descriptors are close-on-exec. RCN_E_UNSUPPORTED on a system with neither kqueue nor
+ * inotify. Thread-safe.
+ *
+ * Only this file is watched, and only what this machine does to it. Not reported are a rename of a directory above it,
+ * what another machine does on a network file system, and writes through a memory mapping: on macOS until they
+ * are written back, on Linux ever. On Linux each watch takes one of the user's inotify instances, often 128 in all. */
+rcn_status rcn_watch_open(const char *path, rcn_watch **out);
+
+#define RCN_WATCH_TIMEOUT 0 /* nothing happened within timeout_ms */
+#define RCN_WATCH_CHANGED 1 /* it was written to, made longer or shorter, or its modification time was set */
+#define RCN_WATCH_GONE 2    /* it was deleted, renamed or replaced: open a new watch */
+#define RCN_WATCH_WOKEN 3   /* rcn_watch_wake was called */
+
+/* Wait until something has happened since the last wait, or since the watch was opened. *what receives one of
+ * RCN_WATCH_*. After timeout_ms (0 = only look) that is RCN_WATCH_TIMEOUT. A signal does not end the wait.
+ *
+ * Any number of changes is one report, and so is any number of wakes. When several things happened, each has a call of
+ * its own: a wake first, then a change, then that the file is gone. The last is final: from then on nothing else but
+ * wakes is reported, and no call waits. A file with several names is gone as soon as it loses one of them, because
+ * the system does not say which. On Linux it is not noticed when a file got a second name and lost the first between
+ * two waits. One thread at a time per handle. */
+rcn_status rcn_watch_wait(rcn_watch *watch, uint32_t timeout_ms, int32_t *what);
+
+/* Make the wait that is under way return at once, or else the next one. Any thread, also during a wait. */
+rcn_status rcn_watch_wake(rcn_watch *watch);
+
+/* Stop watching and free the handle, which nobody may be using any more. NULL is allowed. */
+void rcn_watch_free(rcn_watch *watch);
 
 #ifdef __cplusplus
 }

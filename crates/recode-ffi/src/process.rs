@@ -196,7 +196,7 @@ fn unknown(error: NativeError) -> NativeError {
     }
 }
 
-fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
+pub(crate) fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
     if status == OK {
         return Ok(());
     }
@@ -213,7 +213,7 @@ fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
     })
 }
 
-fn c_string(value: &OsStr, field: &'static str) -> Result<CString, NativeError> {
+pub(crate) fn c_string(value: &OsStr, field: &'static str) -> Result<CString, NativeError> {
     CString::new(value.as_bytes()).map_err(|_| NativeError::Invalid(field))
 }
 

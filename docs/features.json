@@ -3327,6 +3327,37 @@
       }
     },
     {
+      "id": "native-file-watch",
+      "name": "C file watch: wait until one file was written to, and end that wait from another thread",
+      "group": "native",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "library"
+      ],
+      "default_state": "on",
+      "files": [
+        "native/src/watch.c",
+        "crates/recode-ffi/src/watch.rs"
+      ],
+      "tests": [
+        "native/tests/test_watch.c",
+        "crates/recode-ffi/tests/watch.rs"
+      ],
+      "depends_on": [],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "medium",
+      "claims": {
+        "native_c_functions": [
+          "rcn_watch_open",
+          "rcn_watch_wait",
+          "rcn_watch_wake",
+          "rcn_watch_free"
+        ]
+      }
+    },
+    {
       "id": "native-process-layer",
       "name": "C process layer: start, read, write, resize, signal and end process groups",
       "group": "native",
