@@ -146,6 +146,9 @@ See [Riffs](RIFFS.md).
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `debugger.record` | `true` | Write down when each step of a saved conversation happened, which the [Thread Debugger](DEBUGGER.md) shows. It stays on this computer. `false`: the timeline has only what the conversation itself has |
+| `debugger.keep_gb` | `5` | How much room all recordings together may take, in GiB. When it is more, those that nobody used for the longest time are [deleted](DEBUGGER.md#what-is-kept-and-where), once a day. `0`: only that of the conversation at hand stays. The conversations themselves are never deleted |
+
+A project's own settings file has no say in these.
 
 ## Helpers and checks
 

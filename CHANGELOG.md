@@ -2,6 +2,20 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Thread Debugger.** `⌘J` opens it above a chat in the dashboard and the Mac app: every step of the agent on a timeline, with its helpers, requests, tools, questions and commands, live or afterwards, to play, search and step through. For each step there is what went in and came back, what it changed, what the model was given and how that differs from the request before, what it cost by the price list, and how long it waited. It finds what went wrong and leads from there back to your message. Nothing runs again while you look. See the [guide](docs/DEBUGGER.md).
+- **Go back to a step.** The project's files become what they were just before it, or only one of them does. What somebody changed since then is named first, and **Undo** brings everything back.
+- **Go on from an earlier step in up to 30 other ways at once.** Each branch is an agent with what this one knew then and a copy of the project of its own, in the sandbox, without the network and without `git push`. A few work at a time, all of them share one spending limit that you agree to first, and a check of your choice runs on what each one made. Compare any two, and bring what one changed into your project with a checkpoint to go back to.
+- **A recording of each saved chat**, on this computer only: when each step happened, and the texts and files it needs to be shown again, without recognized credentials. All of them together take 5 GiB at most (`debugger.keep_gb` in your [settings](docs/SETTINGS.md)): those that you did not use for the longest time go first, and your chats stay. `"debugger": {"record": false}` turns it off. What a model is sent stays the same. The format is [`recode-trace@v1`](spec/recode-trace-v1.md).
+
+### Fixed
+
+- **Undo of a file that got another spelling.** When a turn wrote `readme.md` where `README.md` was, on a disk that does not tell the two apart, **Undo** refused with a message about a later change. Now the file gets its content and its name back. The same goes for the two ways to write an accent.
+- Going back to a checkpoint gives a file the spelling back that it had then.
+
 ## [1.36.0] - 2026-12-30
 
 ### Added

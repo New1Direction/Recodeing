@@ -25,6 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 | Goal | Guide |
 | --- | --- |
 | Use the native Mac app, Browser Studio, inline E2E video player, and **Field** browser | [Mac App & Browser Dashboard](DASHBOARD.md) |
+| See what an agent did step by step, go back to an earlier step, and try up to 30 other ways from there at once | [Thread Debugger](DEBUGGER.md) |
 | Coordinate parallel multi-agent **Swarms** (`/swarm`) across isolated Git worktrees | [Multi-Agent Swarms](SWARM_GUIDE.md) |
 | Run persistent background **Bots** for GitHub PR checks, Linear issues, and Slack | [Background Bots](BOTS.md) |
 | Host a 24/7 private Linux + Tailscale HTTPS cloud server (`recode cloud serve`) | [Self-Hosted Cloud Server](CLOUD.md) |

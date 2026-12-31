@@ -793,6 +793,12 @@ The left rail and chat workspace now expose several workflow controls:
 - **Effort and Keep rolling**: the effort pill beside the mode opens a menu: **Auto** (no effort is sent, so the connection's default applies), Low, Medium, High, Extra high and Max. **Keep rolling** next to it takes a check command and a time limit; the chat's agent then works until the check passes (see [Keep rolling](REFERENCE.md#keep-rolling-until-a-check-passes)). Either change restarts the chat's agent with `--effort` or `--until`, and it resumes the take; neither can change while a turn runs. `GET /api/orchestrator` reports both. Limits: they last until the dashboard stops; nothing saves them.
 - **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints), **Unplugged** (`--unplugged`, see [UNPLUGGED.md](UNPLUGGED.md); while on, the pill says `· Unplugged`, an Unplugged chip sits next to the effort pill and the latest meter line shows above the message box) and **Block `git push`** toggles.
 
+## What an agent did, step by step
+
+`⌘J` (`Ctrl+J` on Linux) opens the **debugger** above a chat: every step with its time, its cost and what the
+model was given, what went wrong first, and the way back to an earlier step. From there up to 30 agents can go on in
+other ways, each in a copy of the project of its own. See [Thread Debugger](DEBUGGER.md).
+
 ## Forking a conversation
 
 **Fork** under a reply, or `/fork` for the whole conversation, makes a copy and goes on in it. The copy
@@ -808,8 +814,9 @@ original stays as it is in **History**, and you can open it and go on in it at a
 Limits:
 
 - **The files are not copied.** Both conversations work in the same project folder, and it stays as it
-  is now, also when you fork from an earlier reply. To try something with files of its own, use a
-  [Walk Away race](STUDIO_AND_CLOUD.md) or a worktree.
+  is now, also when you fork from an earlier reply. To try something with files of its own, as they were
+  then or as they are now, fork [in the debugger](DEBUGGER.md#go-on-in-other-ways). A
+  [Walk Away race](STUDIO_AND_CLOUD.md) or a worktree has files of its own too.
 - You cannot fork while the chat's agent works, because the copy takes the place of the original and the turn
   would be cut off. Wait for it or stop it.
 - A turn that was cut off while its tools ran cannot be the end of a copy. Fork from an earlier reply.
