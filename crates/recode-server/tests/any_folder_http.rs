@@ -135,6 +135,15 @@ impl Place {
         answer
     }
 
+    /// What a page of the previewed app gets, which has no token.
+    pub async fn previewed(&self, path: &str) -> (StatusCode, String) {
+        let host = self.origin.replace("http://127.0.0.1", "localhost");
+        let address = format!("{}/app-preview/{path}", self.origin);
+        let request = self.client.get(address).header("Host", host);
+        let answer = request.send().await.unwrap();
+        (answer.status(), answer.text().await.unwrap())
+    }
+
     pub async fn switch_to(&self, folder: &Path) -> Value {
         let folder = fs::canonicalize(folder).unwrap();
         let answer = self

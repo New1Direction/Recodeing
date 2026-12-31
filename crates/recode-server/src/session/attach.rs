@@ -7,6 +7,9 @@
 //! put the ones it does not see back into the message box. For that the page is let in when what it sent has been dealt
 //! with, and names the connection it had: what that one still brings is refused.
 //!
+//! A guest, who has a share link, is let into the chat that is open, whichever project that is in. When it is the person's
+//! home folder, or holds it, the link gives nothing: an agent there reads whatever is in it.
+//!
 //! # Limits
 //!
 //! - After a restart of the dashboard no chat of the earlier one is open. The page is told `not_open`, and opens the
@@ -53,6 +56,9 @@ pub(super) const NOT_OPEN: Refused = (
     "not_open",
     "This chat is not open in the dashboard any more.",
 );
+
+/// It does not say which folder that is.
+const NOT_SHARED: &str = "This link does not work in the folder that is open now.";
 
 pub(super) const REPLACED: Refused = (
     "input_rejected",
@@ -167,6 +173,11 @@ impl Chat {
     }
 }
 
+/// Asked anew for each line: another folder can be opened while a guest is there.
+fn is_open_to(state: &Shared, role: crate::rbac::ShareRole) -> bool {
+    role == crate::rbac::ShareRole::Owner || state.wide().is_none()
+}
+
 /// The page's link does not let it in any more: it need not come back.
 async fn end_link(socket: &mut WebSocket, message: &str) {
     let told = event("closed", json!({"message": message, "link_ended": true}));
@@ -197,6 +208,9 @@ pub(super) async fn run_live_session(
         tokio::task::spawn_blocking(move || {
             crate::rbac::record_share_event(&st, &sid, "ws_connected", &detail);
         });
+    }
+    if !is_open_to(&state, role) {
+        return end_link(&mut socket, NOT_SHARED).await;
     }
     let revocations = crate::rbac::subscribe_revocations();
     let chat = match &wanted.chat {
@@ -264,6 +278,10 @@ async fn pass_on(
             }
             incoming = socket.next() => match incoming {
                 Some(Ok(Message::Text(line))) => {
+                    if !is_open_to(state, role) {
+                        end_link(socket, NOT_SHARED).await;
+                        break;
+                    }
                     if !bus::share_is_active(state, share_id).await {
                         end_link(socket, "Share link has expired or been revoked.").await;
                         break;
@@ -293,6 +311,10 @@ async fn pass_on(
             },
             outgoing = rx.recv() => match outgoing {
                 Some(line) => {
+                    if !is_open_to(state, role) {
+                        end_link(socket, NOT_SHARED).await;
+                        break;
+                    }
                     if is_for_page(&line) && !send(socket, line).await {
                         break;
                     }
@@ -302,3 +324,7 @@ async fn pass_on(
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "guest_tests.rs"]
+mod guest_tests;

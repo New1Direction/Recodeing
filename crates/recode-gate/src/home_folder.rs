@@ -17,9 +17,12 @@
 //! - With more than [`MAX_PLACES`] places behind links, the booth keeps the folders whole that they lie in.
 //! - Reading is not limited here: see the guarded list for what a file tool may not read.
 
-use crate::guarded::BuiltIn;
+use crate::error::GateError;
+use crate::guarded::{BuiltIn, GuardDirs, GuardedSet};
 use crate::paths::{is_within, normalize};
+use recode_core::config::GateSettings;
 use recode_core::home_folder::{is_kept, kept_paths};
+use recode_core::paths::Dirs;
 use std::path::{Component, Path, PathBuf};
 
 /// Most entries of one folder that are looked at.
@@ -28,6 +31,32 @@ const MAX_LOOKED: usize = 2048;
 const MAX_PLACES: usize = 64;
 /// The folders of the home folder where programs, or whoever manages the settings, put links.
 const LINKED_FROM: [&str; 5] = ["", ".config", ".ssh", ".local/bin", ".local/share"];
+
+/// `path` as it is written, and with links followed.
+pub fn forms(path: &Path) -> Vec<PathBuf> {
+    let mut forms = vec![path.to_path_buf()];
+    let real = std::fs::canonicalize(path).ok();
+    forms.extend(real.filter(|real| real != path));
+    forms
+}
+
+/// The files that no file tool opens in `project`, which is the home folder `home` or holds it. For what reads files
+/// besides those tools, such as the page of the dashboard. `own` are Recodeing's folders.
+pub fn closed_files(
+    project: &Path,
+    home: &Path,
+    own: Option<&Dirs>,
+) -> Result<GuardedSet, GateError> {
+    let own =
+        |folder: fn(&Dirs) -> &PathBuf| own.map(|dirs| forms(folder(dirs))).unwrap_or_default();
+    let dirs = GuardDirs {
+        home: forms(home),
+        roots: vec![project.to_path_buf()],
+        config: own(|dirs| &dirs.config),
+        data: own(|dirs| &dirs.data),
+    };
+    GuardedSet::new(&GateSettings::default(), &dirs, true)
+}
 
 /// Guarded files besides the usual list, for a project that holds the home folder. From any other project no file tool
 /// gets to them, and a command that names one is asked about, as it is there.

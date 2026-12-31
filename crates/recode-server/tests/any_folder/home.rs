@@ -200,3 +200,42 @@ async fn the_page_does_not_open_keys_or_change_settings_in_the_home_folder() {
         .collect();
     assert_eq!(names, [".vimrc"]);
 }
+
+/// The preview asks for no token: every program on this computer can ask it, and so can the scripts of the app that it
+/// shows. Of a project it gives the files. A home folder is all that a person has.
+#[tokio::test]
+async fn the_preview_gives_nothing_of_a_home_folder() {
+    let place = Place::open("code/app").await;
+    let files = [
+        "index.html",
+        "notes.txt",
+        ".zsh_history",
+        ".local/share/recode/recode.db",
+        ".config/tool/settings.json",
+        "Library/Keychains/login.keychain-db",
+        "code/app/index.html",
+    ];
+    for file in files {
+        let file = place.home.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "<p>only for ada</p>").unwrap();
+    }
+    let (status, page) = place.previewed("index.html").await;
+    assert!(status == 200 && page.contains("only for ada"), "{page}");
+
+    let above = |file: &str| format!("home/ada/{file}");
+    for (folder, names) in [
+        (&place.home, files.map(String::from)),
+        (&place.top, files.map(above)),
+    ] {
+        place.switch_to(folder).await;
+        for name in names.iter().map(String::as_str).chain([""]) {
+            let (status, said) = place.previewed(name).await;
+            assert_eq!(status, 403, "{name}: {said}");
+            assert!(!said.contains("only for ada"), "{name}: {said}");
+            assert!(said.contains("folder of the app"), "{name}: {said}");
+        }
+    }
+    place.switch_to(&place.home.join("code/app")).await;
+    assert_eq!(place.previewed("index.html").await.0, 200);
+}

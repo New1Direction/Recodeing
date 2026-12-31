@@ -154,6 +154,9 @@ stays out of reach:
 A folder below these places that you open as the project, such as `~/.config/nvim`, is a project like any other, and
 so is one that you name in `booth.writable`.
 
+While your home folder is open, there is no app preview, because a previewed page could read everything in it. A share
+link does not work either, and one that is in use ends. Both are back when you open a project.
+
 **Limits:** on Linux the sandbox can only grant access, so a command there cannot add a file or folder directly in your
 home folder. It can change what is there and work in the folders in it, and the file tools can add one. At most 16,384
 entries are granted; with more, the command does not run and says why. Links are looked for directly in your home folder and in `~/.config`,

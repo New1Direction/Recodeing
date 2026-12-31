@@ -7,7 +7,8 @@
 
 use crate::Shared;
 use recode_core::home_folder::is_kept;
-use recode_gate::{GateError, GuardDirs, GuardedSet};
+use recode_gate::home_folder::{closed_files, forms};
+use recode_gate::{GateError, GuardedSet};
 use std::path::{Path, PathBuf};
 
 /// What a route is about to do with a file.
@@ -32,21 +33,9 @@ impl HomeReach {
             return Ok(None);
         };
         let project = state.current_project();
-        let mut homes = vec![home];
-        homes.extend(std::fs::canonicalize(&homes[0]).ok());
-        let own = state.resolve_dirs();
-        let own = |folder: fn(&recode_core::paths::Dirs) -> &PathBuf| -> Vec<PathBuf> {
-            own.iter().map(|dirs| folder(dirs).clone()).collect()
-        };
-        let dirs = GuardDirs {
-            home: homes.clone(),
-            roots: vec![project.clone()],
-            config: own(|dirs| &dirs.config),
-            data: own(|dirs| &dirs.data),
-        };
-        let guarded = GuardedSet::new(&Default::default(), &dirs, true)?;
+        let guarded = closed_files(&project, &home, state.resolve_dirs().as_ref())?;
         Ok(Some(Self {
-            homes,
+            homes: forms(&home),
             project,
             guarded,
         }))

@@ -8,21 +8,27 @@
 //!
 //! # Limits
 //!
-//! - Secrets are known by their names only ([`sensitive_project_path`]).
+//! - Secrets are known by their names only ([`sensitive_project_path`]). In the person's home folder, or a folder that
+//!   holds it, the files that the agents' tools never open are closed as well
+//!   ([`closed_files`](recode_gate::home_folder::closed_files)).
 //! - A second name of a file from elsewhere (a hard link) looks like a file of the project, and is
 //!   one here. The sandbox lets no command make it.
 //! - Outside Unix, a file that is changed for a link after it was looked at is followed.
 
 use crate::files::project_path::{check_in_place, with_real_top};
 use recode_core::Coded;
-use recode_core::paths::sensitive_project_path;
+use recode_core::paths::{Dirs, sensitive_project_path};
+use recode_ext::home_folder::wide;
+use recode_gate::GuardedSet;
+use recode_gate::home_folder::closed_files;
 #[cfg(unix)]
 use rustix::fs::{Mode, OFlags};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// Why a page does not get a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -58,19 +64,34 @@ impl Coded for NoFile {
 }
 
 /// The files of one project.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PageFiles {
     /// Its real path, which is what a real path can be compared with.
     folder: PathBuf,
+    /// What stays closed as well when the project is the person's home folder, or holds it.
+    closed: Option<Arc<GuardedSet>>,
 }
 
 impl PageFiles {
     /// The files in `folder`, which has to be resolved: none when a link took its place since, or that of one above it.
     pub fn of(folder: &Path) -> Result<PageFiles, NoFile> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self::for_person(folder, home.as_deref(), Dirs::from_env().ok().as_ref())
+    }
+
+    /// [`PageFiles::of`] for a person with this home folder. `own` are Recodeing's folders.
+    pub fn for_person(
+        folder: &Path,
+        home: Option<&Path>,
+        own: Option<&Dirs>,
+    ) -> Result<PageFiles, NoFile> {
         check_in_place(folder).map_err(|_| NoFile::NoFolder)?;
         match (with_real_top(folder), folder.canonicalize()) {
             // They differ when a link was put there after the look.
-            (Ok(folder), Ok(found)) if folder == found => Ok(PageFiles { folder }),
+            (Ok(folder), Ok(found)) if folder == found => Ok(PageFiles {
+                closed: closed(&folder, home, own)?,
+                folder,
+            }),
             _ => Err(NoFile::NoFolder),
         }
     }
@@ -102,7 +123,8 @@ impl PageFiles {
     fn inside(&self, asked: &Path) -> Result<PathBuf, NoFile> {
         let place = self.folder.join(asked);
         // Said of a file that is not there as well.
-        if place.strip_prefix(&self.folder).is_ok_and(is_private) {
+        let asked = place.strip_prefix(&self.folder);
+        if asked.is_ok_and(|inside| self.is_private(inside)) {
             return Err(NoFile::Secret);
         }
         let real = place
@@ -111,10 +133,19 @@ impl PageFiles {
         let inside = real
             .strip_prefix(&self.folder)
             .map_err(|_| NoFile::Outside)?;
-        if is_private(inside) {
+        if self.is_private(inside) {
             return Err(NoFile::Secret);
         }
         Ok(inside.to_path_buf())
+    }
+
+    /// Whether a path in the project is one that no page has a use for.
+    fn is_private(&self, inside: &Path) -> bool {
+        let is_git = |part: Component<'_>| part.as_os_str().eq_ignore_ascii_case(".git");
+        let closed = self.closed.as_ref();
+        sensitive_project_path(inside)
+            || inside.components().any(is_git)
+            || closed.is_some_and(|closed| closed.is_guarded(&self.folder.join(inside)))
     }
 
     /// The answer for a file that is not there or cannot be reached. A path that leads outside gets
@@ -132,12 +163,17 @@ impl PageFiles {
     }
 }
 
-/// Whether a path in the project is one that no page has a use for.
-fn is_private(inside: &Path) -> bool {
-    sensitive_project_path(inside)
-        || inside
-            .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+/// What is closed in `folder` because of the person's home folder. Nothing is open when that cannot be told.
+fn closed(
+    folder: &Path,
+    home: Option<&Path>,
+    own: Option<&Dirs>,
+) -> Result<Option<Arc<GuardedSet>>, NoFile> {
+    let Some(home) = home.filter(|home| wide(folder, Some(home)).is_some()) else {
+        return Ok(None);
+    };
+    let closed = closed_files(folder, home, own).map_err(|_| NoFile::Unreadable)?;
+    Ok(Some(Arc::new(closed)))
 }
 
 fn why(error: std::io::Error) -> NoFile {
@@ -306,6 +342,47 @@ mod tests {
         for asked in ["state/notes.txt", "open.txt", "none/.env"] {
             assert_eq!(place.read(asked), Err(NoFile::Secret), "{asked}");
         }
+    }
+
+    /// The agent's tools do not open these, and a page that the agent wrote is no way around that.
+    #[test]
+    fn a_page_gets_no_more_of_a_home_folder_than_the_agents_tools() {
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        let home = top.join("ada");
+        let closed = [
+            ".zshrc",
+            ".local/share/recode/recode.db",
+            ".config/google-chrome/Default/Cookies",
+            "Library/Application Support/Google/Chrome/Default/Cookies",
+            "Library/Keychains/login.keychain-db",
+            "code/app/.env",
+        ];
+        let open = ["notes.txt", "code/app/index.html", ".vimrc"];
+        for name in closed.iter().chain(&open) {
+            fs::create_dir_all(home.join(name).parent().unwrap()).unwrap();
+            fs::write(home.join(name), "own").unwrap();
+        }
+        symlink(".zshrc", home.join("look.txt")).unwrap();
+        symlink("Library/Keychains", home.join("keys")).unwrap();
+        let own = Dirs::resolve(|name| (name == "HOME").then(|| home.display().to_string()));
+        let own = own.unwrap();
+
+        for (folder, before) in [(&home, ""), (&top, "ada/")] {
+            let files = PageFiles::for_person(folder, Some(&home), Some(&own)).unwrap();
+            let read = |name: &str| files.read(Path::new(&format!("{before}{name}")), MOST);
+            for name in closed.iter().chain(&["look.txt", "keys/login.keychain-db"]) {
+                assert_eq!(read(name), Err(NoFile::Secret), "{before}{name}");
+            }
+            for name in open {
+                assert_eq!(read(name).as_deref(), Ok(&b"own"[..]), "{before}{name}");
+            }
+        }
+        // In a project below it, the name alone counts, as before.
+        let app = home.join("code/app");
+        let files = PageFiles::for_person(&app, Some(&home), Some(&own)).unwrap();
+        assert!(files.read(Path::new("index.html"), MOST).is_ok());
+        assert_eq!(files.read(Path::new(".env"), MOST), Err(NoFile::Secret));
     }
 
     /// Where `ID_RSA` is the name of `id_rsa` as well, so are others, such as one with a long s.

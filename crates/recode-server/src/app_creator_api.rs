@@ -483,9 +483,9 @@ fn serve_preview_file(state: &Shared, headers: &HeaderMap, raw_rel: &str) -> Res
         return refused;
     }
     let rel = Path::new(raw_rel.trim_start_matches('/'));
-    let bytes = match crate::preview_files::read(&state.current_project(), rel) {
+    let bytes = match crate::preview_files::read(state, &state.current_project(), rel) {
         Ok(bytes) => bytes,
-        Err(code) => return status_response(state, code),
+        Err(refused) => return refused.answer(state),
     };
 
     let ext = rel
