@@ -87,6 +87,8 @@ struct Thread {
     /// The clock of this computer, in microseconds since the Unix epoch.
     now: u64,
     is_behind: bool,
+    /// Nothing goes on from a branch: that is for the chat that it comes from.
+    is_branch: bool,
     /// How many bytes of the recording have been read.
     has_read: u64,
     summary: Summary,
@@ -106,6 +108,7 @@ pub(super) async fn thread(
             root: it.take.project_root.clone(),
             now: now(),
             is_behind: it.is_behind,
+            is_branch: it.is_branch,
             has_read: it.index.has_read(),
             summary: it.index.summary()?,
             disk: it.index.disk(),

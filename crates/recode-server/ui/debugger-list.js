@@ -91,6 +91,7 @@
         row.event = null;
         row.className = "dbg-step is-waiting";
         row.removeAttribute("id");
+        row.removeAttribute("aria-description");
         put(row.parts.title, "…");
         put(row.parts.about, "");
         put(row.parts.whose, "");
@@ -101,7 +102,10 @@
       const { title, about, isCode } = Words.named(event);
       row.event = event;
       row.id = `dbg-step-${event.id}`;
-      row.className = `dbg-step lane-${event.lane} is-${event.state} depth-${depthOf(event)}${isPicked ? " is-picked" : ""}${isCode ? " is-code" : ""}`;
+      const isCheckpoint = Words.isCheckpoint(event) && !seat.thread.isBranch;
+      row.className = `dbg-step lane-${event.lane} is-${event.state} depth-${depthOf(event)}${isPicked ? " is-picked" : ""}${isCode ? " is-code" : ""}${isCheckpoint ? " is-checkpoint" : ""}`;
+      if (isCheckpoint) row.setAttribute("aria-description", "Checkpoint");
+      else row.removeAttribute("aria-description");
       row.setAttribute("aria-selected", String(isPicked));
       row.setAttribute("aria-posinset", String(nth + 1));
       row.setAttribute("aria-setsize", String(length()));

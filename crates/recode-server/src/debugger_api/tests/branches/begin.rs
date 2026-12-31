@@ -49,6 +49,26 @@ async fn a_fork_is_told_before_it_is_made() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The page marks these steps by the same rule: `isCheckpoint` in `ui/debugger-words.js`.
+#[tokio::test]
+async fn a_fork_begins_right_where_it_is_asked_for_only_at_a_checkpoint() {
+    let mut chat = went().await;
+    let last = chat.works("c4", "printf 'more\\n' >> new.txt").await;
+    let mut marked = 0;
+    for id in 1..=last {
+        let event = chat.get(&format!("/events/{id}")).await["event"].clone();
+        let is_marked = match event["kind"].as_str().unwrap() {
+            "request" => event["by"] == 0,
+            "message" => event["name"] == "normal" || event["name"] == "line_up",
+            _ => false,
+        };
+        let told = chat.get(&format!("/fork/{id}")).await;
+        assert_eq!(told["event"] == id, is_marked, "{event} {told}");
+        marked += i64::from(is_marked);
+    }
+    assert!(marked > 5 && marked < last, "{marked} of {last}");
+}
+
 #[tokio::test]
 async fn a_branch_knows_what_the_request_knew_and_the_chat_stays_as_it_is() {
     let mut chat = went().await;

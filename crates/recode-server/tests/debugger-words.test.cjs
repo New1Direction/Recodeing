@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 globalThis.RecodeChatActivity = require("../ui/chat-activity.js");
 globalThis.RecodeDollars = require("../ui/dollars.js");
 globalThis.friendlyModelName = (id) => (id === "claude-sonnet-5-5" ? "Claude Sonnet 5.5" : id);
-const { named, whose, stateOf, money, tokens, bytes, many, KINDS } = require("../ui/debugger-words.js");
+const { named, whose, stateOf, money, tokens, bytes, many, isCheckpoint, KINDS } = require("../ui/debugger-words.js");
 
 const event = (kind, name = "", label = "", state = "done") => ({ kind, name, label, state });
 const said = (...one) => {
@@ -41,6 +41,18 @@ test("helpers have numbers, and their steps say whose they are", () => {
 test("the rules of a project are not shown as a message of a person", () => {
   assert.equal(said("message", "harness", "[Recodeing guidance snapshot] Follow the guidance"), "Rules of the project: What applies here, such as AGENTS.md");
   assert.equal(said("message", "harness", "The person stopped this turn here."), "Note from Recodeing: The person stopped this turn here.");
+});
+
+test("an agent can go on from what its model was asked and from what a person wrote, and from nothing else", () => {
+  const is = (kind, name, by = 0) => isCheckpoint({ kind, name, by });
+  assert.ok(is("request", "anthropic/claude-sonnet-5-5"));
+  assert.ok(is("message", "normal"));
+  assert.ok(is("message", "line_up"));
+  assert.ok(!is("request", "anthropic/claude-sonnet-5-5", 2), "what a helper was asked is not in the chat");
+  // The chat is in the middle of a call there.
+  assert.ok(!is("message", "punch_in"));
+  for (const name of ["harness", "helper_report", "tool_results"]) assert.ok(!is("message", name), name);
+  for (const kind of Object.keys(KINDS).filter((one) => one !== "request" && one !== "message")) assert.ok(!is(kind, "normal"), kind);
 });
 
 test("a path or a command is shown as code, words are not", () => {

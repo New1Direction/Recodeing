@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { MODEL, STEPS, profile, recorded, step, withChat } = require("./debugger_page.cjs");
+const { plan, price } = require("./debugger_branches.cjs");
 const { words } = require("./at_the_page.cjs");
 
 /** What the server says of a step that nothing belongs to. */
@@ -31,6 +32,24 @@ test("only a step with others in it has totals", async () => {
   const page = await withChat();
   await page.toggle();
   assert.doesNotMatch(words(page.dock()), /Its totals/);
+});
+
+test("where an agent can go on is marked, and at another step a fork begins before it", async () => {
+  const page = await withChat({ threads: { tk_a: recorded(STEPS, { "/profile": () => profile(), "/fork/": (query, id) => (id.endsWith("/price") ? price() : plan()) }) }, answers: { "GET /api/providers": () => ({ providers: [], models: [], available_models: [] }) } });
+  await page.toggle();
+  const tag = () => page.dock().querySelectorAll(".dbg-head .bots-pill").map(words);
+  const forks = () => page.dock().querySelectorAll(".dbg-head button").map(words).filter((name) => /^Fork/.test(name));
+  assert.deepEqual([tag(), forks()], [["Checkpoint"], ["Fork from here…"]], "a request of the agent");
+  await page.press("Step back");
+  assert.deepEqual([tag(), forks()], [["Failed"], ["Fork before this…"]], "a command");
+  await page.press("Fork before this…");
+  assert.match(words(page.document.querySelector(".sheet")), /^Fork before this/);
+  const rows = page.dock().querySelectorAll(".dbg-step").filter((row) => !row.hidden && row.event);
+  const marked = rows.filter((row) => row.classList.contains("is-checkpoint"));
+  assert.deepEqual(marked.map(({ event }) => event.kind), ["message", "request", "request", "request"]);
+  // Those who do not see its shape are told.
+  assert.ok(marked.every((row) => row.getAttribute("aria-description") === "Checkpoint"));
+  assert.ok(rows.every((row) => marked.includes(row) || !row.hasAttribute("aria-description")));
 });
 
 test("an answer can be copied, and says when that is only its beginning", async () => {

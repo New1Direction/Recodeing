@@ -8,6 +8,7 @@
     ".disk.texts": "number",
     ".has_read": "number",
     ".is_behind": "boolean",
+    ".is_branch": "boolean",
     ".now": "number",
     ".root": "string",
     ".summary": "object",

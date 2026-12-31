@@ -121,6 +121,8 @@ async fn the_chat_of_a_branch_opens_like_any_other_and_nothing_goes_back_in_it()
 
     let (status, said) = chat.asked(Some("secret"), branch.as_str(), "").await;
     assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(said["is_branch"], true, "{said}");
+    assert_eq!(chat.get("").await["is_branch"], false);
     for route in ["/events", "/profile", "/findings", "/window?from=0&until=1"] {
         let (status, said) = chat.asked(Some("secret"), branch.as_str(), route).await;
         assert_eq!(status, StatusCode::OK, "{route}: {said}");

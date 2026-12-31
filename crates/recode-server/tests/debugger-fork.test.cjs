@@ -34,7 +34,8 @@ async function opened(say = {}, { start = started, steps = 3, events = STEPS, an
   const page = await withChat({ threads: { tk_a: thread }, answers: { "GET /api/providers": () => CONNECTED } });
   await page.toggle();
   for (let at = 0; at < steps; at += 1) await page.press("Step back");
-  await page.press("Fork from here…");
+  // It is called by where the branches begin.
+  await page.press(page.dock().querySelectorAll("button").map(words).find((name) => /^Fork (?:from here|before this)…$/.test(name)));
   const sheet = () => page.document.querySelector(".sheet");
   const button = (name, scope = sheet()) => scope.querySelectorAll("button").filter(isInSight).find((one) => words(one) === name || one.getAttribute("aria-label") === name);
   const pressIn = async (name, scope) => {

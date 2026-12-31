@@ -109,7 +109,7 @@
       const about = await read("");
       const isShort = about.summary.events <= FEW;
       const answer = await read(`/window?most=${isShort ? FEW : ROUGH}`);
-      Object.assign(thread, { title: about.title, root: about.root, disk: about.disk, summary: about.summary, clock: Time.clockOf(about.summary.busy) });
+      Object.assign(thread, { title: about.title, root: about.root, disk: about.disk, isBranch: about.is_branch, summary: about.summary, clock: Time.clockOf(about.summary.busy) });
       tell(answer);
       const [first, last] = [thread.clock.time(0), thread.clock.time(thread.clock.length)];
       thread.all = Time.sheetOf(answer, { from: 0, until: Infinity, width: last - first });
@@ -203,6 +203,8 @@
       title: "",
       root: "",
       disk: null,
+      /** It is a branch of another chat, and nothing goes on from it. */
+      isBranch: false,
       summary: null,
       clock: Time.clockOf([]),
       /** All of the chat, roughly when it is long. */

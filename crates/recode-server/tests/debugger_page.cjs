@@ -122,7 +122,7 @@ function answered(method, route, said) {
 
 /** What the server knows of a chat. `more` answers what comes after the chat's own address, by the beginning of that. */
 function recorded(events = STEPS, more = {}) {
-  const it = { events: [...events], isOpen: false, streams: [], refuses: null };
+  const it = { events: [...events], isOpen: false, isBranch: false, streams: [], refuses: null };
   const last = () => Math.max(T, ...it.events.map((event) => event.end ?? event.start));
   const state = () => ({
     now: last() + 1000, is_behind: false, events: it.events.length, failures: it.events.filter((event) => event.state === "failed").length,
@@ -139,7 +139,7 @@ function recorded(events = STEPS, more = {}) {
     "": () => {
       const { now, is_behind, last: latest, ...sums } = state();
       return {
-        now, is_behind, title: "The total is wrong", root: "/work/shop", disk: { recording: 4000, texts: 2000, contents: 0, index: 9000 },
+        now, is_behind, is_branch: it.isBranch, title: "The total is wrong", root: "/work/shop", disk: { recording: 4000, texts: 2000, contents: 0, index: 9000 },
         summary: { ...sums, turns: 1, recorded: it.events.length, names: named(), agents: [], busy: [[T, latest]], lost: 0, damaged: 0, unknown: 0, is_full: false },
       };
     },

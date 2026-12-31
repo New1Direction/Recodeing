@@ -498,7 +498,6 @@
       visit = { take, name, of: onScreen() };
       void show(take);
     },
-    get isVisit() { return visit !== null; },
     endVisit,
     toChat: (event) => toRow(event),
     inSight: (from, until) => {

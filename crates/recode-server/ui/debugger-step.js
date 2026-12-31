@@ -49,6 +49,10 @@
     function drawHead(seat, event, led = []) {
       const { title, about, isCode } = Words.named(event);
       const [state, tone] = Words.stateOf(event.state);
+      const { isBranch } = seat.thread;
+      const isCheckpoint = !isBranch && Words.isCheckpoint(event);
+      // Where no agent can go on, a branch begins at the checkpoint before.
+      const from = isCheckpoint ? "from here" : "before this";
       const chain = make("nav", "dbg-chain");
       chain.setAttribute("aria-label", "Part of");
       for (const above of [...led].reverse()) {
@@ -58,13 +62,14 @@
       head.replaceChildren(
         make("div", "dbg-head-line",
           make("h3", "", title), event.state === "done" ? null : make("span", `bots-pill tone-${tone}`, state),
+          isCheckpoint && Object.assign(make("span", "bots-pill dbg-checkpoint", "Checkpoint"), { title: "An agent can go on from here. What it knew at this point is saved." }),
           make("span", "dbg-room"),
           /^(?:turn|helper)$/.test(event.kind) && press("button tiny", () => { void hands.totals(event); }, "Its totals"),
           // The chat below is not that of a branch, and the folder of a branch is gone when it has ended.
-          ...(hands.isVisit ? [] : [
+          ...(isBranch ? [] : [
             press("button tiny", () => { if (!hands.toChat(event)) hands.say("This step has no place in the chat."); }, "Show in chat"),
             press("button tiny", () => { void goBack(seat, event); }, "Go back…"),
-            press("button tiny", () => { void hands.fork(event); }, "Fork from here…"),
+            press("button tiny", () => { void hands.fork(event, { title: `Fork ${from}` }); }, `Fork ${from}…`),
           ])),
         ...(about ? [make(isCode ? "code" : "p", "dbg-about", about)] : []),
         ...(led.length ? [chain] : []),

@@ -349,7 +349,7 @@ test("the steps of a branch are looked at in the same debugger, and the chat is 
 test("nothing is offered at the steps of a branch that only works at those of a chat", async () => {
   const failed = STEPS.find(({ state }) => state === "failed");
   const wrong = { id: 1, wrong: "call", turn: 2, event: failed.id, other: null, settled: null, amount: 1 };
-  const own = recorded(STEPS, { "/findings": () => ({ findings: [wrong], events: [failed], is_behind: false }) });
+  const own = Object.assign(recorded(STEPS, { "/findings": () => ({ findings: [wrong], events: [failed], is_behind: false }) }), { isBranch: true });
   const page = await opened([group([branch(1)])], {}, { threads: { tk_b1: own } });
   const offered = (names) => names.filter((name) => page.button(name, page.dock()));
   const ofStep = ["Show in chat", "Go back…", "Fork from here…"];
@@ -361,6 +361,8 @@ test("nothing is offered at the steps of a branch that only works at those of a 
   await page.press("Look at its steps");
   await page.press("Step");
   assert.deepEqual(offered(ofStep), []);
+  assert.doesNotMatch(page.said(), /Checkpoint/);
+  assert.equal(page.dock().querySelectorAll(".dbg-step.is-checkpoint").length, 0);
   await page.press("Problems");
   assert.deepEqual(offered(["Inspect", "Compare", "Fork before this…", "Retry in a copy…"]), ["Inspect", "Compare"]);
   await page.press("Branches");

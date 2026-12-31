@@ -483,7 +483,7 @@
     return {
       node,
       show(seat) {
-        if (hands.isVisit) {
+        if (seat.thread.isBranch) {
           this.leave();
           node.replaceChildren(ofBranch());
           return;

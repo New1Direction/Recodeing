@@ -106,6 +106,8 @@ pub(super) struct Looking<'a> {
     pub store: &'a Store,
     pub take: &'a Take,
     pub is_behind: bool,
+    /// It is the chat of a branch, which worked in a copy of the project.
+    pub is_branch: bool,
 }
 
 /// What every page that follows is told.
@@ -283,6 +285,7 @@ impl Viewed {
                 store: &self.store,
                 take: &self.take,
                 is_behind: self.is_behind.load(Ordering::Relaxed),
+                is_branch: self.is_branch,
             })
         })
         .await
@@ -305,6 +308,7 @@ impl Viewed {
                     store: &self.store,
                     take: &self.take,
                     is_behind: false,
+                    is_branch: self.is_branch,
                 });
             }
         })

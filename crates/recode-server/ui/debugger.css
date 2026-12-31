@@ -504,6 +504,20 @@
   box-shadow: inset 0 0 0 1.5px var(--dbg-lane);
 }
 
+/* A checkpoint has another shape: an agent can go on from there. */
+.is-checkpoint > .dbg-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0 -0.5px;
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+.dbg-checkpoint::before {
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
 .dbg-step-title,
 .dbg-row-title {
   flex: none;

@@ -107,6 +107,10 @@
     }
   }
 
+  /** Whether an agent can go on from here: at what its model was asked, or at what a person wrote when it was not at work.
+   *  At any other step a branch begins at the one of these before it. The server decides by the same rule. */
+  const isCheckpoint = ({ kind, name, by }) => (kind === "request" ? by === 0 : kind === "message" && (name === "normal" || name === "line_up"));
+
   /** The helper that took a step, or "" for the agent of the chat. */
   const whose = ({ by, kind }) => (by && kind !== "helper" ? `Helper ${by}` : "");
 
@@ -134,5 +138,5 @@
   /** `3 steps`, `1 step`. */
   const many = (count, one, more = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : more}`;
 
-  return { KINDS, STATES, plain, modelOf, verbOf, named, whose, stateOf, money, tokens, bytes, many };
+  return { KINDS, STATES, plain, modelOf, verbOf, named, whose, isCheckpoint, stateOf, money, tokens, bytes, many };
 });
