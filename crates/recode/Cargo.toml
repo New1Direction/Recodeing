@@ -91,6 +91,10 @@ name = "bots_e2e"
 required-features = ["dashboard"]
 
 [[test]]
+name = "branches_dashboard"
+required-features = ["dashboard"]
+
+[[test]]
 name = "capabilities"
 required-features = ["dashboard"]
 

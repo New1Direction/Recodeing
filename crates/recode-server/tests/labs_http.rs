@@ -192,7 +192,7 @@ async fn the_state_names_each_feature_and_its_limit() {
     let missing: &[&str] = if cfg!(feature = "labs") {
         &[]
     } else {
-        &["Remote agents", "Walk Away"]
+        &["Remote agents", "Background runs"]
     };
     assert_eq!(names, [missing, &switched].concat());
     for feature in features {
