@@ -1,7 +1,9 @@
 //! Where the time and the money went.
 
 use super::*;
-use crate::index::Doing;
+use crate::index::profile::MOST_AGENTS;
+use crate::index::{Doing, Share};
+use std::collections::BTreeMap;
 
 /// The path of the whole conversation: what went on, on which event, and for how many tenths of a second.
 fn path(index: &Index, until: u64) -> Vec<(Doing, String, u64)> {
@@ -417,4 +419,253 @@ fn how_much_room_it_takes_is_told() {
     assert_eq!(disk.recording, chat.text.len() as u64);
     assert!(disk.index > 0);
     assert_eq!((disk.texts, disk.contents), (0, 0));
+}
+
+#[test]
+fn of_very_many_agents_the_longest_are_told_and_the_rest_are_summed_up() {
+    let mut chat = chat();
+    chat.at(0.0, 0, turn("rn_1"));
+    // The main agent is always told, also when its one request was the shortest of all.
+    chat.at(0.0, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]))
+        .at(0.1, 0, reply("rn_1.1"))
+        .at(0.1, 0, tool("rn_1/a", "rn_1.1", "delegate_task"));
+    let count = MOST_AGENTS as u32 + 30;
+    for by in 1..=count {
+        let took = 1.0 + f64::from(by);
+        let id = format!("rn_1.1@{by}");
+        let label = format!("task {by}");
+        let helper = What::Helper {
+            call: "rn_1/a".into(),
+            kind: "review".into(),
+            model: "mock/two".into(),
+            label: label.into(),
+        };
+        chat.at(1.0, by, helper)
+            .at(1.0, by, request(&id, "rn_1", 1, 0, &["ms_h"]))
+            .at(took, by, reply(&id));
+    }
+    chat.save();
+    let index = chat.index();
+    let profile = index.profile(0, u64::MAX, 200 * S).unwrap();
+    assert_eq!(profile.agents.len(), MOST_AGENTS);
+    assert_eq!(profile.agents[0].name, format!("task {count}"));
+    assert!(profile.agents.iter().any(|agent| agent.by == Some(0)));
+    let more = profile.more_agents.unwrap();
+    assert_eq!(more.agents, 31);
+    let told: u64 = profile.agents.iter().map(|agent| agent.time).sum();
+    let all: u64 = (1..=u64::from(count)).map(|by| by * S).sum();
+    assert_eq!(told + more.share.time, all + S / 10);
+    let told: u64 = profile.agents.iter().map(|agent| agent.count).sum();
+    assert_eq!(told + more.share.count, profile.totals.requests);
+    let told: u64 = profile.agents.iter().filter_map(|agent| agent.cost).sum();
+    assert_eq!(Some(told + more.share.cost.unwrap()), profile.totals.cost);
+}
+
+/// How many there were of each, how many failed, how long they took, and what the requests among them used.
+#[derive(Debug, Default, PartialEq)]
+struct Sum {
+    count: u64,
+    failed: u64,
+    time: u64,
+    input: Option<u64>,
+    output: Option<u64>,
+    cost: Option<u64>,
+    without_tokens: u64,
+    without_cost: u64,
+}
+
+fn sums(shares: &[Share], name: impl Fn(&Share) -> String) -> BTreeMap<String, Sum> {
+    let of = |share: &Share| Sum {
+        count: share.count,
+        failed: share.failed,
+        time: share.time,
+        input: share.input,
+        output: share.output,
+        cost: share.cost,
+        without_tokens: share.without_tokens,
+        without_cost: share.without_cost,
+    };
+    shares
+        .iter()
+        .map(|share| (name(share), of(share)))
+        .collect()
+}
+
+fn plus(sum: &mut Option<u64>, more: Option<u64>) {
+    *sum = more.map_or(*sum, |more| Some(sum.unwrap_or(0) + more));
+}
+
+/// The queries read only the ids between which a part lies. Whatever part is asked for, that has to give what a look at
+/// every single event gives. Gives how many parts were compared.
+fn every_part_has_what_began_in_it(index: &Index, now: u64) -> u32 {
+    let events = all(index);
+    let mut times: Vec<u64> = events.iter().map(|event| event.start).collect();
+    times.extend(events.iter().map(|event| event.start + 1));
+    times.extend([0, u64::MAX]);
+    let mut looked = 0;
+    for from in &times {
+        for until in times.iter().filter(|until| *until > from) {
+            let within = |event: &&Event| (*from..*until).contains(&event.start);
+            let of = |kind: Kind| {
+                events
+                    .iter()
+                    .filter(within)
+                    .filter(move |it| it.kind == kind)
+            };
+            let expected = |kind: Kind, name: fn(&Event) -> String| {
+                let mut sums = BTreeMap::<String, Sum>::new();
+                for event in of(kind) {
+                    let sum = sums.entry(name(event)).or_default();
+                    sum.count += 1;
+                    sum.failed += u64::from(matches!(event.state, State::Failed | State::Unknown));
+                    sum.time += event.end.unwrap_or(now) - event.start;
+                    let Some(numbers) = index.request(event.id).unwrap() else {
+                        continue;
+                    };
+                    let Usage { input, output, .. } = numbers.usage;
+                    plus(&mut sum.input, input);
+                    plus(&mut sum.output, output);
+                    plus(&mut sum.cost, numbers.cost);
+                    sum.without_tokens += u64::from(input.is_none() && output.is_none());
+                    sum.without_cost += u64::from(numbers.cost.is_none());
+                }
+                sums
+            };
+            let it = index.profile(*from, *until, now).unwrap();
+            let name = |share: &Share| share.name.clone();
+            let part = format!("{from} to {until}");
+            let tools = expected(Kind::Tool, |event| event.name.clone());
+            assert_eq!(sums(&it.tools, name), tools, "{part}");
+            let models = expected(Kind::Request, |event| event.name.clone());
+            assert_eq!(sums(&it.models, name), models, "{part}");
+            let agents = expected(Kind::Request, |event| event.by.to_string());
+            let by = |share: &Share| share.by.unwrap().to_string();
+            assert_eq!(sums(&it.agents, by), agents, "{part}");
+            let requests = models.values().map(|sum| sum.count).sum::<u64>();
+            assert_eq!(it.totals.requests, requests, "{part}");
+            // What waited: calls for others, and questions for the person.
+            let late = |event: &&Event| event.mid.is_some_and(|mid| mid > event.start);
+            let queued: Vec<u64> = of(Kind::Tool)
+                .filter(late)
+                .map(|event| event.mid.unwrap() - event.start)
+                .collect();
+            let asked: Vec<u64> = of(Kind::Ask)
+                .map(|event| event.end.unwrap_or(now) - event.start)
+                .collect();
+            let waits = (it.waits.questions, it.waits.question_time);
+            assert_eq!(waits, (asked.len() as u64, asked.iter().sum()), "{part}");
+            let waits = (it.waits.queued, it.waits.queue_time);
+            assert_eq!(waits, (queued.len() as u64, queued.iter().sum()), "{part}");
+            // Calls that the same reply asked for.
+            let mut groups = BTreeMap::<i64, u64>::new();
+            for event in of(Kind::Tool) {
+                let parent = events.iter().find(|one| Some(one.id) == event.parent);
+                if parent.is_some_and(|parent| parent.kind == Kind::Request) {
+                    *groups.entry(event.parent.unwrap()).or_default() += 1;
+                }
+            }
+            groups.retain(|_, calls| *calls > 1);
+            let together = it.together.unwrap();
+            assert_eq!(
+                (together.groups, together.calls),
+                (groups.len() as u64, groups.values().sum()),
+                "{part}"
+            );
+            looked += 1;
+        }
+    }
+    looked
+}
+
+#[test]
+fn a_part_has_exactly_what_began_in_it() {
+    let mut chat = chat();
+    let run = chat.journaled(10_000, &["grep", "read_file"]);
+    chat.journaled(20_000, &["glob"]);
+    let run = run.as_str();
+    a_turn(&mut chat);
+    // The recording knows nothing of the calls of this turn. The journal adds them at its end, after what began later.
+    let (one, two) = (format!("{run}.1"), format!("{run}.7"));
+    chat.at(10.0, 0, turn(run))
+        .at(10.1, 0, request(&one, run, 1, 0, &["ms_1"]))
+        .at(10.6, 0, reply(&one))
+        .at(11.5, 0, request(&two, run, 7, 0, &["ms_1"]));
+    let end = What::TurnEnd {
+        run: run.into(),
+        state: End::Done,
+        code: None,
+    };
+    chat.at(12.0, 0, end);
+    chat.save();
+    let index = chat.index();
+    let events = all(&index);
+    assert!(!events.is_sorted_by_key(|event| event.start), "{events:#?}");
+    assert!(every_part_has_what_began_in_it(&index, 30 * S) > 500);
+}
+
+/// The same for what is rarer: a reply that tells only half of its tokens, a call that could begin at once although it is
+/// noted when it did, and what a killed process left open.
+#[test]
+fn a_part_has_what_is_only_half_known_too() {
+    let mut chat = chat();
+    at_once(&mut chat);
+    let half = What::Reply {
+        id: "rn_1.3".into(),
+        usage: Usage {
+            output: Some(7),
+            ..Usage::default()
+        },
+        cost: None,
+        stop: "tool_use".into(),
+        message: None,
+        label: "".into(),
+    };
+    let at_its_time = What::ToolEnd {
+        id: "rn_1/e".into(),
+        state: End::Done,
+        code: None,
+        bytes: None,
+        cut: false,
+        since: Some(9 * S),
+        at: None,
+    };
+    chat.at(8.0, 0, request("rn_1.3", "rn_1", 3, 1, &["ms_3"]))
+        .at(9.0, 0, half)
+        .at(9.0, 0, tool("rn_1/e", "rn_1.3", "read_file"))
+        .at(10.0, 0, at_its_time)
+        .at(10.0, 0, request("rn_1.4", "rn_1", 4, 1, &["ms_4"]))
+        .at(10.5, 0, tool("rn_1/f", "rn_1.4", "patch"));
+    chat.save();
+    let index = chat.index();
+    assert_eq!(all(&index).last().unwrap().state, State::Unknown);
+    let whole = index.profile(0, u64::MAX, 11 * S).unwrap();
+    assert_eq!((whole.waits.queued, whole.models[0].failed), (1, 1));
+    assert_eq!(whole.models[0].without_tokens, 1, "only the last one");
+    assert!(every_part_has_what_began_in_it(&index, 11 * S) > 100);
+}
+
+#[test]
+fn calls_whose_reply_nobody_knows_are_no_group() {
+    let mut chat = chat();
+    // The lines of the requests are lost.
+    chat.at(0.0, 0, turn("rn_1"))
+        .at(1.0, 0, tool("rn_1/a", "rn_1.1", "read_file"))
+        .at(2.0, 0, ended("rn_1/a", End::Done))
+        .at(3.0, 0, tool("rn_1/b", "rn_1.2", "delegate_task"));
+    let helper = What::Helper {
+        call: "rn_1/b".into(),
+        kind: "review".into(),
+        model: "mock/two".into(),
+        label: "read it all".into(),
+    };
+    chat.at(3.0, 7, helper)
+        .at(4.0, 7, tool("rn_1/c@7", "rn_1.1@7", "read_file"))
+        .at(5.0, 7, ended("rn_1/c@7", End::Done))
+        .at(6.0, 7, tool("rn_1/d@7", "rn_1.2@7", "read_file"))
+        .at(7.0, 7, ended("rn_1/d@7", End::Done))
+        .at(8.0, 0, ended("rn_1/b", End::Done));
+    chat.save();
+    let together = chat.index().profile(0, u64::MAX, 9 * S).unwrap().together;
+    let together = together.unwrap();
+    assert_eq!((together.groups, together.calls), (0, 0));
 }

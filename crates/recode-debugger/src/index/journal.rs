@@ -1,7 +1,7 @@
 //! What the journal adds to a recording, and all of what came before there was one.
 
 use super::Result;
-use super::write::{New, Writer};
+use super::write::{CALL_OF_TURN, New, Writer};
 use crate::event::{Kind, State};
 use crate::label;
 use recode_core::{Block, Message, MessageId, RunId, StopReason};
@@ -426,10 +426,8 @@ impl Writer<'_> {
     }
 
     fn settle_tool(&mut self, turn: i64, asked: &mut Asked, call: &ToolCallRecord) -> Result<()> {
-        let known = self.known(
-            "mark = ?1 AND of = ?2 AND turn = ?3 AND by = 0 AND kind = 3",
-            params![super::write::mark(&call.call_id), call.call_id, turn],
-        )?;
+        let mark = super::write::mark(&call.call_id);
+        let known = self.known(CALL_OF_TURN, params![mark, call.call_id, turn, 0])?;
         let end = call.end.as_ref().map(|end| {
             let state = match end.outcome {
                 ToolOutcome::Ok | ToolOutcome::Applied => State::Done,

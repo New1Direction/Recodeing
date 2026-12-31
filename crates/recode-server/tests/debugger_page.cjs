@@ -65,7 +65,7 @@ const profile = (more = {}) => ({
     first_word: { count: 3, median: 60_000, p95: 90_000, sum: 210_000 }, writing: { count: 3, median: 120_000, p95: 200_000, sum: 430_000 },
     models: [share(MODEL, { count: 3, time: 640_000, input: 3000, output: 250, cache_read: 24_000, cost: 29_600 })],
     tools: [share("execute_command", { failed: 1, time: 190_000 }), share("read_file")],
-    agents: [share("", { by: 0, count: 3, time: 640_000, input: 3000, output: 250, cache_read: 24_000, cost: 29_600 })],
+    agents: [share("", { by: 0, count: 3, time: 640_000, input: 3000, output: 250, cache_read: 24_000, cost: 29_600 })], more_agents: null,
     waits: { questions: 0, question_time: 0, queued: 0, queue_time: 0 },
     path: {
       steps: [

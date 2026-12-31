@@ -8,11 +8,12 @@
 //!   not have the requests of that one.
 //! - The critical path is only told of a part with at most [`MOST_EVENTS`] events.
 
-use super::path::{Events, Path, Together};
-use super::view::stored;
+use super::path::{Path, Together, Work, Works};
+use super::view::{Between, stored};
+use super::write::ROWS;
 use super::{Index, Result, Totals};
-use crate::event::{Event, Kind};
-use rusqlite::params;
+use crate::event::{Kind, Lane, State};
+use rusqlite::{OptionalExtension as _, params};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -21,6 +22,15 @@ use std::fs;
 pub const MOST_EVENTS: u32 = 200_000;
 /// How many kinds of repeated calls are told.
 const MOST_REPEATED: u32 = 50;
+/// How many agents are told one by one.
+pub(super) const MOST_AGENTS: usize = 100;
+/// What a helper was started for, by its number.
+pub(super) const HELPER_LABEL: &str = "SELECT label FROM events WHERE kind = 6 AND by = ?1";
+/// Of events `e`: whether one began in a part ([`Between::values`]), how many failed, and how long they took together up
+/// to `now` ([`Between::values_at`]).
+const IN_PART: &str = "e.id BETWEEN ?1 AND ?2 AND e.start >= ?3 AND e.start < ?4";
+const FAILED: &str = "sum(e.state IN (2, 5))";
+const TIME: &str = "sum(max(coalesce(e.until, ?5) - e.start, 0))";
 
 /// Several durations, in microseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -51,6 +61,14 @@ pub struct Share {
     pub without_cost: u64,
     /// Requests of which nobody said how many tokens they had. The sums above are without them.
     pub without_tokens: u64,
+}
+
+/// What agents had of it that are too many to be told one by one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct More {
+    pub agents: u64,
+    #[serde(flatten)]
+    pub share: Share,
 }
 
 /// How long calls waited, in microseconds.
@@ -92,7 +110,9 @@ pub struct Profile {
     pub writing: Option<Spread>,
     pub models: Vec<Share>,
     pub tools: Vec<Share>,
+    /// Those that took longest first. The main agent is always one of them.
     pub agents: Vec<Share>,
+    pub more_agents: Option<More>,
     pub waits: Waits,
     /// `None` when there is too much in the part.
     pub path: Option<Path>,
@@ -113,6 +133,48 @@ pub struct Disk {
     pub index: u64,
 }
 
+/// The sum of two numbers of which either can be unknown. What is known counts.
+fn both(one: Option<u64>, other: Option<u64>) -> Option<u64> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one + other),
+        (one, other) => one.or(other),
+    }
+}
+
+impl Share {
+    /// Add up what `other` had of it. The name stays.
+    fn add(&mut self, other: &Self) {
+        self.count += other.count;
+        self.failed += other.failed;
+        self.time += other.time;
+        self.input = both(self.input, other.input);
+        self.output = both(self.output, other.output);
+        self.cache_read = both(self.cache_read, other.cache_read);
+        self.cache_write = both(self.cache_write, other.cache_write);
+        self.reasoning = both(self.reasoning, other.reasoning);
+        self.cost = both(self.cost, other.cost);
+        self.without_cost += other.without_cost;
+        self.without_tokens += other.without_tokens;
+    }
+}
+
+impl More {
+    /// Takes the agents out of `all` that are not told one by one.
+    fn of(all: &mut Vec<Share>) -> Option<Self> {
+        let main = all.iter().position(|agent| agent.by == Some(0));
+        if let Some(main) = main.filter(|at| *at >= MOST_AGENTS) {
+            all.swap(MOST_AGENTS - 1, main);
+        }
+        let rest = all.split_off(MOST_AGENTS.min(all.len()));
+        let mut more = Self {
+            agents: rest.len() as u64,
+            share: Share::default(),
+        };
+        rest.iter().for_each(|agent| more.share.add(agent));
+        (more.agents > 0).then_some(more)
+    }
+}
+
 impl Spread {
     fn of(mut all: Vec<u64>) -> Option<Self> {
         all.sort_unstable();
@@ -129,122 +191,151 @@ impl Spread {
     }
 }
 
-const TOKENS: &str = "sum(r.input), sum(r.output), sum(r.cache_read), sum(r.cache_write), sum(r.reasoning), sum(r.cost), \
-                      count(*) - count(r.cost), count(*) - count(coalesce(r.input, r.output))";
-const FAILED: &str = "sum(e.state IN (2, 5))";
-const TIME: &str = "sum(coalesce(e.until, ?3) - e.start)";
+/// What the requests of a part had of it.
+#[derive(Default)]
+struct Asked {
+    /// How long each took to the first word of its reply, and from there to the end.
+    first_word: Vec<u64>,
+    writing: Vec<u64>,
+    /// By the number of the model's name.
+    models: HashMap<i64, Share>,
+    agents: HashMap<u32, Share>,
+}
+
+/// Those that took longest first.
+fn in_order(shares: impl Iterator<Item = Share>) -> Vec<Share> {
+    let mut shares: Vec<Share> = shares.collect();
+    shares.sort_unstable_by(|a, b| {
+        let of_same = || (a.by, &a.name).cmp(&(b.by, &b.name));
+        b.time.cmp(&a.time).then_with(of_same)
+    });
+    shares
+}
 
 impl Index {
     /// Where the time and the money went between `from` and `until`. What goes on is counted up to `now`.
     pub fn profile(&self, from: u64, until: u64, now: u64) -> Result<Profile> {
-        let part = params![stored(from), stored(until), stored(now)];
-        let (mut first_word, mut writing) = (Vec::new(), Vec::new());
-        let sql = "SELECT r.start, r.first, e.until FROM requests r JOIN events e ON e.id = r.event \
-                   WHERE r.start >= ?1 AND r.start < ?2 AND r.first IS NOT NULL";
-        let mut read = self.db.prepare_cached(sql)?;
-        let mut rows = read.query(params![stored(from), stored(until)])?;
-        while let Some(row) = rows.next()? {
-            let (start, first, end): (u64, u64, Option<u64>) =
-                (row.get(0)?, row.get(1)?, row.get(2)?);
-            first_word.push(first.saturating_sub(start));
-            writing.extend(end.map(|end| end.saturating_sub(first)));
+        let part = self.ids_between(from, until)?;
+        let turns = self.turns_in(from, until, now)?;
+        let asked = self.asked(&part, now)?;
+        let mut models = Vec::new();
+        for (name, share) in asked.models {
+            let mut read = self
+                .db
+                .prepare_cached("SELECT name FROM names WHERE id = ?1")?;
+            let name = read.query_row([name], |row| row.get(0))?;
+            models.push(Share { name, ..share });
         }
-        let requests = |name: &str, group: &str| {
-            format!(
-                "SELECT {name}, count(*), {FAILED}, {TIME}, {TOKENS} FROM requests r \
-                   JOIN events e ON e.id = r.event JOIN names n ON n.id = e.name \
-                 WHERE r.start >= ?1 AND r.start < ?2 GROUP BY {group} ORDER BY 5 DESC, 2, 1"
-            )
-        };
-        let models = self.shares(&requests("n.name, NULL", "e.name"), part)?;
-        let mut agents = self.shares(&requests("'', e.by", "e.by"), part)?;
+        let agents = asked.agents.into_iter().map(|(by, share)| Share {
+            by: Some(by),
+            ..share
+        });
+        let mut agents = in_order(agents);
+        let more_agents = More::of(&mut agents);
         for agent in &mut agents {
             if let Some(helper) = self.helper(agent.by.unwrap_or_default())? {
                 agent.name = helper;
             }
         }
-        let tools = format!(
-            "SELECT n.name, NULL, count(*), {FAILED}, {TIME}, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0 \
-             FROM events e JOIN names n ON n.id = e.name \
-             WHERE e.kind = 3 AND e.start >= ?1 AND e.start < ?2 GROUP BY e.name ORDER BY 5 DESC, 1"
-        );
-        let events = self.of_part(from, until)?;
-        let (path, together) = match &events {
-            Some(events) => {
-                let (path, together) = self.path(events, from, until, now)?;
-                (Some(path), Some(together))
-            }
-            None => (None, None),
-        };
+        let (path, together) = self.path(&part, &turns, now)?.unzip();
+        let busy = turns
+            .iter()
+            .map(|(_, from, until)| until.saturating_sub(*from));
         Ok(Profile {
             from,
             until,
-            busy: self.busy_in(from, until, now)?,
+            busy: busy.sum(),
             totals: self.totals(from, until)?,
-            first_word: Spread::of(first_word),
-            writing: Spread::of(writing),
-            models,
-            tools: self.shares(&tools, part)?,
+            first_word: Spread::of(asked.first_word),
+            writing: Spread::of(asked.writing),
+            models: in_order(models.into_iter()),
+            tools: self.tools(&part, now)?,
             agents,
-            waits: self.waits(from, until, now)?,
+            more_agents,
+            waits: self.waits(&part, now)?,
             path,
             together,
-            repeated: self.repeated(from, until, now)?,
+            repeated: self.repeated(&part, now)?,
         })
     }
 
-    fn shares(&self, sql: &str, part: &[&dyn rusqlite::ToSql]) -> Result<Vec<Share>> {
-        let mut read = self.db.prepare_cached(sql)?;
-        let shares = read.query_map(part, |row| {
+    /// Looks once at each request that began in the part.
+    fn asked(&self, part: &Between, now: u64) -> Result<Asked> {
+        let mut read = self.db.prepare_cached(
+            "SELECT e.name, e.by, e.state, r.start, e.until, r.first, r.input, r.output, r.cache_read, r.cache_write, \
+               r.reasoning, r.cost \
+             FROM requests r JOIN events e ON e.id = r.event \
+             WHERE r.event BETWEEN ?1 AND ?2 AND r.start >= ?3 AND r.start < ?4",
+        )?;
+        let mut rows = read.query(part.values())?;
+        let mut asked = Asked::default();
+        while let Some(row) = rows.next()? {
+            let state = State::from_number(row.get(2)?);
+            let (start, end): (u64, Option<u64>) = (row.get(3)?, row.get(4)?);
+            if let Some(first) = row.get::<_, Option<u64>>(5)? {
+                asked.first_word.push(first.saturating_sub(start));
+                asked
+                    .writing
+                    .extend(end.map(|end| end.saturating_sub(first)));
+            }
+            let mut one = Share {
+                count: 1,
+                failed: u64::from(matches!(state, Some(State::Failed | State::Unknown))),
+                time: end.unwrap_or(now).saturating_sub(start),
+                input: row.get(6)?,
+                output: row.get(7)?,
+                cache_read: row.get(8)?,
+                cache_write: row.get(9)?,
+                reasoning: row.get(10)?,
+                cost: row.get(11)?,
+                ..Share::default()
+            };
+            one.without_cost = u64::from(one.cost.is_none());
+            one.without_tokens = u64::from(one.input.or(one.output).is_none());
+            asked.models.entry(row.get(0)?).or_default().add(&one);
+            asked.agents.entry(row.get(1)?).or_default().add(&one);
+        }
+        Ok(asked)
+    }
+
+    fn tools(&self, part: &Between, now: u64) -> Result<Vec<Share>> {
+        let mut read = self.db.prepare_cached(&format!(
+            "SELECT n.name, count(*), {FAILED}, {TIME} FROM events e JOIN names n ON n.id = e.name \
+             WHERE e.kind = 3 AND {IN_PART} GROUP BY e.name"
+        ))?;
+        let tools = read.query_map(part.values_at(now), |row| {
             Ok(Share {
                 name: row.get(0)?,
-                by: row.get(1)?,
-                count: row.get(2)?,
-                failed: row.get(3)?,
-                time: row.get(4)?,
-                input: row.get(5)?,
-                output: row.get(6)?,
-                cache_read: row.get(7)?,
-                cache_write: row.get(8)?,
-                reasoning: row.get(9)?,
-                cost: row.get(10)?,
-                without_cost: row.get(11)?,
-                without_tokens: row.get(12)?,
+                count: row.get(1)?,
+                failed: row.get(2)?,
+                time: row.get(3)?,
+                ..Share::default()
             })
         })?;
-        Ok(shares.collect::<rusqlite::Result<_>>()?)
+        let tools: Vec<Share> = tools.collect::<rusqlite::Result<_>>()?;
+        Ok(in_order(tools.into_iter()))
     }
 
     /// What the helper with this number was started for.
     fn helper(&self, by: u32) -> Result<Option<String>> {
-        let filter = super::Filter {
-            kinds: vec![Kind::Helper],
-            by: vec![by],
-            ..Default::default()
-        };
-        let helper = if by == 0 {
-            None
-        } else {
-            self.next(0, &filter)?
-        };
-        Ok(helper.map(|helper| helper.label))
+        let mut read = self.db.prepare_cached(HELPER_LABEL)?;
+        Ok(read.query_row([by], |row| row.get(0)).optional()?)
     }
 
-    fn waits(&self, from: u64, until: u64, now: u64) -> Result<Waits> {
-        let part = params![stored(from), stored(until), stored(now)];
-        let questions = format!(
+    fn waits(&self, part: &Between, now: u64) -> Result<Waits> {
+        // There are few questions, and they have rows of their own.
+        let first = Lane::Approvals.number() * ROWS;
+        let mut read = self.db.prepare_cached(&format!(
             "SELECT count(*), coalesce({TIME}, 0) FROM events e \
-             WHERE e.kind = 4 AND e.start >= ?1 AND e.start < ?2"
-        );
-        let mut read = self.db.prepare_cached(&questions)?;
-        let (questions, question_time) =
-            read.query_row(part, |row| Ok((row.get(0)?, row.get(1)?)))?;
-        let queued = "SELECT count(*), coalesce(sum(c.since - e.start), 0) FROM calls c JOIN events e ON e.id = c.event \
-                      WHERE c.since > e.start AND e.start >= ?1 AND e.start < ?2";
-        let mut read = self.db.prepare_cached(queued)?;
-        let (queued, queue_time) = read.query_row(params![stored(from), stored(until)], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
+             WHERE e.track >= {first} AND e.track < {first} + {ROWS} AND e.kind = 4 AND {IN_PART}"
+        ))?;
+        let two = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+        let (questions, question_time) = read.query_row(part.values_at(now), two)?;
+        let mut read = self.db.prepare_cached(&format!(
+            "SELECT count(*), coalesce(sum(c.since - e.start), 0) FROM calls c CROSS JOIN events e ON e.id = c.event \
+             WHERE c.since IS NOT NULL AND c.event BETWEEN ?1 AND ?2 AND c.since > e.start AND {IN_PART}"
+        ))?;
+        let (queued, queue_time) = read.query_row(part.values(), two)?;
         Ok(Waits {
             questions,
             question_time,
@@ -253,17 +344,15 @@ impl Index {
         })
     }
 
-    fn repeated(&self, from: u64, until: u64, now: u64) -> Result<Vec<Repeated>> {
-        let sql = format!(
+    fn repeated(&self, part: &Between, now: u64) -> Result<Vec<Repeated>> {
+        let mut read = self.db.prepare_cached(&format!(
             "SELECT n.name, e.label, count(*), {FAILED}, {TIME}, min(e.id), max(e.id), count(c.output), \
                count(DISTINCT c.output) \
              FROM calls c JOIN events e ON e.id = c.event JOIN names n ON n.id = e.name \
-             WHERE e.start >= ?1 AND e.start < ?2 GROUP BY e.name, c.input HAVING count(*) > 1 \
+             WHERE c.event BETWEEN ?1 AND ?2 AND {IN_PART} GROUP BY e.name, c.input HAVING count(*) > 1 \
              ORDER BY 3 DESC, 5 DESC LIMIT {MOST_REPEATED}"
-        );
-        let mut read = self.db.prepare_cached(&sql)?;
-        let part = params![stored(from), stored(until), stored(now)];
-        let repeated = read.query_map(part, |row| {
+        ))?;
+        let repeated = read.query_map(part.values_at(now), |row| {
             let count = row.get(2)?;
             let (known, different): (u64, u64) = (row.get(7)?, row.get(8)?);
             Ok(Repeated {
@@ -291,53 +380,44 @@ impl Index {
         Ok(turns.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn busy_in(&self, from: u64, until: u64, now: u64) -> Result<u64> {
-        let turns = self.turns_in(from, until, now)?;
-        let took = turns
-            .iter()
-            .map(|(_, from, until)| until.saturating_sub(*from));
-        Ok(took.sum())
-    }
-
-    /// All events that began in the turns between `from` and `until`. `None` when they are too many.
-    fn of_part(&self, from: u64, until: u64) -> Result<Option<Vec<Event>>> {
-        let first = self.db.query_row(
-            "SELECT coalesce(min(event), 0) FROM turns WHERE start < ?2 AND coalesce(until, ?2) > ?1",
-            params![stored(from), stored(until)],
-            |row| row.get::<_, i64>(0),
-        )?;
-        let last = self.at(until)?.map_or(0, |event| event.id);
-        if last.saturating_sub(first) > i64::from(MOST_EVENTS) {
+    /// The path through `turns`, and how well what the model asked for at once in the part went. `None` when they have
+    /// too many events.
+    fn path(
+        &self,
+        part: &Between,
+        turns: &[(i64, u64, u64)],
+        now: u64,
+    ) -> Result<Option<(Path, Together)>> {
+        // What the first of the turns began before the part can be in its path.
+        let first = turns.first().map_or(part.first, |(turn, ..)| *turn);
+        let first = first.min(part.first);
+        if part.last.saturating_sub(first) > i64::from(MOST_EVENTS) {
             return Ok(None);
         }
-        Ok(Some(self.between(first, last)?))
-    }
-
-    fn path(&self, events: &[Event], from: u64, until: u64, now: u64) -> Result<(Path, Together)> {
-        let times = |sql: &str| -> Result<HashMap<i64, u64>> {
-            let (first, last) = match events {
-                [first, .., last] => (first.id, last.id),
-                [only] => (only.id, only.id),
-                [] => return Ok(HashMap::new()),
-            };
-            let mut read = self.db.prepare_cached(sql)?;
-            let times = read.query_map([first, last], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok(times.collect::<rusqlite::Result<_>>()?)
-        };
-        let first = times(
-            "SELECT event, first FROM requests WHERE event BETWEEN ?1 AND ?2 AND first IS NOT NULL",
+        let mut read = self.db.prepare_cached(
+            "SELECT id, kind, by, coalesce(turn, 0), coalesce(parent, 0), start, mid, until FROM events \
+             WHERE id BETWEEN ?1 AND ?2 AND kind IN (2, 3, 4, 6) ORDER BY id",
         )?;
-        let since = times(
-            "SELECT event, since FROM calls WHERE event BETWEEN ?1 AND ?2 AND since IS NOT NULL",
-        )?;
-        let known = Events::new(events, &first, &since, now);
+        let works = read.query_map([first, part.last], |row| {
+            Ok(Work {
+                id: row.get(0)?,
+                kind: Kind::from_number(row.get(1)?).unwrap_or(Kind::Tool),
+                by: row.get(2)?,
+                turn: row.get(3)?,
+                parent: row.get(4)?,
+                start: row.get(5)?,
+                mid: row.get(6)?,
+                end: row.get(7)?,
+            })
+        })?;
+        let works: Vec<Work> = works.collect::<rusqlite::Result<_>>()?;
+        let known = Works::new(&works, now);
         let mut steps = Vec::new();
-        for (turn, from, until) in self.turns_in(from, until, now)?.into_iter().rev() {
-            known.turn(turn, from, until, &mut steps);
+        for (turn, from, until) in turns.iter().rev() {
+            known.turn(*turn, *from, *until, &mut steps);
         }
-        let within = |event: &&Event| event.start >= from && event.start < until;
-        let within: Vec<Event> = events.iter().filter(within).cloned().collect();
-        Ok((Path::of(steps), Together::of(&within, &since, now)))
+        let together = Together::of(&works, |work| part.has(work.start), now);
+        Ok(Some((Path::of(steps), together)))
     }
 
     /// How much room the recording and what belongs to it take.

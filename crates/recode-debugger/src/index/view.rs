@@ -44,6 +44,32 @@ pub struct List {
     pub next: Option<i64>,
 }
 
+/// The ids between which everything is that began in a part of the timeline, and the times of that part.
+pub(super) struct Between {
+    pub first: i64,
+    pub last: i64,
+    from: i64,
+    until: i64,
+}
+
+impl Between {
+    /// Whether something began in it at `start`.
+    pub fn has(&self, start: u64) -> bool {
+        (self.from..self.until).contains(&stored(start))
+    }
+
+    /// For `WHERE id BETWEEN ?1 AND ?2 AND start >= ?3 AND start < ?4`.
+    pub fn values(&self) -> [i64; 4] {
+        [self.first, self.last, self.from, self.until]
+    }
+
+    /// The same with `now` as the fifth.
+    pub fn values_at(&self, now: u64) -> [i64; 5] {
+        let [first, last, from, until] = self.values();
+        [first, last, from, until, stored(now)]
+    }
+}
+
 /// A part of the timeline.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Window {
@@ -254,12 +280,6 @@ impl Index {
             found.extend(self.event(*id)?);
         }
         Ok(found)
-    }
-
-    /// The events with ids from `first` to `last`.
-    pub(super) fn between(&self, first: i64, last: i64) -> Result<Vec<Event>> {
-        let sql = format!("SELECT {COLUMNS} WHERE e.id BETWEEN ? AND ? ORDER BY e.id");
-        self.events(&sql, [Value::Integer(first), Value::Integer(last)])
     }
 
     /// What this event has as parts of it, in order, at most `limit`.
@@ -515,12 +535,33 @@ impl Index {
         Ok(sent)
     }
 
+    /// Where to look for what began from `from` on and before `until`. In each row of the timeline later events have
+    /// higher ids, so two looks at each row are enough and the rest of the conversation is not read.
+    pub(super) fn ids_between(&self, from: u64, until: u64) -> Result<Between> {
+        let (from, until) = (stored(from), stored(until));
+        let mut read = self.db.prepare_cached(
+            "SELECT coalesce(min(first), 1), coalesce(max(last), 0) FROM (SELECT \
+               (SELECT e.id FROM events e WHERE e.track = t.track AND e.start >= ?1 \
+                ORDER BY e.start, e.id LIMIT 1) AS first, \
+               (SELECT e.id FROM events e WHERE e.track = t.track AND e.start < ?2 \
+                ORDER BY e.start DESC, e.id DESC LIMIT 1) AS last \
+             FROM tracks t)",
+        )?;
+        let (first, last) = read.query_row([from, until], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(Between {
+            first,
+            last,
+            from,
+            until,
+        })
+    }
+
     /// Sums over what began from `from` on and before `until`.
     pub fn totals(&self, from: u64, until: u64) -> Result<Totals> {
-        let part = [stored(from), stored(until)];
-        let part: [&dyn ToSql; 2] = [&part[0], &part[1]];
+        let part = self.ids_between(from, until)?.values();
         let requests = "SELECT count(*), sum(input), sum(output), sum(cache_read), sum(cache_write), sum(reasoning), \
-                          sum(cost), count(*) - count(cost), count(*) - count(coalesce(input, output)) FROM requests WHERE start >= ?1 AND start < ?2";
+                          sum(cost), count(*) - count(cost), count(*) - count(coalesce(input, output)) \
+                        FROM requests WHERE event BETWEEN ?1 AND ?2 AND start >= ?3 AND start < ?4";
         let mut totals = self.db.prepare_cached(requests)?.query_row(part, |row| {
             Ok(Totals {
                 requests: row.get(0)?,
@@ -536,7 +577,8 @@ impl Index {
                 peak: None,
             })
         })?;
-        let commands = "SELECT sum(cpu), max(peak) FROM commands WHERE start >= ?1 AND start < ?2";
+        let commands = "SELECT sum(cpu), max(peak) FROM commands \
+                        WHERE event BETWEEN ?1 AND ?2 AND start >= ?3 AND start < ?4";
         (totals.cpu, totals.peak) = self
             .db
             .prepare_cached(commands)?

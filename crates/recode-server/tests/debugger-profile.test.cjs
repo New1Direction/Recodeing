@@ -95,6 +95,16 @@ test("each agent has its own share, and a press on its name shows its steps", as
   assert.deepEqual(page.steps(), ["Read src/cart.mjs 20 ms"]);
 });
 
+test("of very many agents the longest are told one by one, and the others together", async () => {
+  const agents = [share("Check the tax", { by: 7, count: 2, time: 90_000 }), share("", { by: 0, count: 3, cost: 20_000 })];
+  const more_agents = { agents: 31, ...share("", { count: 40, time: 500_000, cost: 1_000, failed: 2 }) };
+  const page = await openProfile({ agents, more_agents });
+  assert.deepEqual(table(page, "Agents").at(-1), ["31 more helpers 2 failed", "40", "500 ms", "not known", "not known", "$0.0010"]);
+  const rows = page.part("Agents").querySelectorAll("tr");
+  assert.equal(rows.at(-1).querySelectorAll(".dbg-link").length, 0, "there is no list of only these");
+  assert.equal(rows.at(-2).querySelectorAll(".dbg-link").length, 1);
+});
+
 test("a part of the time that is marked has its own sums, with the keys too", async () => {
   const page = await openProfile();
   await page.press("Step back");

@@ -35,7 +35,7 @@ pub use effects::{Beyond, Reach};
 pub use files::{Gap, Later, Moment, Part, Touched};
 pub use findings::{Finding, Wrong};
 pub use path::{Path as CriticalPath, Step, Together, What as Doing};
-pub use profile::{Disk, Profile, Repeated, Share, Spread, Waits};
+pub use profile::{Disk, More, Profile, Repeated, Share, Spread, Waits};
 pub use trail::{Answer, Link, Said, Suspect, Suspects, Trail};
 pub use view::{Agent, Filter, List, Name, Numbers, Sent, Size, Summary, Totals, Window};
 
@@ -54,8 +54,9 @@ use write::{Live, Writer};
 pub const FILE: &str = "index.db";
 const VERSION: &str = "recode-debugger-index@v1";
 const SCHEMA: &str = include_str!("index/schema.sql");
-/// How many lines are read before others get a turn.
-const LINES_AT_ONCE: usize = 10_000;
+/// How long a step of reading holds others off, and after how many lines it looks at the time.
+const STEP_TIME: Duration = Duration::from_millis(40);
+const LINES_AT_ONCE: usize = 64;
 
 /// Why there is no index, or no answer from it.
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +136,25 @@ impl Index {
             live,
             unfinished,
         })
+    }
+
+    /// A second look at this index, so that what takes long does not hold up whoever uses the first. `None` as long as
+    /// this one has not taken its place.
+    pub fn beside(&self) -> Result<Option<Self>> {
+        if self.unfinished.is_some() {
+            return Ok(None);
+        }
+        let _alone = only_one(&self.folder)?;
+        let Some(db) = ready(&self.folder.join(FILE), &self.take)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            live: Live::load(&db)?,
+            db,
+            folder: self.folder.clone(),
+            take: self.take.clone(),
+            unfinished: None,
+        }))
     }
 
     /// Delete the index in the folder of a conversation. The next one is made from the beginning.

@@ -3,6 +3,7 @@ mod context;
 mod detail;
 mod effects;
 mod findings;
+mod plans;
 mod profile;
 mod trail;
 
@@ -436,6 +437,33 @@ fn reading_piece_by_piece_gives_the_same_as_reading_it_at_once() {
 }
 
 #[test]
+fn a_line_that_is_there_twice_counts_once_wherever_the_reading_stops() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    let text = chat.text.clone();
+    let lines: Vec<&str> = text.lines().collect();
+    chat.save();
+    let expected = all(&chat.index());
+    let write = |lines: &[&str]| {
+        let text = lines.join("\n") + "\n";
+        std::fs::write(chat.folder.join(crate::trace::FILE), text).unwrap();
+    };
+    for twice in 1..lines.len() {
+        Index::discard(&chat.folder).unwrap();
+        // The first reading ends with the line, and the second one begins with it. A lock says that somebody writes.
+        write(&lines[..=twice]);
+        let writer = std::fs::File::open(chat.folder.join(crate::trace::FILE)).unwrap();
+        writer.lock().unwrap();
+        chat.index();
+        // Nor does a look in between at which nothing is new make it forget.
+        chat.index();
+        drop(writer);
+        write(&[&lines[..=twice], &lines[twice..]].concat());
+        assert_eq!(all(&chat.index()), expected, "{}", lines[twice]);
+    }
+}
+
+#[test]
 fn what_a_killed_process_left_open_has_an_unknown_end() {
     let mut chat = chat();
     chat.at(1.1, 0, turn("rn_1"))
@@ -614,7 +642,8 @@ fn an_index_that_cannot_be_read_is_made_again() {
 #[test]
 fn an_index_takes_its_place_when_it_has_everything() {
     let mut chat = chat();
-    asked::crowded(&mut chat, LINES_AT_ONCE);
+    let calls = 10_000;
+    asked::crowded(&mut chat, calls);
     let files = || {
         let names = std::fs::read_dir(&chat.folder).unwrap();
         let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
@@ -625,10 +654,11 @@ fn an_index_takes_its_place_when_it_has_everything() {
     let mut index = Index::open(&chat.folder, &chat.take).unwrap();
     assert!(index.catch_up(&chat.store).unwrap().is_behind);
     // What is in it so far can be looked at, and somebody else who comes now makes one of their own.
-    assert!(index.summary().unwrap().events > 1_000);
+    let events = index.summary().unwrap().events;
+    assert!((1..calls as u64).contains(&events), "{events}");
     assert!(!files().contains(&FILE.to_owned()));
     let whole = all(&chat.index());
-    assert_eq!(whole.len(), LINES_AT_ONCE + 3);
+    assert_eq!(whole.len(), calls + 3);
     while index.catch_up(&chat.store).unwrap().is_behind {}
     assert_eq!(all(&index), whole);
     drop(index);
@@ -641,4 +671,27 @@ fn an_index_takes_its_place_when_it_has_everything() {
     Index::discard(&chat.folder).unwrap();
     drop(Index::open(&chat.folder, &chat.take).unwrap());
     assert_eq!(files(), [""; 0]);
+}
+
+#[test]
+fn a_second_look_finds_the_same_while_the_first_goes_on() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let mut index = Index::open(&chat.folder, &chat.take).unwrap();
+    assert!(index.beside().unwrap().is_none(), "it is not whole yet");
+    while index.catch_up(&chat.store).unwrap().is_behind {}
+    let second = index.beside().unwrap().unwrap();
+    assert_eq!(all(&second), all(&index));
+    chat.at(60.0, 0, turn("rn_2"));
+    chat.save();
+    index.catch_up(&chat.store).unwrap();
+    assert_eq!(all(&second), all(&index));
+    drop(second);
+    assert_eq!(all(&index).last().unwrap().kind, Kind::Turn);
+    // Another recording takes the place of this one. While it is read, what is in the old index is of no use.
+    chat.text = chat.text.replacen("\"made\":1", "\"made\":2", 1);
+    asked::crowded(&mut chat, 10_000);
+    assert!(index.catch_up(&chat.store).unwrap().is_behind);
+    assert!(index.beside().unwrap().is_none());
 }

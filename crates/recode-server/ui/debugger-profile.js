@@ -82,14 +82,17 @@
       return rows.length ? section("How fast the replies came", table(["Name", "Half of them", "95 of 100", "Together"], rows)) : null;
     }
 
-    /** Models, tools or agents with what each had of it. A press on a name shows only its steps in the list. */
-    function parts(name, list, look, columns, { called, about = () => "", only, cells }) {
+    /** Models, tools or agents with what each had of it. A press on a name shows only its steps in the list. `rest` is what all others had
+     *  together, and what they are called. */
+    function parts(name, list, look, columns, { called, about = () => "", only, cells, rest = null }) {
       if (!list.length) return null;
       const most = Math.max(...list.map((one) => one.time), 1);
-      return section(name, table(columns, list.map((one) => ({
-        name: called(one), look, share: one.time / most, cells: cells(one), run: () => hands.narrowTo(only(one)),
-        about: [about(one), one.failed && `${one.failed} failed`].filter(Boolean).join(", "),
-      }))));
+      const said = (one, also) => [also, one.failed && `${one.failed} failed`].filter(Boolean).join(", ");
+      const rows = list.map((one) => ({
+        name: called(one), look, share: one.time / most, cells: cells(one), run: () => hands.narrowTo(only(one)), about: said(one, about(one)),
+      }));
+      if (rest) rows.push({ name: rest.called, cells: cells(rest.of), about: said(rest.of, "") });
+      return section(name, table(columns, rows));
     }
 
     const ofRequests = (one) => [
@@ -150,7 +153,10 @@
           called: (one) => Words.verbOf(one.name, false), about: (one) => one.name, only: (one) => ({ kinds: ["tool"], names: [one.name] }),
           cells: (one) => [one.count.toLocaleString("en-US"), Time.duration(one.time / Math.max(1, one.count)), Time.duration(one.time)],
         }),
-        profile.agents.length > 1 ? parts("Agents", profile.agents, "models", REQUESTS, { called: (one) => (one.by ? `Helper ${one.by}` : "Main agent"), about: (one) => one.name, only: (one) => ({ by: [one.by] }), cells: ofRequests }) : null,
+        profile.agents.length > 1 ? parts("Agents", profile.agents, "models", REQUESTS, {
+          called: (one) => (one.by ? `Helper ${one.by}` : "Main agent"), about: (one) => one.name, only: (one) => ({ by: [one.by] }), cells: ofRequests,
+          rest: profile.more_agents && { called: Words.many(profile.more_agents.agents, "more helper"), of: profile.more_agents },
+        }) : null,
         waits(profile), sideBySide(profile), again(profile, seat),
         range ? null : disk(said.disk),
       ].filter(Boolean));

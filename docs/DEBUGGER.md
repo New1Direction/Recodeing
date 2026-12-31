@@ -74,6 +74,7 @@ something faster that is not in it does not make the turn faster.
 - No provider says what a request cost. Every cost is worked out from the price list and the reported tokens, and says so.
 - What nobody reported is not known, never 0. A sum says how many requests it is without.
 - Work that ran at the same time counts once in the time of a turn.
+- With more than a hundred agents, the hundred that worked longest are told one by one, and the others together.
 
 ## What went wrong
 

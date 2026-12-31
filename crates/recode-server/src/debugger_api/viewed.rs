@@ -269,17 +269,23 @@ impl Viewed {
         lock(&self.followed).pages == 0 && lock(&self.used).elapsed() >= IDLE
     }
 
+    /// The index with what was recorded since, unless a thread sees to that.
+    fn up_to_date(&self) -> Answer<MutexGuard<'_, Index>> {
+        let mut index = lock(&self.index);
+        let is_behind = self.is_behind.load(Ordering::Relaxed);
+        if is_behind || !lock(&self.followed).has_thread {
+            self.read_on(&mut index)?;
+        }
+        Ok(index)
+    }
+
     /// What `ask` finds in the index, as it is now.
     pub(super) async fn ask<T: Send + 'static>(
         self: Arc<Self>,
         ask: impl FnOnce(&mut Looking<'_>) -> Answer<T> + Send + 'static,
     ) -> Answer<T> {
         blocking(move || {
-            let mut index = lock(&self.index);
-            let is_behind = self.is_behind.load(Ordering::Relaxed);
-            if is_behind || !lock(&self.followed).has_thread {
-                self.read_on(&mut index)?;
-            }
+            let mut index = self.up_to_date()?;
             ask(&mut Looking {
                 index: &mut index,
                 store: &self.store,
@@ -291,6 +297,24 @@ impl Viewed {
         .await
     }
 
+    /// As [`ask`](Self::ask), for what takes long in a long conversation: others can have the index meanwhile. `ask`
+    /// is told whether there is more to read.
+    pub(super) async fn ask_beside<T: Send + 'static>(
+        self: Arc<Self>,
+        ask: impl FnOnce(&Index, bool) -> Answer<T> + Send + 'static,
+    ) -> Answer<T> {
+        blocking(move || {
+            let index = self.up_to_date()?;
+            let is_behind = self.is_behind.load(Ordering::Relaxed);
+            let Some(second) = index.beside()? else {
+                return ask(&index, is_behind);
+            };
+            drop(index);
+            ask(&second, is_behind)
+        })
+        .await
+    }
+
     /// As [`ask`](Self::ask), once everything that was recorded so far has been read.
     pub(super) async fn ask_all<T: Send + 'static>(
         self: Arc<Self>,
@@ -298,9 +322,11 @@ impl Viewed {
     ) -> Answer<T> {
         blocking(move || {
             loop {
-                // Others can have the index in between.
                 let mut index = lock(&self.index);
                 if self.read_on(&mut index)?.is_behind {
+                    // Others can have the index in between.
+                    drop(index);
+                    thread::sleep(GIVE_WAY);
                     continue;
                 }
                 return ask(&mut Looking {

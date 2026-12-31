@@ -14,7 +14,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use recode_debugger::event::Event;
 use recode_debugger::index::{
-    Carried, Difference, Disk, Finding, Given, Group, Item, Numbers, Profile, Trail,
+    Carried, Difference, Disk, Finding, Given, Group, Index, Item, Numbers, Profile, Trail,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -242,22 +242,27 @@ pub(super) async fn profile(
     Query(which): Query<WhichPart>,
     headers: HeaderMap,
 ) -> Response {
-    let ask = move |it: &mut Looking<'_>| {
+    let ask = move |index: &Index, is_behind| {
         let now = now();
         let until = which.until.unwrap_or(now);
-        let profile = it.index.profile(which.from, until, now)?;
+        let profile = index.profile(which.from, until, now)?;
         let steps = profile.path.iter().flat_map(|path| &path.steps);
         let steps: BTreeSet<i64> = steps.map(|step| step.event).collect();
         let steps: Vec<i64> = steps.into_iter().collect();
-        Ok(Told {
+        let told = Told {
             now,
-            is_behind: it.is_behind,
-            disk: it.index.disk(),
-            steps: it.index.those(&steps)?,
+            is_behind,
+            disk: index.disk(),
+            steps: index.those(&steps)?,
             profile,
-        })
+        };
+        Ok(serde_json::to_string(&told)?)
     };
-    answer(&state, &headers, &take, ask).await
+    let said = async {
+        let viewed = viewed::open(&state, &take).await?;
+        viewed.ask_beside(ask).await
+    };
+    answer_with(&state, &headers, said).await
 }
 
 #[derive(Deserialize)]

@@ -155,6 +155,47 @@ fn helps(chat: &Recorded, call: &str) {
     });
 }
 
+/// So many helpers that not each of them is told of.
+fn many_help(chat: &Recorded, call: &str) {
+    let run = chat.turn.as_ref().unwrap().run.to_string();
+    for _ in 0..102 {
+        let helper = chat
+            .trace
+            .helper(&format!("{run}/{call}"), "code", "mock/two", "Look at it");
+        let id = format!("{run}.1@{}", helper.by());
+        helper.note(What::Request {
+            id: (&id).into(),
+            run: (&run).into(),
+            step: 1,
+            model: "mock/two".into(),
+            hash: "h".into(),
+            rest: Rest {
+                digest: "rest".into(),
+                system: None,
+                parts: Vec::new(),
+                tools: None,
+                settings: None,
+            },
+            same: 0,
+            added: Vec::new(),
+            window: None,
+            most: None,
+        });
+        helper.note(What::Reply {
+            id: (&id).into(),
+            usage: usage(10, 2),
+            cost: Some(3),
+            stop: "end_turn".into(),
+            message: None,
+            label: "Nothing.".into(),
+        });
+        helper.note(What::HelperEnd {
+            state: End::Done,
+            code: None,
+        });
+    }
+}
+
 /// A chat with one of everything.
 async fn everything() -> Recorded {
     let make = |project: &Path| {
@@ -305,6 +346,19 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
     let said = chat.get(&rest).await;
     assert_eq!(said["difference"]["alike"], json!([[0, 0]]), "{said}");
     found.add("/requests/*", &said);
+    // And one with very many helpers.
+    let busy = new_take(&chat.store, &chat.project);
+    chat.within(busy.clone(), &project, |chat| {
+        chat.begin("ask everybody");
+        let task = json!({ "tasks": ["Look at it"] });
+        chat.asks(vec![call("m1", "delegate_investigations", task)]);
+        chat.runs("m1", |chat| many_help(chat, "m1"), "Nothing.", End::Failed);
+        chat.end();
+    });
+    let (_, said) = chat.asked(Some("secret"), busy.as_str(), "/profile").await;
+    let more = &said["profile"]["more_agents"];
+    assert_eq!((&more["agents"], &more["cost"]), (&json!(3), &json!(9)));
+    found.add("/profile", &said);
     // Somebody else changes a file, so going back is refused at first.
     chat.write("a.txt", "mine\n");
     let moment = format!("/api/debugger/threads/{}/moment/{changing}", chat.take);

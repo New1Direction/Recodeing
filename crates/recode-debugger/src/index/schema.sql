@@ -38,8 +38,10 @@ CREATE TABLE events (
 
 CREATE INDEX events_by_track ON events (track, start);
 CREATE INDEX events_by_parent ON events (parent);
-CREATE INDEX events_by_mark ON events (mark) WHERE mark IS NOT NULL;
+-- Some models count their calls from one again in every reply, so the turn is part of it.
+CREATE INDEX events_by_mark ON events (mark, turn) WHERE mark IS NOT NULL;
 CREATE INDEX events_failed ON events (id) WHERE state IN (2, 5);
+CREATE INDEX events_of_helpers ON events (by) WHERE kind = 6;
 
 -- The rows, with when each is free again. NULL while an event of it goes on.
 CREATE TABLE tracks (

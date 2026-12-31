@@ -1,6 +1,7 @@
 use super::*;
 use recode_core::TakeId;
 use std::path::PathBuf;
+use std::time::Duration;
 
 struct Place {
     _dir: tempfile::TempDir,
@@ -233,6 +234,42 @@ fn two_processes_do_not_record_one_conversation() {
     assert!(place.open().is_ok());
 }
 
+/// Holds the recording for an instant, as somebody does who looks whether it is being written, and a program that is
+/// just being started and still has a copy of everything that is open.
+fn held_for_an_instant(place: &Place) -> std::thread::JoinHandle<()> {
+    let file = File::open(place.file()).unwrap();
+    file.try_lock_shared().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(file);
+    })
+}
+
+#[test]
+fn a_turn_that_begins_while_somebody_looks_is_recorded() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace.let_go();
+    let look = held_for_an_instant(&place);
+    assert!(trace.take_back(), "the next turn of the same process");
+    look.join().unwrap();
+    drop(trace);
+    let look = held_for_an_instant(&place);
+    assert!(place.open().is_ok(), "the first turn of the next process");
+    look.join().unwrap();
+}
+
+#[test]
+fn a_program_that_is_just_being_started_does_not_go_on_holding_it() {
+    let place = place();
+    let trace = place.open().unwrap();
+    // Until it runs, it has a copy of every file that is open.
+    let copy = trace.out().file.try_clone().unwrap();
+    drop(trace);
+    assert!(!is_being_written(&place.file()));
+    drop(copy);
+}
+
 #[test]
 fn between_two_turns_another_process_can_record() {
     let place = place();
@@ -370,7 +407,7 @@ fn one_that_went_while_it_was_opened_is_opened_again() {
     let path = dir.path().join(FILE);
     fs::write(&path, "the old one\n").unwrap();
     let opened = std::cell::Cell::new(0);
-    let file = alone(&path, || {
+    let file = alone(&path, Duration::ZERO, || {
         if opened.replace(opened.get() + 1) == 0 {
             fs::remove_file(&path).unwrap();
         }
@@ -431,4 +468,20 @@ fn a_recording_of_which_a_part_is_deleted_is_not_gone_on_with() {
     );
     drop(again);
     assert_eq!(place.kinds(), ["open"], "it is a new one");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_link_in_place_of_a_recording_leads_to_stays_as_it_is() {
+    let place = place();
+    fs::create_dir_all(&place.folder).unwrap();
+    let other = place.folder.with_file_name("other.txt");
+    fs::write(&other, "not of the recording").unwrap();
+    std::os::unix::fs::symlink(&other, place.file()).unwrap();
+    forget(&place.folder).unwrap();
+    assert_eq!(fs::read(&other).unwrap(), b"not of the recording");
+    assert!(
+        fs::symlink_metadata(place.file()).is_err(),
+        "the link is gone"
+    );
 }

@@ -29,11 +29,12 @@ use crate::contents;
 use recode_core::{Coded, TakeId};
 use serde::Deserialize;
 use std::fs::{self, File, TryLockError};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The version in the first line.
 pub const VERSION: &str = "recode-trace@v1";
@@ -43,6 +44,10 @@ pub const FILE: &str = "trace.jsonl";
 pub const MOST_BYTES: u64 = 512 * 1024 * 1024;
 /// The longest line that is read. What is written stays far below it.
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
+/// How long a recording that is held may stay so before somebody else counts as recording. Who only looks whether it is
+/// being written holds it for an instant, and so does a program that is just being started, which has a copy of
+/// everything that is open.
+const PATIENCE: Duration = Duration::from_millis(250);
 
 /// Why there is no recording, or none that can be read.
 #[derive(Debug, thiserror::Error)]
@@ -108,12 +113,20 @@ impl Recording {
     }
 }
 
+impl Drop for Recording {
+    fn drop(&mut self) {
+        // To close it is not enough: a program that is just being started has a copy of it.
+        let out = self.out.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let _ = out.file.unlock();
+    }
+}
+
 impl Trace {
     /// Go on with the recording of `take` in `folder`, or begin it. `root` is the project it works in.
     pub fn open(folder: &Path, take: &TakeId, root: &Path) -> Result<Self, TraceError> {
         private_folder(folder)?;
         let path = folder.join(FILE);
-        let mut file = alone(&path, || ())?;
+        let mut file = alone(&path, PATIENCE, || ())?;
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
         let started_us = u64::try_from(since.map_or(0, |since| since.as_micros())).unwrap_or(0);
         let before = file.metadata()?.len();
@@ -176,7 +189,7 @@ impl Trace {
         if out.is_held {
             return true;
         }
-        if out.file.try_lock().is_err() {
+        if hold(&out.file, PATIENCE).is_err() {
             return false;
         }
         let is_as_it_was = |about: fs::Metadata| is_there(&about) && about.len() == out.written;
@@ -227,9 +240,21 @@ impl Trace {
     }
 }
 
-/// The recording at `path`, or an empty one, held so that nobody else writes into it. `opened` is called before it is
-/// held.
-fn alone(path: &Path, opened: impl Fn()) -> Result<File, TraceError> {
+/// Hold `file`, so that nobody else writes into it. Somebody who already holds it can take as long as `patience`.
+fn hold(file: &File, patience: Duration) -> Result<(), TryLockError> {
+    let begun = Instant::now();
+    loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if begun.elapsed() < patience => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// The recording at `path`, or an empty one, held for this process alone. `opened` is called before it is held.
+fn alone(path: &Path, patience: Duration, opened: impl Fn()) -> Result<File, TraceError> {
     let mut options = File::options();
     options.read(true).append(true).create(true);
     #[cfg(unix)]
@@ -237,7 +262,7 @@ fn alone(path: &Path, opened: impl Fn()) -> Result<File, TraceError> {
     loop {
         let file = options.open(path)?;
         opened();
-        match file.try_lock() {
+        match hold(&file, patience) {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(TraceError::Busy),
             Err(TryLockError::Error(error)) => return Err(error.into()),
@@ -261,10 +286,13 @@ fn is_there(about: &fs::Metadata) -> bool {
 /// Delete the recording in `folder`, with its texts and copies, unless somebody writes into it.
 pub fn forget(folder: &Path) -> Result<(), TraceError> {
     let path = folder.join(FILE);
-    let held = alone(&path, || ())?;
+    let held = alone(&path, Duration::ZERO, || ())?;
     // From here on nobody goes on with it, also when this process ends right now. The file itself goes last: as long as
-    // it is there and held, nobody begins another one whose texts would be deleted too.
-    held.set_len(0)?;
+    // it is there and held, nobody begins another one whose texts would be deleted too. What a link leads to is not a
+    // part of the recording.
+    if fs::symlink_metadata(&path)?.is_file() {
+        held.set_len(0)?;
+    }
     for path in [folder.join(bodies::FILE), folder.join(contents::FILE), path] {
         match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
@@ -295,8 +323,13 @@ fn ends_whole(path: &Path) -> io::Result<bool> {
 
 /// Whether a process has the file at `path` open to record into it.
 pub fn is_being_written(path: &Path) -> bool {
-    File::open(path)
-        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let is_held = matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock));
+    // As when a recording ends: a copy of it can stay open a little longer.
+    let _ = file.unlock();
+    is_held
 }
 
 /// Where the lines go.
@@ -380,6 +413,8 @@ pub struct Reading {
     pub unknown: u64,
     /// Where to read on.
     pub end: u64,
+    /// A number made from the last line, by which the next reading knows it when it is there again.
+    pub last_line: Option<u64>,
 }
 
 /// The whole lines of the file at `path` from `start` on, which is 0 or the end of an earlier reading.
@@ -392,7 +427,15 @@ pub fn read(path: &Path, start: u64) -> Result<Reading, TraceError> {
     Ok(reading)
 }
 
-/// Like [`read`], with each event given to `each` instead of kept. Stops after one for which that is false.
+/// A number by which a line is known again.
+fn mark(line: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    line.hash(&mut hash);
+    hash.finish()
+}
+
+/// Like [`read`], with each event given to `each` instead of kept. Stops after one for which that is false. `reading`
+/// can have the [`last_line`](Reading::last_line) of the reading before.
 pub fn read_each(
     path: &Path,
     start: u64,
@@ -402,6 +445,7 @@ pub fn read_each(
     let mut file = BufReader::with_capacity(128 * 1024, File::open(path)?);
     file.seek(SeekFrom::Start(start))?;
     reading.end = start;
+    let mut last_line = reading.last_line.take();
     let (mut line, mut before) = (Vec::new(), Vec::new());
     loop {
         std::mem::swap(&mut line, &mut before);
@@ -411,6 +455,7 @@ pub fn read_each(
             .read_until(b'\n', &mut line)?;
         let is_whole = line.last() == Some(&b'\n');
         if length == 0 || (!is_whole && (length as u64) < LONGEST_LINE) {
+            reading.last_line = last_line.or_else(|| Some(mark(&before)));
             return Ok(());
         }
         let is_first = reading.end == 0;
@@ -421,12 +466,13 @@ pub fn read_each(
             continue;
         }
         // Times are too fine for the same thing to happen twice at the same time.
-        if line == before {
+        if line == before || last_line.take().is_some_and(|last| last == mark(&line)) {
             continue;
         }
         match serde_json::from_slice::<Line>(&line) {
-            Ok(line) => {
-                if !each(reading, line) {
+            Ok(event) => {
+                if !each(reading, event) {
+                    reading.last_line = Some(mark(&line));
                     return Ok(());
                 }
             }

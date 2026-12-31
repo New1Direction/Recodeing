@@ -1,6 +1,7 @@
 //! What a page is told while the conversation goes on.
 
 use super::*;
+use crate::debugger_api::viewed;
 use std::time::Duration;
 
 /// A page that follows a conversation.
@@ -145,4 +146,23 @@ async fn nobody_reads_on_when_no_page_is_left() {
     let events = chat.get("").await["summary"]["events"].as_u64().unwrap();
     chat.begin("once more");
     assert!(chat.get("").await["summary"]["events"].as_u64().unwrap() > events);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_that_takes_long_does_not_hold_up_the_others() {
+    let chat = worked().await;
+    let viewed = viewed::open(&chat.state, chat.take.as_str()).await;
+    let viewed = viewed.ok().unwrap();
+    let (tells, has_begun) = tokio::sync::oneshot::channel();
+    let (lets_go, may_end) = std::sync::mpsc::channel();
+    let long = viewed.ask_beside(move |index, _| {
+        let _ = tells.send(());
+        let was_let_go = may_end.recv_timeout(Duration::from_secs(20)).is_ok();
+        Ok((was_let_go, index.summary()?.events))
+    });
+    let long = tokio::spawn(long);
+    has_begun.await.unwrap();
+    let events = chat.get("").await["summary"]["events"].as_u64().unwrap();
+    lets_go.send(()).unwrap();
+    assert_eq!(long.await.unwrap().ok().unwrap(), (true, events));
 }

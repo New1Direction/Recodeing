@@ -8,7 +8,7 @@
 //! A part of a turn has that part of its path: a step that began before it or went on after it counts as far as it is
 //! inside.
 
-use crate::event::{Event, Kind};
+use crate::event::Kind;
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -64,64 +64,67 @@ pub struct Together {
     pub room: u64,
 }
 
-/// What is known of the events of some turns, for finding the path.
-pub(super) struct Events<'a> {
-    /// Requests and calls of each actor, by when they ended.
-    done: HashMap<u32, Vec<&'a Event>>,
+/// A request, a call, a question or a helper: what the path has to know of each. There can be very many of them.
+#[derive(Clone, Copy)]
+pub(super) struct Work {
+    pub id: i64,
+    pub kind: Kind,
+    pub by: u32,
+    pub turn: i64,
+    pub parent: i64,
+    pub start: u64,
+    /// When the first word of a request came, or a call that had waited began.
+    pub mid: Option<u64>,
+    /// `None` while it goes on.
+    pub end: Option<u64>,
+}
+
+/// What went on in some turns, for finding the path.
+pub(super) struct Works<'a> {
+    /// Requests and calls of each actor in each turn, by when they ended.
+    done: HashMap<(i64, u32), Vec<&'a Work>>,
     /// The helpers of each call.
-    helpers: HashMap<i64, Vec<&'a Event>>,
-    questions: HashMap<i64, Vec<&'a Event>>,
-    /// When the first word of a request came, and when a call that had waited began.
-    pub first: &'a HashMap<i64, u64>,
-    pub since: &'a HashMap<i64, u64>,
+    helpers: HashMap<i64, Vec<&'a Work>>,
+    questions: HashMap<i64, Vec<&'a Work>>,
     until: u64,
 }
 
-impl<'a> Events<'a> {
+impl<'a> Works<'a> {
     /// `until` is the end of whatever still goes on.
-    pub fn new(
-        events: &'a [Event],
-        first: &'a HashMap<i64, u64>,
-        since: &'a HashMap<i64, u64>,
-        until: u64,
-    ) -> Self {
+    pub fn new(all: &'a [Work], until: u64) -> Self {
         let mut it = Self {
             done: HashMap::new(),
             helpers: HashMap::new(),
             questions: HashMap::new(),
-            first,
-            since,
             until,
         };
-        for event in events {
-            let of_parent = event.parent.unwrap_or_default();
-            match event.kind {
-                Kind::Request | Kind::Tool => it.done.entry(event.by).or_default().push(event),
-                Kind::Helper => it.helpers.entry(of_parent).or_default().push(event),
-                Kind::Ask => it.questions.entry(of_parent).or_default().push(event),
-                _ => {}
+        for work in all {
+            match work.kind {
+                Kind::Helper => it.helpers.entry(work.parent).or_default().push(work),
+                Kind::Ask => it.questions.entry(work.parent).or_default().push(work),
+                _ => it.done.entry((work.turn, work.by)).or_default().push(work),
             }
         }
-        for events in it.done.values_mut().chain(it.helpers.values_mut()) {
-            events.sort_by_key(|event| (event.end.unwrap_or(until), event.id));
+        for works in it.done.values_mut().chain(it.helpers.values_mut()) {
+            works.sort_by_key(|work| (work.end.unwrap_or(until), work.id));
         }
         it
     }
 
-    fn end(&self, event: &Event) -> u64 {
+    fn end(&self, event: &Work) -> u64 {
         event.end.unwrap_or(self.until)
     }
 
     /// Whether `event` was waited for just before `at`. What still ran then was, when it is the end of the part. Later
     /// on it only ran beside one that took longer.
-    fn is_before(&self, event: &Event, at: u64, is_the_end: bool) -> bool {
+    fn is_before(&self, event: &Work, at: u64, is_the_end: bool) -> bool {
         event.start < at && (is_the_end || self.end(event) <= at.saturating_add(NEAR))
     }
 
     /// Put the path of the turn `event` between `from` and `until` into `steps`, the last one first.
     pub fn turn(&self, event: i64, from: u64, until: u64, steps: &mut Vec<Step>) {
         let before = steps.len();
-        let at = self.walk(0, from, until, steps);
+        let at = self.walk((event, 0), from, until, steps);
         put(steps, event, What::Own, from, at);
         // The first one can have begun earlier. The steps have no gaps, so that is only one of them.
         while steps.len() > before
@@ -135,11 +138,11 @@ impl<'a> Events<'a> {
         }
     }
 
-    /// The same for the agent `by`, and until when nothing is known of it.
-    fn walk(&self, by: u32, from: u64, until: u64, steps: &mut Vec<Step>) -> u64 {
+    /// The same for one agent in a turn, and until when nothing is known of it.
+    fn walk(&self, who: (i64, u32), from: u64, until: u64, steps: &mut Vec<Step>) -> u64 {
         let mut at = until;
         let mut next = None;
-        let done = self.done.get(&by).into_iter().flatten().rev();
+        let done = self.done.get(&who).into_iter().flatten().rev();
         for event in done {
             if !self.is_before(event, at, at == until) {
                 continue;
@@ -163,17 +166,15 @@ impl<'a> Events<'a> {
         from
     }
 
-    fn request(&self, event: &Event, end: u64, steps: &mut Vec<Step>) -> u64 {
-        let first = self.first.get(&event.id).copied().unwrap_or(end);
-        let first = first.clamp(event.start, end);
+    fn request(&self, event: &Work, end: u64, steps: &mut Vec<Step>) -> u64 {
+        let first = event.mid.unwrap_or(end).clamp(event.start, end);
         put(steps, event.id, What::Writing, first, end);
         put(steps, event.id, What::FirstWord, event.start, first);
         event.start
     }
 
-    fn call(&self, event: &Event, end: u64, steps: &mut Vec<Step>) -> u64 {
-        let begins = self.since.get(&event.id).copied().unwrap_or(event.start);
-        let begins = begins.clamp(event.start, end);
+    fn call(&self, event: &Work, end: u64, steps: &mut Vec<Step>) -> u64 {
+        let begins = event.mid.unwrap_or(event.start).clamp(event.start, end);
         let mut at = end;
         // Helpers of one call can run one after another or at the same time.
         for helper in self.helpers.get(&event.id).into_iter().flatten().rev() {
@@ -183,7 +184,7 @@ impl<'a> Events<'a> {
             }
             put(steps, event.id, What::Tool, done, at);
             let from = helper.start.max(begins);
-            let unknown = self.walk(helper.by, from, done, steps);
+            let unknown = self.walk((helper.turn, helper.by), from, done, steps);
             put(steps, helper.id, What::Tool, from, unknown);
             at = from;
         }
@@ -236,16 +237,20 @@ impl Path {
 }
 
 impl Together {
-    /// Over the calls among `events` that came from the same reply.
-    pub(super) fn of(events: &[Event], since: &HashMap<i64, u64>, until: u64) -> Self {
+    /// Over the calls among `works` that began in a part, which `is_in` knows, and that came from the same reply. All of
+    /// them have to be in the order of their ids.
+    pub(super) fn of(works: &[Work], is_in: impl Fn(&Work) -> bool, until: u64) -> Self {
         let mut groups: HashMap<i64, (u64, u64, u64, u64)> = HashMap::new();
-        for event in events.iter().filter(|event| event.kind == Kind::Tool) {
-            let Some(parent) = event.parent else {
-                continue;
-            };
-            let begins = since.get(&event.id).copied().unwrap_or(event.start);
-            let end = event.end.unwrap_or(until).max(begins);
-            let group = groups.entry(parent).or_insert((0, 0, u64::MAX, 0));
+        // Where the reply of a call is not known, the call belongs to its turn or its helper.
+        let is_request = |id: i64| {
+            let place = works.binary_search_by_key(&id, |work| work.id);
+            place.is_ok_and(|at| works[at].kind == Kind::Request)
+        };
+        let calls = works.iter().filter(|work| work.kind == Kind::Tool);
+        for call in calls.filter(|call| is_in(call) && is_request(call.parent)) {
+            let begins = call.mid.unwrap_or(call.start);
+            let end = call.end.unwrap_or(until).max(begins);
+            let group = groups.entry(call.parent).or_insert((0, 0, u64::MAX, 0));
             group.0 += 1;
             group.1 += end - begins;
             group.2 = group.2.min(begins);

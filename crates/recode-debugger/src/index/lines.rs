@@ -1,12 +1,13 @@
 //! From the lines of a recording to events.
 
-use super::write::{Actor, New, Writer, mark};
-use super::{Changed, LINES_AT_ONCE, Reading, Result};
+use super::write::{Actor, CALL_OF_TURN, New, Writer, mark};
+use super::{Changed, LINES_AT_ONCE, Reading, Result, STEP_TIME};
 use crate::event::{Kind, Lane, State};
 use crate::trace::{self, Added, Cause, End, Line, Rest, TraceError, What};
 use recode_core::Usage;
 use rusqlite::{OptionalExtension as _, params};
 use std::path::Path;
+use std::time::Instant;
 
 /// The key of what goes on as a pause.
 const PAUSE: &str = "pause";
@@ -35,8 +36,13 @@ impl Writer<'_> {
     /// Take in what is new in the recording at `path` and in the journal.
     pub fn read_on(&mut self, path: &Path) -> Result<Changed> {
         let was_recorded = trace::is_being_written(path);
-        let mut reading = Reading::default();
+        let mut reading = Reading {
+            last_line: self.live.progress.last_line,
+            ..Reading::default()
+        };
+        let begun = Instant::now();
         let mut count = 0;
+        let mut is_behind = false;
         let mut failed = None;
         let mut last = self.live.progress.last;
         let read = trace::read_each(path, self.live.offset(), &mut reading, |_, line| {
@@ -44,7 +50,8 @@ impl Writer<'_> {
             count += 1;
             failed = self.take_line(line).err();
             self.live.progress.last = last;
-            failed.is_none() && count < LINES_AT_ONCE
+            is_behind = count % LINES_AT_ONCE == 0 && begun.elapsed() >= STEP_TIME;
+            failed.is_none() && !is_behind
         });
         if let Some(error) = failed {
             return Err(error);
@@ -53,7 +60,6 @@ impl Writer<'_> {
             Err(TraceError::Files(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
             read => read?,
         }
-        let is_behind = count == LINES_AT_ONCE;
         if !is_behind {
             // Whoever began to record in between has not been read, so both answers have to be no.
             let is_recorded = was_recorded || trace::is_being_written(path);
@@ -673,10 +679,8 @@ impl Writer<'_> {
         by: u32,
         call: &str,
     ) -> Result<Option<i64>> {
-        let mut read = self.db.prepare_cached(
-            "SELECT id FROM events WHERE mark = ?1 AND of = ?2 AND turn IS ?3 AND by = ?4 AND kind = 3 \
-             ORDER BY id DESC LIMIT 1",
-        )?;
+        let sql = format!("SELECT id FROM events WHERE {CALL_OF_TURN} ORDER BY id DESC LIMIT 1");
+        let mut read = self.db.prepare_cached(&sql)?;
         let found = read.query_row(params![mark(call), call, turn, by], |row| row.get(0));
         Ok(found.optional()?)
     }

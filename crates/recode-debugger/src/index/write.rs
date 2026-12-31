@@ -58,6 +58,7 @@ pub(super) struct Progress {
     /// Goes up with every change, so that a process sees that another one was here.
     pub stamp: u64,
     pub offset: u64,
+    pub last_line: Option<u64>,
     pub made: Option<u64>,
     /// The time of the last line.
     pub last: u64,
@@ -230,6 +231,10 @@ impl New<'_> {
         }
     }
 }
+
+/// A call of a turn by its id: the number made from the id, the id, the turn and the agent.
+pub(super) const CALL_OF_TURN: &str =
+    "mark = ?1 AND of = ?2 AND turn IS ?3 AND by = ?4 AND kind = 3";
 
 /// A number for the id something has in the conversation. Two ids can have the same.
 pub(super) fn mark(of: &str) -> i64 {
@@ -495,6 +500,7 @@ impl Writer<'_> {
         let progress = &mut self.live.progress;
         progress.stamp += 1;
         progress.offset = reading.end;
+        progress.last_line = reading.last_line;
         progress.made = reading.made.or(progress.made);
         progress.damaged += reading.damaged;
         progress.unknown += reading.unknown;
