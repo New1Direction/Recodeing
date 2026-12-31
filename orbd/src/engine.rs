@@ -464,7 +464,7 @@ fn messages(
     if let Some(why) = budget_block(&run) {
         set_state(
             &conn,
-            ctx.epoch,
+            ctx,
             &run,
             "Failed",
             Some(&format!("budget exceeded: {why}")),
@@ -477,7 +477,7 @@ fn messages(
     }
     let Some((p_in, p_out)) = engine_pricing() else {
         let why = "no model prices configured for the engine gateway (ORBD_PRICE_IN_PER_MTOK / ORBD_PRICE_OUT_PER_MTOK); refusing: the spend ceiling cannot be enforced";
-        set_state(&conn, ctx.epoch, &run, "Failed", Some(why))?;
+        set_state(&conn, ctx, &run, "Failed", Some(why))?;
         return Ok(api_error(400, "invalid_request_error", why));
     };
     {
@@ -489,7 +489,7 @@ fn messages(
         if let Some(why) = bad {
             set_state(
                 &conn,
-                ctx.epoch,
+                ctx,
                 &run,
                 "Failed",
                 Some(&format!("fail closed: {why}")),
@@ -517,7 +517,7 @@ fn messages(
         );
         set_state(
             &conn,
-            ctx.epoch,
+            ctx,
             &run,
             "Failed",
             Some(&format!("budget exceeded: {why}")),
@@ -597,7 +597,7 @@ fn messages(
         if streak >= 5 {
             set_state(
                 &conn,
-                ctx.epoch,
+                ctx,
                 &load(&conn, run_id)?,
                 "Failed",
                 Some("model upstream failed 5 times in a row"),
@@ -979,7 +979,7 @@ pub(super) fn h_fail(ctx: &Ctx, b: &Value) -> Result<Value> {
     if run.state == "Running" {
         set_state(
             &conn,
-            ctx.epoch,
+            ctx,
             &run,
             "Failed",
             Some(&format!("engine: {}", excerpt(reason, 500))),

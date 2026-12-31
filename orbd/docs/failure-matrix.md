@@ -181,7 +181,8 @@ on a demo/shared machine. See [security-limitations.md](security-limitations.md)
 | General semantic stalls, changing timestamp noise, multi-tool batches and crash at each failure-window boundary | **Not separately qualified by the new loop tests**; narrow failure classifier is not a productivity proof. Existing wall-clock/token/tool/dollar limits remain authoritative |
 | Read-only run edits; the model claims "All done, tests pass!" | Permission denied; two failed independent verifications; run Failed |
 | Worker killed mid `sleep 5 && echo > out.txt` | Run Paused (ambiguous); no model turns; resume refused until resolved; then Completed |
-| Cancel mid-command; 4 s deadline | Cancelled / Failed(deadline); loop processes stopped |
+| Cancel mid-command or reach the 4 s deadline | The loop exits before the supervisor commits `Cancelled` or `Failed`, its finish time and its event. The shutdown tests read the journal from the loop on receipt of SIGTERM. |
+| A restarted supervisor sees a held loop lock with no PID file | Reconciliation reports the error and leaves the run active. It cannot certify exit or publish a failure. |
 | SIGKILL at `agent.receipt.before_write` / `agent.receipt.after_write` | Remains Verifying, not Completed without evidence; recovery publishes receipt and matching hash once; no new provider call; later restart preserves receipt bytes |
 
 Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
