@@ -280,7 +280,9 @@ Limits:
 - Shells, interpreters, wrappers and launchers (`bash`, `python`, `node`, `env`, `sudo`,
   `xargs`, `npx`, `open` and the like) and the shell's own builtins are never offered as
   "always", because they run whatever they are handed. Such a name written into the saved list
-  by hand, or by a command, is ignored.
+  by hand, or by a command, is ignored. The names are a fixed list. A program that is not on it
+  is offered, also one that can start others, such as `ssh`, `docker` or `vim`: always allow
+  those only if the agent may run anything that they can.
 - The terminal question shows the first 4000 characters of a command and says so when it is
   longer. Read the whole command before you allow one that long.
 - The saved list is keyed by the project's folder path. A work copy, a swarm worker and a helper
