@@ -1,6 +1,6 @@
 //! The send-once rule, checked against a local server that counts requests.
 
-use crate::common::{End, Reply, TestServer, refused_url};
+use crate::common::{End, NOBODY, Reply, TestServer};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use recode_core::content::Message;
@@ -502,13 +502,12 @@ async fn connection_dropped_after_the_request_was_written_is_not_retried() {
 
 #[tokio::test]
 async fn refused_connection_is_retried_then_reported() {
-    let url = refused_url().await;
     let mut options = options();
     options.retry.base_delay = Duration::from_millis(100);
     options.retry.max_delay = Duration::from_millis(100);
-    let transport = Transport::new("down", &url, &options).unwrap();
+    let transport = Transport::new("down", NOBODY, &options).unwrap();
     let started = Instant::now();
-    let error = post(&transport, &url, &CancellationToken::new())
+    let error = post(&transport, NOBODY, &CancellationToken::new())
         .await
         .unwrap_err();
     match &error {
@@ -518,7 +517,7 @@ async fn refused_connection_is_retried_then_reported() {
         } => {
             assert_eq!(connection, "down");
             assert!(
-                !message.contains(&url),
+                !message.contains(NOBODY),
                 "the URL is kept out of errors: {message}"
             );
         }

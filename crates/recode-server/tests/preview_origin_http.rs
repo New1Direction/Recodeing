@@ -9,7 +9,7 @@
 //! browser's own same-origin rule is assumed, not tested.
 
 use recode_server::cloud_auth::CloudBindOptions;
-use recode_server::{Dashboard, DashboardConfig, SessionIntro};
+use recode_server::{Dashboard, DashboardConfig, DashboardError, SessionIntro};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::json;
 use std::fs;
@@ -59,18 +59,20 @@ impl Running {
 }
 
 async fn start() -> Running {
-    start_on(0, Vec::new()).await
+    start_on(0, Vec::new()).await.expect("bind dashboard")
 }
 
-/// A port nothing listens on. Another program could take it before it is used; the tests that
-/// need a known port accept that.
+/// A port where nobody listens. No other test is ever handed it: it is below the ones that the system picks from.
+const NOBODY: u16 = 1027;
+
+/// A port that nothing listens on. Another test can be handed it before it is used.
 fn free_port() -> u16 {
     let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
     unused.local_addr().expect("address").port()
 }
 
 /// Starts a dashboard on `port` (0 picks one) that also answers to `allowed_origins`.
-async fn start_on(port: u16, allowed_origins: Vec<String>) -> Running {
+async fn start_on(port: u16, allowed_origins: Vec<String>) -> Result<Running, DashboardError> {
     let temp = tempfile::tempdir().expect("tempdir");
     let project: PathBuf = temp.path().join("demo-app");
     fs::create_dir_all(&project).expect("project");
@@ -107,8 +109,7 @@ async fn start_on(port: u16, allowed_origins: Vec<String>) -> Running {
             ..CloudBindOptions::default()
         },
     )
-    .await
-    .expect("bind dashboard");
+    .await?;
 
     let url = dashboard.url();
     let (origin, token) = url.split_once("/#").expect("origin and token");
@@ -118,7 +119,7 @@ async fn start_on(port: u16, allowed_origins: Vec<String>) -> Running {
         let _ = dashboard.serve().await;
     });
 
-    Running {
+    Ok(Running {
         dashboard_host: format!("127.0.0.1:{port}"),
         preview_origin: format!("http://localhost:{port}"),
         preview_host: format!("localhost:{port}"),
@@ -126,7 +127,7 @@ async fn start_on(port: u16, allowed_origins: Vec<String>) -> Running {
         token,
         client: Client::new(),
         _temp: temp,
-    }
+    })
 }
 
 async fn status(request: RequestBuilder) -> StatusCode {
@@ -255,7 +256,7 @@ async fn another_site_cannot_load_preview_files() {
 async fn a_form_on_another_site_cannot_post_into_a_preview() {
     let app = start().await;
     // Nothing listens here, so a request that gets past the gate fails as a bad gateway.
-    let path = format!("/dev-proxy/{}/orders", free_port());
+    let path = format!("/dev-proxy/{NOBODY}/orders");
     let post_from = |site: &str| {
         app.on_preview(app.post(&path))
             .header("Sec-Fetch-Site", site)
@@ -276,8 +277,18 @@ async fn a_form_on_another_site_cannot_post_into_a_preview() {
 async fn the_preview_origin_cannot_be_made_a_dashboard_origin() {
     // Someone lists the preview origin among the origins the dashboard answers to. If that
     // held, the dashboard and a previewed app would share one origin again.
-    let port = free_port();
-    let app = start_on(port, vec![format!("http://localhost:{port}")]).await;
+    let mut tries = 0;
+    let app = loop {
+        let port = free_port();
+        match start_on(port, vec![format!("http://localhost:{port}")]).await {
+            Ok(app) => break app,
+            // Another test was handed the port first.
+            Err(error) => {
+                tries += 1;
+                assert!(tries < 5, "{error}");
+            }
+        }
+    };
 
     let api_on_the_preview_host = status(
         app.on_preview(app.run_echo())
@@ -302,8 +313,7 @@ async fn the_preview_origin_cannot_be_made_a_dashboard_origin() {
 async fn the_dev_server_proxy_answers_only_on_the_preview_origin() {
     let app = start().await;
     // Nothing listens here, so a request that gets past the gate fails as a bad gateway.
-    let port = free_port();
-    let path = format!("/dev-proxy/{port}/");
+    let path = format!("/dev-proxy/{NOBODY}/");
 
     let on_dashboard_origin = status(app.on_dashboard(app.get(&path))).await;
     let rebound_name = status(app.get(&path).header("Host", "attacker.example")).await;

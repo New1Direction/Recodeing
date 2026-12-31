@@ -34,7 +34,7 @@
 807 crates/recode-llm/tests/it/anthropic_stream.rs
 1008 crates/recode-mcp/src/convert.rs
 1191 crates/recode-mcp/src/rmcp_client.rs
-931 crates/recode-mcp/tests/http.rs
+927 crates/recode-mcp/tests/http.rs
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
 933 crates/recode-server/src/providers_api.rs

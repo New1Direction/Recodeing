@@ -186,13 +186,9 @@ impl TestServer {
     }
 }
 
-/// An address on this machine that refuses connections: a port that was bound and released.
-pub async fn refused_url() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    drop(listener);
-    format!("http://{addr}")
-}
+/// An address on this machine where nobody answers. A port that was just given back will not do: the next test can be
+/// handed it, and then gets the request.
+pub const NOBODY: &str = "http://127.0.0.1:1";
 
 async fn read_request(socket: &mut TcpStream) -> std::io::Result<Option<Recorded>> {
     let mut buffer = Vec::new();

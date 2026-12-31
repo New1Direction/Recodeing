@@ -380,15 +380,11 @@ async fn unusable_headers_and_urls_are_settings_errors() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_that_cannot_be_reached_fails_without_hanging() {
-    // Bind a port, then close it again: nothing listens there.
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
-    drop(listener);
+    // Nobody listens there, and no other test is ever handed that port.
+    let url = "http://127.0.0.1:1/mcp";
     let sandbox = Sandbox::new();
     let started_at = Instant::now();
-    let hub = started(&sandbox, remote(&url, &[]), &[]).await;
+    let hub = started(&sandbox, remote(url, &[]), &[]).await;
     assert!(started_at.elapsed() < Duration::from_secs(10));
     let status = hub.server_status("remote").unwrap();
     assert_eq!(status.state, ServerState::Failed);
