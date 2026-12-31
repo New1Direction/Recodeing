@@ -101,7 +101,7 @@ pub fn set(file: &Path, folder: &Path, allowed: bool) -> Result<(), FolderNetwor
 /// What to tell the person about a file that could not be read.
 pub fn unreadable(problem: &FolderNetworkError) -> String {
     format!(
-        "The folders whose commands may use the network could not be read. {problem} None of them may until the file is fixed or removed, and a new answer lasts for this conversation only."
+        "The folders whose commands may use the network could not be read. {problem} None of them may until the file is fixed or removed. Until then a new answer counts for one command only."
     )
 }
 

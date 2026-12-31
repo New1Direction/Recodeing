@@ -13,8 +13,9 @@
 //! - An answer given elsewhere counts from the next start of the conversation. One that is taken back elsewhere, in a
 //!   terminal or another window, counts from the next command on: the file is read again before each. A command that
 //!   runs already keeps what it has.
-//! - A file that cannot be read allows nothing and is never overwritten; a notice says so, and an answer given
-//!   meanwhile lasts for the conversation only.
+//! - A file that cannot be read allows nothing and is never overwritten; a notice says so. An answer that cannot be kept
+//!   counts for its command only: one that is in no file could not be taken back elsewhere.
+//! - A run that saves nothing has no file, and an answer lasts as long as it.
 
 use crate::*;
 use recode_core::CallFacts;
@@ -40,10 +41,10 @@ pub(crate) struct FolderNetwork {
 #[derive(Default)]
 struct State {
     is_on: bool,
-    /// Whether the answer is in the file, where it can be taken back. Another one lasts for the conversation.
-    is_kept: bool,
     /// The calls that asked to leave the sandbox and stay in it.
     kept_in: HashSet<String>,
+    /// Those of them that have the network by an answer which could not be kept.
+    once: HashSet<String>,
     /// Hashes of the commands that ran in the sandbox with the network on. Two that share one cost a question.
     ran: HashSet<u64>,
     /// What the person should be told at the next opportunity.
@@ -62,25 +63,25 @@ impl FolderNetwork {
         state.unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Whether the file has the answer now.
+    /// Whether the file has the answer now. Where there is none, nobody can take it back.
     fn is_kept(&self) -> bool {
         let file = self.file.as_deref();
-        file.is_some_and(|file| folder_network::is_allowed(file, &self.folder).unwrap_or(false))
+        file.is_none_or(|file| folder_network::is_allowed(file, &self.folder).unwrap_or(false))
     }
 
+    /// The caller has kept the answer.
     fn switch(&self, is_on: bool) {
-        let is_on = is_on && self.counts;
-        let is_kept = is_on && self.is_kept();
+        let is_on = is_on && self.counts && self.is_kept();
         let mut state = self.state();
-        (state.is_on, state.is_kept) = (is_on, is_kept);
+        state.is_on = is_on;
         state.ran.clear();
     }
 
     /// The state, after a look at whether the answer was taken back.
     fn now(&self) -> std::sync::MutexGuard<'_, State> {
         let mut state = self.state();
-        if state.is_on && state.is_kept && !self.is_kept() {
-            (state.is_on, state.is_kept) = (false, false);
+        if state.is_on && !self.is_kept() {
+            state.is_on = false;
             state.ran.clear();
             state.notices.push(
                 "The network was turned off for this folder. Commands that start from now on do not have it."
@@ -95,6 +96,15 @@ impl FolderNetwork {
         match self.now().is_on {
             true => BoothNetwork::Allow,
             false => self.fixed.unwrap_or(without),
+        }
+    }
+
+    /// What `call` may reach.
+    pub(crate) fn network_of(&self, call: &ToolCall, without: BoothNetwork) -> BoothNetwork {
+        let is_once = self.state().once.remove(&call.id);
+        match is_once {
+            true => BoothNetwork::Allow,
+            false => self.network(without),
         }
     }
 
@@ -119,17 +129,17 @@ impl FolderNetwork {
 
     /// The person answered so when `call` asked: it stays in the sandbox, and the folder's answer is kept.
     pub(crate) fn allow(&self, folder: &Path, call: &ToolCall) {
-        self.switch(true);
-        self.state().kept_in.insert(call.id.clone());
-        let Some(file) = &self.file else {
-            return;
-        };
-        let saved = folder_network::set(file, folder, true);
+        let file = self.file.as_deref();
+        let saved = file.map_or(Ok(()), |file| folder_network::set(file, folder, true));
+        if saved.is_ok() {
+            self.switch(true);
+        }
         let mut state = self.state();
-        state.is_kept = saved.is_ok();
+        state.kept_in.insert(call.id.clone());
         if let Err(problem) = saved {
+            state.once.insert(call.id.clone());
             state.notices.push(format!(
-                "Could not save \"{}\". {problem} It is allowed for this conversation only.",
+                "Could not save \"{}\". {problem} It is allowed for this command only.",
                 recode_gate::OPTION_ALLOW_NETWORK
             ));
         }
@@ -148,7 +158,7 @@ impl FolderNetwork {
 
 impl Agent {
     /// Says who decides about the network of this folder's commands, and where an answer for the folder is kept.
-    /// Without a file it lasts for the conversation. The person is told `problem`, such as a file that could not
+    /// Without a file it lasts as long as the run. The person is told `problem`, such as a file that could not
     /// be read. The network in the execution options is the one without the answer, and stays the helpers' own.
     pub fn set_folder_network(
         &mut self,
@@ -164,8 +174,6 @@ impl Agent {
             fixed: (!rule.folder_counts).then_some(rule.commands),
             state: Mutex::new(State {
                 is_on,
-                // That is where the rule comes from.
-                is_kept: is_on,
                 notices: problem.into_iter().collect(),
                 ..State::default()
             }),
@@ -173,7 +181,7 @@ impl Agent {
     }
 
     /// The person turned the network of this folder's commands on or off. It changes nothing where a flag or the
-    /// project's own settings decide. The caller keeps it.
+    /// project's own settings decide. The caller keeps it first: an answer that is not in the file turns nothing on.
     pub fn allow_network_in_folder(&mut self, allowed: bool) {
         self.folder_network.switch(allowed);
     }

@@ -330,7 +330,8 @@ impl Agent {
         // to this call, or had already allowed its programs.
         options.outside_sandbox_approved = facts.outside_sandbox;
         options.kept_in_sandbox = kept_in;
-        options.network = self.command_network();
+        let network = self.execution.network;
+        options.network = self.folder_network.network_of(call, network);
         self.note_run_inside(call, &facts);
         // Only tools that may spawn a sandboxed command need credential-store deny lists.
         let needs_command_unreadable = match call.name.as_str() {

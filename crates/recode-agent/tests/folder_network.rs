@@ -296,49 +296,71 @@ async fn where_the_answer_would_not_count_it_is_not_offered() {
     }
 }
 
+/// "Off" could not take back one that is in no file: it would say so and change nothing.
 #[tokio::test]
-async fn an_answer_that_cannot_be_kept_lasts_for_the_conversation_and_says_so() {
+async fn an_answer_that_cannot_be_kept_counts_for_its_command_only() {
+    let commands = [
+        ("touch one.txt", true),
+        ("touch two.txt", false),
+        ("touch three.txt", true),
+    ];
+    // The file is damaged, or a file is where its folder should be.
+    for is_damaged in [true, false] {
+        let world = World::new();
+        let file = world.file();
+        let (held, place) = match is_damaged {
+            true => ("{ not json", file.clone()),
+            false => ("not a folder", world.at("data")),
+        };
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::write(&place, held).unwrap();
+        let mut agent = world.agent_without("app", &commands);
+        let problem = "The folders could not be read.".to_string();
+        agent.set_folder_network(NOBODY, Some(file), Some(problem.clone()));
+
+        let seen = turn(&mut agent, &[NETWORK, "Deny"]).await;
+
+        assert_eq!(
+            world.confined(),
+            ["allow touch one.txt", "deny touch two.txt"]
+        );
+        assert_eq!(std::fs::read_to_string(&place).unwrap(), held);
+        assert_eq!(agent.command_network(), BoothNetwork::Deny);
+        let told = seen.notices.join("\n");
+        for part in [&problem, "sandbox-network.json", "for this command only"] {
+            assert!(told.contains(part), "{told}");
+        }
+
+        // Nor does the switch turn it on, before the caller has kept it.
+        agent.allow_network_in_folder(true);
+        assert_eq!(agent.command_network(), BoothNetwork::Deny);
+    }
+
+    // A run that saves nothing has no file, and nobody else decides for it.
     let world = World::new();
-    let file = world.file();
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "{ not json").unwrap();
-    let commands = [("touch one.txt", true), ("touch two.txt", true)];
-    let mut agent = world.agent_without("app", &commands);
-    let problem = "The folders could not be read.".to_string();
-    agent.set_folder_network(NOBODY, Some(file.clone()), Some(problem.clone()));
-
-    let seen = turn(&mut agent, &[NETWORK]).await;
-
-    assert_eq!(
-        world.confined(),
-        ["allow touch one.txt", "allow touch two.txt"]
-    );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
-    let told = seen.notices.join("\n");
-    assert!(told.contains(&problem), "{told}");
-    assert!(
-        told.contains("sandbox-network.json") && told.contains("this conversation only"),
-        "{told}"
-    );
-
-    // Nor is anything kept without a file.
     let mut agent = world.agent_without("app", &commands);
     agent.set_folder_network(NOBODY, None, None);
     let seen = turn(&mut agent, &[NETWORK]).await;
     assert!(seen.notices.is_empty(), "{:?}", seen.notices);
+    assert_eq!(world.confined().len(), 3);
+    assert_eq!(agent.command_network(), BoothNetwork::Allow);
 }
 
 #[tokio::test]
 async fn the_switch_holds_from_the_next_command() {
     let world = World::new();
     let one = [("touch one.txt", false)];
+    let keep = |allowed| folder_network::set(&world.file(), &world.at("app"), allowed).unwrap();
     let mut agent = world.agent("app", &one);
 
+    keep(true);
     agent.allow_network_in_folder(true);
     turn(&mut agent, &[]).await;
     assert_eq!(world.confined(), ["allow touch one.txt"]);
 
+    keep(false);
     let mut agent = world.agent("app", &one);
+    keep(true);
     agent.allow_network_in_folder(true);
     agent.allow_network_in_folder(false);
     turn(&mut agent, &[]).await;
@@ -400,25 +422,6 @@ async fn an_answer_that_is_taken_back_elsewhere_does_not_count_for_the_next_comm
         .filter(|said| said.contains("turned off"));
     assert_eq!(told.count(), 1, "{:?}", seen.notices);
     assert_eq!(seen.options(), [[ONCE, NETWORK, ALWAYS_TOUCH, "Deny"]]);
-}
-
-/// One that could not be kept lasts for the conversation, and there is no file that says anything else.
-#[tokio::test]
-async fn an_answer_that_is_not_kept_lasts_for_the_conversation() {
-    let world = World::new();
-    std::fs::write(world.at("data"), "a file where a folder should be").unwrap();
-    let commands = [("touch one.txt", true), ("touch two.txt", false)];
-    let mut agent = world.agent_without("app", &commands);
-    agent.set_folder_network(NOBODY, Some(world.file()), None);
-
-    let seen = turn(&mut agent, &[NETWORK]).await;
-
-    assert_eq!(
-        world.confined(),
-        ["allow touch one.txt", "allow touch two.txt"]
-    );
-    let told = |said: &String| said.contains("allowed for this conversation only");
-    assert!(seen.notices.iter().any(told), "{:?}", seen.notices);
 }
 
 #[tokio::test]

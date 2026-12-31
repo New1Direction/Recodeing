@@ -108,8 +108,7 @@ pub(crate) fn valid_choice(raw: &str) -> Option<bool> {
 
 /// Keeps the person's answer for `folder`, as [`Shown::json`] named it. Another window can have opened a different
 /// project since: then nothing is kept. Says whether the agents have to start again: when that changed what commands
-/// may reach, and always when it is to be off. One of them can have an answer that was for its conversation alone, and
-/// a command at work ends.
+/// may reach, and always when it is to be off: a command at work ends then.
 pub(crate) async fn keep(
     state: &Arc<Shared>,
     folder: &str,

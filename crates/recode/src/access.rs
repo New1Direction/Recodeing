@@ -103,7 +103,10 @@ fn network(agent: &mut Agent, word: &str, folder: &FolderNetwork, saved: bool) -
             word.trim()
         )),
     };
-    let said = said.unwrap_or_else(|error| format!("For this session only: {error}"));
+    let said = said.unwrap_or_else(|error| match to {
+        Switch::On => format!("The network was not turned on. {error}"),
+        Switch::Off => format!("For this session only: {error}"),
+    });
     // After it was kept: the agent looks whether it was.
     agent.allow_network_in_folder(to == Switch::On);
     let held = match folder.rule.from {
