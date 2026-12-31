@@ -113,9 +113,6 @@ pub(super) async fn again(
     let work = async move {
         const WRONG: &str = "The request has `branch`, `how`, `ceiling_micro_usd` and `is_agreed`.";
         let wanted: WantedAgain = wanted(&body, WRONG)?;
-        if !wanted.is_agreed {
-            return Err(not_agreed().into());
-        }
         let project = shared.current_project();
         let (at, named) = (project.clone(), id.clone());
         let group = blocking(&shared, move |state| group_of(state, &at, &named)).await?;
@@ -223,6 +220,10 @@ impl WantedAgain {
                     true
                 }
             };
+            let is_free = goes_on && branch.is_made;
+            if !self.is_agreed && !is_free {
+                return Err(not_agreed().into());
+            }
             branch.wait_again(goes_on);
         }
         if let Some(ceiling) = self.ceiling_micro_usd {
@@ -246,6 +247,9 @@ fn can_go_on(branch: &Branch, database: Option<&FilePath>) -> Answer<()> {
         return Err(cannot_go_on(format!("{name} is done.")));
     }
     let has_folder = branch.folder.as_ref().is_some_and(|it| it.is_dir());
+    if branch.is_made && has_folder {
+        return Ok(());
+    }
     let (Some(take), Some(database), true) = (&branch.take, database, has_folder) else {
         let message = format!("{name} has no folder and no chat to go on with. Start it afresh.");
         return Err(cannot_go_on(message));

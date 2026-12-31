@@ -115,28 +115,57 @@ impl One<'_> {
     }
 
     async fn work(&self) -> Result<Ended, String> {
-        let (folder, take, before) = self.settle_in().await?;
-        if self.stop.is_stopped() {
+        let (_, branch) = self.group()?;
+        let (folder, ended) = match branch.is_made {
+            true => {
+                let folder = branch.folder.filter(|folder| folder.is_dir());
+                let folder = folder.ok_or("The folder with what it made is gone.")?;
+                (folder, (State::Done, None))
+            }
+            false => {
+                let (folder, take, before) = self.settle_in().await?;
+                if self.stop.is_stopped() {
+                    return Ok((State::Stopped, None));
+                }
+                let ended = self.have_made(&folder, &take, before).await?;
+                (folder, ended)
+            }
+        };
+        let is_made = ended.0 == State::Done;
+        if self.state.debugger.branches.is_closing() {
+            // What is still to come needs no agent.
+            return Ok(if is_made {
+                (State::Stopped, None)
+            } else {
+                ended
+            });
+        }
+        // What an earlier check left in the folder is nothing that the branch made.
+        let is_kept = is_made && branch.files.is_some();
+        let changed = match is_kept {
+            true => 0,
+            false => self.keep(&folder).await?,
+        };
+        // Somebody who stopped its agent does not wait for a check, and what failed at once has nothing to check.
+        let is_to_be_checked = is_made || changed > 0 && !self.stop.is_stopped();
+        if is_to_be_checked && self.check(&folder).await && is_made {
             return Ok((State::Stopped, None));
         }
-        let (leash, child) = self.start(&folder, &take, before).await?;
-        let (heard, why, status) = self.follow(leash, child, &take, before).await;
+        Ok(ended)
+    }
+
+    /// Has its agent work until that has ended.
+    async fn have_made(&self, folder: &Path, take: &TakeId, before: u64) -> Result<Ended, String> {
+        let (leash, child) = self.start(folder, take, before).await?;
+        let (heard, why, status) = self.follow(leash, child, take, before).await;
         let ended = ended(
             &heard,
             why,
             status,
             self.state.debugger.branches.rules().longest,
         );
-        self.settle(&take, before, &heard).await;
-        if self.state.debugger.branches.is_closing() {
-            return Ok(ended);
-        }
-        let changed = self.keep(&folder).await?;
-        // Somebody who stopped it does not wait for a check, and what failed at once has nothing to check.
-        let is_to_be_checked = !self.stop.is_stopped() && (ended.0 == State::Done || changed > 0);
-        if is_to_be_checked && self.check(&folder).await {
-            return Ok((State::Stopped, None));
-        }
+        self.settle(take, before, &heard, ended.0 == State::Done)
+            .await;
         Ok(ended)
     }
 
@@ -326,8 +355,8 @@ impl One<'_> {
         }
     }
 
-    /// Writes down what it cost and said.
-    async fn settle(&self, take: &TakeId, before: u64, heard: &Heard) {
+    /// Writes down what it cost and said, and whether its agent is done. Then the queue can give away what it did not spend.
+    async fn settle(&self, take: &TakeId, before: u64, heard: &Heard, is_made: bool) {
         let project = self.at_work.now().project;
         let numbers = numbers(self.state, take, &project).await;
         let numbers = numbers.unwrap_or_default();
@@ -356,11 +385,14 @@ impl One<'_> {
             Ok((_, branch)) => worst(self.state, &project, take, &branch).await,
             Err(_) => None,
         };
-        self.at_work.branch(self.n, |branch| {
-            branch.worst = worst.or(branch.worst);
-            branch.cost_micro_usd = cost;
-            branch.totals = numbers.totals;
-            branch.said = said.filter(|said| !said.is_empty());
+        self.at_work.ask(|group| {
+            if let Some(branch) = group.branch_mut(self.n) {
+                branch.worst = worst.or(branch.worst);
+                branch.cost_micro_usd = cost;
+                branch.totals = numbers.totals;
+                branch.said = said.filter(|said| !said.is_empty());
+                branch.is_made = is_made;
+            }
         });
     }
 

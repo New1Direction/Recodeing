@@ -194,6 +194,7 @@
     ".branches[].files.tests[]": "string",
     ".branches[].folder": "null|string",
     ".branches[].instruction": "string",
+    ".branches[].is_made": "boolean",
     ".branches[].kept": "null|object",
     ".branches[].kept.at_ms": "number",
     ".branches[].kept.checkpoint": "string",

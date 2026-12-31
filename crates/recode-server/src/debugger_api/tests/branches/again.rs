@@ -366,3 +366,105 @@ async fn a_deleted_group_leaves_only_its_chats() {
     let take = TakeId::parse(group["branches"][0]["take"].as_str().unwrap()).unwrap();
     assert!(chat.store.find_take(&take).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn one_whose_check_was_stopped_has_only_that_check_when_it_goes_on() {
+    let chat = went().await;
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        eprintln!("skipped: this host cannot confine commands");
+        return;
+    }
+    chat.agent("printf 'made\\n' > made.txt; says 'it is made' 70");
+    let event = chat.event_of("c3").await;
+    let go = chat.at("marks/go").display().to_string();
+    let check =
+        format!("printf 'x' >> made.txt; echo begun; [ -e '{go}' ] || sleep 600; cat made.txt");
+    let id = chat
+        .begins(event, json!({ "check": check, "ceiling_micro_usd": 100 }))
+        .await;
+    chat.until(&id, "it is checked", |group| states(group) == ["checking"])
+        .await;
+    let (_, group) = chat.asks_of(&id, "stop", json!({ "branch": null })).await;
+    let stopped = &group["branches"][0];
+    assert_eq!(
+        (
+            &stopped["state"],
+            &stopped["is_made"],
+            &stopped["verdict"]["state"]
+        ),
+        (&json!("stopped"), &json!(true), &json!("unknown")),
+        "{stopped}"
+    );
+    chat.mark("go");
+    // Not even what it has cost already is left for more, and nobody has to agree to nothing.
+    let body =
+        json!({ "branch": null, "how": "go_on", "is_agreed": false, "ceiling_micro_usd": 70 });
+    let (status, said) = chat.asks_of(&id, "again", body).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let group = chat.ended(&id).await;
+    let branch = &group["branches"][0];
+    assert_eq!(
+        chat.marked("started").lines().count(),
+        1,
+        "no agent was asked again"
+    );
+    assert_eq!(
+        (
+            &branch["state"],
+            &branch["verdict"]["state"],
+            &branch["said"],
+            &branch["take"]
+        ),
+        (
+            &json!("done"),
+            &json!("passed"),
+            &json!("it is made"),
+            &stopped["take"]
+        ),
+        "{branch}"
+    );
+    assert_eq!(group["spent_micro_usd"], 70);
+    // What the check did in the folder is not what the branch made.
+    assert_eq!(branch["files"], stopped["files"]);
+    let (_, change) = chat.of_branch(&id, "1/change?path=made.txt").await;
+    let change = change.to_string();
+    assert!(
+        change.contains("+made") && !change.contains("+x"),
+        "{change}"
+    );
+    assert_eq!(branch["folder"], Value::Null, "it is not needed any more");
+    // To begin afresh has a price again.
+    let body =
+        json!({ "branch": 1, "how": "afresh", "is_agreed": false, "ceiling_micro_usd": 1_000 });
+    let (status, said) = chat.asks_of(&id, "again", body).await;
+    assert_eq!(
+        (status, &said["error"]),
+        (StatusCode::BAD_REQUEST, &json!("not_agreed"))
+    );
+}
+
+#[tokio::test]
+async fn one_that_failed_stays_so_when_its_check_is_stopped() {
+    let chat = went().await;
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine && caps.net_deny) {
+        eprintln!("skipped: this host cannot confine commands");
+        return;
+    }
+    chat.agent("printf 'half\\n' > made.txt; fails 'the model is gone' 7");
+    let event = chat.event_of("c3").await;
+    let id = chat.begins(event, json!({ "check": "sleep 600" })).await;
+    chat.until(&id, "it is checked", |group| states(group) == ["checking"])
+        .await;
+    let (_, group) = chat.asks_of(&id, "stop", json!({ "branch": 1 })).await;
+    let branch = &group["branches"][0];
+    assert_eq!(
+        (
+            &branch["state"],
+            &branch["is_made"],
+            &branch["verdict"]["state"]
+        ),
+        (&json!("failed"), &json!(false), &json!("unknown")),
+        "{branch}"
+    );
+    assert_eq!(branch["error"], "the model is gone");
+}

@@ -22,6 +22,7 @@ const MOST_PRINTED: usize = 4 * 1024;
 
 /// Runs `command` in `folder` and says how that went, and whether somebody stopped it.
 pub(super) async fn check(command: String, folder: &Path, stop: &StopSignal) -> (Value, bool) {
+    let is_too_late = stop.is_stopped();
     let cancel = CancellationToken::new();
     let options = ExecutionOptions {
         booth: Booth::Required,
@@ -34,7 +35,10 @@ pub(super) async fn check(command: String, folder: &Path, stop: &StopSignal) -> 
     };
     let begun = Instant::now();
     let (run, folder) = (command.clone(), folder.to_path_buf());
-    let checking = move || booth_check::run(&run, &folder, &options);
+    let checking = move || match is_too_late {
+        true => Ended::unknown(String::new()),
+        false => booth_check::run(&run, &folder, &options),
+    };
     let mut checking = tokio::task::spawn_blocking(checking);
     let (ended, is_stopped) = tokio::select! {
         ended = &mut checking => (ended, false),
@@ -94,5 +98,19 @@ mod tests {
         assert_eq!(printed(&told("\n\n", "\n  three\n")), "  three");
         assert_eq!(printed(&told("", "")), "");
         assert_eq!(printed("it did not run"), "it did not run");
+    }
+    #[tokio::test]
+    async fn nothing_runs_when_it_was_stopped_before_that() {
+        let folder = tempfile::tempdir().unwrap();
+        let stop = StopSignal::default();
+        stop.stop();
+        let (verdict, is_stopped) =
+            check("echo it ran > ran.txt".into(), folder.path(), &stop).await;
+        assert!(is_stopped);
+        assert_eq!(
+            (&verdict["state"], &verdict["why"]),
+            (&json!("unknown"), &json!("It was stopped."))
+        );
+        assert!(!folder.path().join("ran.txt").exists());
     }
 }

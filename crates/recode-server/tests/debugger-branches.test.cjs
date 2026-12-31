@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { STEPS, recorded } = require("./debugger_page.cjs");
 const { branch, files, group, opened, totals, verdict, waiting, working } = require("./debugger_branches.cjs");
-const { isInSight, words } = require("./at_the_page.cjs");
+const { allInSight, isInSight, words } = require("./at_the_page.cjs");
 const { Event } = require("./small_dom.cjs");
 
 test("without a branch it says what they are, and leads to the first one", async () => {
@@ -197,6 +197,61 @@ test("a stopped branch goes on or begins afresh, and only when what it may cost 
   await page.tick(page.sheet());
   await page.inSheet("Begin afresh");
   assert.deepEqual(page.made.sent.at(-1), ["POST /again", "br_1", { branch: 2, how: "afresh", ceiling_micro_usd: 500_000, is_agreed: true }]);
+});
+
+/** Its agent is done, and somebody stopped the check. */
+const unchecked = (n, more) => branch(n, { state: "stopped", verdict: null, files: files(), is_made: true, ...more });
+
+test("a check that was stopped goes on without a question about money", async () => {
+  const page = await opened([group([branch(1), unchecked(2), unchecked(3)], { state: "stopped" })]);
+  /** The amount, and the tick that agrees to it. */
+  const asked = () => ["text", "checkbox"].map((type) => isInSight(page.sheet().querySelectorAll("input").find((one) => (one.type || "text") === type)));
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /2 branches are done but for the check, which costs nothing\./);
+  assert.doesNotMatch(allInSight(page.sheet()), /not ended by themselves/);
+  assert.deepEqual(asked(), [false, false]);
+  // To begin afresh costs something.
+  const how = page.sheet().querySelector("select");
+  await page.choose(how, "afresh");
+  assert.deepEqual(asked(), [true, true]);
+  await page.inSheet("Begin afresh");
+  assert.match(words(page.sheet()), /Agree first to what this may cost\./);
+  await page.choose(how, "go_on");
+  await page.inSheet("Run the check");
+  assert.deepEqual(page.made.sent, [["POST /again", "br_1", { branch: null, how: "go_on", ceiling_micro_usd: null, is_agreed: false }]]);
+  assert.equal(page.sheet(), null);
+});
+
+test("the page of a branch says when only its check is missing", async () => {
+  const page = await opened([group([branch(1), unchecked(2)], { state: "stopped" })]);
+  page.rows().at(-1).querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /It is done but for the check\./);
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /Branch 2 is done but for the check, which costs nothing\./);
+  await page.inSheet("Run the check");
+  assert.deepEqual(page.made.sent, [["POST /again", "br_1", { branch: 2, how: "go_on", ceiling_micro_usd: null, is_agreed: false }]]);
+});
+
+test("for those that are done nothing is put aside when others go on with them", async () => {
+  const halted = branch(1, { state: "stopped", verdict: null, totals: totals({ cost_micro_usd: 90_000 }), room_micro_usd: 250_000 });
+  const page = await opened([group([halted, unchecked(2, { room_micro_usd: 900_000 })], { state: "stopped", ceiling_micro_usd: 100_000 })]);
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /2 branches have not ended by themselves/);
+  assert.equal(page.sheet().querySelectorAll("input").find((one) => one.type !== "checkbox").value, "0.50", "0.13 are spent, 0.10 for the first one, and its room");
+});
+
+test("what the check said is shown of one too that reached its limit or failed", async () => {
+  const page = await opened([group([branch(1, { state: "stopped", error: "It reached its limit.", verdict: verdict("passed"), files: files() })], { state: "stopped" })]);
+  page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /It reached its limit\..*The check passed/);
+});
+
+test("how long an interrupted branch worked is not known when nobody saw its end", async () => {
+  const page = await opened([group([branch(1), branch(2, { state: "interrupted", ended_ms: null, verdict: null })], { state: "interrupted" })]);
+  const times = page.rows().map((row) => words(row.querySelectorAll("td").at(-2)));
+  assert.deepEqual([times[0] === "Not known", times[1]], [false, "Not known"], "and no time that grows");
 });
 
 test("for another try it proposes what that needs beside what is spent", async () => {

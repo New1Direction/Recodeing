@@ -26,8 +26,9 @@ async fn thirty_branches_work_a_few_at_a_time() {
         };
         let branches = group["branches"].as_array().unwrap();
         most_shown = most_shown.max(branches.iter().filter(at_work).count());
-        // What those at work may spend, and what the others did.
-        let held = branches.iter().map(|branch| match at_work(&branch) {
+        // What those may spend whose agents are at work, and what the others did.
+        let can_spend = |branch: &Value| at_work(&branch) && branch["is_made"] == false;
+        let held = branches.iter().map(|branch| match can_spend(branch) {
             true => branch["limit_micro_usd"].as_u64().unwrap(),
             false if branch["state"] == "waiting" => 0,
             false => 100,

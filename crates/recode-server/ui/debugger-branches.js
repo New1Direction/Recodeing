@@ -75,8 +75,13 @@
   /** What happened to a file of a branch, in a few words. */
   const noteOf = ({ what, added, removed, is_test: isTest }) => [CHANGES[what], added === null ? "" : `+${added} −${removed}`, isTest ? "a test" : ""].filter(Boolean).join(", ");
 
-  /** How long it has worked, in microseconds, or null when it has not begun. */
-  const timeOf = ({ started_ms: from, ended_ms: until }) => (from === null ? null : ((until ?? Date.now()) - from) * 1000);
+  /** How long it has worked, in microseconds, or null when it has not begun or nobody saw its end. */
+  function timeOf(branch) {
+    const until = branch.ended_ms ?? (hasEnded(branch) ? null : Date.now());
+    return branch.started_ms === null || until === null ? null : (until - branch.started_ms) * 1000;
+  }
+  /** Whether its agent is done and only the check is missing, as when somebody stopped that. */
+  const isUnchecked = ({ state, is_made: isMade }) => HALTED.includes(state) && isMade;
   const costOf = ({ totals }) => totals?.cost_micro_usd ?? null;
   const linesOf = ({ files }) => (files ? files.added + files.removed : null);
 
@@ -117,7 +122,7 @@
     ["Check", (one) => resultOf(one)[3]],
     ["Lines", linesOf, ({ files }) => (files ? `+${files.added} −${files.removed}` : nothing)],
     ["Cost", costOf, (one) => (one.totals ? Words.money(costOf(one)) : nothing)],
-    ["Time", timeOf, (one) => (one.started_ms === null ? nothing : Time.duration(timeOf(one)))],
+    ["Time", timeOf, (one) => (one.started_ms === null ? nothing : Time.duration(timeOf(one)) || "Not known")],
     ["Memory", ({ totals }) => totals?.peak_bytes ?? null, ({ totals }) => (totals ? Words.bytes(totals.peak_bytes) : nothing)],
   ];
 
@@ -149,38 +154,58 @@
 
   // ---- what asks first --------------------------------------------------------------------------
 
-  /** A limit that is enough for another try of `which`: what is spent, for each as much as the dearest one has cost so far, and the
-   *  most that a request can cost for as many as can work at once. */
-  function enoughFor(group, which) {
+  /** A limit that is enough for another try of `all`: what is spent, for each as much as the dearest one has cost so far, and the
+   *  most that a request can cost for as many as can work at once. One that is only checked needs none. */
+  function enoughFor(group, all, how) {
+    const which = all.filter((one) => how === "afresh" || !isUnchecked(one));
     const highest = (all, of) => Math.max(0, ...all.map((one) => of(one) ?? 0));
     const each = inFives(Math.max(1, highest(group.branches, costOf)));
     const room = highest(which, (one) => one.room_micro_usd) * Math.min(which.length, group.at_once);
     return Math.max(group.ceiling_micro_usd, inFives(group.spent_micro_usd + each * which.length + room));
   }
 
-  /** Asks how to go on, and for the money again: what was agreed to before was for what has ended. */
+  /** Asks how to go on, and for the money again: what was agreed to before was for what has ended. A check costs nothing. */
   function askToGoOn(group, branch, send) {
     const which = branch ? [branch] : group.branches.filter(({ state }) => HALTED.includes(state));
     const canGoOn = which.every(({ state }) => HALTED.includes(state));
+    const isFree = () => how.value === "go_on" && which.every(isUnchecked);
+    const isOne = which.length === 1;
+    const names = branch ? `Branch ${branch.n}` : branches(which.length);
     const how = choiceField([...(canGoOn ? [["go_on", "Where it stopped"]] : []), ["afresh", "From the beginning, in a new copy"]]);
-    const limit = amount(enoughFor(group, which));
+    const limit = amount(enoughFor(group, which, how.value));
     const agreed = tick("");
     const say = () => {
       agreed.said.textContent = limit.micro === null ? "All of them may spend that" : `All ${branches(group.branches.length)} may spend up to ${dollars(limit.micro)} together`;
     };
-    limit.field.addEventListener("input", () => { agreed.box.checked = false; say(); });
-    const form = sheetForm([
-      text(`${branch ? `Branch ${branch.n}` : branches(which.length)} ${which.length === 1 ? "has" : "have"} not ended by itself. ${spentOf(group)} are spent.`.replace("branches have not ended by itself", "branches have not ended by themselves")),
-      ...(canGoOn ? [sheetField("Go on", how)] : []), sheetField("Spend at most, in dollars, with what is spent already", limit.field), agreed.node,
-    ], "Go on", async () => {
+    let isOwn = false;
+    limit.field.addEventListener("input", () => { isOwn = true; agreed.box.checked = false; say(); });
+    const about = text("");
+    const spend = sheetField("Spend at most, in dollars, with what is spent already", limit.field);
+    const form = sheetForm([about, ...(canGoOn ? [sheetField("Go on", how)] : []), spend, agreed.node], "Go on", async () => {
+      if (isFree()) {
+        await send({ branch: branch?.n ?? null, how: how.value, ceiling_micro_usd: null, is_agreed: false });
+        return closeSheet();
+      }
       if (limit.micro === null) throw new Error("Say in dollars how much they may spend.");
       if (!agreed.box.checked) throw new Error("Agree first to what this may cost.");
       await send({ branch: branch?.n ?? null, how: how.value, ceiling_micro_usd: limit.micro, is_agreed: true });
-      closeSheet();
+      return closeSheet();
     });
-    const name = () => { form.querySelector("button[type=submit]").textContent = how.value === "afresh" ? "Begin afresh" : "Go on"; };
-    how.addEventListener("change", name);
-    name();
+    const draw = () => {
+      const toCheck = group.check ? "is done but for the check, which costs nothing" : "is done, and what is still missing costs nothing";
+      about.textContent = isFree() ? `${names} ${isOne ? toCheck : toCheck.replace("is done", "are done")}.`
+        : `${names} ${isOne ? "has not ended by itself" : "have not ended by themselves"}. ${spentOf(group)} are spent.`;
+      [spend.hidden, agreed.node.hidden] = [isFree(), isFree()];
+      form.querySelector("button[type=submit]").textContent = how.value === "afresh" ? "Begin afresh" : isFree() && group.check ? "Run the check" : "Go on";
+    };
+    how.addEventListener("change", () => {
+      const before = limit.micro;
+      if (!isOwn) limit.put(enoughFor(group, which, how.value));
+      if (limit.micro !== before) agreed.box.checked = false;
+      say();
+      draw();
+    });
+    draw();
     say();
     openSheet("Go on with what was stopped", form);
   }
@@ -516,5 +541,5 @@
     };
   }
 
-  globalThis.RecodeDebuggerBranches = { tab, resultOf, tagOf, timeOf, hasEnded, factsOf, noteOf, doubtsOf, AT_WORK, HALTED };
+  globalThis.RecodeDebuggerBranches = { tab, resultOf, tagOf, timeOf, hasEnded, isUnchecked, factsOf, noteOf, doubtsOf, AT_WORK, HALTED };
 })();
