@@ -1,4 +1,5 @@
-//! Which tools the person's settings leave to the agent: `tools.disable` and `tools.enable`.
+//! Which tools the person leaves to the agent: `tools.disable` and `tools.enable` in the settings, and `--without-tools`
+//! for one run.
 //!
 //! The list that a request offers is filtered here, and only a tool on that list is ever run. So a tool
 //! that is switched off is neither shown to the model nor run when the model names it anyway, by itself,
@@ -55,7 +56,7 @@ impl ToolChoice {
     /// The answer to a call of a tool that is switched off.
     pub(crate) fn refusal(tool: &str) -> String {
         format!(
-            "The person's settings switch `{tool}` off (`tools.disable` or `tools.enable`). Do the task \
+            "The person switched `{tool}` off (`tools.disable`, `tools.enable` or `--without-tools`). Do the task \
              without it, or say that you need it."
         )
     }
@@ -145,19 +146,26 @@ impl Agent {
     }
 }
 
-/// A line for each name in `tools.disable` and `tools.enable` that no built-in tool has. MCP tools are not
-/// known before their server has started, so a name that begins like theirs is not judged.
+/// A line for each name in `tools.disable` and `tools.enable` that no built-in tool has.
 pub fn unknown_tool_names(settings: &ToolSettings) -> Vec<String> {
-    let entries = settings.disable.iter().chain(&settings.enable);
-    let (of_servers, built_in): (Vec<_>, Vec<_>) =
-        entries.partition(|entry| entry.starts_with("mcp__"));
+    let named = settings.disable.iter().chain(&settings.enable);
+    let lines = unknown_tools(named).into_iter();
+    lines
+        .map(|line| format!("{line} (`tools.disable`, `tools.enable`)"))
+        .collect()
+}
+
+/// A line for each of `names` that no built-in tool has. MCP tools are not known before their server has started, so a
+/// name that begins like theirs is not judged.
+pub fn unknown_tools<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let (of_servers, built_in): (Vec<_>, Vec<_>) = names
+        .into_iter()
+        .partition(|name| name.starts_with("mcp__"));
     let whole_servers = of_servers
         .into_iter()
-        .filter(|entry| !entry.contains('*') && !entry["mcp__".len()..].contains("__"))
-        .map(|entry| {
-            format!(
-                "`{entry}` names a server and no tool, so it does nothing: `{entry}__*` is all of its tools (`tools.disable`, `tools.enable`)"
-            )
+        .filter(|name| !name.contains('*') && !name["mcp__".len()..].contains("__"))
+        .map(|name| {
+            format!("`{name}` names a server and no tool, so it does nothing: `{name}__*` is all of its tools")
         });
     if built_in.is_empty() {
         return whole_servers.collect();
@@ -165,10 +173,8 @@ pub fn unknown_tool_names(settings: &ToolSettings) -> Vec<String> {
     let tools = built_in_names();
     let unknown = built_in
         .into_iter()
-        .filter(|entry| !tools.iter().any(|tool| matches(entry, tool)))
-        .map(|entry| {
-            format!("no built-in tool is called `{entry}` (`tools.disable`, `tools.enable`)")
-        });
+        .filter(|name| !tools.iter().any(|tool| matches(name, tool)))
+        .map(|name| format!("no built-in tool is called `{name}`"));
     whole_servers.chain(unknown).collect()
 }
 

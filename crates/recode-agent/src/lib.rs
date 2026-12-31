@@ -37,7 +37,7 @@ mod mcp_switch;
 mod mentions;
 mod needle;
 mod outside_sandbox;
-pub use agent::{OnRefusal, unknown_tool_names};
+pub use agent::{OnRefusal, unknown_tool_names, unknown_tools};
 pub use needle::Needle;
 mod agent;
 mod notes;

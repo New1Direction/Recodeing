@@ -573,6 +573,9 @@ The choice holds in the terminal, for `-x`, in an editor and for `--worktree-tas
 swarm roles keep it. A name that no built-in tool has is reported when a session starts. A project's
 settings file can switch more tools off; its `tools.enable` counts only once you trust the project.
 
+For one run, `recode --without-tools execute_command,delegate_*` takes these tools away as well. It gives none back that
+your settings switch off, and a name that no tool has stops the run before it starts.
+
 `use_riff_tool`, `use_mcp_tool` and `find_mcp_tools` only reach other tools. They are offered while one
 of those tools is, and each of those is switched by its own name. Naming `use_mcp_tool` or
 `use_riff_tool` in `tools.enable` keeps everything behind it. Naming one in `tools.disable` closes that

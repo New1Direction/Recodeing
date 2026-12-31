@@ -202,7 +202,7 @@ async fn run_cli(mut args: Args) -> Result<()> {
     }
     let folders = Folders::here()?;
     mcp_start::check_trust(&args, &folders.cwd)?;
-    let run_settings = RunSettings::load(&folders.cwd, &args.spend)?;
+    let run_settings = RunSettings::load(&folders.cwd, &args)?;
     let settings = &run_settings.settings;
     let (perms, mcp_notice) = permissions::for_run(&args, &run_settings)?;
     let settings_read = (run_settings.loaded.as_ref(), settings);

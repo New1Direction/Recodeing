@@ -32,6 +32,6 @@ mod tool_finish;
 mod turns;
 mod withheld;
 pub(crate) use tool_choice::ToolChoice;
-pub use tool_choice::unknown_tool_names;
+pub use tool_choice::{unknown_tool_names, unknown_tools};
 
 pub use refusal::OnRefusal;

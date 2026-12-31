@@ -1,9 +1,9 @@
 //! The folders a run works in and the settings it acts on.
 
+use crate::args::Args;
 use crate::providers::under_ceiling;
 use crate::settings_notices;
-use crate::spend::SpendArgs;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use recode_core::config::Settings;
 use recode_core::paths::Dirs;
 use recode_ext::settings::{self, AppliedSettings, LoadedSettings};
@@ -28,7 +28,8 @@ impl Folders {
 
 /// The settings of a run, and what they were read from.
 pub(crate) struct RunSettings {
-    /// What the run acts on: what the person chose or trusted, under the spend ceiling and `--max-cost`.
+    /// What the run acts on: what the person chose or trusted, under the spend ceiling and `--max-cost`, and without
+    /// the tools of `--without-tools`.
     pub(crate) settings: Settings,
     pub(crate) loaded: Option<LoadedSettings>,
     pub(crate) applied: Option<AppliedSettings>,
@@ -37,7 +38,11 @@ pub(crate) struct RunSettings {
 }
 
 impl RunSettings {
-    pub(crate) fn load(cwd: &Path, spend: &SpendArgs) -> Result<Self> {
+    pub(crate) fn load(cwd: &Path, args: &Args) -> Result<Self> {
+        let unknown = recode_agent::unknown_tools(&args.without_tools);
+        if !unknown.is_empty() {
+            bail!("--without-tools: {}", unknown.join("; "));
+        }
         let loaded_settings: Option<LoadedSettings> = Dirs::from_env()
             .ok()
             .map(|dirs| settings::load(&dirs, Some(cwd), None)?.whole())
@@ -61,8 +66,13 @@ impl RunSettings {
             _ => (Settings::default(), Vec::new()),
         };
         notices.extend(folder_notices(cwd));
+        let mut settings = args.spend.limited(under_ceiling(trusted_settings)?);
+        settings
+            .tools
+            .disable
+            .extend_from_slice(&args.without_tools);
         Ok(Self {
-            settings: spend.limited(under_ceiling(trusted_settings)?),
+            settings,
             loaded: loaded_settings,
             applied: applied_settings,
             notices,

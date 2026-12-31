@@ -50,7 +50,7 @@ fn print_models(args: &Args) {
         return;
     }
     let settings = Folders::here()
-        .and_then(|folders| RunSettings::load(&folders.cwd, &args.spend))
+        .and_then(|folders| RunSettings::load(&folders.cwd, args))
         .map(|loaded| loaded.settings)
         .unwrap_or_else(|error| {
             println!(

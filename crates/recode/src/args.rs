@@ -98,6 +98,10 @@ pub(crate) struct Args {
     /// connection's own default applies (for `claude-agent`, Claude Code's).
     #[arg(long, value_name = "LEVEL", value_parser = |s: &str| recode_core::Effort::parse(s).ok_or("expected low, medium, high, xhigh or max"))]
     pub(crate) effort: Option<recode_core::Effort>,
+    /// Take these tools away for this run, such as `execute_command,delegate_*`. The model is not
+    /// offered them, and a call of one is refused. A tool that your settings switch off stays off.
+    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+    pub(crate) without_tools: Vec<String>,
     /// Unplugged mode: a short prompt that describes and does not instruct, `execute_command` as
     /// the only built-in tool, a meter line after each step and a context file the model may
     /// edit. The gate, booth, spend ceiling and redaction still apply. See docs/UNPLUGGED.md.

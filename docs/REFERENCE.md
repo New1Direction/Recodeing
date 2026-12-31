@@ -2333,6 +2333,9 @@ lower a limit, not raise it.
 and `--eval` runs have theirs. A command that waits for something by failing until it is there also counts
 as failing. A turn at its limit in version 1.29.0 or earlier cannot be continued.
 
+For one run, `recode --without-tools execute_command,patch` takes tools away: the model is not offered them, and a call of
+one is refused ([names and limits](TOOLS.md#switching-tools-off)).
+
 ## Spend ceiling
 
 To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
