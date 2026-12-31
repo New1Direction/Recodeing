@@ -114,6 +114,7 @@ async fn what_the_branches_made_is_compared_when_their_folders_are_gone() {
     for (rest, status) in [
         ("1/change?path=no.txt", StatusCode::NOT_FOUND),
         ("1/change?path=../a.txt", StatusCode::BAD_REQUEST),
+        ("1/change?path=a.txt%00", StatusCode::BAD_REQUEST),
         ("1/changes?against=7", StatusCode::NOT_FOUND),
         ("7/changes", StatusCode::NOT_FOUND),
     ] {

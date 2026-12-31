@@ -245,6 +245,7 @@ async fn some_of_the_files_can_be_brought_in_alone() {
     for wrong in [
         json!({ "paths": [] }),
         json!({ "paths": ["../x"] }),
+        json!({ "paths": ["a.txt\0"] }),
         json!({ "path": ["a.txt"] }),
     ] {
         assert_eq!(

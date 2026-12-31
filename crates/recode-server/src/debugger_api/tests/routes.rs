@@ -222,6 +222,11 @@ async fn events_are_listed_and_found_by_what_they_are() {
         let (status, said) = chat.asked(Some("secret"), take, wrong).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}: {said}");
     }
+    // A letter that no text of the chat has, and no id.
+    let nothing = "/events?filter=%7B%22text%22:%22look%5Cu0000%22%7D";
+    assert_eq!(chat.get(nothing).await["events"], json!([]));
+    let (status, said) = chat.asked(Some("secret"), "tk_%00", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{said}");
     for none in [
         "/events/999",
         "/trail/999",

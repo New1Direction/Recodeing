@@ -598,6 +598,7 @@ async fn what_is_asked_for_has_to_make_sense() {
         json!({ "paths": ["/etc/hosts"] }),
         json!({ "paths": [".git/config"] }),
         json!({ "paths": ["src/../a.txt"] }),
+        json!({ "paths": ["a.txt\0"] }),
         json!({ "anyway": 1 }),
         json!({ "path": ["a.txt"] }),
         json!([]),
@@ -610,6 +611,14 @@ async fn what_is_asked_for_has_to_make_sense() {
             (StatusCode::BAD_REQUEST, &json!("bad_request")),
             "{body}"
         );
+    }
+    // No file can have this name, so none of the chat has it.
+    for rest in ["moment", "events"].map(|part| match part {
+        "moment" => format!("/moment/{event}/file?path=a.txt%00"),
+        _ => format!("/events/{event}/change?path=a.txt%00"),
+    }) {
+        let (status, said) = chat.asked(Some("secret"), chat.take.as_str(), &rest).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{rest}: {said}");
     }
     for rest in ["/moment/99999", "/moment/99999/file?path=a.txt"] {
         let (status, said) = chat.asked(Some("secret"), chat.take.as_str(), rest).await;

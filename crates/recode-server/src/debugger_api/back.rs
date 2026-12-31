@@ -284,7 +284,7 @@ pub(super) fn named(paths: &[String]) -> Answer<Vec<PathBuf>> {
         let names = parts.map(|part| match part {
             Component::Normal(name) => name
                 .to_str()
-                .filter(|name| !name.eq_ignore_ascii_case(".git")),
+                .filter(|name| !name.eq_ignore_ascii_case(".git") && !name.contains('\0')),
             _ => None,
         });
         let names: Option<Vec<&str>> = names.collect();
