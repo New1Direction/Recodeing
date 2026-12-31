@@ -150,7 +150,7 @@ async fn what_two_branches_were_given_is_compared() {
         });
         let take = branch["take"].as_str().unwrap().to_owned();
         let filter = "/events?filter=%7B%22kinds%22:[%22request%22]%7D";
-        let (_, said) = chat.asked(Some("secret"), &take, filter).await;
+        let said = chat.get_of(&take, filter).await;
         let last = said["events"].as_array().unwrap().last().unwrap()["id"].clone();
         asked.push((take, last.as_i64().unwrap()));
     }

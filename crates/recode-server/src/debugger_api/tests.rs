@@ -386,13 +386,18 @@ impl Recorded {
 
     /// What the owner gets for `rest` of this conversation, once all of it has been read.
     async fn get(&self, rest: &str) -> Value {
+        self.get_of(self.take.as_str(), rest).await
+    }
+
+    /// The same of another chat.
+    async fn get_of(&self, take: &str, rest: &str) -> Value {
         loop {
-            let (_, thread) = self.asked(Some("secret"), self.take.as_str(), "").await;
+            let (_, thread) = self.asked(Some("secret"), take, "").await;
             if thread["is_behind"] == json!(false) {
                 break;
             }
         }
-        let (status, said) = self.asked(Some("secret"), self.take.as_str(), rest).await;
+        let (status, said) = self.asked(Some("secret"), take, rest).await;
         assert_eq!(status, StatusCode::OK, "{rest}: {said}");
         said
     }

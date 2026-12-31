@@ -342,6 +342,7 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
         chat.asks(vec![Block::text("I know what it is.")]);
         chat.end();
     });
+    chat.get_of(other.as_str(), "").await;
     let rest = format!("/requests/{}?against=3&of={other}", requests[0]);
     let said = chat.get(&rest).await;
     assert_eq!(said["difference"]["alike"], json!([[0, 0]]), "{said}");
@@ -355,7 +356,7 @@ async fn the_answers_are_what_the_tests_of_the_page_expect() {
         chat.runs("m1", |chat| many_help(chat, "m1"), "Nothing.", End::Failed);
         chat.end();
     });
-    let (_, said) = chat.asked(Some("secret"), busy.as_str(), "/profile").await;
+    let said = chat.get_of(busy.as_str(), "/profile").await;
     let more = &said["profile"]["more_agents"];
     assert_eq!((&more["agents"], &more["cost"]), (&json!(3), &json!(9)));
     found.add("/profile", &said);

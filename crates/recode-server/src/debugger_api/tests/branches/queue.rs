@@ -5,7 +5,10 @@ use super::*;
 #[tokio::test]
 async fn thirty_branches_work_a_few_at_a_time() {
     let mut chat = went().await;
-    chat.agent("sleep 0.2; printf '%s\\n' \"$said\" > a.txt; says \"I am $n\" 100");
+    // The first three wait until they are seen at work together.
+    chat.agent(
+        r#"[ $n -gt 3 ] || waits_for together; sleep 0.2; printf '%s\n' "$said" > a.txt; says "I am $n" 100"#,
+    );
     let event = chat.event_of("c3").await;
     let was = chat.copied("before");
     let id = chat
@@ -15,9 +18,14 @@ async fn thirty_branches_work_a_few_at_a_time() {
         )
         .await;
     let (mut most, mut most_shown, mut shares) = (0, 0, 0);
+    let begun = tokio::time::Instant::now();
     let group = loop {
         let group = chat.group(&id).await;
         most = most.max(chat.agents());
+        if most == 3 {
+            chat.mark("together");
+        }
+        assert!(begun.elapsed() < PATIENCE * 3, "{most} at once: {group}");
         let at_work = |branch: &&Value| {
             matches!(
                 branch["state"].as_str(),
@@ -43,7 +51,7 @@ async fn thirty_branches_work_a_few_at_a_time() {
         );
     };
     assert_eq!(states(&group), ["done"; 30]);
-    assert!((2..=3).contains(&most), "{most} agents at the same time");
+    assert_eq!(most, 3, "agents at the same time");
     assert_eq!(most_shown, 3);
     assert!(shares <= 1_000_003, "{shares}");
     assert_eq!(group["spent_micro_usd"], 3_000);
@@ -193,7 +201,9 @@ async fn a_stopped_branch_leaves_no_process_and_the_others_go_on() {
     assert_eq!([of(1), of(2), of(3)], [2; 3], "{:#?}", chat.processes());
     let (status, group) = chat.asks_of(&id, "stop", json!({ "branch": 2 })).await;
     assert_eq!(status, StatusCode::OK, "{group}");
-    assert_eq!(group["branches"][1]["state"], "stopped", "{group}");
+    // The answer does not wait long for the end, and the child does not listen.
+    let is_stopped = |group: &Value| group["branches"][1]["state"] == "stopped";
+    chat.until(&id, "it stops", is_stopped).await;
     assert_eq!([of(1), of(2), of(3)], [2, 0, 2], "{:#?}", chat.processes());
     // One that waits is stopped before it starts. The place of the other one is free now, so it may be at work.
     chat.mark("go");
