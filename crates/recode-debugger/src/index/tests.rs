@@ -257,7 +257,9 @@ fn a_turn(chat: &mut Chat) {
     let ran = What::Command {
         id: "rn_1/a".into(),
         place: "sandbox".into(),
+        about: "".into(),
         since: 3_250_000,
+        at: None,
         exit: Some(0),
         cpu_us: Some(1000),
         peak: Some(4096),

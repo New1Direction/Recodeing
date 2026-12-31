@@ -291,6 +291,7 @@ impl Agent {
             guard.call_begins("the check");
         }
         let command = &config.command;
+        let since = self.recorder.as_ref().map(crate::recorder::Recorder::now);
         let check = if config.sandboxed {
             let options = recode_tools::ExecutionOptions {
                 network: self.command_network(),
@@ -301,6 +302,10 @@ impl Agent {
             let allowed = &self.execution.env_allow;
             check_run::as_the_person(&self.root, command, timeout, allowed, Some(cancel)).await?
         };
+        if let Some(since) = since {
+            let how = (config.sandboxed, since, check.exit_code);
+            self.record(|recorder| recorder.checked(command, how));
+        }
         if let Some(guard) = &mut run.undo_guard {
             guard.call_ended();
         }

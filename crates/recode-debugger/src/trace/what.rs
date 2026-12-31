@@ -222,8 +222,13 @@ pub enum What<'a> {
         id: Text<'a>,
         /// `sandbox` or `outside`.
         place: Text<'a>,
-        /// When it began. The time of this line is its end.
+        /// What it was for, when no call says that.
+        #[serde(default, skip_serializing_if = "str::is_empty")]
+        about: Text<'a>,
         since: u64,
+        /// When it ended, if that was before this line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit: Option<i32>,
         /// Processor time in microseconds and the most memory in bytes, of it and what it waited for.

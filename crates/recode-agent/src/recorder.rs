@@ -389,8 +389,59 @@ impl Recorder {
         self.trace.clone()
     }
 
-    /// The call ended with `output`: now, or as `times` says from when to when it ran.
-    pub(crate) fn ended(&self, output: &ToolOutput, times: Option<(u64, u64)>) -> Ended {
+    /// The process that a call started, if it did, as its answer tells.
+    fn command(&self, call: &str, output: &ToolOutput) {
+        let process = &output.data["process"];
+        let (Some(since), at) = (process["started_us"].as_u64(), process["ended_us"].as_u64())
+        else {
+            return;
+        };
+        let is_inside = output.data["booth"] == "requested";
+        let exit = output.data["exit_code"].as_i64();
+        self.trace.note(What::Command {
+            id: self.call_id(call).into(),
+            place: if is_inside { "sandbox" } else { "outside" }.into(),
+            about: "".into(),
+            since,
+            at,
+            exit: exit.and_then(|exit| i32::try_from(exit).ok()),
+            cpu_us: process["cpu_us"].as_u64(),
+            peak: process["peak_bytes"].as_u64(),
+        });
+    }
+
+    /// The time now, as the recording has it.
+    pub(crate) fn now(&self) -> u64 {
+        self.trace.now()
+    }
+
+    /// The person's own check ended: whether it ran in the sandbox, since when, and its exit code.
+    pub(crate) fn checked(
+        &self,
+        command: &str,
+        (in_sandbox, since, exit): (bool, u64, Option<i32>),
+    ) {
+        let command = clean_text(command).unwrap_or_default();
+        self.trace.note(What::Command {
+            id: "".into(),
+            place: if in_sandbox { "sandbox" } else { "outside" }.into(),
+            about: label::of_text(&command).into(),
+            since,
+            at: None,
+            exit,
+            cpu_us: None,
+            peak: None,
+        });
+    }
+
+    /// The `call` ended with `output`: now, or as `times` says from when to when it ran.
+    pub(crate) fn ended(
+        &self,
+        call: &str,
+        output: &ToolOutput,
+        times: Option<(u64, u64)>,
+    ) -> Ended {
+        self.command(call, output);
         let (state, code) = end_of(output);
         Ended {
             state,

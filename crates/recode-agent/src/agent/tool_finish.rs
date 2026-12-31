@@ -16,7 +16,12 @@ impl Agent {
         on_observation: &mut impl FnMut(TurnObservation<'_>),
     ) -> Result<Block, AgentError> {
         let ended = self.recorder.as_ref();
-        let ended = ended.map(|recorder| (call.id.clone(), recorder.ended(&output, took.times)));
+        let ended = ended.map(|recorder| {
+            (
+                call.id.clone(),
+                recorder.ended(&call.id, &output, took.times),
+            )
+        });
         let ms = took.ms;
         let answer = self
             .answer_of_call(

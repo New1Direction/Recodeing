@@ -47,8 +47,16 @@ fn offered(name: &str) -> ToolSpec {
     }
 }
 
-/// Records requests with these messages, each with instructions and tools, for the run `rn_1`.
-fn recorded(chat: &mut Chat, requests: &[(&[&Message], &[(&str, &str)], &[&str], &str)]) {
+/// The messages of a request, its instructions with their names, its tools, and its effort.
+type Asked<'a> = (
+    &'a [&'a Message],
+    &'a [(&'a str, &'a str)],
+    &'a [&'a str],
+    &'a str,
+);
+
+/// Records these requests for the run `rn_1`.
+fn recorded(chat: &mut Chat, requests: &[Asked<'_>]) {
     let trace = Trace::open(&chat.folder, &chat.take, std::path::Path::new("/work")).unwrap();
     trace.note(turn("rn_1"));
     for ((messages, instructions, tools, effort), step) in requests.iter().zip(1u32..) {
@@ -340,7 +348,7 @@ fn two_requests_are_compared() {
     let core = ("core", "You are Recode.");
     let memory = ("memory_index", "Recent: nothing");
     let other = ("memory_index", "Recent: a bug");
-    let requests: [(&[&Message], &[(&str, &str)], &[&str], &str); 3] = [
+    let requests: [Asked<'_>; 3] = [
         (
             &[&first, &reply, &answer],
             &[core, memory],

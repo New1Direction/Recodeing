@@ -219,11 +219,14 @@ impl Writer<'_> {
             What::Command {
                 id,
                 place,
+                about,
                 since,
+                at: before,
                 exit,
                 cpu_us,
                 peak,
             } => {
+                let at = before.map_or(at, |before| before.min(at));
                 let (turn, parent) = self.of_call(&id);
                 let state = match exit {
                     Some(0) => State::Done,
@@ -235,6 +238,7 @@ impl Writer<'_> {
                     turn,
                     parent,
                     name: &place,
+                    label: &about,
                     ..New::at(Kind::Command, since.min(at))
                 };
                 let event = self.add(new, Some(at), state)?;

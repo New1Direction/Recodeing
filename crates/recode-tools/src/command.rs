@@ -8,6 +8,7 @@ mod npm_cache;
 mod options;
 mod snapshot;
 mod tool_cache;
+mod used;
 
 use crate::live_stream::run_with_live_stream;
 use booth_hint::{Refused, booth_hint, kept_in_note};
@@ -194,11 +195,13 @@ pub(crate) fn run_command(
         timeout_ms,
     };
     let cancel = options.cancel.as_ref();
+    let began = used::Began::now();
     let run = run_with_live_stream(root, command, &process_options, &secrets, cancel);
-    let result = match run {
+    let (result, process) = match run {
         Ok(mut result) => {
+            let process = began.until_now(&result);
             secrets.hide_in(&mut result);
-            result
+            (result, process)
         }
         Err(NativeError::CancelledBeforeStart) => {
             return ToolOutput::error("command was cancelled before it started")
@@ -328,7 +331,7 @@ pub(crate) fn run_command(
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":streams.trimmed_bytes,"output_folded_lines":streams.folded_lines,"output_folded_bytes":streams.folded_bytes,"overflow_log":streams.overflow_log.map(|p| p.display().to_string()),
-            "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
+            "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json,"process":process}))
 }
 
 struct LimitedStreams {
