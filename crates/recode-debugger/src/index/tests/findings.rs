@@ -127,14 +127,24 @@ fn the_same_failure_again_and_again_is_one_finding() {
     let event = |index: &Index, id: &str| index.find(id).unwrap().unwrap().id;
     let again: Vec<_> = findings(&mut index)
         .into_iter()
-        .filter(|finding| finding.wrong == Wrong::Repeated)
-        .map(|finding| (finding.event, finding.other, finding.amount))
+        .filter(|finding| finding.wrong != Wrong::Call)
+        .map(|finding| (finding.wrong, finding.event, finding.other, finding.amount))
         .collect();
     assert_eq!(
         again,
         [
-            (event(&index, "c"), Some(event(&index, "a")), 3),
-            (event(&index, "g"), Some(event(&index, "a")), 7),
+            (
+                Wrong::Repeated,
+                event(&index, "c"),
+                Some(event(&index, "a")),
+                3
+            ),
+            (
+                Wrong::InARow,
+                event(&index, "g"),
+                Some(event(&index, "a")),
+                7
+            ),
         ]
     );
 }
@@ -293,4 +303,31 @@ fn a_turn_is_searched_once_and_an_open_one_each_time() {
     let part = index.findings(0, 1, LATER).unwrap();
     let rest = index.findings(part[0].id, 1_000, LATER).unwrap();
     assert_eq!([part, rest].concat(), first);
+}
+
+#[test]
+fn a_failed_check_is_told_apart_from_another_call_in_every_language() {
+    for (command, wrong) in [
+        ("cd app && node --test", Wrong::Check),
+        ("./gradlew test", Wrong::Check),
+        ("Swift Test", Wrong::Check),
+        ("bundle exec rspec", Wrong::Check),
+        ("cargo test", Wrong::Check),
+        ("node server.mjs", Wrong::Call),
+        ("git checkout main", Wrong::Call),
+    ] {
+        let mut chat = super::chat();
+        begins(&mut chat);
+        call(
+            &mut chat,
+            1.0,
+            "rn_1/a",
+            command,
+            ended("rn_1/a", End::Failed),
+        );
+        chat.at(9.0, 0, over("rn_1", End::Done));
+        chat.save();
+        let found = findings(&mut chat.index());
+        assert_eq!((found.len(), found[0].wrong), (1, wrong), "{command}");
+    }
 }

@@ -90,6 +90,8 @@ pub struct Totals {
     /// In micro-dollars. At least this much, when there are requests [`Self::without_cost`].
     pub cost: Option<u64>,
     pub without_cost: u64,
+    /// Requests of which nobody said how many tokens they had. The sums are without them.
+    pub without_tokens: u64,
     /// Processor time of processes that calls started, in microseconds, and the most memory one of them had, in bytes.
     pub cpu: Option<u64>,
     pub peak: Option<u64>,
@@ -514,7 +516,7 @@ impl Index {
         let part = [stored(from), stored(until)];
         let part: [&dyn ToSql; 2] = [&part[0], &part[1]];
         let requests = "SELECT count(*), sum(input), sum(output), sum(cache_read), sum(cache_write), sum(reasoning), \
-                          sum(cost), count(*) - count(cost) FROM requests WHERE start >= ?1 AND start < ?2";
+                          sum(cost), count(*) - count(cost), count(*) - count(coalesce(input, output)) FROM requests WHERE start >= ?1 AND start < ?2";
         let mut totals = self.db.prepare_cached(requests)?.query_row(part, |row| {
             Ok(Totals {
                 requests: row.get(0)?,
@@ -525,6 +527,7 @@ impl Index {
                 reasoning: row.get(5)?,
                 cost: row.get(6)?,
                 without_cost: row.get(7)?,
+                without_tokens: row.get(8)?,
                 cpu: None,
                 peak: None,
             })

@@ -410,9 +410,10 @@ impl Writer<'_> {
         };
         let event = asked.by;
         if let Some(usage) = &call.usage {
+            // In a word, as the recording has it.
             let stop = call.stop.as_ref().and_then(|stop| {
-                let name = serde_json::to_value(stop).ok()?;
-                Some(name.as_str().map_or_else(|| name.to_string(), String::from))
+                let stop = serde_json::to_value(stop).ok()?;
+                stop["reason"].as_str().map(String::from)
             });
             let message = call.message.as_ref().map(MessageId::as_str);
             self.replied(event, usage, call.cost_micro_usd, stop.as_deref(), message)?;

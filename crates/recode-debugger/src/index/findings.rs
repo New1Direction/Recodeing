@@ -28,6 +28,36 @@ const LEAST_COST: u64 = 50_000;
 /// How many requests say what is usual, and how many are too few for that.
 const USUAL: u32 = 1_000;
 const TOO_FEW: usize = 5;
+/// Tests, builds and linters that `recode_tape::receipt::is_check` leaves out. What a model is told depends on the list
+/// there, so it stays as it is.
+const MORE_CHECKS: [&str; 26] = [
+    "node --test",
+    "deno test",
+    "npm run typecheck",
+    "swift test",
+    "swift build",
+    "dotnet test",
+    "dotnet build",
+    "gradle test",
+    "gradlew test",
+    "gradle check",
+    "gradlew check",
+    "mvn test",
+    "mvn -q test",
+    "mvn verify",
+    "ctest",
+    "make check",
+    "rspec",
+    "rake test",
+    "rails test",
+    "phpunit",
+    "mix test",
+    "zig build test",
+    "tox -e",
+    "golangci-lint",
+    "biome check",
+    "shellcheck",
+];
 /// How long a search holds others off.
 const SEARCH_TIME: Duration = Duration::from_millis(40);
 
@@ -41,7 +71,7 @@ numbered! {
         /// A request to a model failed.
         Request = 2,
         Helper = 3,
-        /// The same call, or calls of the same tool one after the other, failed again and again.
+        /// The same call failed again. `other` is the first of them, which has a finding of its own.
         Repeated = 4,
         /// Nothing came for a long time.
         Stalled = 5,
@@ -55,6 +85,8 @@ numbered! {
         Cost = 9,
         /// The turn ended before the agent was done.
         Interrupted = 10,
+        /// Calls of one tool failed one after the other, not all of them the same call.
+        InARow = 11,
     }
 }
 
@@ -71,6 +103,13 @@ pub struct Finding {
     pub settled: Option<i64>,
     /// How many failures, how many microseconds, how many messages, or how many micro-dollars.
     pub amount: u64,
+}
+
+/// Whether a command looks like a check of the project.
+fn is_check(command: &str) -> bool {
+    let command_low = command.to_ascii_lowercase();
+    recode_tape::receipt::is_check(command)
+        || MORE_CHECKS.iter().any(|check| command_low.contains(check))
 }
 
 /// An event that went wrong.
@@ -197,7 +236,7 @@ impl Search<'_> {
         for (first, last, count) in &same {
             let is_check = match first.name.as_str() {
                 "verify_ui" => true,
-                "execute_command" | "vm_exec" => recode_tape::receipt::is_check(&first.label),
+                "execute_command" | "vm_exec" => is_check(&first.label),
                 _ => false,
             };
             let wrong = if is_check { Wrong::Check } else { Wrong::Call };
@@ -253,7 +292,7 @@ impl Search<'_> {
         done.extend(rows.into_values());
         for row in done {
             if row.is_mixed && row.count >= IN_A_ROW {
-                self.put(Wrong::Repeated, row.last.id, row.count).other = Some(row.first.id);
+                self.put(Wrong::InARow, row.last.id, row.count).other = Some(row.first.id);
             }
         }
         Ok(())

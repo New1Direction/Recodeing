@@ -550,6 +550,7 @@ fn the_journal_is_believed_about_tokens_and_cost() {
     assert_eq!(numbers.usage, usage(100, 20));
     assert_eq!(numbers.cost, Some(7));
     assert_eq!(numbers.first, Some(10_300_000));
+    assert_eq!(numbers.stop.as_deref(), Some("tool_use"));
 }
 
 #[test]

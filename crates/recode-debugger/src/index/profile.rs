@@ -49,6 +49,8 @@ pub struct Share {
     /// In micro-dollars, by the price list. At least this much, when there are requests [`Self::without_cost`].
     pub cost: Option<u64>,
     pub without_cost: u64,
+    /// Requests of which nobody said how many tokens they had. The sums above are without them.
+    pub without_tokens: u64,
 }
 
 /// How long calls waited, in microseconds.
@@ -128,7 +130,7 @@ impl Spread {
 }
 
 const TOKENS: &str = "sum(r.input), sum(r.output), sum(r.cache_read), sum(r.cache_write), sum(r.reasoning), sum(r.cost), \
-                      count(*) - count(r.cost)";
+                      count(*) - count(r.cost), count(*) - count(coalesce(r.input, r.output))";
 const FAILED: &str = "sum(e.state IN (2, 5))";
 const TIME: &str = "sum(coalesce(e.until, ?3) - e.start)";
 
@@ -162,7 +164,7 @@ impl Index {
             }
         }
         let tools = format!(
-            "SELECT n.name, NULL, count(*), {FAILED}, {TIME}, NULL, NULL, NULL, NULL, NULL, NULL, 0 \
+            "SELECT n.name, NULL, count(*), {FAILED}, {TIME}, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0 \
              FROM events e JOIN names n ON n.id = e.name \
              WHERE e.kind = 3 AND e.start >= ?1 AND e.start < ?2 GROUP BY e.name ORDER BY 5 DESC, 1"
         );
@@ -207,6 +209,7 @@ impl Index {
                 reasoning: row.get(9)?,
                 cost: row.get(10)?,
                 without_cost: row.get(11)?,
+                without_tokens: row.get(12)?,
             })
         })?;
         Ok(shares.collect::<rusqlite::Result<_>>()?)

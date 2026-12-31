@@ -203,6 +203,10 @@ fn what_nobody_reported_stays_unknown_and_a_part_has_its_own_sums() {
     let all = index.profile(0, u64::MAX, 0).unwrap();
     assert_eq!(all.busy, 2 * S, "the time between turns does not count");
     assert_eq!((all.totals.input, all.totals.without_cost), (Some(50), 1));
+    assert_eq!(
+        (all.totals.without_tokens, all.models[0].without_tokens),
+        (1, 1)
+    );
     let first_word = all.first_word.unwrap();
     assert_eq!((first_word.count, first_word.median), (1, S / 2));
     let last = index.profile(59 * S, 62 * S, 0).unwrap();
