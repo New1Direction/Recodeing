@@ -54,6 +54,9 @@ impl Recorded {
         fs::create_dir(&into).unwrap();
         let missing = write_out(&self.state, self.take.as_str(), event, &into).await;
         let missing = missing.unwrap_or_else(|refused| panic!("{refused:?}"));
+        for one in &missing {
+            eprintln!("not written out: {} ({})", one.path.display(), one.why.code());
+        }
         let names = missing.iter().map(|one| one.path.display().to_string());
         (into, names.collect())
     }
