@@ -170,16 +170,10 @@ async fn one_that_nobody_knows_the_cost_of_counts_with_its_whole_share() {
 #[tokio::test]
 async fn a_stopped_branch_leaves_no_process_and_the_others_go_on() {
     let chat = went().await;
-    // A child of its own in a session of its own, as a command of an agent is, which does not listen.
-    let script = r#"
-        cat > "$marks/child.sh" <<'END'
-trap '' TERM; while :; do sleep 0.1; done
-END
-        printf 'half\n' > half.txt
-        perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' /bin/sh "$marks/child.sh" "of $n" &
-        : > "$marks/at work $n"
-        waits_for go; kill -9 $!; says 'done' 7"#;
-    chat.agent(script);
+    chat.agent(
+        r#"printf 'half\n' > half.txt; starts_child; : > "$marks/at work $n"
+        waits_for go; kill -9 $!; says 'done' 7"#,
+    );
     let event = chat.event_of("c3").await;
     let id = chat
         .begins(event, json!({ "branches": many(4), "at_once": 3 }))

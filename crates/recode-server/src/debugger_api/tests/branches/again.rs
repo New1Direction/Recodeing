@@ -56,20 +56,13 @@ impl Other {
     }
 }
 
-const CHILD: &str = r#"
-    cat > "$marks/child.sh" <<'END'
-trap '' TERM; while :; do sleep 0.1; done
-END
-    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' /bin/sh "$marks/child.sh" "of $n" &
-"#;
-
 #[tokio::test]
 async fn a_killed_dashboard_leaves_no_agent_and_its_branches_go_on_in_another() {
     let mut chat = went().await;
-    chat.agent(&format!(
-        r#"[ -e "$marks/go" ] || {{ {CHILD} printf 'half\n' > half-$n; : > "$marks/at work $n"; waits_for never; }}
-        printf 'whole\n' > whole-$n; says 'done' 5"#
-    ));
+    chat.agent(
+        r#"[ -e "$marks/go" ] || { starts_child; printf 'half\n' > half-$n; : > "$marks/at work $n"; waits_for never; }
+        printf 'whole\n' > whole-$n; says 'done' 5"#,
+    );
     let event = chat.event_of("c3").await;
     let mut other = Other::of(&chat);
     let own = std::mem::replace(&mut chat.origin, other.origin.clone());

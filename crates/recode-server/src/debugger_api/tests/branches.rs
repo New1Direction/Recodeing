@@ -35,6 +35,15 @@ fails() {
 }
 # Waits until the test says so.
 waits_for() { while ! [ -e "$marks/$1" ]; do sleep 0.02; done; }
+# Has a child in a session of its own, as a command of an agent is. `$!` is its number.
+starts_child() {
+  perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' /bin/sh "$marks/child.sh" "of $n" &
+  waits_for "child of $n"
+}
+"#;
+
+/// The child says that it is there, and does not listen when it is asked to end.
+const CHILD: &str = r#"trap '' TERM; : > "${0%/*}/child $1"; while :; do sleep 0.1; done
 "#;
 
 impl Recorded {
@@ -47,11 +56,17 @@ impl Recorded {
         let marks = self.at("marks");
         fs::create_dir_all(&marks).unwrap();
         let text = AGENT.replace("MARKS", marks.to_str().unwrap()) + script;
-        // Under a name that nothing runs yet: a script is read while it runs.
-        let next = self.at("agent.next");
+        // Not written by the agents: one of them would empty it while the shell of another one reads it.
+        self.program("marks/child.sh", CHILD);
+        self.program("agent", &text);
+    }
+
+    /// Writes a script under a name that nothing runs yet, because it is read while it runs.
+    fn program(&self, name: &str, text: &str) {
+        let next = self.at("program.next");
         fs::write(&next, text).unwrap();
         fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(next, self.at("agent")).unwrap();
+        fs::rename(next, self.at(name)).unwrap();
     }
 
     fn mark(&self, name: &str) {
