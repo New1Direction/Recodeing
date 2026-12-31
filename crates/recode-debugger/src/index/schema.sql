@@ -26,6 +26,8 @@ CREATE TABLE events (
     start  INTEGER NOT NULL,
     -- NULL while it goes on.
     until  INTEGER,
+    -- When its second part began: the first word of a reply, or the run of a call that had waited.
+    mid    INTEGER,
     state  INTEGER NOT NULL,
     name   INTEGER NOT NULL REFERENCES names (id),
     label  TEXT NOT NULL,

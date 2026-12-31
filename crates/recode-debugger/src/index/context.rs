@@ -422,7 +422,7 @@ impl Index {
             let (message, source) = self.message_of(journal, sent);
             let mut pieces = Vec::new();
             for block in message.iter().flat_map(|message| &message.blocks) {
-                pieces.push(self.piece(carried, block, most)?);
+                pieces.push(self.piece(carried.by, block, most)?);
             }
             items.push(Item {
                 place,
@@ -434,6 +434,56 @@ impl Index {
             });
         }
         Ok(items)
+    }
+
+    /// The message that `event` is, or the reply to it when it is a request, each text cut off after `most` bytes. `None`
+    /// when it is neither, or nobody has the message.
+    pub fn message(
+        &self,
+        journal: &Store,
+        event: &Event,
+        most: usize,
+    ) -> Result<Option<Vec<Piece>>> {
+        let id = match event.kind {
+            Kind::Message | Kind::Request => event.of.as_deref(),
+            _ => None,
+        };
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let message = if event.by == 0 {
+            let id = MessageId::parse(id).ok();
+            let stored = id.and_then(|id| journal.message(&self.take, &id).ok());
+            stored.map(|stored| stored.message)
+        } else {
+            self.carried_later(event, id)?
+        };
+        let pieces = message.map(|message| {
+            let blocks = message.blocks.iter();
+            let pieces = blocks.map(|block| self.piece(event.by, block, most));
+            pieces.collect::<Result<Vec<_>>>()
+        });
+        pieces.transpose()
+    }
+
+    /// The message `id` of a helper. Nobody keeps its conversation, but its next request had it.
+    fn carried_later(&self, event: &Event, id: &str) -> Result<Option<Message>> {
+        let Some(next) = self.request_after(event)? else {
+            return Ok(None);
+        };
+        let sent = self.sent(next)?;
+        let sent = sent.iter().rfind(|sent| sent.message == id);
+        let text = sent.and_then(|sent| self.text(&sent.body));
+        Ok(text.and_then(|text| serde_json::from_slice(&text).ok()))
+    }
+
+    /// The request that whoever did `event` sent next.
+    pub fn request_after(&self, event: &Event) -> Result<Option<i64>> {
+        let mut read = self.db.prepare_cached(
+            "SELECT id FROM events WHERE id > ?1 AND by = ?2 AND kind = 2 ORDER BY id LIMIT 1",
+        )?;
+        let next = read.query_row(params![event.id, event.by], |row| row.get(0));
+        Ok(next.optional()?)
     }
 
     /// The message that `sent` tells of, and whether it is what was sent.
@@ -472,7 +522,7 @@ impl Index {
         (Some(message), source)
     }
 
-    fn piece(&self, carried: &Carried, block: &Block, most: usize) -> Result<Piece> {
+    fn piece(&self, by: u32, block: &Block, most: usize) -> Result<Piece> {
         Ok(match block {
             Block::Text { text } => Piece::Text {
                 text: start_of(text, most),
@@ -485,7 +535,7 @@ impl Index {
                 let text = input.to_string();
                 Piece::Call {
                     id: id.clone(),
-                    event: self.known_call(carried, id)?.map(|(event, ..)| event),
+                    event: self.known_call(by, id)?.map(|(event, ..)| event),
                     tool: name.clone(),
                     text: start_of(&text, most),
                     bytes: text.len() as u64,
@@ -502,7 +552,7 @@ impl Index {
                 });
                 let texts: Vec<&str> = texts.collect();
                 let text = texts.join("\n");
-                let known = self.known_call(carried, call_id)?;
+                let known = self.known_call(by, call_id)?;
                 let (event, tool, is_cut) = match known {
                     Some((event, tool, is_cut)) => (Some(event), Some(tool), is_cut),
                     None => (None, None, None),
@@ -525,17 +575,13 @@ impl Index {
     }
 
     /// The event of a call by its id, with the name of the tool and whether what it gave was cut.
-    fn known_call(
-        &self,
-        carried: &Carried,
-        id: &str,
-    ) -> Result<Option<(i64, String, Option<bool>)>> {
+    fn known_call(&self, by: u32, id: &str) -> Result<Option<(i64, String, Option<bool>)>> {
         let mut read = self.db.prepare_cached(
             "SELECT e.id, n.name, c.is_cut FROM events e JOIN names n ON n.id = e.name \
                LEFT JOIN calls c ON c.event = e.id \
              WHERE e.mark = ?1 AND e.of = ?2 AND e.by = ?3 AND e.kind = 3 ORDER BY e.id DESC LIMIT 1",
         )?;
-        let found = read.query_row(params![mark(id), id, carried.by], |row| {
+        let found = read.query_row(params![mark(id), id, by], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         });
         Ok(found.optional()?)

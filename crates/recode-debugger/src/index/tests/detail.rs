@@ -57,6 +57,47 @@ fn a_call_that_waited_and_ended_early_has_its_true_times() {
 }
 
 #[test]
+fn an_event_says_when_its_second_part_began() {
+    let mut chat = chat();
+    let first = What::FirstToken {
+        id: "rn_1.1".into(),
+    };
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.1, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]));
+    chat.save();
+    // Somebody still writes, so what is open goes on.
+    let writer = std::fs::File::open(chat.folder.join(crate::trace::FILE)).unwrap();
+    writer.lock().unwrap();
+    let mut index = chat.index();
+    chat.at(1.5, 0, first);
+    chat.save();
+    let changed = index.catch_up(&chat.store).unwrap();
+    let request = one(&all(&index), Kind::Request, "mock/one").clone();
+    assert_eq!(request.mid, Some(1_500_000), "the first word");
+    assert!(changed.events.contains(&request.id), "{changed:?}");
+
+    let waited = What::ToolEnd {
+        id: "rn_1/a".into(),
+        state: End::Done,
+        code: None,
+        bytes: None,
+        cut: false,
+        since: Some(2_500_000),
+        at: None,
+    };
+    chat.at(2.0, 0, reply("rn_1.1"))
+        .at(2.1, 0, tool("rn_1/a", "rn_1.1", "read_file"))
+        .at(2.1, 0, tool("rn_1/b", "rn_1.1", "find_files"))
+        .at(3.0, 0, waited)
+        .at(3.1, 0, ended("rn_1/b", End::Done));
+    chat.save();
+    index.catch_up(&chat.store).unwrap();
+    let events = all(&index);
+    assert_eq!(one(&events, Kind::Tool, "read_file").mid, Some(2_500_000));
+    assert_eq!(one(&events, Kind::Tool, "find_files").mid, None);
+}
+
+#[test]
 fn what_a_turn_left_open_ends_with_it() {
     let mut chat = chat();
     let end = What::TurnEnd {

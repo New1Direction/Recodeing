@@ -429,6 +429,15 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Say when the second part of an event began.
+    pub fn second_part(&mut self, id: i64, at: u64) -> Result<()> {
+        self.db
+            .prepare_cached("UPDATE events SET mid = ?2 WHERE id = ?1")?
+            .execute(params![id, at])?;
+        self.live.touch(id);
+        Ok(())
+    }
+
     fn name(&mut self, kind: Kind, name: &str) -> Result<i64> {
         let key = (kind, name.to_owned());
         if let Some(id) = self.live.names.get(&key) {

@@ -560,6 +560,70 @@ fn during_a_call_the_project_is_known_as_it_was_before_the_call() {
 }
 
 #[test]
+fn permissions_that_a_call_changes_are_told_too() {
+    let mut chat = Chat::new(filled(), "");
+    let mut turn = chat.turn();
+    let chmod = |script: &'static str| move |chat: &Chat| drop(sh(&chat.project, script));
+    chat.call(&mut turn, chmod("chmod 644 a.txt b.txt"));
+    chat.call(&mut turn, chmod("chmod 755 a.txt"));
+    chat.call(&mut turn, |chat| chat.write("b.txt", "other\n"));
+    chat.call(&mut turn, chmod("chmod 700 b.txt"));
+    chat.call(&mut turn, chmod("chmod 600 b.txt; chmod 644 a.txt"));
+    chat.end(turn);
+    let index = chat.index();
+    let modes = |id: &str, path: &str| {
+        let moment = chat.moment(&index, id);
+        moment.files.get(path).and_then(|part| part.mode)
+    };
+    assert_eq!(modes("rn_1.3", "a.txt"), Some(0o755));
+    assert_eq!(modes("rn_1.4", "b.txt"), Some(0o644));
+    assert_eq!(modes("rn_1.5", "b.txt"), Some(0o700));
+    assert_eq!(modes("rn_1.6", "b.txt"), Some(0o600));
+    assert_eq!(modes("rn_1.6", "a.txt"), Some(0o644));
+    // What went there and back again is as it was.
+    let since = |id: &str| {
+        let later = index.changed_since(&chat.moment(&index, id)).unwrap();
+        let modes = |file: crate::index::Later| (file.path, file.then.mode, file.last.mode);
+        later.into_iter().map(modes).collect::<Vec<_>>()
+    };
+    let b = |then| ("b.txt".to_owned(), Some(then), Some(0o600));
+    assert_eq!(since("rn_1.2"), [b(0o644)]);
+    let a = ("a.txt".to_owned(), Some(0o755), Some(0o644));
+    assert_eq!(since("rn_1.5"), [a, b(0o700)]);
+    chat.is_put_together_again("");
+}
+
+#[test]
+fn a_turn_tells_which_files_it_changed_and_how_often() {
+    let mut chat = Chat::new(filled(), "");
+    let mut turn = chat.turn();
+    chat.call(&mut turn, |chat| chat.write("b.txt", "one\n"));
+    chat.call(&mut turn, |chat| {
+        chat.write("a.txt", "two\n");
+        chat.write("b.txt", "two\n");
+    });
+    chat.end(turn);
+    let mut turn = chat.turn();
+    chat.call(&mut turn, |chat| chat.write("a.txt", "three\n"));
+    chat.end(turn);
+    let index = chat.index();
+    let turns = Filter {
+        kinds: vec![Kind::Turn],
+        ..Filter::default()
+    };
+    let turns = index.list(&turns, 0, 10).unwrap().events;
+    let changed = |turn: usize, limit| {
+        let (files, count) = index.changed_in(turns[turn].id, limit).unwrap();
+        let files = files.into_iter().map(|file| (file.path, file.times));
+        (files.collect::<Vec<_>>(), count)
+    };
+    let file = |name: &str, times| (name.to_owned(), times);
+    assert_eq!(changed(0, 9), (vec![file("a.txt", 1), file("b.txt", 2)], 2));
+    assert_eq!(changed(0, 1), (vec![file("a.txt", 1)], 2));
+    assert_eq!(changed(1, 9), (vec![file("a.txt", 1)], 1));
+}
+
+#[test]
 fn what_changed_since_a_moment_is_named_with_what_was_in_it() {
     let mut chat = Chat::new(filled(), "");
     let mut turn = chat.turn();

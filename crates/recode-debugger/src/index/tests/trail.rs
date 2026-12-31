@@ -48,6 +48,25 @@ fn a_failure_leads_back_to_the_words_of_the_person() {
     assert_eq!(found.first.unwrap().id, failed.id);
 }
 
+#[test]
+fn a_change_that_is_told_after_the_next_call_began_came_before_it() {
+    let mut chat = chat();
+    chat.at(1.0, 0, turn("rn_1")).at(1.1, 0, began());
+    chat.at(1.2, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]));
+    call(&mut chat, 2.0, "rn_1/a", "edit", End::Done);
+    // Looking at the project takes a moment, and the reply asked for both calls.
+    chat.at(3.1, 0, tool("rn_1/b", "rn_1.1", "execute_command"));
+    chat.at(3.2, 0, changed("rn_1/a", &["src/one.rs"]));
+    chat.at(4.0, 0, ended("rn_1/b", End::Failed));
+    chat.at(4.1, 0, changed("rn_1/b", &["log.txt"]));
+    chat.save();
+    let index = chat.index();
+    let failed = index.find("b").unwrap().unwrap();
+    let suspects = trail(&chat, &index, &failed).suspects.unwrap();
+    let files: Vec<_> = suspects.files.iter().map(|file| &*file.path).collect();
+    assert_eq!(files, ["src/one.rs"]);
+}
+
 /// A call of the main agent with this input, which takes a second.
 fn call(chat: &mut Chat, at: f64, id: &'static str, input: &'static str, state: End) {
     let begun = What::Tool {

@@ -16,6 +16,7 @@
 
 mod context;
 mod detail;
+mod effects;
 mod files;
 mod findings;
 mod journal;
@@ -30,12 +31,13 @@ pub use context::{
     Became, Carried, Difference, Given, Group, Instruction, Item, Offered, Piece, Source,
 };
 pub use detail::{Body, Call, Command, RestOf};
-pub use files::{Gap, Later, Moment, Part};
+pub use effects::{Beyond, Reach};
+pub use files::{Gap, Later, Moment, Part, Touched};
 pub use findings::{Finding, Wrong};
 pub use path::{Path as CriticalPath, Step, Together, What as Doing};
 pub use profile::{Disk, Profile, Repeated, Share, Spread, Waits};
 pub use trail::{Answer, Link, Said, Suspect, Suspects, Trail};
-pub use view::{Agent, Filter, List, Name, Numbers, Sent, Summary, Totals, Window};
+pub use view::{Agent, Filter, List, Name, Numbers, Sent, Size, Summary, Totals, Window};
 
 use crate::trace::{self, Reading, TraceError};
 use recode_core::{Coded, TakeId};
@@ -170,6 +172,11 @@ impl Index {
                 Err(error)
             }
         }
+    }
+
+    /// How many bytes of the recording have been read.
+    pub fn has_read(&self) -> u64 {
+        self.live.offset()
     }
 
     /// Put an index that is whole now in its place.

@@ -116,6 +116,8 @@ pub struct Event {
     pub start: u64,
     /// `None` while it goes on.
     pub end: Option<u64>,
+    /// When its second part began: the first word of a reply, or the run of a call that had waited for others.
+    pub mid: Option<u64>,
     pub state: State,
     /// The tool, the model, or the kind of the message or helper.
     pub name: String,

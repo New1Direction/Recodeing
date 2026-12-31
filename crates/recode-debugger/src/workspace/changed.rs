@@ -17,12 +17,19 @@ pub(super) struct Told {
     now: Side,
 }
 
-/// Tells one version of a file from another.
+/// Tells one version of a file from another: by what is in it, and by its permission bits.
+type Key = (Content, Option<u32>);
+
 #[derive(PartialEq, Eq)]
-enum Key {
-    Content(Option<String>),
+enum Content {
+    Blob(Option<String>),
     Seen(Option<Seen>),
+    /// What was in it as the turn began.
+    Same,
 }
+
+/// The permission bits of a file as the turn began, and now.
+type Modes = (Option<u32>, Option<u32>);
 
 #[derive(Default)]
 pub(super) struct Found {
@@ -51,25 +58,32 @@ pub(super) fn tell(state: &mut State, now: &mut Now, changes: &Changes<'_>) -> F
     };
     let missed = changes.missed.iter().filter(|name| !name.ends_with('/'));
     let missed: Vec<&str> = missed.map(String::as_str).collect();
+    let others = with_other_modes(changes, &missed);
     let captured = changes.files.iter().map(|file| &*file.path);
     let is_much = changes.files.len() + missed.len() > MANY;
     let asked = captured.filter(|_| is_much).chain(missed.iter().copied());
+    let asked = asked.chain(others.iter().map(|(path, _)| *path));
     let (mut before_ids, mut now_ids) = now.listed(&asked.collect(), changes);
 
     let mode = |view: &View<'_>, path: &str| view.file(path).and_then(|file| file.mode);
     let captured = changes.files.iter().map(|file| {
-        let key = Key::Content(file.after_blob.clone());
-        (&*file.path, key, (file.before_mode, file.after_mode))
+        let content = Content::Blob(file.after_blob.clone());
+        (&*file.path, content, (file.before_mode, file.after_mode))
     });
     let missed = missed.iter().map(|path| {
-        let key = Key::Seen(changes.now.file(path).as_ref().map(Seen::of));
+        let content = Content::Seen(changes.now.file(path).as_ref().map(Seen::of));
         let modes = (mode(&changes.before, path), mode(&changes.now, path));
-        (*path, key, modes)
+        (*path, content, modes)
     });
+    let others = others
+        .iter()
+        .map(|(path, modes)| (*path, Content::Same, *modes));
     let mut told = BTreeMap::new();
     let mut new = Vec::new();
     let mut room = MOST_AFTER_A_CALL;
-    for (path, key, modes) in captured.chain(missed) {
+    for (path, content, modes) in captured.chain(missed).chain(others) {
+        let is_same = content == Content::Same;
+        let key = (content, modes.1);
         if !is_clean_str(path) {
             now.doubts(folder_of(path), &mut found);
             continue;
@@ -86,8 +100,14 @@ pub(super) fn tell(state: &mut State, now: &mut Now, changes: &Changes<'_>) -> F
             .or_else(|| before_ids.remove(path))
             .unwrap_or_else(|| state.side(&changes.before, path, modes.0, None, &mut room));
         let like = changes.before.content(path);
-        let side = now_ids.remove(path);
-        let side = side.unwrap_or_else(|| state.side(&changes.now, path, modes.1, like, &mut room));
+        let side = match now_ids.remove(path) {
+            _ if is_same => {
+                let link = first.1.map_or(0, |mode| mode & LINK);
+                (first.0.clone(), modes.1.map(|mode| mode | link))
+            }
+            Some(side) => side,
+            None => state.side(&changes.now, path, modes.1, like, &mut room),
+        };
         new.push(New {
             path,
             key,
@@ -124,6 +144,28 @@ pub(super) fn tell(state: &mut State, now: &mut Now, changes: &Changes<'_>) -> F
             folder_of(folder)
         };
         now.doubts(folder, &mut found);
+    }
+    found
+}
+
+/// The files of which only the permissions are not as the turn began. Undo does not tell about those. `missed` are files
+/// that it does tell about, beside the ones that it has.
+fn with_other_modes<'a>(changes: &'a Changes<'_>, missed: &[&str]) -> Vec<(&'a str, Modes)> {
+    let mut before = changes.before.files().peekable();
+    let mut found = Vec::new();
+    for now in changes.now.files() {
+        while before.next_if(|was| was.path < now.path).is_some() {}
+        let Some(was) = before.next_if(|was| was.path == now.path) else {
+            continue;
+        };
+        if was.mode != now.mode && was.mode.is_some() && now.mode.is_some() {
+            found.push((now.path, (was.mode, now.mode)));
+        }
+    }
+    if !found.is_empty() {
+        let captured = changes.files.iter().map(|file| &*file.path);
+        let told: BTreeSet<&str> = captured.chain(missed.iter().copied()).collect();
+        found.retain(|(path, _)| !told.contains(path));
     }
     found
 }

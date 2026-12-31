@@ -150,10 +150,11 @@ impl Writer<'_> {
                 }
             }
             What::FirstToken { id } => {
-                if let Some(open) = self.live.open.get(&*id) {
+                if let Some(event) = self.live.open.get(&*id).map(|open| open.id) {
                     self.db
                         .prepare_cached("UPDATE requests SET first = ?2 WHERE event = ?1")?
-                        .execute(params![open.id, at])?;
+                        .execute(params![event, at])?;
+                    self.second_part(event, at)?;
                 }
             }
             What::Reply {
@@ -265,6 +266,9 @@ impl Writer<'_> {
                             "UPDATE calls SET bytes = ?2, since = ?3, code = ?4, is_cut = ?5 WHERE event = ?1",
                         )?
                         .execute(params![event, bytes, since, code, cut])?;
+                    if let Some(since) = since {
+                        self.second_part(event, since.min(at))?;
+                    }
                 }
             }
             What::Helper {

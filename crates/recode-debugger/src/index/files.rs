@@ -49,6 +49,15 @@ pub enum Gap {
     Lost,
 }
 
+/// A file that calls of one turn changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Touched {
+    pub path: String,
+    /// The change of it that was seen last, and how many were.
+    pub event: i64,
+    pub times: u64,
+}
+
 /// A file that calls changed after a moment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Later {
@@ -352,6 +361,41 @@ impl Index {
             .into_values()
             .filter(|file| file.then != file.last)
             .collect())
+    }
+
+    /// The files that calls changed during `turn`, the last ones first and at most `limit` of them, and how many there are.
+    pub fn changed_in(&self, turn: i64, limit: u32) -> Result<(Vec<Touched>, u64)> {
+        let of = "FROM looks l JOIN changes c ON c.event = l.event WHERE l.turn = ?1";
+        let sql = format!("SELECT count(DISTINCT c.path) {of}");
+        let mut count = self.db.prepare_cached(&sql)?;
+        let count = count.query_row([turn], |row| row.get(0))?;
+        let sql = format!(
+            "SELECT c.path, max(c.event), count(*) {of} GROUP BY c.path ORDER BY 2 DESC, 1 LIMIT ?2"
+        );
+        let mut read = self.db.prepare_cached(&sql)?;
+        let files = read.query_map([turn, i64::from(limit)], |row| {
+            Ok(Touched {
+                path: row.get(0)?,
+                event: row.get(1)?,
+                times: row.get(2)?,
+            })
+        })?;
+        Ok((files.collect::<rusqlite::Result<_>>()?, count))
+    }
+
+    /// What there is to read of a file version: its content, or its text without the credentials in it. The second is
+    /// whether it is all that was in the file. Git has the content of a version that it holds.
+    pub fn shown(&self, held: &Held<'_>) -> Option<(Vec<u8>, bool)> {
+        if let Some(content) = self.content(held) {
+            return Some((content, true));
+        }
+        match held {
+            Held::Without {
+                shown: Some(Kept(digest, _, Some(at))),
+                ..
+            } => Some((contents::read(&self.folder, digest, *at)?, false)),
+            _ => None,
+        }
     }
 
     /// What is in a file of which there is a copy.

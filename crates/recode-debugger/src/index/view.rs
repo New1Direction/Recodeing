@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-const COLUMNS: &str = "e.id, e.kind, e.track, e.by, e.turn, e.parent, e.start, e.until, e.state, n.name, e.label, e.of \
+const COLUMNS: &str = "e.id, e.kind, e.track, e.by, e.turn, e.parent, e.start, e.until, e.state, n.name, e.label, e.of, \
+                       e.mid \
                        FROM events e JOIN names n ON n.id = e.name";
 /// How many ids a search looks at before it checks the time.
 const SEARCHED_AT_ONCE: i64 = 20_000;
@@ -113,6 +114,18 @@ pub struct Name {
     pub failed: u64,
 }
 
+/// How much is in the index, which is known at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Size {
+    pub events: u64,
+    pub failures: u64,
+    /// How many rows each lane has.
+    pub lanes: Vec<(Lane, u32)>,
+    pub is_open: bool,
+    /// The time of the last thing that was recorded. 0 when nothing was.
+    pub last: u64,
+}
+
 /// What is in the index.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Summary {
@@ -152,6 +165,7 @@ fn event(row: &Row<'_>) -> rusqlite::Result<Event> {
         name: row.get(9)?,
         label: row.get(10)?,
         of: row.get(11)?,
+        mid: row.get(12)?,
     })
 }
 
@@ -511,22 +525,13 @@ impl Index {
             }));
         }
         let names = names.into_iter().collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut lanes: Vec<(Lane, u32)> = Vec::new();
-        for track in self.tracks()? {
-            let row = u32::try_from(track % ROWS).unwrap_or(0) + 1;
-            match (lanes.last_mut(), Lane::from_number(track / ROWS)) {
-                (Some((last, rows)), Some(lane)) if *last == lane => *rows = row,
-                (_, Some(lane)) => lanes.push((lane, row)),
-                _ => {}
-            }
-        }
         let progress = &self.live.progress;
         Ok(Summary {
             events: names.iter().map(|name| name.count).sum(),
             failures: names.iter().map(|name| name.failed).sum(),
             turns: count("SELECT count(*) FROM turns")?,
             recorded: count("SELECT count(*) FROM turns WHERE is_recorded")?,
-            lanes,
+            lanes: self.lanes()?,
             names,
             agents: self.agents(200)?,
             busy: self.busy()?,
@@ -536,6 +541,33 @@ impl Index {
             unknown: progress.unknown,
             is_full: progress.is_full,
         })
+    }
+
+    /// How much is in the index.
+    pub fn size(&self) -> Result<Size> {
+        let sql = "SELECT coalesce(sum(count), 0), coalesce(sum(failed), 0) FROM names";
+        let mut read = self.db.prepare_cached(sql)?;
+        let (events, failures) = read.query_row((), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(Size {
+            events,
+            failures,
+            lanes: self.lanes()?,
+            is_open: !self.live.open.is_empty(),
+            last: self.live.progress.last,
+        })
+    }
+
+    fn lanes(&self) -> Result<Vec<(Lane, u32)>> {
+        let mut lanes: Vec<(Lane, u32)> = Vec::new();
+        for track in self.tracks()? {
+            let row = u32::try_from(track % ROWS).unwrap_or(0) + 1;
+            match (lanes.last_mut(), Lane::from_number(track / ROWS)) {
+                (Some((last, rows)), Some(lane)) if *last == lane => *rows = row,
+                (_, Some(lane)) => lanes.push((lane, row)),
+                _ => {}
+            }
+        }
+        Ok(lanes)
     }
 
     fn agents(&self, most: u32) -> Result<Vec<Agent>> {

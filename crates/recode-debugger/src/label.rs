@@ -1,9 +1,12 @@
 //! A few words for what is too long to show whole.
 
+use recode_tape::redact::redact_string_cow;
 use serde_json::Value;
 
 /// The longest label, in characters.
 pub const MOST_CHARS: usize = 160;
+/// How much of a text is read for a label, in bytes.
+const MOST_READ: usize = 4 * 1024;
 
 /// The arguments that say best what a call is about, the best first.
 const TELLING: [&str; 14] = [
@@ -23,8 +26,14 @@ const TELLING: [&str; 14] = [
     "text",
 ];
 
-/// The beginning of `text` in one line.
+/// The beginning of `text` in one line, without what looks like a credential.
 pub fn of_text(text: &str) -> String {
+    let mut end = text.len().min(MOST_READ);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    // Before it is cut, because nobody would know the half of a credential.
+    let (text, _) = redact_string_cow(&text[..end]);
     let mut label = String::new();
     let mut count = 0;
     for word in text.split_whitespace() {
@@ -83,5 +92,20 @@ mod tests {
         assert_eq!(label.chars().count(), MOST_CHARS + 1);
         assert!(label.ends_with('…'));
         assert_eq!(of_text("a \u{7}\n\t b"), "a  b");
+    }
+
+    #[test]
+    fn a_credential_is_left_out_also_where_the_label_is_cut() {
+        // Made up, in the form of a real one.
+        let secret = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        for before in [0, MOST_CHARS - 20, MOST_CHARS - 4] {
+            let label = of_text(&format!("{} {secret}", "x".repeat(before)));
+            assert!(!label.contains("a1B2"), "{label}");
+        }
+        let label = of_call(&json!({"command": format!("curl -H 'token {secret}'")}));
+        assert!(
+            label.starts_with("curl -H") && !label.contains("a1B2"),
+            "{label}"
+        );
     }
 }

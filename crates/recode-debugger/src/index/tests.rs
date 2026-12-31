@@ -1,6 +1,7 @@
 mod asked;
 mod context;
 mod detail;
+mod effects;
 mod findings;
 mod profile;
 mod trail;
@@ -80,6 +81,13 @@ impl Chat {
         let mut index = Index::open(&self.folder, &self.take).unwrap();
         while index.catch_up(&self.store).unwrap().is_behind {}
         index
+    }
+
+    /// An index in which nothing is yet.
+    fn empty(&self) -> Index {
+        let folder = self.folder.join("empty");
+        std::fs::create_dir_all(&folder).unwrap();
+        Index::open(&folder, &self.take).unwrap()
     }
 
     /// A run in the journal with one request and one call for each name, all ended.

@@ -15,7 +15,7 @@ use super::{Index, Result};
 use crate::event::{Event, Kind, State};
 use recode_core::{Block, Message, MessageId, Part};
 use recode_store::Store;
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::params;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -179,7 +179,8 @@ impl Index {
         Ok(next.map_or(i64::MAX, |next| next - 1))
     }
 
-    fn led(&self, event: &Event) -> Result<Vec<Event>> {
+    /// What `event` is a part of, the nearest first, up to the words of the person.
+    pub fn led(&self, event: &Event) -> Result<Vec<Event>> {
         let mut led: Vec<Event> = Vec::new();
         let mut parent = event.parent;
         while let Some(id) = parent
@@ -266,20 +267,24 @@ impl Index {
         if !read.query_row([turn], |row| row.get::<_, bool>(0))? {
             return Ok(None);
         }
-        let passed = "SELECT max(e.id) FROM calls c JOIN events e ON e.id = c.event JOIN names n ON n.id = e.name \
+        let passed = "SELECT max(e.id), e.turn FROM calls c JOIN events e ON e.id = c.event JOIN names n ON n.id = e.name \
                       WHERE c.input = (SELECT input FROM calls WHERE event = ?1) AND n.name = ?2 AND e.id < ?1 \
                         AND e.state = 1";
         let mut read = self.db.prepare_cached(passed)?;
-        let passed: Option<i64> = read.query_row(params![call.id, call.name], |row| row.get(0))?;
-        let since = passed.unwrap_or(turn);
+        let passed: Option<(i64, i64)> = read.query_row(params![call.id, call.name], |row| {
+            let passed: (Option<i64>, Option<i64>) = (row.get(0)?, row.get(1)?);
+            Ok(passed.0.zip(passed.1))
+        })?;
+        let (since, first_turn) = passed.unwrap_or((turn, turn));
         let answer = self.said(journal, call)?.output;
         let answer = answer.map(|answer| answer.text).unwrap_or_default();
         let mut read = self.db.prepare_cached(
-            "SELECT c.path, c.event, p.id FROM changes c JOIN events e ON e.id = c.event \
-               LEFT JOIN events p ON p.id = e.parent AND p.kind = 3 \
-             WHERE c.event > ?1 AND c.event < ?2 ORDER BY c.event DESC, c.path",
+            "SELECT c.path, c.event, p.id FROM looks l JOIN changes c ON c.event = l.event \
+               JOIN events e ON e.id = l.event LEFT JOIN events p ON p.id = e.parent AND p.kind = 3 \
+             WHERE l.turn BETWEEN ?3 AND ?4 AND l.after >= ?1 AND (l.after < ?2 OR l.event < ?2) \
+             ORDER BY c.event DESC, c.path",
         )?;
-        let mut rows = read.query([since, call.id])?;
+        let mut rows = read.query([since, call.id, first_turn, turn])?;
         let mut seen = HashSet::new();
         let mut files: Vec<Suspect> = Vec::new();
         while let Some(row) = rows.next()? {
@@ -325,13 +330,8 @@ impl Index {
             return Ok(said);
         }
         // Nobody keeps the conversation of a helper, but its next request had both.
-        let mut read = self.db.prepare_cached(
-            "SELECT id FROM events WHERE id > ?1 AND by = ?2 AND kind = 2 ORDER BY id LIMIT 1",
-        )?;
-        let next = read.query_row(params![call.id, call.by], |row| row.get(0));
-        let sent = next
-            .optional()?
-            .map_or(Ok(Vec::new()), |id| self.sent(id))?;
+        let next = self.request_after(call)?;
+        let sent = next.map_or(Ok(Vec::new()), |id| self.sent(id))?;
         for sent in sent.iter().rev() {
             if said.input.is_some() {
                 break;

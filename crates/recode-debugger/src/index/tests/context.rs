@@ -282,6 +282,99 @@ fn a_request_that_nobody_recorded_is_put_together_from_the_conversation() {
 }
 
 #[test]
+fn the_reply_to_a_request_can_be_read() {
+    let chat = chat();
+    let run = chat.journaled(1_000, &["read_file"]);
+    let index = chat.index();
+    let events = all(&index);
+    let request = one(&events, Kind::Request, "mock/one");
+    let pieces = |event: &Event| index.message(&chat.store, event, 100).unwrap();
+    let call = Piece::Call {
+        id: "read_file-1000".into(),
+        event: Some(one(&events, Kind::Tool, "read_file").id),
+        tool: "read_file".into(),
+        text: r#"{"path":"src/lib.rs"}"#.into(),
+        bytes: 21,
+    };
+    assert_eq!(pieces(request), Some(vec![call]));
+    let words = |text: &str| Piece::Text {
+        text: text.into(),
+        bytes: 11,
+    };
+    let asked = one(&events, Kind::Message, "normal");
+    assert_eq!(pieces(asked), Some(vec![words("please look")]));
+    let cut = index.message(&chat.store, asked, 6).unwrap();
+    assert_eq!(cut, Some(vec![words("please")]), "no more than was asked");
+    let turn = one(&events, Kind::Turn, "");
+    assert_eq!(turn.of.as_deref(), Some(run.as_str()));
+    assert_eq!(pieces(turn), None, "a turn is no message");
+}
+
+/// A helper with one request, which `reply` answers, and a second one that carries that reply.
+fn a_helper_with_two_requests(chat: &mut Chat, reply: &Message) {
+    let trace = Trace::open(&chat.folder, &chat.take, std::path::Path::new("/work")).unwrap();
+    trace.note(turn("rn_1"));
+    trace.note(request("rn_1.1", "rn_1", 1, 0, &["ms_1"]));
+    trace.note(tool("rn_1/a", "rn_1.1", "delegate_task"));
+    let helper = trace.helper("rn_1/a", "review", "mock/two", "look");
+    let task = Message::user("Look at the tests");
+    let sent = [vec![&task], vec![reply]];
+    for (step, messages) in (1u32..).zip(sent) {
+        let added = messages.into_iter().map(|message| {
+            let text = serde_json::to_vec(message).unwrap();
+            let name = digest(&text);
+            let at = helper.keep(&name, &text);
+            let id = message.id.to_string().into();
+            Added(name.into(), id, text.len() as u64, Sort::of(message), at)
+        });
+        let id = format!("rn_1.{step}@{}", helper.by());
+        let What::Request { rest, .. } = request("", "", 1, 0, &[]) else {
+            unreachable!()
+        };
+        helper.note(What::Request {
+            id: (&id).into(),
+            run: "rn_1".into(),
+            step,
+            model: "mock/two".into(),
+            hash: "h".into(),
+            rest,
+            same: step - 1,
+            added: added.collect(),
+            window: None,
+        });
+        helper.note(What::Reply {
+            id: id.into(),
+            usage: usage(1, 1),
+            cost: None,
+            stop: "tool_use".into(),
+            message: Some(if step == 1 {
+                reply.id.to_string().into()
+            } else {
+                "ms_the_last_one".into()
+            }),
+        });
+    }
+}
+
+#[test]
+fn what_a_helper_replied_is_in_its_next_request() {
+    let mut chat = chat();
+    let reply = Message::assistant(vec![Block::text("I will look.")]);
+    a_helper_with_two_requests(&mut chat, &reply);
+    let index = chat.index();
+    let requests = requests(&index);
+    let event = |at: usize| index.event(requests[at]).unwrap().unwrap();
+    let pieces = index.message(&chat.store, &event(1), 100).unwrap();
+    let words = Piece::Text {
+        text: "I will look.".into(),
+        bytes: 12,
+    };
+    assert_eq!(pieces, Some(vec![words]));
+    let last = index.message(&chat.store, &event(2), 100).unwrap();
+    assert_eq!(last, None, "nobody kept its last one");
+}
+
+#[test]
 fn what_a_helper_was_told_comes_from_the_recording() {
     let mut chat = chat();
     {

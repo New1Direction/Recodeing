@@ -151,6 +151,24 @@ fn a_call_and_a_message_are_found_by_the_names_the_conversation_has_for_them() {
 }
 
 #[test]
+fn how_much_there_is_is_known_without_the_rest() {
+    let mut chat = chat();
+    a_turn(&mut chat);
+    chat.save();
+    let index = chat.index();
+    let summary = index.summary().unwrap();
+    let size = index.size().unwrap();
+    assert_eq!(size.events, all(&index).len() as u64);
+    assert_eq!(size.events, summary.events);
+    assert_eq!(size.failures, summary.failures);
+    assert!(size.failures > 0);
+    assert_eq!(size.lanes, summary.lanes);
+    assert!(!size.is_open);
+    assert_eq!(size.last, 5_100_000);
+    assert_eq!(chat.empty().size().unwrap(), Size::default());
+}
+
+#[test]
 fn a_request_has_the_messages_it_was_sent_with() {
     let mut chat = chat();
     a_turn(&mut chat);
