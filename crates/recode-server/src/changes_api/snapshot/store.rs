@@ -38,13 +38,15 @@ const INDEX_ASIDE: &str = "index-aside";
 const AS_IT_IS: &str = "* -text -filter -ident !eol !working-tree-encoding\n";
 /// Git older than 2.32 reads the person's settings whatever it is told, so the ones that matter are
 /// also set here. Older ones ignore those about flushing to disk.
-const SETTINGS: [&str; 14] = [
+const SETTINGS: [&str; 15] = [
     "core.bare=false",
     "core.autocrlf=false",
     "core.safecrlf=false",
     "core.fileMode=true",
     "core.symlinks=true",
     "core.ignoreCase=false",
+    // Names are as their folders list them.
+    "core.precomposeUnicode=false",
     "core.sparseCheckout=false",
     "core.hooksPath=/dev/null",
     "core.fsmonitor=",
@@ -64,7 +66,7 @@ enum Objects {
 
 /// Who says which files belong to the project.
 #[derive(Clone, Debug)]
-pub(super) enum Belonging {
+pub(in crate::changes_api) enum Belonging {
     /// Its Git.
     Git,
     /// Their names, in a folder without a repository ([`recode_ext::folder_files`]).
@@ -549,6 +551,12 @@ fn folder_of(data: &Path, project: &Path) -> Result<PathBuf, SnapshotError> {
     let name = format!("{}.git", hex::encode(&hash[..16]));
     let data = std::path::absolute(data).map_err(files)?;
     Ok(data.join(FOLDER).join(name))
+}
+
+/// The folder with the checkpoints of every project, which may not be there yet.
+pub(super) fn all_in(data: &Path) -> Result<PathBuf, SnapshotError> {
+    let all = std::path::absolute(data).map_err(files)?.join(FOLDER);
+    Ok(all.canonicalize().unwrap_or(all))
 }
 
 fn private_folder(dir: &Path) -> std::io::Result<()> {

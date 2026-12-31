@@ -155,6 +155,9 @@ pub(super) struct Group {
     /// Whether the store has the files that the branches begin with.
     #[serde(default)]
     pub has_begun: bool,
+    /// When somebody noticed that nobody works on it any more, for one whose dashboard was killed.
+    #[serde(default)]
+    pub left_ms: Option<u64>,
     pub branches: Vec<Branch>,
     #[serde(skip)]
     pub waits: Option<Waits>,

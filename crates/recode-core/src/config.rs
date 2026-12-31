@@ -401,11 +401,16 @@ impl Default for BounceSettings {
 pub struct DebuggerSettings {
     /// Record when each step of a saved conversation happened, beside the conversation.
     pub record: bool,
+    /// How much room all recordings may take, in GiB. Those that nobody used for the longest time go first.
+    pub keep_gb: u32,
 }
 
 impl Default for DebuggerSettings {
     fn default() -> Self {
-        Self { record: true }
+        Self {
+            record: true,
+            keep_gb: 5,
+        }
     }
 }
 

@@ -335,7 +335,7 @@ test("a branch without an instruction does not start", async () => {
 
 test("what is not known of the files is said, and has to be accepted", async () => {
   const gaps = [{ why: "files", text: "There is no copy of what was in these files, and they are not as they were any more.", paths: ["big.bin"], count: 1 }];
-  const page = await opened({ files: { is_exact: false, gaps, left_out: [".env"], left_out_count: 1, along: ["node_modules"] } });
+  const page = await opened({ files: { is_exact: false, gaps, left_out: [".env"], left_out_count: 1, along: ["node_modules"], now: { left_out: [], left_out_count: 0 } } });
   const said = words(page.sheet());
   assert.match(said, /Not everything is known.*There is no copy of what was in these files.*big\.bin/);
   assert.match(said, /Not taken along: \.env/);
@@ -352,7 +352,7 @@ test("what is not known of the files is said, and has to be accepted", async () 
 
 test("the branches can begin with the files as they are now", async () => {
   const gaps = [{ why: "files", text: "There is no copy of these files.", paths: ["big.bin"], count: 1 }];
-  const page = await opened({ files: { is_exact: false, gaps, left_out: [], left_out_count: 0, along: [] } });
+  const page = await opened({ files: { is_exact: false, gaps, left_out: [], left_out_count: 0, along: [], now: { left_out: [], left_out_count: 0 } } });
   choose(page.field("Files"), "now");
   await page.pass(50);
   assert.doesNotMatch(allInSight(page.sheet()), /Not everything is known|Go on with what is known/, "that is of no interest then");
@@ -360,6 +360,20 @@ test("the branches can begin with the files as they are now", async () => {
   await page.agree();
   await page.pressIn("Start 1 branch");
   assert.deepEqual([page.sent[0].files, page.sent[0].with_gaps], ["now", false], "then nothing has to be accepted");
+});
+
+test("what stays behind is said for the files that were chosen", async () => {
+  const page = await opened({ files: { is_exact: true, gaps: [], left_out: [".env", "inner/.git"], left_out_count: 2, along: ["node_modules"], now: { left_out: [".env", "inner", "film.mov"], left_out_count: 24 } } });
+  const said = () => words(page.sheet());
+  assert.match(said(), /Not taken along: \.env, inner\/\.git(?!.* more)/);
+  choose(page.field("Files"), "now");
+  await page.pass(50);
+  assert.match(said(), /Not taken along: \.env, inner, film\.mov and 21 more/);
+  assert.doesNotMatch(said(), /inner\/\.git/);
+  assert.match(said(), /Taken along from the project as it is now: node_modules/, "that is the same for both");
+  choose(page.field("Files"), "then");
+  await page.pass(50);
+  assert.match(said(), /Not taken along: \.env, inner\/\.git(?!.* more)/);
 });
 
 test("no check is a choice, too", async () => {

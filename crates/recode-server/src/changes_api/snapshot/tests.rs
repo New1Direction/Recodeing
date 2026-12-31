@@ -10,6 +10,7 @@ mod unreadable;
 use super::moments::{Moment, act};
 use super::{Modes, Plan, SnapshotError, Store, go, plan, save, unchanged};
 use recode_core::Coded;
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 

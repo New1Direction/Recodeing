@@ -39,7 +39,8 @@ async fn a_new_file_that_cannot_be_read_stops_neither_a_checkpoint_nor_a_rewind(
 
     let second = save(&store, &[]).await.unwrap();
     assert_eq!(second.unreadable, [Path::new("db.lock")]);
-    assert_eq!(second.left_out, 0, "named, so not counted with the others");
+    let left_out = &second.left_out;
+    assert!(left_out.is_empty(), "it is among those that cannot be read");
     assert_eq!(
         held(&store, &second.tree).await,
         "folder/file\ngone\nkept\n"

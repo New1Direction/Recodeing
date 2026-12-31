@@ -370,6 +370,8 @@ pub struct Agent {
     failed: bool,
     /// Whether the turns of a saved conversation are recorded for the debugger.
     is_recording: bool,
+    /// How many bytes all recordings may take. `None` when nobody said so.
+    room: Option<u64>,
     recorder: Option<recorder::Recorder>,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,

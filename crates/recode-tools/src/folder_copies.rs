@@ -107,7 +107,11 @@ pub fn ready(project: &Path, data: Option<&Path>, home: Option<&Path>) -> Result
     let commit = commit.map_err(|why| CopyError::Failed(why.to_string()))?;
     Ok(Start {
         kept: Some(commit),
-        note: left_out(found.too_large, count - files.len(), found.closed.len()),
+        note: left_out(
+            found.too_large.len(),
+            count - files.len(),
+            found.closed.len(),
+        ),
     })
 }
 

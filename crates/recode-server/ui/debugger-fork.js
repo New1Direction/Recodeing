@@ -132,7 +132,11 @@
     ];
   }
 
-  function filesOf({ left_out: left, left_out_count: count, along }) {
+  /** What the branches have besides the files of the project, and what of those they do not have. That depends on whether they
+   *  begin with the files as they were `"then"` or as they are `"now"`. */
+  function filesOf(files, from) {
+    const { left_out: left, left_out_count: count } = from === "now" ? files.now : files;
+    const { along } = files;
     const names = (list) => list.flatMap((name, at) => [at ? ", " : " ", make("code", "", name)]);
     return [
       ...(count ? [make("p", "dbg-aside", "Not taken along:", ...names(left), count > left.length ? ` and ${count - left.length} more` : "")] : []),
@@ -220,7 +224,13 @@
       gaps.hidden = !isUnknown();
     }
     sayGaps(files.gaps);
-    listen(from, "change", () => { gaps.hidden = !isUnknown(); });
+    const behind = make("div", "dbg-fork-part");
+    function sayBehind() {
+      behind.replaceChildren(...filesOf(files, from.value));
+      behind.hidden = !behind.childElementCount;
+    }
+    sayBehind();
+    listen(from, "change", () => { gaps.hidden = !isUnknown(); sayBehind(); });
     const check = textField({ value: plan.check?.command ?? "", placeholder: "npm test" });
     const most = choiceField(Array.from({ length: Math.max(1, plan.at_once) }, (one, at) => [String(at + 1), String(at + 1)]), String(plan.at_once));
     const atOnce = sheetField("How many work at once", most);
@@ -319,7 +329,7 @@
       make("div", "dbg-fork-all", sheetField("Model", model), sheetField("Effort", effort), make("div", "orch-field", make("span", "", "Tools"), tools.button)), ...(not ? [text(noPrice(not))] : []), tools.list,
       differ,
       make("div", "dbg-fork-all", sheetField("Files", from), sheetField("Check", check, "When a branch is done, Recodeing runs this in a new copy with only what the branch changed, so nobody has to take the agent's word."), atOnce, limitField),
-      gaps, ...filesOf(files), agreed.node,
+      gaps, behind, agreed.node,
     ], "Start", async () => {
       try {
         await start(wanted());

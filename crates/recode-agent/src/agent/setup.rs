@@ -43,6 +43,7 @@ impl Agent {
             checked: crate::checked_history::CheckedHistory::default(),
             failed: false,
             is_recording: false,
+            room: None,
             recorder: None,
             reopened_notice: None,
             call_notes: std::sync::Mutex::default(),

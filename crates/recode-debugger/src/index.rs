@@ -47,7 +47,7 @@ use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use write::{Live, Writer};
 
 /// The name of the file in the folder of its conversation.
@@ -115,6 +115,9 @@ impl Index {
     /// The index in the folder of the conversation, or an empty one when there is none that can be read.
     pub fn open(folder: &Path, take: &TakeId) -> Result<Self> {
         trace::private_folder(folder)?;
+        // What nobody looks at goes first when the recordings take too much room ([`crate::room`]).
+        let _ = File::open(folder.join(trace::FILE))
+            .and_then(|recording| recording.set_modified(SystemTime::now()));
         let _alone = only_one(folder)?;
         let (db, unfinished) = match ready(&folder.join(FILE), take) {
             Ok(Some(db)) => (db, None),

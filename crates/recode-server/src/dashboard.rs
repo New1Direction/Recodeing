@@ -169,6 +169,7 @@ impl Dashboard {
                 ticker.tick().await;
                 automations_api::tick_due_automations(&sched_state).await;
                 trace_vault_api::tick_due_export(&sched_state).await;
+                drop(debugger_api::tidy_when_due(&sched_state));
             }
         });
         let bots_thread = match state.bots.as_ref() {

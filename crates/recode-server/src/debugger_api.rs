@@ -28,6 +28,7 @@ mod look;
 mod tests;
 mod viewed;
 
+pub(crate) use branches::tidy::tidy_when_due;
 pub(crate) use branches::went_back;
 pub(crate) use viewed::Debugger;
 

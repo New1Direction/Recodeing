@@ -66,11 +66,13 @@ pub(crate) async fn end(
             .into_iter()
             .filter(|path| !held.contains(path))
             .collect();
-        let mut all: Vec<PathBuf> = known.into_keys().chain(held).collect();
+        let mut known: Vec<PathBuf> = known.into_keys().collect();
+        let mut held: Vec<PathBuf> = held.into_iter().collect();
         let saved = loop {
-            match snapshot::save_only(&store, folder, &all).await {
+            match snapshot::save_found(&store, folder, &known, &held).await {
                 Err(SnapshotError::Unreadable(path)) if missing.len() < MOST_CLOSED => {
-                    all.retain(|other| *other != path);
+                    known.retain(|other| *other != path);
+                    held.retain(|other| *other != path);
                     missing.push(path);
                 }
                 done => break done?,

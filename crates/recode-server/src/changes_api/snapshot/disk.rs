@@ -48,6 +48,11 @@ impl Stamp {
         }
     }
 
+    /// The disk, and the file's number there.
+    pub fn number(&self) -> Option<(u64, u64)> {
+        Some(self.file)
+    }
+
     /// When the content was written, in nanoseconds since 1970.
     pub fn written(&self) -> Option<i64> {
         let (seconds, rest) = self.written;
@@ -76,6 +81,10 @@ impl Stamp {
             size: meta.len(),
             written: meta.modified().ok(),
         }
+    }
+
+    pub fn number(&self) -> Option<(u64, u64)> {
+        None
     }
 
     /// Not known here to the nanosecond.
@@ -153,16 +162,16 @@ impl<'a> Disk<'a> {
         }
     }
 
-    /// Of these new files, the ones a snapshot holds, and how many it leaves out. Those that cannot be read
+    /// Of these new files, the ones a snapshot holds, and those that it leaves out. Those that cannot be read
     /// are added to `unreadable`.
     pub fn within_limits(
         &mut self,
         new: Vec<PathBuf>,
         unreadable: &mut BTreeSet<PathBuf>,
-    ) -> (Vec<(PathBuf, There)>, usize) {
+    ) -> (Vec<(PathBuf, There)>, Vec<PathBuf>) {
         let mut total = 0_u64;
         let mut held = Vec::new();
-        let mut left_out = 0;
+        let mut left_out = Vec::new();
         for path in new {
             let file = match self.file(&path) {
                 Found::File(file) => file,
@@ -172,7 +181,7 @@ impl<'a> Disk<'a> {
                 }
                 // A folder is listed only when it is a repository of its own.
                 Found::Nothing => {
-                    left_out += 1;
+                    left_out.push(path);
                     continue;
                 }
             };
@@ -182,7 +191,7 @@ impl<'a> Disk<'a> {
                 total = next;
                 held.push((path, file));
             } else {
-                left_out += 1;
+                left_out.push(path);
             }
         }
         (held, left_out)
@@ -237,22 +246,6 @@ impl<'a> Disk<'a> {
 pub(in crate::changes_api) fn folder_bits(place: &Path) -> Option<u32> {
     let meta = place.symlink_metadata().ok().filter(Metadata::is_dir)?;
     Some(permission_bits(place, &meta))
-}
-
-/// Whether two names stand for one file, and not for two that are linked to the same content.
-#[cfg(unix)]
-pub(in crate::changes_api) fn is_same_file(one: &Path, other: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let (Ok(one), Ok(other)) = (one.symlink_metadata(), other.symlink_metadata()) else {
-        return false;
-    };
-    one.nlink() == 1 && (one.dev(), one.ino()) == (other.dev(), other.ino())
-}
-
-/// Not known here, so they count as two.
-#[cfg(not(unix))]
-pub(in crate::changes_api) fn is_same_file(_: &Path, _: &Path) -> bool {
-    false
 }
 
 /// The permission bits for a file that Git holds as `git_mode`: `known`, except that Git's side decides

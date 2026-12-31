@@ -34,11 +34,11 @@ impl Recorded {
         made
     }
 
-    async fn brings(&self, id: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn brings(&self, id: &str, body: Value) -> (StatusCode, Value) {
         self.asks_of(id, "1/apply", body).await
     }
 
-    async fn undoes_it(&self, brought: &Value) {
+    pub(super) async fn undoes_it(&self, brought: &Value) {
         let body = json!({ "checkpoint_id": brought["checkpoint"]["id"] });
         let (status, said) = self.posts("/api/changes/rewind", &body).await;
         assert_eq!(status, StatusCode::OK, "{said}");

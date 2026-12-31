@@ -16,7 +16,7 @@ use super::price::Price;
 use super::queue::{AtWork, look_after};
 use super::{answered, blocking, canonical, data, done, no_group};
 use crate::Shared;
-use crate::changes_api::branch::outside;
+use crate::changes_api::branch::{not_held, outside, repositories};
 use crate::changes_api::moment::preview;
 use crate::changes_api::parsed_up_to;
 use crate::worktree_api::verify::check_for;
@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path as FilePath;
+use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,18 +73,28 @@ pub(super) async fn fork(
             .ask_all(move |it| decide(it, id))
             .await?;
         let looked = files_at(&state, &project, viewed, decision.event).await?;
-        let outside = outside(&state, &project).await?;
+        let (outside, repositories, not_held) = tokio::try_join!(
+            outside(&state, &project),
+            repositories(&state, &project),
+            not_held(&state, &project)
+        )?;
         let check = check_for(None, &project, &project, &[]);
         let check = check.map(|command| {
             let why = "It is what the files of this project call for.";
             json!({ "command": command, "why": why })
         });
-        let along = outside.along.iter().map(|path| path.display().to_string());
-        let left_out = outside
-            .left_out
-            .iter()
-            .map(|path| path.display().to_string());
-        let left_out: BTreeSet<String> = left_out.chain(looked.left_out).collect();
+        let along = names(&outside.along).take(MOST_NAMED);
+        // The recording has the files of such a repository, but not its history.
+        let histories: Vec<PathBuf> = repositories.iter().map(|it| it.join(".git")).collect();
+        let then = names(&outside.left_out).chain(names(&histories));
+        let then = then.chain(looked.left_out).collect();
+        let (not_held, no_copies) = match not_held {
+            Ok(paths) => (paths, None),
+            Err(why) => (BTreeSet::new(), Some(why)),
+        };
+        let now = names(&outside.left_out).chain(names(&not_held)).collect();
+        let (left_out, left_out_count) = first_of(&then);
+        let (left_out_now, left_out_now_count) = first_of(&now);
         let mut said = json!({
             "event": decision.event,
             "turn": decision.turn,
@@ -97,14 +107,15 @@ pub(super) async fn fork(
             "files": {
                 "is_exact": looked.gaps.is_empty(),
                 "gaps": looked.gaps,
-                "left_out": left_out.iter().take(MOST_NAMED).collect::<Vec<_>>(),
-                "left_out_count": left_out.len(),
-                "along": along.take(MOST_NAMED).collect::<Vec<_>>(),
+                "left_out": left_out,
+                "left_out_count": left_out_count,
+                "along": along.collect::<Vec<_>>(),
+                "now": { "left_out": left_out_now, "left_out_count": left_out_now_count },
             },
             "check": check,
             "at_once": AT_ONCE,
             "most": MOST,
-            "why_not": why_not(&state, &project),
+            "why_not": why_not(&state, &project).map(str::to_owned).or(no_copies),
         });
         let costs = match &decision.model {
             Some(model) => costs(&decision, model, &Price::of(&state, model).await),
@@ -116,6 +127,15 @@ pub(super) async fn fork(
         Ok((StatusCode::OK, clean(&said)?))
     };
     answered(&state, &headers, work).await
+}
+
+fn names<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> impl Iterator<Item = String> {
+    paths.into_iter().map(|path| path.display().to_string())
+}
+
+/// The first few of `names`, and how many there are.
+fn first_of(names: &BTreeSet<String>) -> (Vec<&String>, usize) {
+    (names.iter().take(MOST_NAMED).collect(), names.len())
 }
 
 #[derive(Deserialize)]
@@ -442,6 +462,7 @@ pub(super) async fn begin(
             along: Vec::new(),
             missing: Vec::new(),
             has_begun: false,
+            left_ms: None,
             branches,
             waits: None,
         };

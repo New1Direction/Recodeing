@@ -15,6 +15,7 @@
 //! | [`agent`], [`said`] | One branch at work: its folder, its chat, its agent and what that says |
 //! | [`check`] | The project's check on what a branch made |
 //! | [`strays`] | Ends what the commands of a branch left running |
+//! | [`tidy`] | Sees once a day to what nobody looks at any more |
 //! | [`numbers`] | What a branch does and has used, from the index of its chat |
 //! | [`live`] | Tells the page what is new |
 //! | [`compare`] | How the branches differ, and bringing one into the project |
@@ -26,7 +27,7 @@
 //! - An agent of a branch works without a person: it can change the files of its copy and run commands in the sandbox
 //!   without the network. What needs more is refused.
 //! - The folder of a branch whose agent is done is gone. What it made is kept until its group is deleted. The folder of one
-//!   that failed or was stopped stays as long, so that it can go on.
+//!   that failed or was stopped stays for a week, so that it can go on.
 //! - A check sees only what is kept of a branch, and not what its agent built or installed where Git ignores it.
 //! - The chats of the branches stay when a group is deleted.
 //! - Another Recodeing on the same data folder shows the group, and cannot stop it.
@@ -45,9 +46,10 @@ mod price;
 mod queue;
 mod said;
 mod strays;
+pub(super) mod tidy;
 
 use super::back::Said;
-use super::viewed::lock;
+use super::viewed::{lock, now};
 use super::{Answer, Refusal};
 use crate::changes_api::to_the_end;
 use crate::{Shared, api_authenticated, json_response, status_response};
@@ -65,7 +67,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 /// How often is looked whether everything has ended.
@@ -115,6 +117,8 @@ pub(super) struct Branches {
     news: Arc<watch::Sender<u64>>,
     is_closing: AtomicBool,
     rules: Mutex<Rules>,
+    /// When somebody last saw to all of them.
+    tidied: Mutex<Option<Instant>>,
 }
 
 /// What holds for every branch.
@@ -156,6 +160,7 @@ impl Default for Branches {
             news: Arc::new(watch::Sender::new(0)),
             is_closing: AtomicBool::new(false),
             rules: Mutex::default(),
+            tidied: Mutex::default(),
         }
     }
 }
@@ -299,6 +304,7 @@ fn left_over(state: &Shared, folder: &Path, _held: &File) -> Option<Group> {
             .iter()
             .for_each(|copy| strays::end_now(copy));
         group.interrupt(|take| cost_of(state, take));
+        group.left_ms = Some(now() / 1_000);
         if let Err(error) = file::save(folder, &group) {
             tracing::warn!(%error, "the end of a group of branches is not written down");
         }

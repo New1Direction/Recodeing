@@ -45,6 +45,50 @@ fn kind(what: &What<'_>) -> String {
     }
 }
 
+/// What `spec/recode-trace-v1.md` says is what is read here.
+#[test]
+fn the_examples_of_the_specification_can_be_read_and_it_names_every_kind() {
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/recode-trace-v1.md");
+    let spec = std::fs::read_to_string(spec).unwrap();
+    let examples = spec.split("```json\n").nth(1).unwrap();
+    let examples = examples.split("```").next().unwrap();
+    let place = place();
+    std::fs::create_dir_all(&place.folder).unwrap();
+    let first = format!("{{\"v\":\"{VERSION}\",\"take\":\"tk_1\",\"made\":1}}\n");
+    std::fs::write(place.file(), first + examples).unwrap();
+    let read = place.read();
+    assert_eq!((read.damaged, read.unknown), (0, 0));
+    assert_eq!(read.lines.len(), examples.lines().count());
+    for (line, example) in read.lines.iter().zip(examples.lines()) {
+        let said = serde_json::to_value((line.0, line.1, &line.2)).unwrap();
+        let example: serde_json::Value = serde_json::from_str(example).unwrap();
+        assert_eq!(said, example, "nothing of an example is passed over");
+    }
+    let what = include_str!("what.rs");
+    let kinds = what.split("pub enum What<'a> {").nth(1).unwrap();
+    let kinds = kinds.split("\n}").next().unwrap().lines();
+    let kinds = kinds.filter_map(|line| line.strip_prefix("    "));
+    let is_name = |line: &&str| line.starts_with(|first: char| first.is_ascii_uppercase());
+    let kinds: Vec<&str> = kinds.filter(is_name).collect();
+    assert!(kinds.len() > 20, "{kinds:?}");
+    for kind in kinds {
+        let mut name = String::new();
+        for letter in kind.chars().take_while(char::is_ascii_alphanumeric) {
+            if letter.is_ascii_uppercase() && !name.is_empty() {
+                name.push('_');
+            }
+            name.push(letter.to_ascii_lowercase());
+        }
+        let is_told = spec.lines().any(|line| {
+            let first = line
+                .strip_prefix("| ")
+                .and_then(|line| line.split('|').next());
+            first.is_some_and(|first| first.contains(&format!("`{name}`")))
+        });
+        assert!(is_told, "`{name}` is not in the specification");
+    }
+}
+
 fn token(id: &str) -> What<'_> {
     What::FirstToken { id: id.into() }
 }
@@ -317,4 +361,74 @@ fn a_file_that_is_full_says_so_once_and_grows_no_more() {
         "[1,0,\"full\"]\n",
         "one line, and nothing after it"
     );
+}
+
+/// Somebody can delete a recording between the moment another one opens it and the moment that one holds it.
+#[test]
+fn one_that_went_while_it_was_opened_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    fs::write(&path, "the old one\n").unwrap();
+    let opened = std::cell::Cell::new(0);
+    let file = alone(&path, || {
+        if opened.replace(opened.get() + 1) == 0 {
+            fs::remove_file(&path).unwrap();
+        }
+    });
+    let there = |about: fs::Metadata| std::os::unix::fs::MetadataExt::ino(&about);
+    let held = file.unwrap().metadata().unwrap();
+    assert_eq!(there(held), there(fs::metadata(&path).unwrap()));
+    assert_eq!((opened.get(), fs::read(&path).unwrap()), (2, Vec::new()));
+}
+
+#[test]
+fn a_recording_is_deleted_with_all_that_is_its_own_but_not_while_it_is_held() {
+    let place = place();
+    let names = || {
+        let names = fs::read_dir(&place.folder).unwrap();
+        let mut names: Vec<_> = names.map(|name| name.unwrap().file_name()).collect();
+        names.sort_unstable();
+        names
+    };
+    let trace = place.open().unwrap();
+    trace
+        .keep(&crate::bodies::digest(b"told"), b"told")
+        .unwrap();
+    fs::write(place.folder.join(crate::contents::FILE), "copies").unwrap();
+    fs::write(place.folder.join("tape.jsonl"), "of the conversation").unwrap();
+    let all = names();
+    assert_eq!(all.len(), 4);
+    assert!(matches!(forget(&place.folder), Err(TraceError::Busy)));
+    assert_eq!(names(), all);
+
+    trace.let_go();
+    forget(&place.folder).unwrap();
+    assert_eq!(names(), ["tape.jsonl"]);
+    assert!(!trace.take_back());
+}
+
+/// The process that deletes can be killed at any moment. The texts that an agent knows of may be gone then, so it must
+/// not go on with the recording that spoke of them.
+#[test]
+fn a_recording_of_which_a_part_is_deleted_is_not_gone_on_with() {
+    let place = place();
+    let trace = place.open().unwrap();
+    trace
+        .keep(&crate::bodies::digest(b"told"), b"told")
+        .unwrap();
+    trace.let_go();
+    // A folder where the texts are cannot be deleted like a file: as if it ended right there.
+    let texts = place.folder.join(crate::bodies::FILE);
+    fs::remove_file(&texts).unwrap();
+    fs::create_dir(&texts).unwrap();
+    assert!(matches!(forget(&place.folder), Err(TraceError::Files(_))));
+    assert!(!trace.take_back());
+    fs::remove_dir(&texts).unwrap();
+    let again = place.open().unwrap();
+    assert_eq!(
+        again.keep(&crate::bodies::digest(b"told"), b"told"),
+        Some(0)
+    );
+    drop(again);
+    assert_eq!(place.kinds(), ["open"], "it is a new one");
 }

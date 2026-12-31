@@ -30,6 +30,7 @@ use crate::folder_copies;
 use axum::http::StatusCode;
 use recode_core::paths::sensitive_project_path;
 use recode_debugger::trace::Held;
+use recode_ext::spelling::Listed;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -99,12 +100,24 @@ impl Work {
         })
     }
 
-    /// What of the changes goes into the project, and why the rest does not.
-    fn wanted(&self, asked: Option<&[PathBuf]>) -> (Changes, Left) {
+    /// What of the changes goes into the project, and why the rest does not. The two names of a file that only got another
+    /// spelling go together, whichever of them was `asked` for.
+    fn wanted(&self, project: &Path, asked: Option<&[PathBuf]>) -> (Changes, Left) {
         let asked = asked.map(|paths| paths.iter().collect::<HashSet<_>>());
+        let mut listed = Listed::of(project);
+        let files = asked.iter().flatten();
+        let files = files.filter(|path| self.all.contains_key(**path));
+        let files: HashSet<PathBuf> = files.filter_map(|path| listed.name_of(path)).collect();
+        let mut is_wanted = |path: &PathBuf| {
+            let is_asked = asked.as_ref().is_none_or(|asked| asked.contains(path));
+            is_asked
+                || listed
+                    .name_of(path)
+                    .is_some_and(|name| files.contains(&name))
+        };
         let (mut wanted, mut left) = (Changes::new(), Left::new());
         for (path, change) in &self.all {
-            if asked.as_ref().is_some_and(|asked| !asked.contains(path)) {
+            if !is_wanted(path) {
                 continue;
             }
             if sensitive_project_path(path) {
@@ -183,7 +196,7 @@ pub(crate) async fn preview(
     let looked = async {
         let store = of.store().await?;
         let work = Work::of(&store, of, n).await?;
-        let (changes, _) = work.wanted(None);
+        let (changes, _) = work.wanted(&project, None);
         let paths: Vec<PathBuf> = changes.keys().cloned().collect();
         let there = snapshot::save_only(&store, &project, &paths).await?;
         let there = entries(&store, &there.tree, &[]).await?;
@@ -193,8 +206,14 @@ pub(crate) async fn preview(
     };
     let (changes, there, back) = looked.await.map_err(cannot)?;
     let touched = touched(&project, &changes, &there);
+    let mut listed = Listed::of(&project);
+    // A file that is there by another name of the list is not there by this one.
+    let mut is_other = |path: &PathBuf| {
+        let name = listed.name_of(path);
+        name.is_some_and(|name| name != *path && changes.contains_key(&name))
+    };
     let files = changes.iter().map(|(path, change)| {
-        let state = match version_in(&there, path) {
+        let state = match version_in(&there, path).filter(|_| !is_other(path)) {
             _ if touched.contains_key(path) => "touched",
             now if now == change.new => "same",
             _ => "ready",
@@ -238,13 +257,14 @@ pub(crate) async fn bring(
     };
     let store = of.store().await.map_err(cannot)?;
     let work = Work::of(&store, of, n).await.map_err(cannot)?;
-    let (changes, mut left) = work.wanted(asked.paths.as_deref());
+    let (changes, mut left) = work.wanted(&project, asked.paths.as_deref());
     let first = work.back(&project, recorded.as_ref()).await;
     let first = first.map_err(cannot)?.into_iter().map(|file| file.path);
     let paths: Vec<PathBuf> = changes.keys().cloned().chain(first).collect();
     // Before the look that counts: an edit after this is found when the file is written.
     let before = snapshot::save(&store, &paths).await.map_err(cannot)?;
-    let there = entries(&store, &before.tree, &[]).await.map_err(cannot)?;
+    let there = snapshot::found_by(&store, &before, &paths, &[]).await;
+    let there = there.map_err(cannot)?;
 
     let mut theirs = touched(&project, &changes, &there);
     let own: BTreeSet<PathBuf> = changes.keys().cloned().collect();

@@ -12,16 +12,17 @@
 //!   ignore it, or somebody made it in between.
 //! - What a call changed in a folder that nobody could look through is not known.
 
-use super::super::snapshot::{Disk, Found, SnapshotError, There, id_of, is_same_file};
+use super::super::snapshot::{Disk, Found, SnapshotError, There, id_of};
 use super::files::{listed, trees_of};
 use super::raw::{Raw, Raws, Versions};
 use super::{Contents, GIVEN, Kind, MOST_CONVERTED, NoCopy, blocking, is_ours, is_still, open};
 use recode_core::paths::sensitive_project_path;
 use recode_debugger::index::{Later, Moment, Part};
 use recode_debugger::trace::{Held, Kept, Why};
+use recode_ext::spelling::{Listed, number};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -224,28 +225,27 @@ impl Eye {
         seen.collect()
     }
 
-    /// Where upper and lower case are not told apart, one file is found by two names. The chat left it by one of them, so
-    /// by the other, that of a file it deleted, there is none.
+    /// A disk can find one file by two spellings of its name. The chat left it by one of them, so by the other, that of a
+    /// file it deleted, there is none.
     fn second_names(&self, changes: &[Change]) -> Vec<usize> {
-        let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-        let left = changes
-            .iter()
-            .filter(|change| change.last.held != Held::Gone);
-        let left: HashMap<String, &PathBuf> = left
-            .map(|change| (lower(&change.path), &change.path))
-            .collect();
-        let is_second = |Change { path, last, .. }: &Change| {
-            last.held == Held::Gone
-                && left.get(&lower(path)).is_some_and(|other| {
-                    is_ours(path)
-                        && is_ours(other)
-                        && is_same_file(&self.project.join(other), &self.project.join(path))
-                })
-        };
+        let is_found = |path: &Path| is_ours(path) && number(&self.project.join(path)).is_some();
         let all = changes.iter().enumerate();
-        all.filter(|(_, change)| is_second(change))
-            .map(|(at, _)| at)
-            .collect()
+        let (gone, left): (Vec<_>, Vec<_>) =
+            all.partition(|(_, change)| change.last.held == Held::Gone);
+        let mut gone = gone;
+        gone.retain(|(_, change)| is_found(&change.path));
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        let mut listed = Listed::of(&self.project);
+        let left = left.iter().filter(|(_, change)| is_ours(&change.path));
+        let left = left.filter_map(|(_, change)| listed.name_of(&change.path));
+        let left: HashSet<PathBuf> = left.collect();
+        gone.retain(|(_, change)| {
+            let name = listed.name_of(&change.path);
+            name.is_some_and(|name| left.contains(&name))
+        });
+        gone.into_iter().map(|(at, _)| at).collect()
     }
 
     /// The file as it was at the moment. When a call found the same version later, that says more of it: a copy has the

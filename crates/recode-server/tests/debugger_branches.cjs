@@ -12,7 +12,7 @@ const MADE = 1_798_000_010_000;
 /** What a fork at the second request of the chat in debugger_page.cjs would be. */
 const plan = (more = {}) => ({
   event: 5, turn: 2, kind: "request", instruction: "", messages: 4, model: MODEL, effort: "high", tools: ["read_file", "write_file", "patch", "execute_command"],
-  files: { is_exact: true, gaps: [], left_out: [], left_out_count: 0, along: [] }, check: { command: "node --test", why: "There are test files here." },
+  files: { is_exact: true, gaps: [], left_out: [], left_out_count: 0, along: [], now: { left_out: [], left_out_count: 0 } }, check: { command: "node --test", why: "There are test files here." },
   at_once: 4, most: 30, has_price: true, least_micro_usd: 80_000, room_micro_usd: 200_000, why_not: null, ...more,
 });
 /** What a request there would cost with another model, which is half as much. */

@@ -748,3 +748,30 @@ async fn what_the_model_was_given_is_named_and_proved() {
     let tools = given.tools.unwrap();
     assert_eq!(tools.len(), sent.tools.len());
 }
+
+/// Once a day an agent looks how much room all recordings take. The one that it writes into stays.
+#[tokio::test]
+async fn an_agent_sees_to_the_room_that_all_recordings_take() {
+    let bench = bench(vec![MockStep::text("one"), MockStep::text("two")]);
+    let old = TakeId::new();
+    let folder = folder(&bench.store, &old).unwrap();
+    recode_debugger::trace::Trace::open(&folder, &old, &bench.root).unwrap();
+    let old = folder.join(recode_debugger::trace::FILE);
+    let (mut agent, take) = bench.agent(None).await;
+    agent.turn("one", |_| {}).await.unwrap();
+    assert!(old.exists(), "nobody said how much room there is");
+
+    let mut settings = recode_core::config::Settings::default();
+    settings.debugger.keep_gb = 0;
+    agent.keep_settings(&settings);
+    agent.turn("two", |_| {}).await.unwrap();
+    for _ in 0..500 {
+        if !old.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!old.exists());
+    let mine = recode_debugger::folder(&bench.store, &take).unwrap();
+    assert!(mine.join(recode_debugger::trace::FILE).exists());
+}

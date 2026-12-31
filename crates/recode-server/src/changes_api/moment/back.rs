@@ -13,7 +13,7 @@
 use super::super::checkpoints::{
     self, Answer, Going, WithoutATurn, carry_out, failed, files_busy, refusal,
 };
-use super::super::snapshot::{self, Disk, Found, SnapshotError, ask_project, is_same_file, names};
+use super::super::snapshot::{self, Disk, Found, SnapshotError, ask_project, names};
 use super::super::{ChangedFileView, between};
 use super::look::{Seen, State, look, not_proven};
 use super::raw::{Raw, Versions};
@@ -23,10 +23,11 @@ use axum::http::StatusCode;
 use recode_core::paths::sensitive_project_path;
 use recode_debugger::index::{Later, Moment, Part};
 use recode_debugger::trace::{Held, Why};
+use recode_ext::spelling::Listed;
 use recode_tape::redact::redact_string;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -363,8 +364,8 @@ pub(crate) async fn go_back(
     Ok(left.told(&restored, json!(checkpoint)))
 }
 
-/// Of the files that the chat changed, those that were `asked` for. Where upper and lower case are not told apart, one
-/// file can have two names there: both go together.
+/// Of the files that the chat changed, those that were `asked` for. Two spellings of a name can lead to one file: both go
+/// together.
 fn wanted(
     project: &Path,
     later: Vec<Later>,
@@ -376,15 +377,19 @@ fn wanted(
     for path in asked.iter().filter(|path| !names.contains(path.as_path())) {
         left.add(path, "This chat did not change it after this step.");
     }
-    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-    let asked: HashMap<String, &PathBuf> = asked.iter().map(|path| (lower(path), path)).collect();
+    let mut listed = Listed::of(project);
+    let files = asked.iter().filter(|path| is_ours(path));
+    let files: HashSet<PathBuf> = files.filter_map(|path| listed.name_of(path)).collect();
+    let asked: HashSet<&Path> = asked.iter().map(PathBuf::as_path).collect();
     let is_wanted = |file: &Later| {
         let path = Path::new(&file.path);
-        asked.get(&lower(path)).is_some_and(|asked| {
-            let is_other_name =
-                || is_ours(path) && is_same_file(&project.join(asked), &project.join(path));
-            *asked == path || is_other_name()
-        })
+        let mut is_other_name = || {
+            is_ours(path)
+                && listed
+                    .name_of(path)
+                    .is_some_and(|name| files.contains(&name))
+        };
+        asked.contains(path) || is_other_name()
     };
     later.into_iter().filter(is_wanted).collect()
 }

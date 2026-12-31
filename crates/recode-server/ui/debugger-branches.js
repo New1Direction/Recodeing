@@ -168,7 +168,9 @@
   /** Asks how to go on, and for the money again: what was agreed to before was for what has ended. A check costs nothing. */
   function askToGoOn(group, branch, send) {
     const which = branch ? [branch] : group.branches.filter(({ state }) => HALTED.includes(state));
-    const canGoOn = which.every(({ state }) => HALTED.includes(state));
+    const isHalted = which.every(({ state }) => HALTED.includes(state));
+    // When all are meant, one that never began does so now.
+    const canGoOn = isHalted && which.every((one) => one.is_made || one.folder || (!branch && !one.take));
     const isFree = () => how.value === "go_on" && which.every(isUnchecked);
     const isOne = which.length === 1;
     const names = branch ? `Branch ${branch.n}` : branches(which.length);
@@ -192,10 +194,15 @@
       await send({ branch: branch?.n ?? null, how: how.value, ceiling_micro_usd: limit.micro, is_agreed: true });
       return closeSheet();
     });
+    const ofTheCopies = () => {
+      if (isHalted && !canGoOn) return ` What ${isOne ? "it" : "some of them"} worked in is gone, so ${isOne ? "it" : "they"} can only begin again.`;
+      if (how.value !== "go_on") return "";
+      return isOne ? " Its copy of the project stays for a week after it ended." : " Their copies of the project stay for a week after they ended.";
+    };
     const draw = () => {
       const toCheck = group.check ? "is done but for the check, which costs nothing" : "is done, and what is still missing costs nothing";
       about.textContent = isFree() ? `${names} ${isOne ? toCheck : toCheck.replace("is done", "are done")}.`
-        : `${names} ${isOne ? "has not ended by itself" : "have not ended by themselves"}. ${spentOf(group)} are spent.`;
+        : `${names} ${isOne ? "has not ended by itself" : "have not ended by themselves"}. ${spentOf(group)} are spent.${ofTheCopies()}`;
       [spend.hidden, agreed.node.hidden] = [isFree(), isFree()];
       form.querySelector("button[type=submit]").textContent = how.value === "afresh" ? "Begin afresh" : isFree() && group.check ? "Run the check" : "Go on";
     };

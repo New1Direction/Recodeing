@@ -18,7 +18,7 @@ use crate::*;
 use recode_debugger::sort::Sort;
 use recode_debugger::trace::{Added, Cause, End, Kept, Rest, Trace, What};
 use recode_debugger::workspace::Workspace;
-use recode_debugger::{bodies, label};
+use recode_debugger::{bodies, label, room};
 use recode_llm::worst_case::{frame_token_bound, message_token_bound};
 use std::sync::atomic::AtomicBool;
 
@@ -654,6 +654,21 @@ impl Agent {
         self.is_recording = on;
         if !on {
             self.recorder = None;
+        }
+    }
+
+    /// Once a day, have all recordings take no more room than they may. Nobody waits for it: what the end of this process
+    /// cuts off is done after another turn.
+    pub(crate) fn see_to_the_room(&self) {
+        let (Some(most), Some(session)) = (self.room, &self.session) else {
+            return;
+        };
+        let folder = recode_debugger::folder(&session.store, &session.take);
+        let takes = folder.as_deref().and_then(Path::parent);
+        if let Some(takes) = takes.filter(|takes| room::is_due(takes)) {
+            let (takes, mine) = (takes.to_path_buf(), session.take.clone());
+            let look = move || room::keep_within(&takes, most, &mine);
+            let _ = std::thread::Builder::new().spawn(look);
         }
     }
 

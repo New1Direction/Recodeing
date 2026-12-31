@@ -302,10 +302,10 @@ test("when both were given the same there is nothing more to show", async () => 
   assert.doesNotMatch(said, /Instructions|Tools|Effort/);
 });
 
-test("where nobody took a request down that is said, and what is not known is not said to be the same", async () => {
+test("where there is no recording of a request that is said, and what is not known is not said to be the same", async () => {
   const page = await withGiven({ says: (n) => (n === 2 ? request(STEPS[7], { is_recorded: false, numbers: null, against: STEPS[7], difference: difference() }) : undefined) });
   await page.open();
-  assert.match(words(page.part()), /Nobody took the request of 2 Way 2 down\. Its instructions, tools and settings are not known\./);
+  assert.match(words(page.part()), /There is no recording of what 2 Way 2 was given\. Its instructions, tools and settings are not known\./);
   assert.deepEqual(page.rows()["Read"].map(words), ["9,200 tokens, 5 % of 200k", "Tokens not known"]);
 });
 

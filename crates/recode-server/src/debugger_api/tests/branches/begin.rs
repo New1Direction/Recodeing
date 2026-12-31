@@ -406,3 +406,25 @@ async fn the_home_folder_has_no_branches() {
     );
     assert_eq!(chat.marked("started"), "");
 }
+
+/// One without a repository: nobody can say which of its files are the project's.
+#[tokio::test]
+async fn a_folder_that_is_too_large_for_copies_says_so_first() {
+    let make = |project: &Path| {
+        for n in 0..=recode_ext::folder_files::MOST_FILES {
+            fs::write(project.join(format!("{n}")), "").unwrap();
+        }
+    };
+    let mut chat = Recorded::of("project", make).await;
+    let event = chat.works("c1", "printf 'more\\n' > later.txt").await;
+    let told = chat.get(&format!("/fork/{event}")).await;
+    let why = told["why_not"].as_str().unwrap();
+    assert!(
+        why.starts_with("This folder is too large for a checkpoint"),
+        "{told}"
+    );
+    assert_eq!(
+        told["files"]["now"],
+        json!({ "left_out": [], "left_out_count": 0 })
+    );
+}

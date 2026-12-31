@@ -12,6 +12,7 @@ use super::super::conflict::{changes_in, compare};
 use super::super::snapshot::{self, SnapshotError};
 use super::end::tree_with;
 use super::{Answer, Of, Side, cannot, kept};
+use recode_ext::spelling::Listed;
 use std::collections::HashSet;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -31,15 +32,22 @@ pub(crate) async fn make(of: Of<'_>, n: u32, folder: &Path) -> Result<(), Answer
         let needed: HashSet<&Path> = needed.collect();
         // These go first, because a file can be where a folder was.
         let old = changes.iter().filter(|(_, change)| change.old.is_some());
+        let about =
+            |path: &Path, error| SnapshotError::Files(format!("`{}`: {error}", path.display()));
         for (path, _) in old {
-            remove(folder, path, &needed)
-                .map_err(|error| SnapshotError::Files(format!("`{}`: {error}", path.display())))?;
+            remove(folder, path, &needed).map_err(|error| about(path, error))?;
         }
-        let tree = tree_with(&store, new).await?;
+        let tree = tree_with(&store, new.clone()).await?;
         let nothing = snapshot::save_only(&store, folder, &[]).await?;
         let there = store.aside(folder)?;
         let plan = snapshot::plan_to(&there, nothing, &tree, end.modes, &[]).await?;
-        snapshot::fill(&there, &plan).await
+        snapshot::fill(&there, &plan).await?;
+        // A folder that still had something in it kept its name, which can be another spelling of the new one.
+        let mut listed = Listed::of(folder);
+        for (path, _) in new {
+            listed.respell(path).map_err(|error| about(path, error))?;
+        }
+        Ok(())
     };
     made.await.map_err(cannot)
 }

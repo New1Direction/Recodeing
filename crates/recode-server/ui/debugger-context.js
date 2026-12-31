@@ -326,7 +326,7 @@
         if (signal.aborted) return;
         if (!isOther) drawHead(seat, request, note, said);
         rest.replaceChildren(...[
-          said.is_recorded ? null : make("p", "dbg-why", "Nobody took this request down when it was sent. It is put together from the saved chat, so its instructions, tools and settings are not known."),
+          said.is_recorded ? null : make("p", "dbg-why", "There is no recording of this request. It is put together from the saved chat, so its instructions, tools and settings are not known."),
           ...size(said),
           difference(seat, said),
           madeOf(said),

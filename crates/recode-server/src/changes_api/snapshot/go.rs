@@ -2,6 +2,7 @@
 
 use super::disk::{self, Disk};
 use super::place::{Places, is_as_known};
+use super::spelling;
 use super::store::{Contents, Store};
 use super::{Change, Plan, SnapshotError};
 use std::fmt::{Display, Formatter};
@@ -56,12 +57,17 @@ pub(in crate::changes_api) fn unchanged(store: &Store, plan: &Plan) -> Result<()
 /// which that did not work.
 pub(in crate::changes_api) async fn go(store: &Store, plan: &Plan) -> Result<(), SnapshotError> {
     let mut places = Places::new(store.project(), plan);
-    let mut done = Vec::new();
-    let Err(cause) = carry_out(store, &plan.steps, &mut places, &mut done).await else {
+    let (mut done, mut named) = (Vec::new(), Vec::new());
+    let went = carry_out(store, &plan.steps, &mut places, &mut done).await;
+    let went = went.and_then(|()| spelling::give(store.project(), &plan.names, &mut named));
+    let Err(cause) = went else {
         return Ok(());
     };
     let cause = Box::new(cause);
-    let left = put_back(store, &done, &mut places).await;
+    let mut not_named = NotBack::default();
+    spelling::give_back(store.project(), &named, &mut not_named);
+    let mut left = put_back(store, &done, &mut places).await;
+    left.0.extend(not_named.0);
     Err(match left.0.is_empty() {
         true => SnapshotError::PutBack(cause),
         false => SnapshotError::HalfWay(cause, left),

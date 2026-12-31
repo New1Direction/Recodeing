@@ -55,10 +55,18 @@ impl<'a> Places<'a> {
             return Ok(());
         };
         let place = self.project.join(path);
-        reached(Moment::Writing, path)
+        let filled = reached(Moment::Writing, path)
             .and_then(|()| self.make_folders(path))
-            .and_then(|()| put(&place, new, contents))
-            .map_err(|error| disk::about(path, &error))
+            .and_then(|()| put(&place, new, contents));
+        let filled = match filled {
+            // A tree can have two names that are one on this disk.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => match holds(&place, new) {
+                Ok(true) => Ok(()),
+                _ => Err(error),
+            },
+            filled => filled,
+        };
+        filled.map_err(|error| disk::about(path, &error))
     }
 
     /// Whether nothing else is where the file `path` or one of its folders belongs.

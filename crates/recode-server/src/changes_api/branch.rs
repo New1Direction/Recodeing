@@ -8,7 +8,7 @@
 //! | --- | --- |
 //! | [`begin`], [`lay_out`] | The tree that all branches of a group begin with, and the folder that is copied for each |
 //! | [`repository`] | Gives that folder a repository of its own |
-//! | [`outside`] | What Git ignores in the project: installed dependencies come along, the rest is named |
+//! | [`outside`] | What does not come along: only installed dependencies do, the rest is named |
 //! | [`end`](mod@end) | Keeps what a branch made |
 //! | [`made`] | Makes a folder with only that, for a check to run in |
 //! | [`compare`] | Says how two of the trees differ |
@@ -35,10 +35,10 @@ pub(crate) use bring::{Asked, bring, preview};
 pub(crate) use compare::{change, changes};
 pub(crate) use end::{End, end};
 pub(crate) use made::make;
-pub(crate) use outside::outside;
+pub(crate) use outside::{not_held, outside, repositories};
 
 use super::checkpoints::{self, Answer, failed};
-use super::moment::{self, Missing, Recorded, Was};
+use super::moment::{self, Recorded, Was};
 use super::snapshot::{self, Modes, SnapshotError, Store, ask_project, first_line};
 use crate::Shared;
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,14 @@ pub(crate) enum Begin {
     Now,
 }
 
+/// A file or folder of the project that the branches do not have.
+#[derive(Debug)]
+pub(crate) struct Behind {
+    pub path: PathBuf,
+    /// Whether the project still has it as it was.
+    pub is_there: bool,
+}
+
 /// What the commit of a tree says besides the permission bits.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Note {
@@ -112,27 +120,36 @@ fn cannot(cause: SnapshotError) -> Answer {
     failed(FAILED, &cause)
 }
 
-/// Keep the files that the branches of a new group begin with. The answer names those of which nobody has a copy.
-pub(crate) async fn begin(of: Of<'_>, from: Begin) -> Result<Vec<Missing>, Answer> {
+/// Keep the files that the branches of a new group begin with. The answer names those that they do not have.
+pub(crate) async fn begin(of: Of<'_>, from: Begin) -> Result<Vec<Behind>, Answer> {
     let began = async {
         let store = of.store().await?;
-        let (was, commit) = match from {
+        let name = of.name(Side::Start);
+        match from {
             Begin::Then(recorded) => {
                 let commit = recorded.moment.commit.clone();
-                (moment::was(&store, *recorded).await?, commit)
+                let was = moment::was(&store, *recorded).await?;
+                keep(&store, &name, &was.tree, &was.modes, commit).await?;
+                let behind = was.missing.into_iter().map(|file| Behind {
+                    path: file.path,
+                    is_there: file.is_there,
+                });
+                Ok(behind.collect())
             }
             Begin::Now => {
                 let saved = snapshot::save(&store, &[]).await?;
-                let was = Was {
-                    tree: saved.tree,
-                    modes: saved.modes,
-                    missing: Vec::new(),
-                };
-                (was, checked_out(of).await)
+                let commit = checked_out(of).await;
+                keep(&store, &name, &saved.tree, &saved.modes, commit).await?;
+                let left_out = [saved.left_out, saved.unreadable].concat();
+                let repositories = outside::inner(of.state, of.project).await?;
+                let behind = outside::named(left_out, repositories).into_iter();
+                let behind = behind.map(|path| Behind {
+                    path,
+                    is_there: true,
+                });
+                Ok(behind.collect())
             }
-        };
-        keep(&store, &of.name(Side::Start), &was.tree, &was.modes, commit).await?;
-        Ok(was.missing)
+        }
     };
     began.await.map_err(cannot)
 }

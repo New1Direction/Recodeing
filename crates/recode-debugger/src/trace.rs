@@ -24,7 +24,8 @@ mod what;
 
 pub use what::{Added, At, Cause, Change, End, Held, Kept, Rest, Text, What, Why};
 
-use crate::bodies::Bodies;
+use crate::bodies::{self, Bodies};
+use crate::contents;
 use recode_core::{Coded, TakeId};
 use serde::Deserialize;
 use std::fs::{self, File, TryLockError};
@@ -112,16 +113,7 @@ impl Trace {
     pub fn open(folder: &Path, take: &TakeId, root: &Path) -> Result<Self, TraceError> {
         private_folder(folder)?;
         let path = folder.join(FILE);
-        let mut options = File::options();
-        options.read(true).append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&path)?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(TraceError::Busy),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
+        let mut file = alone(&path, || ())?;
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
         let started_us = u64::try_from(since.map_or(0, |since| since.as_micros())).unwrap_or(0);
         let before = file.metadata()?.len();
@@ -187,13 +179,7 @@ impl Trace {
         if out.file.try_lock().is_err() {
             return false;
         }
-        let is_as_it_was = |about: fs::Metadata| {
-            #[cfg(unix)]
-            let is_there = std::os::unix::fs::MetadataExt::nlink(&about) > 0;
-            #[cfg(not(unix))]
-            let is_there = true;
-            is_there && about.len() == out.written
-        };
+        let is_as_it_was = |about: fs::Metadata| is_there(&about) && about.len() == out.written;
         out.is_held = out.file.metadata().is_ok_and(is_as_it_was);
         if !out.is_held {
             let _ = out.file.unlock();
@@ -239,6 +225,53 @@ impl Trace {
     pub fn by(&self) -> u32 {
         self.by
     }
+}
+
+/// The recording at `path`, or an empty one, held so that nobody else writes into it. `opened` is called before it is
+/// held.
+fn alone(path: &Path, opened: impl Fn()) -> Result<File, TraceError> {
+    let mut options = File::options();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    loop {
+        let file = options.open(path)?;
+        opened();
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(TraceError::Busy),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        // Who held it before may have deleted it ([`forget`]).
+        if is_there(&file.metadata()?) {
+            return Ok(file);
+        }
+    }
+}
+
+/// Whether an open file still has a name.
+fn is_there(about: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    let is_there = std::os::unix::fs::MetadataExt::nlink(about) > 0;
+    #[cfg(not(unix))]
+    let is_there = true;
+    is_there
+}
+
+/// Delete the recording in `folder`, with its texts and copies, unless somebody writes into it.
+pub fn forget(folder: &Path) -> Result<(), TraceError> {
+    let path = folder.join(FILE);
+    let held = alone(&path, || ())?;
+    // From here on nobody goes on with it, also when this process ends right now. The file itself goes last: as long as
+    // it is there and held, nobody begins another one whose texts would be deleted too.
+    held.set_len(0)?;
+    for path in [folder.join(bodies::FILE), folder.join(contents::FILE), path] {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Makes `folder` for its owner alone.

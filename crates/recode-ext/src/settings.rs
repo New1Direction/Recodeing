@@ -162,20 +162,19 @@ impl LoadedSettings {
     }
 }
 
-/// Settings a project file is never allowed to decide, because each one starts a program,
-/// chooses where the user's credentials are sent, or decides whether the agent asks first and
-/// whether its commands are confined:
+/// Settings a project file is never allowed to decide, because each one starts a program, chooses where the user's
+/// credentials are sent, decides whether the agent asks first and whether its commands are confined, or deletes something:
 ///
-/// - `routing.connections`: the address a model request goes to, the name of the variable that
-///   holds the key, and extra headers that can carry any environment variable;
+/// - `routing.connections`: the address a model request goes to, the name of the variable that holds the key, and extra
+///   headers that can carry any environment variable;
 /// - `ui.verify_command`: a shell command run after delegated work;
 /// - `ui.external_cli_worker`: another agent program started inside the project;
 /// - `ui.escalation_provider` and `ui.escalation_model`: where a retry is sent;
-/// - `gate.mode` and `booth.mode`: a cloned project could otherwise turn off the question before
-///   changes, or the sandbox, for the person who runs the agent in it;
-/// - `pedals`: programs that see and can change every tool call. They load only from outside
-///   the project, never from a folder the model can write, so trusting the file does not apply
-///   them either.
+/// - `gate.mode` and `booth.mode`: a cloned project could otherwise turn off the question before changes, or the sandbox,
+///   for the person who runs the agent in it;
+/// - `debugger`: whether conversations are recorded, and how much room the recordings of all projects may take;
+/// - `pedals`: programs that see and can change every tool call. They load only from outside the project, never from a
+///   folder the model can write, so trusting the file does not apply them either.
 pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
     &["routing", "connections"],
     &["ui", "verify_command"],
@@ -184,6 +183,7 @@ pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
     &["ui", "escalation_model"],
     &["gate", "mode"],
     &["booth", "mode"],
+    &["debugger"],
     &["pedals"],
 ];
 

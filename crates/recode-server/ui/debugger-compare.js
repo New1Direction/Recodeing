@@ -127,7 +127,7 @@
       it.changed.length && `${Words.many(it.changed.length, "message")} went to one of them in another form.`,
       other.length && `Instructions that differ: ${other.join(", ")}.`,
       names(it.tools, "changed").length && `Tools with another description: ${names(it.tools, "changed").join(", ")}.`,
-      ...pair.filter((_, which) => !said[which].is_recorded).map((one) => `Nobody took the request of ${nameOf(one)} down. Its instructions, tools and settings are not known.`),
+      ...pair.filter((_, which) => !said[which].is_recorded).map((one) => `There is no recording of what ${nameOf(one)} was given. Its instructions, tools and settings are not known.`),
     ].filter(Boolean);
     const sizes = said.map(sizeOf).map(({ tokens, share, context }) => (tokens === null ? "Tokens not known"
       : `${Words.tokens(tokens)} tokens${share === null ? "" : `, ${percent(share)} of ${Words.tokens(context)}`}`));

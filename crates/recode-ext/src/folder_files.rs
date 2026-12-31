@@ -7,7 +7,7 @@
 //!
 //! - At most [`MOST_FILES`] files and [`MOST_BYTES`] together. A folder with more has no list, and the error says which
 //!   limit it is: a copy of a part would pass for the whole.
-//! - A file over [`LARGEST_FILE`] is not on the list and does not count for the sum. Such files are counted.
+//! - A file over [`LARGEST_FILE`] is not on the list and does not count for the sum. Such files are named beside it.
 //! - A link is on the list as a link. What it leads to is not looked at.
 //! - Of a repository inside the folder the files are on the list, as they are now. Its history is not.
 
@@ -53,8 +53,8 @@ const OWN_COPIES: [&str; 2] = ["worktrees", "bakeoff"];
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FolderFiles {
     pub files: Vec<PathBuf>,
-    /// How many files are too large to be listed.
-    pub too_large: usize,
+    /// Files that are too large to be listed, in order.
+    pub too_large: Vec<PathBuf>,
     /// Folders that cannot be read.
     pub closed: Vec<PathBuf>,
 }
@@ -119,7 +119,7 @@ pub fn list(folder: &Path, home: Option<&Path>) -> Result<FolderFiles, FolderErr
                 continue;
             };
             if meta.len() > LARGEST_FILE {
-                found.too_large += 1;
+                found.too_large.push(path.to_path_buf());
                 continue;
             }
             bytes += meta.len();
@@ -135,6 +135,7 @@ pub fn list(folder: &Path, home: Option<&Path>) -> Result<FolderFiles, FolderErr
         found.files.push(path.to_path_buf());
     }
     found.files.sort();
+    found.too_large.sort();
     Ok(found)
 }
 
@@ -210,7 +211,8 @@ mod tests {
                 "src/main.rs"
             ]
         );
-        assert_eq!((found.too_large, found.closed.len()), (1, 0));
+        assert_eq!(found.too_large, [Path::new("movie.bin")]);
+        assert!(found.closed.is_empty());
     }
 
     #[test]

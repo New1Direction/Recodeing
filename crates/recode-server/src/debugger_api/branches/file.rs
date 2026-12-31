@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -59,12 +60,48 @@ pub(super) fn ids(data: &Path) -> Vec<String> {
 pub(super) fn make(folder: &Path) -> io::Result<()> {
     if let Some(all) = folder.parent() {
         private(all, true)?;
-        // What a program that was ended half way did not get to.
-        let left = fs::read_dir(all)?.flatten().map(|entry| entry.path());
-        left.filter(|path| path.to_string_lossy().contains(GONE))
-            .for_each(discard);
+        half_deleted(all).into_iter().for_each(discard);
     }
     private(folder, false)
+}
+
+/// What is in `folder` that a program which was ended half way did not get to delete.
+pub(super) fn half_deleted(folder: &Path) -> Vec<PathBuf> {
+    named(folder, |name| name.contains(GONE))
+}
+
+/// What is in the folder of a group and is only needed while that is at work.
+pub(super) fn scraps(folder: &Path) -> Vec<PathBuf> {
+    named(folder, |name| {
+        name == "start" || name.ends_with(".check") || name.contains(GONE)
+    })
+}
+
+fn named(folder: &Path, is_meant: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let there = fs::read_dir(folder).into_iter().flatten().flatten();
+    let meant = there.filter(|entry| entry.file_name().to_str().is_some_and(&is_meant));
+    meant.map(|entry| entry.path()).collect()
+}
+
+/// Whether nothing in `folder` changed after `since_ms`. Not when that cannot be seen. What is not there did not change.
+pub(super) fn is_as_it_was(folder: &Path, since_ms: u64) -> bool {
+    let looks = || -> io::Result<bool> {
+        let mut left = vec![folder.to_path_buf()];
+        while let Some(path) = left.pop() {
+            let about = fs::symlink_metadata(&path)?;
+            let changed_ms = about.ctime() * 1_000 + about.ctime_nsec() / 1_000_000;
+            if u64::try_from(changed_ms).is_ok_and(|changed_ms| changed_ms > since_ms) {
+                return Ok(false);
+            }
+            if about.is_dir() {
+                for entry in fs::read_dir(&path)? {
+                    left.push(entry?.path());
+                }
+            }
+        }
+        Ok(true)
+    };
+    !folder.exists() || looks().unwrap_or(false)
 }
 
 fn private(folder: &Path, may_be_there: bool) -> io::Result<()> {

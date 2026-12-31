@@ -506,6 +506,41 @@ async fn a_file_that_was_only_renamed_in_its_letters_is_not_lost() {
     );
 }
 
+/// Also where both names lead to one file: going back gives it the one that it had.
+#[tokio::test]
+async fn a_name_that_was_only_spelled_in_another_way_goes_back_too() {
+    let (one, two) = ("caf\u{e9}.txt", "cafe\u{301}.txt");
+    let with_git = "git init -q -b main; git add -A; git commit -qm one";
+    for (was, is) in [("a.txt", "A.txt"), (one, two), (two, one)] {
+        for repository in [with_git, ""] {
+            let make = |project: &Path| {
+                fs::write(project.join(was), "one\n").unwrap();
+                git(project, repository);
+            };
+            let mut chat = Recorded::of("project", make).await;
+            let script = format!("mv {was} x; mv x {is}; printf 'more\\n' >> {is}");
+            let event = chat.works("c1", &script).await;
+            let now = chat.copied("now");
+            // Either name stands for both.
+            let asked = [json!(null), json!([was]), json!([is])];
+            let is_one_name = chat.project.join(was).exists();
+            for (time, asked) in asked.into_iter().enumerate() {
+                if time > 0 && !is_one_name {
+                    continue;
+                }
+                let went = chat.goes_back(event, json!({ "paths": asked })).await;
+                let files = fs::read_dir(&chat.project).unwrap().flatten();
+                let names = files.map(|file| file.file_name().into_string().unwrap());
+                let names: Vec<String> = names.filter(|name| name != ".git").collect();
+                assert_eq!(names, [was], "{asked} {went}");
+                assert_eq!(chat.read(was).as_deref(), Some("one\n"), "{asked}");
+                chat.undoes(&went).await;
+                assert_same(&now, &chat.copied(&format!("undone {time}")), "undone");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn nobody_else_can_go_back() {
     let mut chat = Recorded::new().await;

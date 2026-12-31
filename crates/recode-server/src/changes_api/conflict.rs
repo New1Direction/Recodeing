@@ -4,9 +4,10 @@
 //! file that is in the project neither as it was at the start nor as the copy has it holds somebody's later work. It is
 //! not replaced or deleted unless the person said so for this very state of it.
 
-use super::snapshot::{SnapshotError, is_same_file, path_of};
+use super::snapshot::{SnapshotError, path_of};
+use recode_ext::spelling::Listed;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What Git has by one name: its kind and whether it can be run, and its content.
@@ -72,25 +73,38 @@ pub(super) fn is_left_out(path: &Path, change: &Different) -> bool {
         || versions.any(|(kind, _)| kind == "160000")
 }
 
-/// Of what the person changed, the files that are neither as before nor as they are to be.
+/// Of what the person changed, the files that are neither as before nor as they are to be. `theirs` has each file by every
+/// name of `changes` that leads to it. The answer has it once, by the name that its folder lists.
 pub(super) fn changed_too(project: &Path, changes: &Changes, theirs: Changes) -> Theirs {
-    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
-    // Where upper and lower case are not told apart, a file is there by its old and its new name.
-    let is_renamed = |path: &PathBuf| {
-        let mut others = changes.iter().filter(|(other, change)| {
-            *other != path && change.new.is_none() && !theirs.contains_key(*other)
-        });
-        others.any(|(other, _)| {
-            lower(other) == lower(path) && is_same_file(&project.join(other), &project.join(path))
-        })
+    let is_as_wanted = |(path, now): &(&PathBuf, &Different)| {
+        changes
+            .get(*path)
+            .is_some_and(|change| change.new == now.new)
     };
-    let conflicts = theirs.iter().filter(|(path, theirs)| {
-        let wanted = changes.get(*path).map(|change| &change.new);
-        wanted != Some(&theirs.new) && !is_renamed(path)
+    let conflicts = theirs.iter().filter(|one| !is_as_wanted(one));
+    let conflicts = conflicts.map(|(path, now)| (path.clone(), now.new.clone()));
+    let mut conflicts: Theirs = conflicts.collect();
+    if conflicts.is_empty() {
+        return conflicts;
+    }
+    let mut listed = Listed::of(project);
+    // The file is as before by the name that goes, so it is by the new one too.
+    let goes = changes.iter().filter(|(_, change)| change.new.is_none());
+    let as_before = goes.filter(|(path, _)| !theirs.contains_key(*path));
+    let as_before: HashSet<PathBuf> = as_before
+        .filter_map(|(path, _)| listed.name_of(path))
+        .collect();
+    let mut names: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+    for path in conflicts.keys() {
+        names.extend(listed.name_of(path).map(|name| (path.clone(), name)));
+    }
+    let own = names.iter().filter(|(path, name)| path == name);
+    let mut told: HashSet<&PathBuf> = own.map(|(_, name)| name).collect();
+    conflicts.retain(|path, _| match names.get(path) {
+        Some(name) => !as_before.contains(name) && (name == path || told.insert(name)),
+        None => true,
     });
     conflicts
-        .map(|(path, theirs)| (path.clone(), theirs.new.clone()))
-        .collect()
 }
 
 /// Names these files in these versions, so that "anyway" is not said for later ones.

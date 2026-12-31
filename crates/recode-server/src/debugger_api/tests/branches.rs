@@ -7,10 +7,13 @@ mod bring;
 mod check;
 mod compare;
 mod limit;
+mod odd;
 mod queue;
 mod routes;
 mod shapes;
+mod spelling;
 mod strays;
+mod tidy;
 
 use super::moment::assert_same;
 use super::stream::Page;
@@ -156,17 +159,31 @@ impl Recorded {
         self.data().join("branches").join(id)
     }
 
-    /// The processes of this test that `ps` knows, each with its command.
+    /// The processes of this test that `ps` knows, each with its command. A shell that is about to start a program is there
+    /// twice for a moment, and counts once.
     fn processes(&self) -> Vec<String> {
         let list = Command::new("ps")
-            .args(["-A", "-o", "pid=,stat=,command="])
+            .args(["-A", "-o", "pid=,ppid=,stat=,command="])
             .output()
             .unwrap();
         let here = self.dir.path().file_name().unwrap().to_str().unwrap();
         let list = String::from_utf8_lossy(&list.stdout).into_owned();
         let own = list.lines().filter(|line| line.contains(here));
-        let live = own.filter(|line| !line.split_whitespace().nth(1).unwrap().starts_with('Z'));
-        live.map(str::to_owned).collect()
+        let live = own.filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (pid, parent, state) = (words.next()?, words.next()?, words.next()?);
+            let command = words.collect::<Vec<_>>().join(" ");
+            (!state.starts_with('Z')).then_some((pid, parent, command))
+        });
+        let live: Vec<(&str, &str, String)> = live.collect();
+        let is_double = |parent: &str, command: &String| {
+            let mut all = live.iter();
+            all.any(|(pid, _, other)| *pid == parent && other == command)
+        };
+        let each = live.iter();
+        let each = each.filter(|(_, parent, command)| !is_double(parent, command));
+        each.map(|(pid, _, command)| format!("{pid} {command}"))
+            .collect()
     }
 
     /// How many agents `ps` knows.

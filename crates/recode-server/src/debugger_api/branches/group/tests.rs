@@ -23,6 +23,7 @@ fn group(ceiling_micro_usd: u64, count: u32) -> Group {
         along: Vec::new(),
         missing: Vec::new(),
         has_begun: false,
+        left_ms: None,
         branches: (1..=count).map(branch).collect(),
         waits: None,
     }

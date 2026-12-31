@@ -228,6 +228,30 @@ test("a stopped branch goes on or begins afresh, and only when what it may cost 
   assert.deepEqual(page.made.sent.at(-1), ["POST /again", "br_1", { branch: 2, how: "afresh", ceiling_micro_usd: 500_000, is_agreed: true }]);
 });
 
+test("one whose copy of the project is gone can only begin again", async () => {
+  const halted = (n, more) => branch(n, { state: "stopped", verdict: null, files: files(), ...more });
+  const page = await opened([group([halted(1), halted(2, { folder: null })], { state: "stopped" })]);
+  page.rows().at(-1).querySelector("button").click();
+  await page.pass(200);
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /Branch 2 has not ended by itself\..* What it worked in is gone, so it can only begin again\./);
+  assert.equal(page.sheet().querySelector("select"), null);
+  await page.tick(page.sheet());
+  await page.inSheet("Begin afresh");
+  assert.deepEqual(page.made.sent, [["POST /again", "br_1", { branch: 2, how: "afresh", ceiling_micro_usd: 500_000, is_agreed: true }]]);
+});
+
+test("those that can go on say how long, and one that never began is no reason to begin all again", async () => {
+  const halted = branch(1, { state: "stopped", verdict: null, files: files() });
+  const page = await opened([group([halted, waiting(2, { state: "interrupted" })], { state: "interrupted" })]);
+  await page.press("Go on…");
+  assert.match(words(page.sheet()), /Their copies of the project stay for a week after they ended\./);
+  const how = page.sheet().querySelector("select");
+  assert.equal(how.value, "go_on");
+  await page.choose(how, "afresh");
+  assert.doesNotMatch(words(page.sheet()), /for a week/);
+});
+
 /** Its agent is done, and somebody stopped the check. */
 const unchecked = (n, more) => branch(n, { state: "stopped", verdict: null, files: files(), is_made: true, ...more });
 

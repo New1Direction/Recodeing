@@ -491,6 +491,18 @@ fn a_project_cannot_set_the_gate_or_booth_mode_even_when_trusted_or_stricter() {
 }
 
 #[test]
+fn a_project_says_nothing_about_recordings() {
+    let fixture = Fixture::new();
+    fixture.user(&json!({"debugger": {"record": false}}));
+    fixture.project(&json!({"debugger": {"record": true, "keep_gb": 0}}));
+    for applied in [fixture.untrusted(), fixture.trusted()] {
+        let debugger = applied.settings.debugger;
+        assert_eq!((debugger.record, debugger.keep_gb), (false, 5));
+        assert_eq!(applied.user_only, ["debugger"]);
+    }
+}
+
+#[test]
 fn a_projects_mcp_servers_never_reach_the_applied_settings() {
     let fx = Fixture::new();
     fx.user(&json!({"mcp": {"servers": {"mine": {"command": "my-server"}}}}));

@@ -412,6 +412,7 @@ impl Agent {
         if let Some(recorder) = &mut self.recorder {
             recorder.turn_ended(&outcome);
         }
+        self.see_to_the_room();
         let last_context = match (result, end) {
             (Ok(ctx), Ok(())) => ctx,
             (Err(err), Ok(())) => {

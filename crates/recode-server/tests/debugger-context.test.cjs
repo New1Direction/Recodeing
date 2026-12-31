@@ -73,7 +73,7 @@ test("what the provider did not report is not known", async () => {
 
 test("a request that was put together afterwards says so, and what it cannot know", async () => {
   const page = await openAt(second.id, { say: (one) => request(one, { is_recorded: false, instructions: null, tools: null, settings: null }) });
-  assert.match(page.said(), /Nobody took this request down when it was sent\. It is put together from the saved chat, so its instructions, tools and settings are not known\./);
+  assert.match(page.said(), /There is no recording of this request\. It is put together from the saved chat, so its instructions, tools and settings are not known\./);
   assert.doesNotMatch(page.said(), /Settings/);
 });
 
