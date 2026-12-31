@@ -3895,7 +3895,7 @@
         "crates/recode/src/permissions_tests.rs",
         "crates/recode/tests/gate_dev_cli.rs",
         "crates/recode-gate/tests/home_folder.rs",
-        "crates/recode-tools/tests/home_folder.rs"
+        "crates/recode/tests/home_folder.rs"
       ],
       "depends_on": [
         "settings-layers"
