@@ -238,7 +238,7 @@ fn map_reasoning_effort(effort: Effort) -> &'static str {
         Effort::Minimal => "minimal",
         Effort::Low => "low",
         Effort::Medium => "medium",
-        Effort::High | Effort::Xhigh | Effort::Max => "high",
+        Effort::High | Effort::Xhigh | Effort::Max | Effort::Persistent => "high",
     }
 }
 

@@ -22,5 +22,6 @@ mod not_text;
 mod offered_models;
 mod openai_chat;
 mod openai_responses;
+mod persistent;
 mod plan_lists;
 mod shared_rules;

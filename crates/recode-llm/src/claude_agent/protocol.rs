@@ -66,7 +66,7 @@ pub fn effort_str(effort: Effort) -> Option<&'static str> {
         Effort::Medium => Some("medium"),
         Effort::High => Some("high"),
         Effort::Xhigh => Some("xhigh"),
-        Effort::Max => Some("max"),
+        Effort::Max | Effort::Persistent => Some("max"),
     }
 }
 

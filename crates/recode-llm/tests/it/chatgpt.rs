@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 const REDIRECT: &str = "http://127.0.0.1:1455/auth/callback";
 
-fn auth_at(fake: &FakeOpenAi, dir: &TempDir) -> ChatGptAuth {
+pub(crate) fn auth_at(fake: &FakeOpenAi, dir: &TempDir) -> ChatGptAuth {
     ChatGptAuth::new(
         fake.endpoints(),
         dir.path().join("data").join("chatgpt-auth.json"),
@@ -39,7 +39,7 @@ fn callback(location: &str) -> CallbackParams {
     }
 }
 
-async fn sign_in(fake: &FakeOpenAi, auth: &ChatGptAuth) -> Result<(), ChatGptError> {
+pub(crate) async fn sign_in(fake: &FakeOpenAi, auth: &ChatGptAuth) -> Result<(), ChatGptError> {
     let (attempt, url) = auth.begin_sign_in(REDIRECT).await?;
     let location = follow_authorize(&url).await;
     auth.complete_sign_in(&attempt, &callback(&location))

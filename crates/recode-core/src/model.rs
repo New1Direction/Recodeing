@@ -173,6 +173,11 @@ pub enum StopReason {
     Other { name: String },
 }
 
+impl StopReason {
+    /// The name in [`StopReason::Other`] of a reply in persistent mode that ended because its time was over.
+    pub const OUT_OF_TIME: &str = "reasoning_deadline_exceeded";
+}
+
 /// Tools the provider runs on its own servers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
@@ -182,6 +187,11 @@ pub enum ServerTool {
         max_uses: Option<u32>,
     },
     WebFetch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_uses: Option<u32>,
+    },
+    /// Tells the model the time. [`Effort::Persistent`] needs it.
+    Clock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_uses: Option<u32>,
     },

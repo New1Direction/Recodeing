@@ -88,6 +88,9 @@ pub enum Effort {
     High,
     Xhigh,
     Max,
+    /// Not a level but a mode: the model decides itself how long it works, for up to 24 hours. Nothing takes its place
+    /// for a model that does not have it.
+    Persistent,
 }
 
 impl Effort {
@@ -100,6 +103,7 @@ impl Effort {
             Effort::High => "high",
             Effort::Xhigh => "xhigh",
             Effort::Max => "max",
+            Effort::Persistent => "persistent",
         }
     }
 
@@ -112,6 +116,7 @@ impl Effort {
             "high" => Some(Effort::High),
             "xhigh" => Some(Effort::Xhigh),
             "max" => Some(Effort::Max),
+            "persistent" => Some(Effort::Persistent),
             _ => None,
         }
     }
@@ -195,6 +200,15 @@ mod tests {
             serde_json::to_string(&Gain::Overdrive).unwrap(),
             "\"overdrive\""
         );
+    }
+
+    #[test]
+    fn persistent_is_above_the_levels_and_has_a_name() {
+        assert!(Effort::Max < Effort::Persistent);
+        assert_eq!(Effort::Persistent.as_str(), "persistent");
+        assert_eq!(Effort::parse(" Persistent"), Some(Effort::Persistent));
+        let written = serde_json::to_string(&Effort::Persistent).unwrap();
+        assert_eq!(written, "\"persistent\"");
     }
 
     #[test]

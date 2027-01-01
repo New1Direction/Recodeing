@@ -183,7 +183,7 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
             Effort::Low => "LOW",
             Effort::Medium => "MEDIUM",
             Effort::High => "HIGH",
-            Effort::Xhigh | Effort::Max => "XHIGH",
+            Effort::Xhigh | Effort::Max | Effort::Persistent => "XHIGH",
         };
         thinking_config.insert("thinkingLevel".into(), json!(level));
     }

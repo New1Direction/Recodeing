@@ -10,6 +10,8 @@
 //! - That they refuse it comes from reports of people who use them, not from their documentation. It was not tried with a
 //!   real provider.
 //! - Reasoning that text or a call follows goes back as it is.
+//! - In persistent mode OpenAI tells the model the time in between. That is no answer either, so what was told it after
+//!   the reasoning that is left out is left out too.
 
 use recode_core::Message;
 use serde_json::Value;
@@ -28,8 +30,11 @@ pub(crate) fn finished_part(
         let kind = item["type"].as_str();
         matches!(kind, Some("thinking" | "redacted_thinking" | "reasoning"))
     };
-    while !is_last && items.last().is_some_and(is_reasoning) {
-        items.pop();
+    let is_answer = |item: &Value| !is_reasoning(item) && item["type"] != "current_time_reminder";
+    let answered = items.iter().rposition(is_answer).map_or(0, |last| last + 1);
+    let unanswered = items[answered..].iter().position(is_reasoning);
+    if let Some(at) = unanswered.filter(|_| !is_last) {
+        items.truncate(answered + at);
     }
     items
 }

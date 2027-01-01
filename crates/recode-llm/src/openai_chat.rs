@@ -10,7 +10,9 @@ use crate::caps;
 use crate::conn::ConnectionSpec;
 use crate::http::{HttpOptions, Transport};
 use async_trait::async_trait;
-use recode_core::{CancellationToken, EventStream, LlmError, ModelCaps, ModelRequest, Provider};
+use recode_core::{
+    CancellationToken, Effort, EventStream, LlmError, ModelCaps, ModelRequest, Provider,
+};
 
 /// The wire family name.
 pub const FAMILY: &str = "openai-chat";
@@ -51,7 +53,10 @@ impl Provider for OpenAiChatProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
-        self.spec.completed(model, caps::caps(model))
+        let mut caps = self.spec.completed(model, caps::caps(model));
+        // Only the Responses API has it.
+        caps.efforts.retain(|effort| *effort != Effort::Persistent);
+        caps
     }
 
     async fn stream(

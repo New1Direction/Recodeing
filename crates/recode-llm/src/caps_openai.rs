@@ -18,6 +18,15 @@ const LOW_TO_MAX: &[Effort] = &[
     Effort::Xhigh,
     Effort::Max,
 ];
+/// With the mode that decides itself how long the model works.
+const LOW_TO_PERSISTENT: &[Effort] = &[
+    Effort::Low,
+    Effort::Medium,
+    Effort::High,
+    Effort::Xhigh,
+    Effort::Max,
+    Effort::Persistent,
+];
 const NONE_TO_MAX: &[Effort] = &[
     Effort::None,
     Effort::Low,
@@ -128,7 +137,7 @@ const fn image(id: &'static str) -> ModelInfo {
 pub const MODELS: &[ModelInfo] = &[
     long(
         "gpt-6.3-astra",
-        LOW_TO_MAX,
+        LOW_TO_PERSISTENT,
         price(8_000_000, 40_000_000, 400_000, 10_000_000),
     ),
     long(
