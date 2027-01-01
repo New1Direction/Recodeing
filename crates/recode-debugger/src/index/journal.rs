@@ -371,7 +371,10 @@ impl Writer<'_> {
         let state = match call.state {
             ModelCallState::Sent => State::Open,
             ModelCallState::Completed => State::Done,
-            ModelCallState::Failed => State::Failed,
+            ModelCallState::Failed => {
+                let code = call.error.as_ref().map_or("", |error| &error.code);
+                super::lines::state_of_failed(code)
+            }
             ModelCallState::Lost => State::Unknown,
         };
         // When a request was lost was only seen at the next start.

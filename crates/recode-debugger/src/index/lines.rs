@@ -40,6 +40,15 @@ pub(super) fn call_in(id: &str, by: u32) -> (&str, &str) {
     (run, call)
 }
 
+/// How a request without an answer ended, by the code of why. One that was cut because the person stopped the agent, or
+/// because its helper was called off, did not fail.
+pub(super) fn state_of_failed(code: &str) -> State {
+    match code {
+        "cancelled" => State::Stopped,
+        _ => State::Failed,
+    }
+}
+
 impl Writer<'_> {
     /// Take in what is new in the recording at `path` and in the journal.
     pub fn read_on(&mut self, path: &Path) -> Result<Changed> {
@@ -191,7 +200,7 @@ impl Writer<'_> {
                 }
             }
             What::RequestFailed { id, code, cost } => {
-                if let Some(event) = self.end(&id, at, State::Failed)? {
+                if let Some(event) = self.end(&id, at, state_of_failed(&code))? {
                     self.request_failed(event, &code, None, cost)?;
                 }
             }
@@ -618,6 +627,10 @@ impl Writer<'_> {
         self.db
             .prepare_cached("UPDATE requests SET code = ?2, cost = ?3 WHERE event = ?1")?
             .execute(params![event, code, cost])?;
+        // Of one that was stopped, its state says all there is to say.
+        if state_of_failed(code) == State::Stopped {
+            return Ok(());
+        }
         self.named(event, said.unwrap_or(code))
     }
 

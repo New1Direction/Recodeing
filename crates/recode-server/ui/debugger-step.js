@@ -128,7 +128,7 @@
       const code = reason ?? call?.code ?? request?.code;
       // What a request failed with stands in its line.
       if (!code || event.state === "done" || (event.kind === "request" && code === event.label)) return null;
-      const said = { exit_1: "It ended with exit code 1.", changed_since_read: "The file was changed after the agent had read it, so the edit was refused.", not_read: "The agent had not read the file yet, so the edit was refused." }[code];
+      const said = { exit_1: "It ended with exit code 1.", cancelled: "It was stopped before it was done.", changed_since_read: "The file was changed after the agent had read it, so the edit was refused.", not_read: "The agent had not read the file yet, so the edit was refused." }[code];
       return make("p", `dbg-why is-${event.state}`, said ?? code.replaceAll("_", " "));
     }
 

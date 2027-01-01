@@ -181,6 +181,59 @@ fn what_never_ended_and_what_was_cut_off_is_told() {
     );
 }
 
+/// Whoever stops the agent knows why its request ended: nothing was wrong with it.
+#[test]
+fn a_request_that_was_stopped_with_the_turn_is_no_failure() {
+    let mut chat = chat();
+    begins(&mut chat);
+    let cut = What::RequestFailed {
+        id: "rn_1.2".into(),
+        code: "cancelled".into(),
+        cost: None,
+    };
+    chat.at(2.0, 0, request("rn_1.2", "rn_1", 2, 1, &[]))
+        .at(3.0, 0, cut)
+        .at(3.0, 0, over("rn_1", End::Stopped));
+    chat.save();
+    let mut index = chat.index();
+    assert_eq!(
+        told(&mut index),
+        [(Wrong::Interrupted, "rn_1".into(), 1)],
+        "one press of a button is one thing that happened"
+    );
+    let events = all(&index);
+    let last = events.iter().rfind(|event| event.kind == Kind::Request);
+    let last = last.unwrap();
+    assert_eq!((last.state, last.label.as_str()), (State::Stopped, ""));
+}
+
+/// The same when only the journal tells of it, and it does not call it a failure later either.
+#[test]
+fn a_stopped_request_is_no_failure_in_the_journal_either() {
+    let chat = chat();
+    let run = RunId::new();
+    chat.store.start_run(&chat.take, &run).unwrap();
+    let start = ModelCallStart {
+        channel: Channel::Main,
+        model: model(),
+        request_hash: "h".into(),
+    };
+    let call = chat.store.model_call_sent(&run, &start).unwrap();
+    let failure = recode_store::ModelCallFailure {
+        code: "cancelled".into(),
+        message: "model request failed".into(),
+        retryable: false,
+        cost_micro_usd: None,
+    };
+    chat.store.model_call_failed(call, &failure).unwrap();
+    let stop = StopReason::Cancelled;
+    let end = RunOutcome::Finished { stop };
+    chat.store.end_run(&run, &end).unwrap();
+    let mut index = chat.index();
+    let wrong: Vec<_> = findings(&mut index).iter().map(|one| one.wrong).collect();
+    assert_eq!(wrong, [Wrong::Interrupted]);
+}
+
 #[test]
 fn a_request_that_waits_and_waits_is_stalled() {
     let mut chat = chat();
