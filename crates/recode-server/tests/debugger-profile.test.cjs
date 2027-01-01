@@ -39,8 +39,13 @@ test("a sum says what it leaves out", async () => {
   assert.equal(facts(page).Cost, "$0.0296 or more");
   assert.equal(facts(page).Wrote, "250 tokens or more");
   assert.match(page.said(), /1 of the 3 requests has no known cost\. 2 of the 3 requests did not say how many tokens they used\. The sums are without them\./);
-  const none = await openProfile({ totals: { ...totals, cache_read: 0, without_tokens: 1 } });
-  assert.equal(facts(none)["Read from the cache"], "0 tokens", "nothing or more says nothing");
+  const all = await openProfile({ totals: { ...totals, cache_read: 0, cost: 0 } });
+  assert.deepEqual([facts(all)["Read from the cache"], facts(all).Cost], ["0 tokens", "$0.0000"]);
+  // One request was refused and cost nothing. What the other two cost is not known, and neither is the sum.
+  const refused = share("Claude Sonnet 5.6", { count: 3, cost: 0, without_cost: 2 });
+  const none = await openProfile({ totals: { ...totals, cache_read: 0, without_tokens: 1, cost: 0, without_cost: 2 }, models: [refused] });
+  assert.deepEqual([facts(none)["Read from the cache"], facts(none).Cost], ["not known", "not known"]);
+  assert.equal(table(none, "Models")[1].at(-1), "not known");
   const nothing = await openProfile({ totals: { ...totals, cost: null, input: null, output: null, cache_read: null, without_cost: 3, without_tokens: 3 } });
   assert.equal(facts(nothing).Cost, "not known");
   assert.equal(facts(nothing)["Read, new"], "not known");
