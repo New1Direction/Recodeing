@@ -1,8 +1,8 @@
 # Releasing, and signing the Mac app
 
-A tag like `v1.6.0` releases Recodeing (`.github/workflows/release.yml`). A release has 14 files:
-`recode` for two Macs and two Linux machines, the Mac app for both Macs, a `.sha256` for each of
-those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build provenance.
+A tag like `v1.6.0` releases Recodeing (`.github/workflows/release.yml`). A release has 20 files.
+There are four command archives, two Mac app archives, two disk images, one VSIX, a `.sha256`
+for each, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build provenance.
 `install.sh` and the npm package download them and check each one against its `.sha256`.
 
 ## Cutting a release
@@ -15,7 +15,8 @@ those six, `SHA256SUMS`, and `recode-provenance.sigstore.json`, the signed build
    check, which runs on pull requests, so a direct push to main is refused.
 4. Tag the merge on main: `git fetch origin && git tag -a v1.6.0 -m "Recodeing v1.6.0" origin/main`,
    then `git push origin v1.6.0`.
-5. The Release workflow takes about 20 minutes, longer when GitHub is short of Mac runners. Until it finishes there is no new release, so
+5. The Release workflow can reuse the checked main build. A cold build still depends on
+   Mac runner availability and compile time. Until publication,
    `install.sh` keeps installing the previous one. The notes are the CHANGELOG section and the
    install lines; edit them on GitHub to say more.
 6. Copy the four `sha256` lines of `packaging/homebrew/recode.rb` from the release's `SHA256SUMS`,
@@ -32,7 +33,7 @@ Before it publishes anything, a release checks that:
 - every place that writes the version agrees with `Cargo.toml`, and `CHANGELOG.md` has a
   section for it with something in it;
 - the tag is `v` and that version, and the tagged commit is on main;
-- all six builds passed, and each archive matches its `.sha256`.
+- all four target builds passed and each of the nine packages matches its `.sha256`.
 
 If any check fails, nothing is published. Re-running the failed jobs within 7 days carries on
 from there (the built files are kept that long); after that, re-run the whole workflow. A
@@ -51,15 +52,35 @@ release.
 ## Dry runs
 
 Every run that is not a tag is a dry run. It builds both Macs and both Linux machines, signs and
-notarizes when the Apple secrets are set, checks all 12 files, and writes `SHA256SUMS` and the
+notarizes when the Apple secrets are set, checks all 18 files, and writes `SHA256SUMS` and the
 notes. It signs no provenance and creates no release. Dry runs start:
 
-- on a push to main that changes a release file: the workflow, `packaging/macos/`, the Mac
-  scripts, or `scripts/version.cjs`;
-- on a pull request that changes one;
+- on a push to main that changes `Cargo.lock`, the workflow, `packaging/macos/`, the Mac
+  scripts, `scripts/release_source.py` or `scripts/version.cjs`,
+- on a pull request that changes one of those release files other than `Cargo.lock`,
 - by hand: Actions > Release > Run workflow, or `gh workflow run release.yml --ref main`.
 
 The built files stay on the run's page for 7 days.
+
+## Reusing a checked main build
+
+Tag the release commit as usual. After checking the tag, version, notes and main history,
+`plan` looks for the same workflow on a push to this repository's `main` at the exact commit.
+If the build is still running, the tag waits for it on one Linux runner. The job summary
+records the decision and, for a match, the source run and artifact IDs.
+
+Only a successful first attempt with both Mac targets marked ad hoc can supply
+`release-files`. The tag downloads that single artifact by ID and checks its digest.
+It checks all nine packages again, tries the Homebrew stamp and compares the regenerated
+manifest and notes byte for byte. The publishing job gets only the checked copy from its
+own run. It still signs the provenance on the tag.
+
+**Limits.** A pull request, a manual run and a different commit never supply a release.
+Missing, expired or cancelled builds and runs with multiple attempts get fresh builds.
+Any configured Apple signing setting also requires fresh builds so the Mac steps check
+the current credentials. An API error, failed main build, wait over 55 minutes or mismatched
+artifact stops the tag. Inspect the source run before retrying. Reuse saves duplicate
+compilation. A tag pushed immediately after the merge still waits for the first build.
 
 ## Timing a candidate before a tag
 
@@ -90,7 +111,7 @@ latency. It never updates the budgets. CI still runs `bench/budgets.py` and the 
 `SHA256SUMS` catches a damaged download. It does not show where a file came from: anyone able to
 replace a file in the release could replace its checksum too. The provenance does. GitHub signs
 it with a short-lived Sigstore certificate issued to this repository's release workflow, and it
-names the commit and the run that built each archive:
+names the commit and the release run that verified and published the files:
 
 ```sh
 gh attestation verify recode-aarch64-apple-darwin.tar.gz --repo New1Direction/Recodeing \
