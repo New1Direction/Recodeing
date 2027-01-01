@@ -376,6 +376,49 @@ async fn an_error_after_the_reply_began_is_a_stream_error_of_unknown_cost() {
     }
 }
 
+/// What the terminal does: the same provider is asked again, and its program may be gone.
+#[tokio::test]
+async fn the_request_after_an_answer_that_broke_off_gives_a_fresh_program_the_whole_conversation() {
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some("overloaded_after_text".into()),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let mut messages = vec![Message::user("Explain the limiter")];
+    let ask = |messages: &[Message]| {
+        let request = ModelRequest::simple("sonnet", Channel::Main, "sys", messages.to_vec());
+        provider.stream(request, CancellationToken::new())
+    };
+    let broken = recode_llm::drain(ask(&messages).await.unwrap()).await;
+    assert!(matches!(broken, Err(LlmError::Stream { .. })), "{broken:?}");
+    fake.set_scenario(FakeScenario {
+        reply_text: "Here again.".into(),
+        ..FakeScenario::default()
+    });
+    messages.push(Message::assistant(vec![Block::text("PARTIAL-REPLY")]));
+    messages.push(Message::user("Go on"));
+
+    let next = recode_llm::drain(ask(&messages).await.unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(next.message.text(), "Here again.");
+    let runs = fake.recorded_runs();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the program that broke off is not asked again"
+    );
+    let given = runs
+        .iter()
+        .map(|run| serde_json::to_string(&run.stdin_messages).unwrap());
+    let given: Vec<String> = given.filter(|given| given.contains("Go on")).collect();
+    assert_eq!(given.len(), 1, "sent once: {given:?}");
+    for known in ["Explain the limiter", "PARTIAL-REPLY"] {
+        assert!(given[0].contains(known), "{known}: {}", given[0]);
+    }
+}
+
 /// The model's safeguards declining a request is a refusal the agent can act on, not a broken
 /// stream: Claude Code's `stop_reason: "refusal"` line decides it, whatever `result` says.
 #[tokio::test]

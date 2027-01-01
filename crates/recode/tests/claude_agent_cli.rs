@@ -65,6 +65,52 @@ async fn text_turn_runs_through_fake_claude_and_prints_reply() {
     );
 }
 
+/// What the app does: the program ends with the answer that broke off, and is started again with the next message.
+#[tokio::test]
+async fn a_chat_goes_on_after_claude_broke_off_an_answer() {
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some("overloaded_after_text".into()),
+        ..FakeScenario::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let say = |more: &[&str], text: &str| {
+        let mut recode = command(dir.path(), &project);
+        recode.env("RECODE_CLAUDE_PATH", fake.path());
+        recode.args(["--provider", "claude-agent", "--model", "sonnet"]);
+        recode.args(["--stream-json", "--partial-messages"]);
+        recode.args(more).args(["-x", text]).output()
+    };
+
+    let broken = say(&[], "Explain the limiter").await.unwrap();
+    assert!(!broken.status.success());
+    let lines = String::from_utf8(broken.stdout).unwrap();
+    let mut lines = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap());
+    let take =
+        lines.find_map(|line: serde_json::Value| Some(line["session_id"].as_str()?.to_owned()));
+    fake.set_scenario(FakeScenario {
+        reply_text: "Here again.".into(),
+        ..FakeScenario::default()
+    });
+    let next = say(&["--resume", &take.unwrap()], "Go on").await.unwrap();
+
+    let stderr = String::from_utf8_lossy(&next.stderr);
+    assert!(next.status.success(), "{stderr}");
+    assert!(String::from_utf8_lossy(&next.stdout).contains("Here again."));
+    let runs = fake.recorded_runs();
+    let given = runs
+        .iter()
+        .map(|run| serde_json::to_string(&run.stdin_messages).unwrap());
+    let given: Vec<String> = given.filter(|given| given.contains("Go on")).collect();
+    assert_eq!(given.len(), 1, "sent once: {given:?}");
+    for known in ["Explain the limiter", "PARTIAL-REPLY"] {
+        assert!(given[0].contains(known), "{known}: {}", given[0]);
+    }
+}
+
 #[tokio::test]
 async fn full_auto_uses_one_prefix_and_prices_both_write_lifetimes_across_a_tool_call() {
     let fake = FakeClaude::new(FakeScenario {

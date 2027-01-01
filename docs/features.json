@@ -1900,6 +1900,7 @@
         "crates/recode-agent/tests/recording/broke_off.rs",
         "crates/recode-llm/tests/it/cut_reply.rs",
         "crates/recode/tests/failed_turn_cli.rs",
+        "crates/recode/tests/claude_agent_cli.rs",
         "crates/recode-server/tests/open-chats.test.cjs"
       ],
       "depends_on": [
