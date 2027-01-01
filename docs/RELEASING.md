@@ -102,6 +102,17 @@ directories, one at a time. Each directory goes away after its measurement. The 
 one JSON object per binary to stdout. `over_budget` lists the checks above their limits.
 An empty list means none exceeded a limit. A null value means this platform has no budget.
 
+For 1.38.0 we measured one clean build per profile on the same x86-64 Linux host with
+Rust 1.99.0 and eight Cargo jobs. Only the shipping profile stayed within all the limits
+in [budgets.json](../bench/budgets.json). The size limit including headroom was 54.10 MB.
+
+| LTO | Codegen units | Build time | Binary size | Peak memory per turn | Over budget |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Fat | 1 | 351.49 s | 53.08 MB | 28.68 MiB | None |
+| Thin | 1 | 222.39 s | 61.63 MB | 29.78 MiB | Size |
+| Fat | 8 | 343.46 s | 58.45 MB | 31.05 MiB | Size |
+| Thin | 8 | 164.47 s | 73.69 MB | 34.20 MiB | Size and memory |
+
 **Limits.** Compare results on the same host and compiler. This measures native compilation
 and a short scripted turn. It excludes the runner queue, signing, packaging and real model
 latency. It never updates the budgets. CI still runs `bench/budgets.py` and the upgrade tests.
