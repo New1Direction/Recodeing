@@ -1209,7 +1209,9 @@ describe('F10: Automatic Context Compaction', () => {
     assert.equal(server.requests.length, 1, 'Compaction asks no model');
   });
 
-  test('F10.3: turn after auto-compaction receives compacted summary instead of compacted old messages', async (t) => {
+  test('F10.3: turn after auto-compaction receives the summary and the last answer word for word, and no older message', async (t) => {
+    // Longer than what the card quotes of an answer, so that only the whole one can match.
+    const lastAnswer = `LAST_REPLY_103 ${'The third point is the one to go on with. '.repeat(20)}END_OF_LAST_REPLY_103`;
     let turnCount = 0;
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
       t,
@@ -1217,8 +1219,11 @@ describe('F10: Automatic Context Compaction', () => {
       () => {
         turnCount += 1;
         if (turnCount === 1) {
+          return { text: 'OLDER_REPLY_103', usage: { input_tokens: 150, output_tokens: 10 } };
+        }
+        if (turnCount === 2) {
           return {
-            text: 'OLD_REPLY_103',
+            text: lastAnswer,
             usage: { input_tokens: 650_000, output_tokens: 40 },
             finalUsage: { output_tokens: 40 },
           };
@@ -1240,27 +1245,38 @@ describe('F10: Automatic Context Compaction', () => {
 
     client.sendUser('UNIQUE_OLD_USER_TURN_103');
     await client.waitForInit(10_000);
-    await client.waitForSubtype('bounce', 15_000);
-    await client.waitForIdle(10_000);
+    const firstIdle = await client.waitForIdle(10_000);
 
-    client.sendUser('FRESH_TURN_2_103');
+    client.sendUser('SECOND_OLD_USER_TURN_103');
+    await client.waitForSubtype('bounce', 15_000);
+    await client.waitForIdle({ timeoutMs: 10_000, fromIndex: firstIdle.index + 1 });
+
+    client.sendUser('FRESH_TURN_3_103');
     client.sendShutdownAfterTurn();
     const result = await client.waitForResult(15_000);
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
-    assert.equal(server.requests.length, 2, 'Compaction asks no model');
-    const lastMessages = server.requests[1].body.messages;
+    assert.equal(server.requests.length, 3, 'Compaction asks no model');
+    const textsOf = (m) => (typeof m.content === 'string' ? [m.content] : m.content.map((b) => b.text || ''));
+    const beforeMessages = server.requests[1].body.messages;
+    assert.deepEqual(
+      beforeMessages.filter((m) => m.role === 'assistant').flatMap(textsOf),
+      ['OLDER_REPLY_103'],
+      'The older answer was in the conversation before the compaction',
+    );
+    const lastMessages = server.requests[2].body.messages;
     const lastReqText = JSON.stringify(lastMessages);
     assert.match(lastReqText, COMPACTED_CONTEXT);
-    assert.match(lastReqText, /FRESH_TURN_2_103/);
-    // The card quotes the old prompt; the old messages themselves are gone.
-    assert.match(lastReqText, /Verbatim User Prompts[^"]*UNIQUE_OLD_USER_TURN_103/);
-    assert.equal(lastMessages.some((m) => m.role === 'assistant'), false);
-    const plainTexts = lastMessages.flatMap((m) =>
-      typeof m.content === 'string' ? [m.content] : m.content.map((b) => b.text || ''),
-    );
+    assert.match(lastReqText, /FRESH_TURN_3_103/);
+    // The card quotes the old prompts; the old messages themselves are gone.
+    assert.match(lastReqText, /Verbatim User Prompts[^"]*UNIQUE_OLD_USER_TURN_103[^"]*SECOND_OLD_USER_TURN_103/);
+    const plainTexts = lastMessages.flatMap(textsOf);
     assert.equal(plainTexts.includes('UNIQUE_OLD_USER_TURN_103'), false);
+    assert.equal(plainTexts.includes('SECOND_OLD_USER_TURN_103'), false);
+    assert.equal(plainTexts.includes('OLDER_REPLY_103'), false);
+    // What the next message may be about stays as it was written: the last answer, and nothing else of the agent.
+    assert.deepEqual(lastMessages.filter((m) => m.role === 'assistant').flatMap(textsOf), [lastAnswer]);
   });
 
   test('F10.4: recode.db retains append-only history, BouncePoint, and BounceSummary across auto-compaction', async (t) => {
