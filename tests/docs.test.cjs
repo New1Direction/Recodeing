@@ -95,8 +95,8 @@ test("the anchor rules match GitHub's for the headings these docs use", () => {
   assert.equal(slug("Running a riff by name"), "running-a-riff-by-name");
   assert.equal(slug("Durable goals in containers (`recode imorb`, Linux and Docker)"),
     "durable-goals-in-containers-recode-imorb-linux-and-docker");
-  assert.equal(slug("Two models at once (Opus 5.5 + Gemini 4 Neon)"),
-    "two-models-at-once-opus-55--gemini-4-neon");
+  assert.equal(slug("Two models at once (Opus 5.6 + Gemini 4 Neon)"),
+    "two-models-at-once-opus-56--gemini-4-neon");
 });
 
 /** Names and aliases of the app's slash commands, from the source the app is built from. */

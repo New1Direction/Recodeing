@@ -2,7 +2,7 @@
 
 | File | Purpose |
 | --- | --- |
-| `terminal-ui.png` | Screenshot of the terminal UI (`recode`) in the Studio Black theme, recorded with VHS from the real binary (main after `v1.5.0`). The model is scripted (`--mock`) on a small Rust project; the file read, the patch and `cargo test` inside the booth ran for real. |
+| `readme-hero.webp` | The README's first picture: a scene rendered in Blender (Cycles), with the project's own 3D model of Recodeing-chan and the phone booth of the [landing page](https://new1direction.github.io/Recodeing/). The screen in it is a screenshot of the terminal UI, recorded with VHS from the real program (main after `v1.38.0`, started without flags). The model is scripted (`--mock`) on a small Rust project; the file read, the edits and `cargo test` in the sandbox ran for real, and all 5 tests passed. |
 | `walkaway-proof.gif` | Live, unscripted VHS terminal recording of `recode 1.32.0` (`claude-agent/claude-sonnet-5-5`, macOS Seatbelt) demonstrating pre-flight `--max-cost 0.10` refusal at 0 requests, a real `--full-auto --max-cost 2.00` fix (`$0.0296`) with `.env`, `curl`, and `git push` blocked, `recode proof --verify auto`, and `recode undo` / `recode redo`. Companion video: `walkaway-proof.mp4`; still of the receipt & undo/redo step: `walkaway-proof-receipt.png`. Reproducible via `examples/walkaway-proof/setup.sh` and `docs/WALKAWAY_PROOF.md`. |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
@@ -28,7 +28,7 @@
 | `copy-boundaries.svg` | Editable diagram of the original project, frozen base, builder work copy, and optional check copy. |
 | `durable-swarm.svg` | Editable diagram of durable workspace goals (`recode imorb`), budget confirmation, parallel scouts, builder, and reviewer. |
 | `mcp-flow.svg` | Editable diagram of external stdio/HTTP MCP servers and `127.0.0.1` loopback subscription bridges passing through Recodeing's permission gate. |
-| `sota-orchestration.svg` | Diagram of Recodeing `v1.9` 1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
+| `sota-orchestration.svg` | Diagram of Recodeing `v1.9` 1-click Opus 5.6 + Gemini 4 Neon orchestration, sandbox gate, and automatic `Second Ear` diff review. |
 | `auth-and-providers.svg` | Diagram of all supported subscription plans (`claude-agent`, `gemini-agent`, `chatgpt`), API keys, and local servers converging into one runtime. |
 | `release-and-benchmarks.svg` | Visual chart of 62-task V2 suite efficiency (`1,521` Sonnet trials), APFS CoW staging speed, reproducible `recode bench` `-67.5%` spend / `83.0%` prompt-cache hit rate, and `37 MB` binary footprint. No guide shows this chart. Its token means count a timed-out trial as 0 tokens, so they are low by an amount the records cannot recover (`RESULTS_V2.md`), and the `recode bench` figures are simulated. |
 
