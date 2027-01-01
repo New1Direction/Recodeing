@@ -5,8 +5,8 @@
 //! and each result after. The history lacks the results, because those of one step are saved
 //! together at its end. A provider refuses a history with an unanswered call, so each one gets an
 //! answer here that says what is known of it, and no more than that. A turn that fails is made whole
-//! at once since 1.38.0 (`agent/stopped.rs`), so for those this is the way back after a full disk,
-//! after the end of the session, and for what earlier versions left.
+//! at once (`agent/stopped.rs`), so for those this is the way back after a full disk, after the end
+//! of the session, and for what 1.37.0 and earlier left.
 //!
 //! Nothing is run or sent again (AGENTS.md, rules 5 and 7). A call with an unknown outcome stays
 //! open in the journal, which is how the journal says "unknown" (rule 6).
