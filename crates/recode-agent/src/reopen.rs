@@ -38,10 +38,6 @@ pub enum ReopenError {
     #[error("this conversation is at work in another process; wait for it or stop it there")]
     AtWork,
     #[error(
-        "this conversation has an interrupted tool call with an unknown outcome; start a new conversation"
-    )]
-    UnknownOutcome,
-    #[error(
         "this conversation broke off in the middle of a step and cannot go on; go back to an earlier point of it, or start a new one"
     )]
     Unfinished,
@@ -55,7 +51,7 @@ impl Coded for ReopenError {
             Self::Unknown(_) => "unknown_session",
             Self::OtherProject => "session_other_project",
             Self::AtWork => "session_busy",
-            Self::UnknownOutcome | Self::Unfinished => "session_unfinished",
+            Self::Unfinished => "session_unfinished",
             Self::Store(error) => error.code(),
         }
     }
@@ -93,6 +89,7 @@ pub(crate) fn check(db: &Store, take: &Take, root: &str) -> Result<Vec<RunRecord
         return Err(ReopenError::AtWork);
     }
     // Its process died, it failed, or the person stopped it: the conversation says that nobody knows what the call did.
+    // No other turn leaves a call open.
     let is_told = |id: &RunId| {
         let mut told = runs.iter().filter(|run| {
             matches!(run.state, RunState::Interrupted | RunState::Failed)
@@ -102,7 +99,7 @@ pub(crate) fn check(db: &Store, take: &Take, root: &str) -> Result<Vec<RunRecord
     };
     let open = db.open_tool_calls(Some(&take.id))?;
     if open.iter().any(|call| !is_told(&call.run)) {
-        return Err(ReopenError::UnknownOutcome);
+        return Err(ReopenError::Unfinished);
     }
     let has_failed = runs.last().is_some_and(|run| run.state == RunState::Failed);
     if has_failed && has_a_gap(db, &take.id)? {

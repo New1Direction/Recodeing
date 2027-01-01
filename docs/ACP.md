@@ -107,7 +107,7 @@ cannot add hooks, `allow` rules or anything else that waits for trust until you 
   | `session_other_project` | It belongs to another folder. |
   | `session_busy` | A turn of it is running in another process. |
   | `prompt_running` | A prompt of it is running in this connection. |
-  | `session_unfinished` | Its last turn was stopped or failed, so it cannot go on. |
+  | `session_unfinished` | In 1.37.0 or earlier a turn of it failed in the middle of a step, and nothing can be added there any more. Only an earlier point of it can go on. |
   | `session_not_saved` | `recode acp` was started with `--no-save`. |
 
 - **Undo and redo.** The editor is told about two slash commands, `/undo` and `/redo`. `/undo` takes

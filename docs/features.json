@@ -1875,6 +1875,44 @@
       }
     },
     {
+      "id": "go-on-after-failure",
+      "name": "A conversation goes on after an answer that failed, and nothing is sent or run again by itself",
+      "group": "history",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "cli",
+        "tui",
+        "dashboard",
+        "acp",
+        "line_protocol",
+        "solo"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-agent/src/agent/stopped.rs",
+        "crates/recode-llm/src/cut_reply.rs",
+        "crates/recode-tui/src/state/turn_end.rs"
+      ],
+      "tests": [
+        "crates/recode-agent/tests/stopped.rs",
+        "crates/recode-agent/tests/reopen.rs",
+        "crates/recode-agent/tests/recording/broke_off.rs",
+        "crates/recode-llm/tests/it/cut_reply.rs",
+        "crates/recode/tests/failed_turn_cli.rs",
+        "crates/recode-server/tests/open-chats.test.cjs"
+      ],
+      "depends_on": [
+        "crash-recovery"
+      ],
+      "in_solo": "yes",
+      "duplicated_in": [
+        "solo/src/turn.cpp"
+      ],
+      "maintenance": "medium",
+      "claims": {}
+    },
+    {
       "id": "fork",
       "name": "Fork a conversation (alt take)",
       "group": "history",

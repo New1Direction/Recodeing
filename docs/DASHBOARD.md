@@ -255,8 +255,16 @@ stay unchanged while you review it.
 
 **Stop** ends the turn, and you can go on in the same chat. The page says **Stopping** until the agent
 has stopped. Messages it had not taken yet are back in the message box. Effects already started may remain.
-With a [spend ceiling](REFERENCE.md#spend-ceiling) a chat whose reply you stopped cannot go on: what the reply
-cost is not known, so the next request is refused with `spend_unknown`. Start a new chat then.
+With a [spend ceiling](REFERENCE.md#spend-ceiling) a chat whose reply you stopped, or whose reply broke off, cannot
+go on: what the reply cost is not known, so the next request is refused with `spend_unknown`. Start a new chat then.
+
+**When an answer fails**, because the connection drops or the model is busy, the chat says why and you can go on in
+it. What the agent had written stays, and so does what its tools did. It is told which of its last calls have an
+unknown outcome, so that it looks before it repeats one. Nothing is sent or run again by itself: messages that it had
+not taken are back in the message box, and a `/ralph` loop ends. When the conversation has become too long for the
+model, it is shortened, and you send your message again. **Limits:** of a reply that broke off only the text is kept,
+and not its thinking. What it cost is not known.
+
 **End session** discards undelivered queued messages and allows the active turn to finish; it may
 still issue further model calls or run tools. A question may still need an answer.
 
@@ -807,7 +815,7 @@ original stays as it is in **History**, and you can open it and go on in it at a
   their results come along.
 - `/fork try it with Redis` names the copy and puts the words in the message box. Without words the
   copy is called "Fork of" and the original's name.
-- When a turn failed and the conversation cannot go on, fork it, or fork from an earlier reply.
+- After a turn that failed you can go on in the same conversation, or fork from an earlier reply.
 
 Limits:
 

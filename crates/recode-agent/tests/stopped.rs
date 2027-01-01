@@ -2,7 +2,7 @@
 //! had said is kept, every call has an answer, and the next message goes to the same agent.
 
 use futures_util::StreamExt;
-use recode_agent::{Agent, AgentError, TurnObservation, Update, check_reopen};
+use recode_agent::{Agent, AgentError, TurnObservation, check_reopen};
 use recode_core::config::{BounceSettings, GateMode};
 use recode_core::{
     Block, CancellationToken, Coded, EventStream, LlmError, Message, MessageKind, ModelCaps,
@@ -582,15 +582,11 @@ async fn a_conversation_that_is_too_long_for_the_model_is_shortened_when_it_fail
         }
         let (done, _) = say(&mut agent, "The first task", &session.child_token(), never).await;
         done.unwrap();
-        let (mut notices, mut cuts) = (Vec::new(), Vec::new());
+        let mut cuts = Vec::new();
         let done = agent
             .turn_asking_observed_with_cancel(
                 "The second task",
-                |update| {
-                    if let Update::Notice(text) = update {
-                        notices.push(text.to_owned());
-                    }
-                },
+                |_| {},
                 |seen| {
                     if let TurnObservation::Bounced { before_tokens, .. } = seen {
                         cuts.push(before_tokens);
@@ -601,20 +597,26 @@ async fn a_conversation_that_is_too_long_for_the_model_is_shortened_when_it_fail
                 session.child_token(),
             )
             .await;
-        // The turn failed all the same, and nothing was sent again.
-        assert_eq!(done.unwrap_err().code(), "context_overflow");
+        // The turn failed all the same, and nothing was sent again. What helps now stands where the failure does.
+        let error = done.unwrap_err();
+        assert_eq!(error.code(), "context_overflow");
+        let helps = if is_on {
+            ". The conversation was shortened. Send your message again."
+        } else {
+            ". Go on in a new conversation."
+        };
+        assert!(error.to_string().ends_with(helps), "{error}");
+        assert!(!error.to_string().contains(".."), "{error}");
         assert_eq!(provider.request_count(), 2);
         let (done, _) = say(&mut agent, "The third task", &session.child_token(), never).await;
         done.unwrap();
         let sent = said(&provider, 2);
         if is_on {
             assert_eq!(cuts, [None], "nobody knows how long it was");
-            let told = notices.iter().filter(|text| text.contains("shortened"));
-            assert_eq!(told.count(), 1, "{notices:?}");
             assert_eq!(sent.len(), 2, "{sent:#?}");
             assert!(sent[0].1.contains("The first task") && sent[0].1.contains("The second task"));
         } else {
-            assert!(cuts.is_empty() && notices.is_empty(), "{notices:?}");
+            assert!(cuts.is_empty(), "{cuts:?}");
             assert_eq!(sent.len(), 4, "{sent:#?}");
         }
         assert_eq!(sent.last().unwrap().1, "The third task");

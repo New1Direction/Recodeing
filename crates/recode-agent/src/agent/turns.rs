@@ -425,11 +425,16 @@ impl Agent {
         self.see_to_the_room();
         let last_context = match (result, end) {
             (Ok(ctx), Ok(())) => ctx,
-            (Err(err), Ok(())) => {
+            (Err(mut err), Ok(())) => {
                 self.failed = !is_whole;
-                if is_whole && err.code() == "context_overflow" {
-                    self.shorten_what_did_not_fit(&mut on_update, &mut on_observation, &cancel)
-                        .await;
+                if is_whole
+                    && let AgentError::Model {
+                        code: "context_overflow",
+                        message,
+                    } = &mut err
+                {
+                    let helps = self.shorten_what_did_not_fit(&mut on_observation, &cancel);
+                    *message = format!("{}. {}", message.trim_end_matches('.'), helps.await);
                 }
                 return Err(err);
             }

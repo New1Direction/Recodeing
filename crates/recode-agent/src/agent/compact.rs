@@ -66,29 +66,24 @@ impl Agent {
     }
 
     /// After a turn that failed because the conversation does not fit the model any more. The next one would fail too.
+    /// Gives what helps the person now.
     pub(super) async fn shorten_what_did_not_fit(
         &mut self,
-        on_update: &mut impl FnMut(Update<'_>),
         on_observation: &mut impl FnMut(TurnObservation<'_>),
         cancel: &CancellationToken,
-    ) {
+    ) -> &'static str {
         if !self.bounce.enabled && self.unplugged.is_none() {
-            return;
+            return "Go on in a new conversation.";
         }
         // How long it was is not known: the provider counted nothing.
         let Ok(after) = self.auto_compact(None, cancel).await else {
-            on_update(Update::Notice(
-                "This conversation is too long for the model and could not be shortened. Go on in a new one.",
-            ));
-            return;
+            return "The conversation could not be shortened. Go on in a new one.";
         };
         on_observation(TurnObservation::Bounced {
             before_tokens: None,
             after_tokens: Some(after),
         });
-        on_update(Update::Notice(
-            "This conversation was too long for the model, so it was shortened. Send your message again.",
-        ));
+        "The conversation was shortened. Send your message again."
     }
 
     /// Puts a summary in the place of the conversation, which took `used` tokens where that is known, and gives
