@@ -75,7 +75,7 @@ class TestCheck(unittest.TestCase):
         for part, command in [
             ("rust-tests", "scripts/check.sh --rust-only"),
             ("orbd-tests", "orbd/scripts/check.sh"),
-            ("light", "scripts/check-light.sh"),
+            ("light", "scripts/check-light.sh --parallel"),
         ]:
             self.assertIn(f"run: {command}\n", job(part))
             self.assertEqual(CI.count(f"run: {command}\n"), 1)
@@ -83,6 +83,37 @@ class TestCheck(unittest.TestCase):
             self.assertIn("needs: changes\n", job(part))
             self.assertIn("if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'", job(part))
         self.assertIn("needs: [changes, light, rust-tests, orbd-tests]", job("fast-checks"))
+
+    def test_parallel_light_checks_wait_for_every_group_and_propagate_failures(self):
+        shutil.copy(ROOT / "scripts/check-light.sh", self.root / "scripts")
+        for name in ("node", "python3", "nvim"):
+            shim = self.root / "bin" / name
+            shim.write_text(
+                '#!/bin/sh\n'
+                'case "$*" in\n'
+                '  *"-s examples "*) group=examples ;;\n'
+                '  *"-s eval "*) group=eval ;;\n'
+                '  *"-s scripts "*) group=scripts ;;\n'
+                '  *) group=${0##*/} ;;\n'
+                'esac\n'
+                'echo "tested $group" >&2\n'
+                'if [ "$FAIL_GROUP" = "$group" ]; then exit 7; fi\n'
+            )
+            shim.chmod(0o700)
+        for fail in ("", "examples", "eval", "scripts", "node", "nvim"):
+            with self.subTest(fail=fail):
+                env = dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}",
+                           TMPDIR=str(self.root), FAIL_GROUP=fail)
+                result = subprocess.run(
+                    ["bash", "scripts/check-light.sh", "--parallel"], cwd=self.root, env=env,
+                    text=True, capture_output=True, check=False, timeout=10,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 7 if fail else 0, output)
+                for group in ("examples", "eval", "scripts", "node"):
+                    self.assertEqual(output.count(f"tested {group}"), 1, output)
+                self.assertEqual(output.count("tested nvim"), int(fail in ("", "nvim")), output)
+                self.assertEqual(list(self.root.glob("tmp.*")), [])
 
     def test_release_budget_checks_the_linked_binary(self):
         release = job("release-build")

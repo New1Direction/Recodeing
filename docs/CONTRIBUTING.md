@@ -70,12 +70,16 @@ are not included. For a local check before pushing, run `scripts/check-light.sh`
 
 `scripts/check.sh` runs the whole fast suite locally. In CI, `rust-tests` runs
 `scripts/check.sh --rust-only`, `orbd-tests` runs `orbd/scripts/check.sh`, and `light` runs
-`scripts/check-light.sh` once. They run in parallel. The original `fast-checks` result
+`scripts/check-light.sh --parallel` once. They run in parallel. The original `fast-checks` result
 requires all three. The workspace Rust tests use
 [cargo-nextest](https://nexte.st) when it is installed, as it is in the workflow, and plain
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
-another test having run first in the same process. `scripts/check-light.sh` is the part of it that needs no
-build, and takes about a minute; the workflow runs it on every pull request.
+another test having run first in the same process.
+
+`scripts/check-light.sh` needs no build. It runs the example, eval, script and Node tests in
+sequence by default. Use `--parallel` to run them together on one machine. Each suite's output
+stays together, and a failure in any suite fails the check. The optional Neovim check runs
+after all four pass. Parallel runs can use more CPU and memory.
 
 One Rust test starts a headless Chrome: recode-press's
 `a_page_cannot_load_another_pressings_script_style_image_or_font`, which checks a page's policy in
