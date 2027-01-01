@@ -61,6 +61,29 @@ notes. It signs no provenance and creates no release. Dry runs start:
 
 The built files stay on the run's page for 7 days.
 
+## Timing a candidate before a tag
+
+Run `python3 -IB bench/release_profiles.py --binary /absolute/path/to/recode` to measure
+a trusted local build without installing it. The script records the version, SHA-256, size,
+startup time, peak memory and first request against a local scripted model. It uses a temporary
+home and requires a C compiler for the timing helper.
+
+On a build machine, compare the checked-in release profile with thin LTO and eight codegen
+units, separately and together. Run this from the same checkout for every profile.
+
+```sh
+python3 -IB bench/release_profiles.py --build release thin-1 fat-8 thin-8
+```
+
+This fetches the locked dependencies once, then times clean builds in separate temporary
+directories, one at a time. Each directory goes away after its measurement. The script writes
+one JSON object per binary to stdout. `over_budget` lists the checks above their limits.
+An empty list means none exceeded a limit. A null value means this platform has no budget.
+
+**Limits.** Compare results on the same host and compiler. This measures native compilation
+and a short scripted turn. It excludes the runner queue, signing, packaging and real model
+latency. It never updates the budgets. CI still runs `bench/budgets.py` and the upgrade tests.
+
 ## Checking a download
 
 `SHA256SUMS` catches a damaged download. It does not show where a file came from: anyone able to
