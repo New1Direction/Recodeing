@@ -8,6 +8,7 @@ mod common;
 
 mod anthropic_request;
 mod anthropic_stream;
+mod cache_price;
 mod chatgpt;
 mod claude_agent;
 mod current_models;

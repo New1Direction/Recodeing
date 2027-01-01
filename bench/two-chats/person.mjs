@@ -238,9 +238,24 @@ export class Person {
     return { ok: false, why: 'no command was running' };
   }
 
-  /** Marks one line with the mouse and gives its text. `which` finds the candidates; the middle one on the screen is taken. */
+  /** Marks one line with the mouse and gives its text, or null when there is none. `which` finds the candidates; the middle
+   *  one on the screen is taken. With the debugger open there is little room. Then the person scrolls on until there is one,
+   *  and it is not where the line about changed files comes in, above the box. */
   async markLine(which) {
-    const at = await this.tab.run((what) => {
+    let at = await this.lineOnScreen(which);
+    for (let turns = 0; !(at?.below >= 100) && turns < 15; turns += 1) {
+      await this.tab.wheel(await this.overThread(), 60);
+      await sleep(60);
+      at = await this.lineOnScreen(which);
+    }
+    if (!at) return null;
+    await this.tab.drag(at.from, at.to);
+    return this.tab.run(() => String(window.getSelection()));
+  }
+
+  /** From where to where the middle one of the lines goes that `which` finds on the screen. */
+  lineOnScreen(which) {
+    return this.tab.run((what) => {
       const list = window.__goal.thread();
       const frame = list.getBoundingClientRect();
       const range = document.createRange();
@@ -255,13 +270,10 @@ export class Person {
         const left = box.left + 1;
         let right = Math.min(box.right, frame.right) - 1;
         while (right > left + 60 && !canBeHit(right)) right -= 8;
-        if (right > left + 60 && canBeHit(left)) lines.push({ from: { x: left, y }, to: { x: right, y } });
+        if (right > left + 60 && canBeHit(left)) lines.push({ from: { x: left, y }, to: { x: right, y }, below: frame.bottom - y });
       }
       return lines[Math.floor(lines.length / 2)] ?? null;
     }, which);
-    if (!at) return '';
-    await this.tab.drag(at.from, at.to);
-    return this.tab.run(() => String(window.getSelection()));
   }
 
   /** Presses Stop and says yes. Gives how long the page took to say that it is stopping, and that it has stopped. */

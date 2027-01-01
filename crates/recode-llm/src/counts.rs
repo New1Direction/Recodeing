@@ -76,6 +76,35 @@ pub(crate) fn anthropic(known: &mut Usage, usage: &Value, at_start: bool) -> boo
     any
 }
 
+/// Whether the counts of one Anthropic event say that something is kept in the cache for an hour.
+pub(crate) fn is_hourly(usage: &Value) -> bool {
+    count(usage, "/cache_creation/ephemeral_1h_input_tokens").is_some_and(|tokens| tokens > 0)
+}
+
+/// What a whole reply of the Messages API left out of its counts, as a gateway may, where it is known all the same.
+///
+/// Each search is billed, so the searches that `reply` shows are counted and the fee is not priced as none. And Recodeing
+/// asks this API for the cache of five minutes only, so what was written is kept that long, unless a count spoke of an hour.
+pub(crate) fn anthropic_left_out(known: &mut Usage, reply: &[Value], has_hourly: bool) {
+    let searches = reply.iter().filter(|block| is_web_search(block)).count();
+    if known.web_searches.is_none() && searches > 0 {
+        known.web_searches = Some(u64::try_from(searches).unwrap_or(u64::MAX));
+    }
+    let written = known.cache_write.filter(|tokens| *tokens > 0);
+    if let (Some(written), None, false) = (written, known.cache_creation, has_hourly) {
+        known.cache_creation = Some(CacheCreation {
+            ephemeral_5m_input_tokens: written,
+            ephemeral_1h_input_tokens: 0,
+        });
+    }
+}
+
+/// Whether a raw reply block is a search the server ran: a `server_tool_use` of `web_search`.
+fn is_web_search(block: &Value) -> bool {
+    block.get("type").and_then(Value::as_str) == Some("server_tool_use")
+        && block.get("name").and_then(Value::as_str) == Some("web_search")
+}
+
 /// What is known after one chunk of a chat completion, or after a whole one. `None` when it had no
 /// counts; the error says what is wrong with them.
 pub(crate) fn chat(value: &Value, known: Usage) -> Result<Option<Usage>, &'static str> {

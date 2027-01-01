@@ -23,7 +23,7 @@
 958 crates/recode-line/src/message.rs
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
-2485 crates/recode-llm/src/anthropic.rs
+2477 crates/recode-llm/src/anthropic.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
 987 crates/recode-llm/src/claude_agent/provider.rs
 1630 crates/recode-llm/src/mock.rs

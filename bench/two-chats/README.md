@@ -31,7 +31,7 @@ node bench/two-chats/requests.mjs --before /path/to/old/recode --after /path/to/
 node bench/two-chats/film.mjs --recode /path/to/recode --to story.mp4
 ```
 
-`--plain-folder` plays all of it in a folder without a Git repository. `--debugger`, with the Thread Debugger open above the chat, is not ready: some checks fail with it, and why is not known yet. `run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
+`--plain-folder` plays all of it in a folder without a Git repository. `--debugger` plays it with the Thread Debugger open above the chat. One check fails with it: the chat is at its end, but has so little room that the notice of a file that another chat changed hides the newest text, which is right above it. `run.mjs --help` lists the rest. The results are in a folder that it names at the end: `report.md`, and every sample in
 `result.json`.
 
 ## How the times are taken

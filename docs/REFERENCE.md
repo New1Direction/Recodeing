@@ -2447,7 +2447,8 @@ rounded. `orbd` writes its own amounts.
 ### When a cost is unknown
 
 For Claude, the meter uses the five-minute and one-hour write counts reported for each request.
-When the provider reports cache writes but their lifetime counts are missing or inconsistent,
+With an API key Recodeing asks for the five-minute cache only, so writes whose lifetime a gateway leaves
+out are priced at that. On a Claude plan, and when the counts speak of an hour but do not add up,
 the list-price cost is unknown. A spend ceiling reserves the one-hour rate before the call.
 
 Under a ceiling, a request to a model with no price is not sent, since the most it could cost is

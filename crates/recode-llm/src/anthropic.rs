@@ -827,6 +827,8 @@ struct Decoder {
     model: String,
     blocks: BTreeMap<u32, BlockState>,
     usage: Usage,
+    /// Whether a count said that something is kept in the cache for an hour.
+    has_hourly: bool,
     stop_reason: Option<String>,
     stop_details: Option<Value>,
 }
@@ -840,6 +842,7 @@ impl Decoder {
             model: String::new(),
             blocks: BTreeMap::new(),
             usage: Usage::default(),
+            has_hourly: false,
             stop_reason: None,
             stop_details: None,
         }
@@ -859,6 +862,7 @@ impl Decoder {
         if let Some(usage) = message.get("usage")
             && counts::anthropic(&mut self.usage, usage, true)
         {
+            self.has_hourly |= counts::is_hourly(usage);
             out.push(StreamEvent::Usage { usage: self.usage });
         }
     }
@@ -1052,6 +1056,7 @@ impl Decoder {
         if let Some(usage) = event.get("usage")
             && counts::anthropic(&mut self.usage, usage, false)
         {
+            self.has_hourly |= counts::is_hourly(usage);
             out.push(StreamEvent::Usage { usage: self.usage });
         }
     }
@@ -1162,14 +1167,7 @@ impl Decoder {
             },
         };
 
-        // Each search is billed. A reply whose usage leaves the count out, as a gateway may, is
-        // counted from the searches it shows, so the fee is not priced as none.
-        if self.usage.web_searches.is_none() {
-            let searches = wire.iter().filter(|block| is_web_search(block)).count();
-            if searches > 0 {
-                self.usage.web_searches = Some(u64::try_from(searches).unwrap_or(u64::MAX));
-            }
-        }
+        counts::anthropic_left_out(&mut self.usage, &wire, self.has_hourly);
         let answered_by = fallback_model.unwrap_or_else(|| self.model.clone());
         let served_by =
             (!same_model(&self.requested_model, &answered_by)).then(|| answered_by.clone());
@@ -1197,12 +1195,6 @@ impl Decoder {
             completion: Box::new(completion),
         });
     }
-}
-
-/// Whether a raw reply block is a search the server ran: a `server_tool_use` of `web_search`.
-fn is_web_search(block: &Value) -> bool {
-    block.get("type").and_then(Value::as_str) == Some("server_tool_use")
-        && block.get("name").and_then(Value::as_str) == Some("web_search")
 }
 
 /// Whether the model that answered is the one that was asked for.

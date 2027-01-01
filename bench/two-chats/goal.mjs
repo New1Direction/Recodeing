@@ -135,12 +135,13 @@ export class Story {
     const after = await this.person.look();
     await this.step(`${what} stays marked`, () => {
       if (!this.model.writing(chat.first)) return { ok: false, why: 'the agent does not write any more' };
+      if (marked === null) return { ok: false, why: 'there was nothing to mark on the screen' };
       if (!marked) return { ok: false, why: 'the marking was gone at once' };
       return after.picked === marked ? { ok: true } : { ok: false, why: `"${marked.slice(0, 30)}" became "${after.picked.slice(0, 30)}"` };
     });
     await this.step('the thread stays where it was scrolled to', () =>
       (Math.abs(after.top - before.top) <= 1 ? { ok: true } : { ok: false, why: `${before.top} became ${after.top}` }));
-    return marked.trim();
+    return marked?.trim() ?? '';
   }
 
   /** What was marked, and the place in the thread, are as they were when `chat` was left alone. */

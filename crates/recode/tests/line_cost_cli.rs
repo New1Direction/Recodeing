@@ -1,9 +1,13 @@
 //! What the `--stream-json` lines say that a run costs, with a scripted model that has a price.
 
 use serde_json::{Value, json};
+use test_server::{Reply, TestServer};
 
 #[path = "common/project.rs"]
 mod project;
+#[allow(dead_code)]
+#[path = "../../recode-llm/tests/it/common.rs"]
+mod test_server;
 
 use project::{OPEN, Project, said};
 
@@ -132,4 +136,51 @@ fn delegated_requests_are_included_in_fresh_run_usage() {
     let usage = &lines.last().unwrap()["usage"];
     assert_eq!([&usage["input_tokens"], &usage["output_tokens"]], [40, 4]);
     assert_eq!(costs(&lines).1, Some(48));
+}
+
+/// A reply of the Messages API that writes 8,000 tokens to its cache and does not say for how long, as the API allows.
+fn reply(block: &Value, delta: &Value, stop: &str) -> Reply {
+    let counts = json!({"input_tokens": 1_000, "cache_creation_input_tokens": 8_000});
+    let events = [
+        json!({"type": "message_start", "message": {"model": "claude-sonnet-5-5", "usage": counts}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": block}),
+        json!({"type": "content_block_delta", "index": 0, "delta": delta}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 100}}),
+        json!({"type": "message_stop"}),
+    ];
+    let lines = events.map(|event| format!("data: {event}\n\n")).concat();
+    Reply::sse(lines.as_bytes(), 64)
+}
+
+#[tokio::test]
+async fn a_run_with_a_limit_goes_on_when_nobody_says_how_long_the_cache_is_kept() {
+    let call = json!({"type": "tool_use", "id": "toolu_1", "name": "list_files", "input": {}});
+    let input = json!({"type": "input_json_delta", "partial_json": "{}"});
+    let words = json!({"type": "text_delta", "text": "Done."});
+    let server = TestServer::start(vec![
+        reply(&call, &input, "tool_use"),
+        reply(&json!({"type": "text", "text": ""}), &words, "end_turn"),
+    ])
+    .await;
+    let project = Project::new();
+    let model = ["--provider", "anthropic", "--model", "claude-sonnet-5-5"];
+    let limit = ["--max-cost", "5", "--stream-json", "-x", "go"];
+    let mut command = project.recode(&[&OPEN[..], &model, &limit].concat());
+    command
+        .env("ANTHROPIC_API_KEY", "a-key-for-this-test")
+        .env("ANTHROPIC_BASE_URL", server.url());
+
+    let output = tokio::process::Command::from(command).output().await;
+
+    let output = output.unwrap();
+    assert!(output.status.success(), "{}", said(&output));
+    assert_eq!(server.hits(), 2);
+    let lines: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let (one, both) = (Some(23_000), Some(46_000));
+    assert_eq!(costs(&lines), (vec![one, both], both));
 }

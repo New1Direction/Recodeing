@@ -20,8 +20,8 @@ const HELP = `node bench/two-chats/run.mjs [options]
   --minutes N     play the story for this long instead
   --plain-folder  play in a folder without a Git repository
   --one-chat      leave the second chat out, to see what one agent on its own feels like
-  --debugger      play the story with the debugger open above the chat. Not ready: some of its checks fail then, and it is
-                  not known yet whether the page or the check is wrong
+  --debugger      play the story with the debugger open above the chat. One check fails then: the chat has so little room
+                  that the notice of a file that another chat changed hides the newest text, which is right above it
   --only WHAT     "story", "cases", or words from the name of a case; without it, the story and then all cases
   --pictures      save a picture of the page whenever a check fails
   --out DIR       where the results go (a new folder in the temporary folder)

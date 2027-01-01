@@ -677,5 +677,7 @@
     opened() {
       void syncSignIn();
     },
+    /** Connects the plan with this id, as the button in its row does. */
+    connect: (id) => (id === "chatgpt" ? startSignIn() : connectClaudeCli()),
   };
 })();

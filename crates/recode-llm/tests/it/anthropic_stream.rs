@@ -1,6 +1,7 @@
 //! The Anthropic adapter against a local server that replays fixture streams. The fixtures in
 //! `tests/fixtures/anthropic/` are built from the examples in the wire specification.
 
+use crate::cache_price::kept_short;
 use crate::common::{End, Reply, TestServer};
 use futures_util::StreamExt;
 use recode_core::config::ConnectionKind;
@@ -14,10 +15,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/tests/fixtures/anthropic/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/anthropic");
+    let path = format!("{folder}/{name}");
     std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
@@ -245,6 +244,7 @@ async fn thinking_with_signatures_and_redacted_thinking() {
             output: Some(503),
             cache_read: Some(40960),
             cache_write: Some(2051),
+            cache_creation: kept_short(2051),
             reasoning: Some(120),
             ..Usage::default()
         }

@@ -19,8 +19,8 @@
   };
 
   const isKnown = (one) => one !== null && one !== undefined;
-  /** A sum that leaves something out. Nothing, or what is not known, is not more by that. */
-  const orMore = (value, isAll) => (isAll || !/[1-9]/.test(value) ? value : `${value} or more`);
+  /** A sum that leaves something out is at least as much. When it is nothing so far, it is not known. */
+  const orMore = (value, isAll) => (isAll ? value : /[1-9]/.test(value) ? `${value} or more` : "not known");
   const tokens = (count) => (isKnown(count) ? `${Words.tokens(count)} tokens` : "not known");
 
   /** All that went to a model, from the cache or not. */
