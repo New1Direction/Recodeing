@@ -24,7 +24,7 @@ All notable changes to **Recodeing** are documented in this file.
 - What the agent may do has the three names that the terminal has: **Ask first**, **This project** and **Full access**. The other levels are under **More choices**.
 - Anthropic's default model is `claude-sonnet-5-6`.
 - With `--full-auto` the agent is asked to end with one short line: which files it changed, and what the check said.
-- What Claude writes to its cache counts at the price for as long as it is kept there, five minutes or an hour. `--max-cost` reckons with the dearer one.
+- What Claude writes to its cache counts at the price for as long as it is kept there, five minutes or an hour. `--max-cost` reckons with the dearer one. With an API key only the five minutes are asked for, so that is the price when a gateway does not say how long.
 - The program for Linux takes 53 MB instead of 57, because a release is linked in one piece.
 - `npm` and `npx` work in the sandbox, with a cache for each project. Without the network, npm, pip, cargo and uv stop at the first failure instead of trying again.
 

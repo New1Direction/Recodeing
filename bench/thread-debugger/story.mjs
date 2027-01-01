@@ -69,7 +69,9 @@ const FIXES = [
 function usageOf(body, isFirst) {
   const all = Math.ceil(JSON.stringify(body).length / 4);
   const known = isFirst ? 0 : Math.floor(all * 0.9);
-  return { input_tokens: 12, cache_creation_input_tokens: all - known, cache_read_input_tokens: known };
+  const written = all - known;
+  const cache_creation = { ephemeral_5m_input_tokens: written, ephemeral_1h_input_tokens: 0 };
+  return { input_tokens: 12, cache_creation_input_tokens: written, cache_read_input_tokens: known, cache_creation };
 }
 
 /** The model's part. `pace` is how fast it writes, `slow` how fast the helpers do, and `inBranches` how fast it does in the
