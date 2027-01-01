@@ -44,7 +44,17 @@ cargo +1.92.0 check --locked --workspace --all-targets
 
 This checks compilation; the stable-toolchain test run is separate.
 
-`scripts/check.sh` runs the whole fast suite the workflow runs. Its Rust tests use
+For an early result on a pull request, look at `quick-feedback`. It collects the light checks
+and, when their paths apply, the minimum Rust check, lint, end-to-end tests and release script
+checks. These run alongside the longer jobs. The aim is feedback in five minutes.
+
+**Limits.** This is an early result. Wait for the full checks before merging. Runner queues,
+cold caches and the size of a change can put the early result over five minutes.
+
+`scripts/check.sh` runs the whole fast suite locally. In CI, `rust-tests` runs
+`scripts/check.sh --rust-only`, `orbd-tests` runs `orbd/scripts/check.sh`, and `light` runs
+`scripts/check-light.sh` once. They run in parallel. The original `fast-checks` result
+requires all three. The workspace Rust tests use
 [cargo-nextest](https://nexte.st) when it is installed, as it is in the workflow, and plain
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
 another test having run first in the same process. `scripts/check-light.sh` is the part of it that needs no

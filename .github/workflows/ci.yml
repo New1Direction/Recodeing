@@ -105,7 +105,33 @@ jobs:
           bun-version: 1.3.10
       - run: scripts/check-ui.sh
 
-  fast-checks:
+  # An early answer from work we already do. Never gate the long jobs on this one.
+  quick-feedback:
+    needs: [changes, light, minimum-rust, lint, e2e, release-scripts]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check the results, including the expected skips on a pull request
+        env:
+          BASE_OK: ${{ needs.changes.result == 'success' && needs.light.result == 'success' }}
+          RUST_EXPECTED: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true') && 'success' || 'skipped' }}
+          SCRIPTS_EXPECTED: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.release_scripts == 'true') && 'success' || 'skipped' }}
+          MINIMUM: ${{ needs.minimum-rust.result }}
+          LINT: ${{ needs.lint.result }}
+          E2E: ${{ needs.e2e.result }}
+          SCRIPTS: ${{ needs.release-scripts.result }}
+        run: |
+          echo "Changes and light checks OK: $BASE_OK"
+          echo "Minimum Rust: $MINIMUM, lint: $LINT, end-to-end: $E2E, release scripts: $SCRIPTS"
+          test "$BASE_OK" = true
+          test "$MINIMUM" = "$RUST_EXPECTED"
+          test "$LINT" = "$RUST_EXPECTED"
+          test "$E2E" = "$RUST_EXPECTED"
+          test "$SCRIPTS" = "$SCRIPTS_EXPECTED"
+
+  rust-tests:
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
@@ -125,6 +151,7 @@ jobs:
       # repository cache quota and evict release caches.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: fast-checks
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # scripts/check.sh runs the Rust tests with cargo-nextest when it is installed.
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
@@ -136,7 +163,47 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: scripts/check.sh
+      - run: scripts/check.sh --rust-only
+
+  orbd-tests:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      # Use the same dependencies as the workspace. Only rust-tests updates this cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fast-checks
+          save-if: 'false'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: orbd/scripts/check.sh
+
+  # Keep the original check name and scope. A failed or missing part must fail this check.
+  fast-checks:
+    needs: [changes, light, rust-tests, orbd-tests]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: All parts of scripts/check.sh passed
+        env:
+          PASSED: ${{ needs.changes.result == 'success' && needs.light.result == 'success' && needs.rust-tests.result == 'success' && needs.orbd-tests.result == 'success' }}
+        run: test "$PASSED" = true
 
   # The Rust tests that read the documents and the feature list, for a pull request that changes nothing else.
   # `fast-checks` runs them in every other case.
