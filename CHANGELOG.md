@@ -2,7 +2,9 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [1.39.0] - 2027-01-01
+## [1.39.1] - 2027-01-01
+
+Version 1.39.0 was never published, as its program for Linux on x86_64 could not be built. Its changes are in this one.
 
 ### Added
 
