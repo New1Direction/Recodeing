@@ -6,7 +6,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Changed
 
-- On Linux, a `recode` that you build yourself needs about 1.5 MB less memory: the C++ library is now part of it, as it already is in the released programs. Without the file `libstdc++.a` it loads the system's copy, as before.
+- On Linux with glibc and GCC, release builds use less memory by linking the C++ library statically when `libstdc++.a` is installed. You can keep dynamic linking with `CXXSTDLIB_STATIC=0`.
 
 ## [1.38.0] - 2027-01-01
 

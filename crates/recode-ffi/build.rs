@@ -128,30 +128,51 @@ fn main() {
     }
 }
 
-/// Whether the C++ library becomes part of a release build: on Linux with glibc, when the compiler has it
-/// as an archive. A program that loads the system's copy at every start needs about 1.5 MB more memory.
-///
-/// # Limits
-///
-/// - Some systems keep the archive in a package of its own (`libstdc++-static` on Fedora). Without it the
-///   program loads the system's copy.
-/// - When `CXXSTDLIB` or `CXXSTDLIB_STATIC` is set, which the `cc` crate reads, that decides.
+/// Use GCC's static C++ library in Linux glibc release builds when it is installed.
+/// Clang may use libc++ instead. Leave that choice and explicit settings to cc.
 fn cpp_library_goes_in(cpp: &cc::Build) -> bool {
-    let target = |name: &str| std::env::var(name).unwrap_or_default();
-    if target("CARGO_CFG_TARGET_OS") != "linux" || target("CARGO_CFG_TARGET_ENV") != "gnu" {
+    let env = |key| std::env::var(key).unwrap_or_default();
+    if env("CARGO_CFG_TARGET_OS") != "linux" || env("CARGO_CFG_TARGET_ENV") != "gnu" {
         return false;
     }
-    if std::env::vars_os().any(|(name, _)| name.to_string_lossy().contains("CXXSTDLIB")) {
+
+    // cc skips its own CXXSTDLIB_STATIC lookup when we request static linking.
+    // Watch all the spellings it accepts so a later opt-out rebuilds the library.
+    let target = env("TARGET");
+    let normalized = target.replace(['-', '.'], "_");
+    let prefix = if env("HOST") == target {
+        "HOST"
+    } else {
+        "TARGET"
+    };
+    for key in ["CXXSTDLIB", "CXXSTDLIB_STATIC"] {
+        for name in [
+            format!("{key}_{target}"),
+            format!("{key}_{normalized}"),
+            format!("{prefix}_{key}"),
+            key.to_owned(),
+        ] {
+            println!("cargo:rerun-if-env-changed={name}");
+            if std::env::var_os(name).is_some() {
+                return false;
+            }
+        }
+    }
+
+    let Ok(compiler) = cpp.try_get_compiler() else {
+        return false;
+    };
+    if !compiler.is_like_gnu() {
         return false;
     }
-    // The compiler answers with the whole path, or with the bare name when it has no such file.
-    cpp.try_get_compiler()
-        .ok()
-        .and_then(|compiler| {
-            let mut ask = compiler.to_command();
-            ask.arg("-print-file-name=libstdc++.a").output().ok()
-        })
-        .is_some_and(|said| Path::new(String::from_utf8_lossy(&said.stdout).trim()).is_absolute())
+    // GCC returns the bare name if the archive is missing.
+    let mut ask = compiler.to_command();
+    let Ok(answer) = ask.arg("-print-file-name=libstdc++.a").output() else {
+        return false;
+    };
+    let name = String::from_utf8_lossy(&answer.stdout);
+    let archive = Path::new(name.trim());
+    answer.status.success() && archive.is_absolute() && archive.is_file()
 }
 
 /// rustc drives the linker in a way that makes clang skip the sanitizer runtime, so name it.

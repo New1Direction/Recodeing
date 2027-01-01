@@ -315,13 +315,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: cargo build --release --locked -p recode --bin recode --no-default-features --features ${{ matrix.features }}
-      # crates/recode-ffi/build.rs puts it there. A program that loads the system's copy needs about 1.5 MB
-      # more memory, which had brought `standard` to its limit: the same code passed in one run and failed in another.
-      - name: The C++ library is part of the program
+      # Loading the shared C++ runtime pushed the standard build over its memory budget.
+      - name: Check C++ linkage before measuring the release build
         run: |
           libraries=$(ldd target/release/recode)
           echo "$libraries"
-          ! grep -F libstdc++ <<< "$libraries"
+          if grep -Fq 'libstdc++.so' <<< "$libraries"; then
+            echo "::error::The release build depends on the shared C++ runtime"
+            exit 1
+          fi
       - name: Size, memory, first request and start
         run: python3 -B bench/budgets.py ${{ matrix.budget }} target/release/recode
       - name: Conversations of earlier releases

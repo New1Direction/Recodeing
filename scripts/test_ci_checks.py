@@ -1,4 +1,4 @@
-"""The quick result must not replace any tests in the full check."""
+"""Check the early results, the full test gate and the Linux release build."""
 
 import os
 import re
@@ -81,6 +81,30 @@ class TestCheck(unittest.TestCase):
             self.assertIn("needs: changes\n", job(part))
             self.assertIn("if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'", job(part))
         self.assertIn("needs: [changes, light, rust-tests, orbd-tests]", job("fast-checks"))
+
+    def test_release_budget_checks_the_linked_binary(self):
+        release = job("release-build")
+        step = release.split("- name: Check C++ linkage", 1)[1].split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        ldd = self.root / "bin/ldd"
+        ldd.write_text(
+            '#!/bin/sh\n'
+            'test "$1" = target/release/recode || exit 2\n'
+            'echo "$LIBRARIES"\n'
+            'exit "$RESULT"\n'
+        )
+        ldd.chmod(0o700)
+        for libraries, code, expected in [
+            ("libc.so.6", "0", 0),
+            ("libstdc++.so.6 => /lib/libstdc++.so.6", "0", 1),
+            ("", "2", 2),
+        ]:
+            with self.subTest(libraries=libraries, code=code):
+                env = dict(os.environ, PATH=f"{self.root}/bin:{os.environ['PATH']}",
+                           LIBRARIES=libraries, RESULT=code)
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", script],
+                                        cwd=self.root, env=env, capture_output=True, check=False)
+                self.assertEqual(result.returncode, expected)
 
     def test_quick_result_is_independent_of_the_long_tests(self):
         quick = job("quick-feedback")
