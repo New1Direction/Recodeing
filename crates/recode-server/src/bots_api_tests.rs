@@ -346,3 +346,84 @@ fn bots_default_on_for_live_sessions_and_off_for_demo_or_explicit_opt_out() {
     assert!(super::enabled_for(Some("1"), false));
     assert!(super::enabled_for(Some("on"), false));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fastdb_shadow_mirror_is_off_by_default_and_mirrors_when_enabled() {
+    use recode_bots::mirror::{MirrorConfig, MirrorSync};
+
+    // 1. Default off: no bots.fastdb file is created and status reports fastdb.enabled=false.
+    let dir_off = tempfile::tempdir().unwrap();
+    let rt_off = BotsRuntime::at_with_mirror(
+        dir_off.path().join("bots"),
+        "/bin/false".into(),
+        MirrorConfig::default(),
+    )
+    .unwrap();
+    assert!(rt_off.fastdb.is_none());
+    assert!(!dir_off.path().join("bots").join("bots.fastdb").exists());
+
+    // 2. Opt-in enabled: HTTP event writes mirror into bots.fastdb and parity passes.
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    let rt = BotsRuntime::at_with_mirror(
+        dir.path().join("bots"),
+        "/bin/false".into(),
+        MirrorConfig {
+            enabled: true,
+            sync: MirrorSync::Normal,
+        },
+    )
+    .unwrap();
+    let mirror = rt.fastdb.clone().expect("mirror should open when enabled");
+    let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+    state.config.project = project.clone();
+    state.project_dir = std::sync::RwLock::new(project.clone());
+    state.bots = Some(rt.clone());
+    let (base, token, server) = spawn_test_server(state).await;
+    let api = Api {
+        base,
+        token,
+        client: reqwest::Client::new(),
+        server,
+        _dir: dir,
+        project,
+    };
+
+    let (status, bot) = api
+        .post(
+            "/api/bots",
+            json!({"name": "MirrorBot", "responsibility": "Verify shadow mirror", "repos": ["acme/app"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{bot}");
+    let id = bot["id"].as_str().unwrap().to_owned();
+
+    let (status, _) = api
+        .post(
+            &format!("/api/bots/{id}/events"),
+            json!({"text": "Hello fastDB shadow"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, st) = api.get("/api/bots/status").await;
+    assert_eq!(status, StatusCode::OK, "{st}");
+    assert_eq!(st["fastdb"]["enabled"], true);
+    assert_eq!(st["fastdb"]["state"], "active");
+    assert_eq!(st["fastdb"]["sync"], "normal");
+    assert_eq!(st["fastdb"]["metrics"]["lag_events"], 0);
+    assert!(st["fastdb"]["metrics"]["events_mirrored"].as_u64().unwrap() >= 1);
+
+    let conn = rt.open().unwrap();
+    let parity = mirror.verify_parity(&conn).unwrap();
+    assert!(parity.ok, "parity mismatches: {:?}", parity.mismatches);
+    assert!(parity.events_checked >= 1);
+    api.server.abort();
+}

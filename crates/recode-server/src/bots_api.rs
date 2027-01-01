@@ -8,6 +8,7 @@ use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use recode_bots::controller::{Config, Controller};
+use recode_bots::mirror::{FastDbMirror, MirrorConfig};
 use recode_bots::model::{BotState, NewBot};
 use recode_bots::store::{artifacts, bots, events, inbox, ops, runs, tasks};
 use recode_bots::{BotsError, agent::Isolation, commands};
@@ -42,7 +43,13 @@ pub(crate) struct BotsRuntime {
     pub(crate) db_path: PathBuf,
     pub(crate) data_dir: PathBuf,
     pub(crate) agent_bin: PathBuf,
+    pub(crate) fastdb: Option<Arc<FastDbMirror>>,
     stop: AtomicBool,
+}
+
+fn sqlite_total_changes(conn: &Connection) -> i64 {
+    conn.query_row("SELECT total_changes()", [], |r| r.get(0))
+        .unwrap_or(0)
 }
 
 impl BotsRuntime {
@@ -66,18 +73,49 @@ impl BotsRuntime {
 
     /// Bots stored in `data_dir`. Creates and migrates the database.
     pub(crate) fn at(data_dir: PathBuf, agent_bin: PathBuf) -> Result<Arc<Self>, String> {
+        Self::at_with_mirror(data_dir, agent_bin, MirrorConfig::from_env())
+    }
+
+    /// Bots stored in `data_dir` with explicit fastDB shadow-mirror configuration.
+    fn at_with_mirror(
+        data_dir: PathBuf,
+        agent_bin: PathBuf,
+        mirror_cfg: MirrorConfig,
+    ) -> Result<Arc<Self>, String> {
         let db_path = data_dir.join("bots.db");
         recode_bots::db::open(&db_path).map_err(|e| format!("bots database: {e}"))?;
+        let fastdb = if mirror_cfg.enabled {
+            let fdb_path = data_dir.join("bots.fastdb");
+            match FastDbMirror::open(fdb_path, mirror_cfg.sync) {
+                Ok(mirror) => Some(Arc::new(mirror)),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "could not open fastDB shadow mirror; continuing with SQLite only"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Ok(Arc::new(Self {
             db_path,
             data_dir,
             agent_bin,
+            fastdb,
             stop: AtomicBool::new(false),
         }))
     }
 
     pub(crate) fn open(&self) -> recode_bots::Result<Connection> {
         recode_bots::db::open(&self.db_path)
+    }
+
+    pub(crate) fn sync_fastdb(&self, conn: &Connection) {
+        if let Some(mirror) = &self.fastdb {
+            mirror.sync_from_sqlite(conn);
+        }
     }
 
     /// Run the controller on its own thread until [`BotsRuntime::stop`].
@@ -105,15 +143,26 @@ impl BotsRuntime {
         );
         let github = Arc::new(recode_bots::github::GhCli);
         let mut ctl = Controller::new(conn, cfg, github);
+        self.sync_fastdb(ctl.conn());
         while !self.stop.load(Ordering::Relaxed) {
+            let before = self
+                .fastdb
+                .as_ref()
+                .map(|_| sqlite_total_changes(ctl.conn()));
             if let Err(e) = ctl.tick() {
                 tracing::warn!(error = %e, "bots controller pass failed");
+            }
+            if let Some(prev) = before
+                && sqlite_total_changes(ctl.conn()) != prev
+            {
+                self.sync_fastdb(ctl.conn());
             }
             std::thread::sleep(TICK);
         }
         if let Err(e) = ctl.shutdown() {
             tracing::warn!(error = %e, "bots controller could not release its lease");
         }
+        self.sync_fastdb(ctl.conn());
     }
 
     pub(crate) fn stop(&self) {
@@ -147,7 +196,11 @@ where
     };
     let joined = tokio::task::spawn_blocking(move || {
         let mut conn = runtime.open()?;
-        f(&mut conn)
+        let out = f(&mut conn)?;
+        if runtime.fastdb.is_some() && sqlite_total_changes(&conn) > 0 {
+            runtime.sync_fastdb(&conn);
+        }
+        Ok(out)
     })
     .await;
     match joined {
@@ -243,9 +296,21 @@ pub(crate) async fn status(State(state): State<Arc<Shared>>, headers: HeaderMap)
         );
     }
     let gh = which::which("gh").is_ok();
+    let mirror = state.bots.as_ref().and_then(|rt| rt.fastdb.clone());
     blocking(&state, move |conn| {
         let needs_you = inbox::count_needing_you(conn, None, recode_bots::db::now_ms())?;
-        Ok(json!({"enabled": true, "needs_you": needs_you, "isolation": "worktree + jail", "jail": jail, "gh": gh}))
+        let fastdb = match &mirror {
+            Some(m) => m.status_json(Some(conn)),
+            None => json!({"enabled": false}),
+        };
+        Ok(json!({
+            "enabled": true,
+            "needs_you": needs_you,
+            "isolation": "worktree + jail",
+            "jail": jail,
+            "gh": gh,
+            "fastdb": fastdb,
+        }))
     })
     .await
 }
