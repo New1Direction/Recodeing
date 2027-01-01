@@ -19,6 +19,7 @@ pub mod github;
 pub mod http;
 pub mod lead;
 pub mod linear;
+pub mod mirror;
 pub mod model;
 pub mod notify;
 pub mod orbd_backend;

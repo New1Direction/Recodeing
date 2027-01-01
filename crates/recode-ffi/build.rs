@@ -33,6 +33,7 @@ fn main() {
         .to_path_buf();
     let native = root.join("native");
     let engine = root.join("engine");
+    let fastdb = engine.join("third_party").join("fastdb");
     println!("cargo:rerun-if-changed={}", native.join("src").display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -43,6 +44,7 @@ fn main() {
         "cargo:rerun-if-changed={}",
         engine.join("include").display()
     );
+    println!("cargo:rerun-if-changed={}", fastdb.display());
     println!("cargo:rerun-if-env-changed=RECODE_NATIVE_SANITIZE");
 
     let sanitize = std::env::var("RECODE_NATIVE_SANITIZE")
@@ -118,6 +120,30 @@ fn main() {
                 .flag("-g");
         }
         cpp.compile("recode_engine");
+    }
+
+    let target_family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
+    if target_family == "unix" && fastdb.join("fastdb.cc").exists() {
+        let mut fdb = cc::Build::new();
+        fdb.cpp(true)
+            .file(fastdb.join("fastdb.cc"))
+            .file(fastdb.join("fastdb_c.cc"))
+            .include(&fastdb)
+            .std("c++20")
+            .opt_level(2)
+            .warnings(true)
+            .extra_warnings(true)
+            .flag_if_supported("-fno-exceptions")
+            .flag_if_supported("-fno-rtti");
+        if release {
+            fdb.define("NDEBUG", None);
+        }
+        if let Some(list) = &sanitize {
+            fdb.flag(format!("-fsanitize={list}"))
+                .flag("-fno-omit-frame-pointer")
+                .flag("-g");
+        }
+        fdb.compile("recode_fastdb");
     }
 
     if let Some(list) = &sanitize {
