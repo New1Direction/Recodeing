@@ -39,8 +39,8 @@ impl Table {
 
 pub(crate) static ANTHROPIC_TABLE: Table = Table {
     clean: row("claude-haiku-5-5", Effort::Medium),
-    warm: row("claude-opus-5-5", Effort::High),
-    hot: row("claude-opus-5-5", Effort::Xhigh),
+    warm: row("claude-opus-5-6", Effort::High),
+    hot: row("claude-opus-5-6", Effort::Xhigh),
     overdrive: row("claude-fable-5-2", Effort::High),
     ear: row("claude-fable-5-2", Effort::High),
     needle: row("claude-haiku-5-5", Effort::Low),
@@ -49,9 +49,9 @@ pub(crate) static ANTHROPIC_TABLE: Table = Table {
 pub(crate) static OPENAI_TABLE: Table = Table {
     clean: row("gpt-6-luna", Effort::Medium),
     warm: row("gpt-6.1-sol", Effort::High),
-    hot: row("gpt-6-astra", Effort::High),
-    overdrive: row("gpt-6-astra", Effort::Max),
-    ear: row("gpt-6-astra", Effort::High),
+    hot: row("gpt-6.3-astra", Effort::High),
+    overdrive: row("gpt-6.3-astra", Effort::Max),
+    ear: row("gpt-6.3-astra", Effort::High),
     needle: row("gpt-6-luna", Effort::Low),
 };
 

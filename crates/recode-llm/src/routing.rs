@@ -869,8 +869,8 @@ mod tests {
         assert_eq!(router.default_connection(), Some("anthropic"));
         let expected = [
             (Gain::Clean, "anthropic/claude-haiku-5-5", Effort::Medium),
-            (Gain::Warm, "anthropic/claude-opus-5-5", Effort::High),
-            (Gain::Hot, "anthropic/claude-opus-5-5", Effort::Xhigh),
+            (Gain::Warm, "anthropic/claude-opus-5-6", Effort::High),
+            (Gain::Hot, "anthropic/claude-opus-5-6", Effort::Xhigh),
             (Gain::Overdrive, "anthropic/claude-fable-5-2", Effort::High),
         ];
         for (gain, model, effort) in expected {
@@ -933,11 +933,11 @@ mod tests {
         );
         assert_eq!(
             route(&openai.for_gain(Gain::Hot).unwrap()),
-            ("openai/gpt-6-astra".into(), Some(Effort::High))
+            ("openai/gpt-6.3-astra".into(), Some(Effort::High))
         );
         assert_eq!(
             route(&openai.for_gain(Gain::Overdrive).unwrap()),
-            ("openai/gpt-6-astra".into(), Some(Effort::Max))
+            ("openai/gpt-6.3-astra".into(), Some(Effort::Max))
         );
         assert_eq!(
             openai.for_gain(Gain::Warm).unwrap().provider.family(),
@@ -1016,7 +1016,7 @@ mod tests {
         // Gains that settings leave out still come from the default connection's table.
         assert_eq!(
             route(&router.for_gain(Gain::Warm).unwrap()).0,
-            "anthropic/claude-opus-5-5"
+            "anthropic/claude-opus-5-6"
         );
         assert!(
             router
@@ -1466,8 +1466,8 @@ mod tests {
             vec![
                 // Explicit, but its connection has no key: reported, not replaced.
                 ("clean", None, false),
-                ("warm", Some("anthropic/claude-opus-5-5"), true),
-                ("hot", Some("anthropic/claude-opus-5-5"), true),
+                ("warm", Some("anthropic/claude-opus-5-6"), true),
+                ("hot", Some("anthropic/claude-opus-5-6"), true),
                 ("overdrive", Some("anthropic/claude-fable-5-2"), true),
             ]
         );
@@ -1485,7 +1485,7 @@ mod tests {
         assert_eq!(
             channels,
             vec![
-                ("main", Some("anthropic/claude-opus-5-5")),
+                ("main", Some("anthropic/claude-opus-5-6")),
                 ("ear", Some("anthropic/claude-opus-5-5")),
                 ("needle", Some("anthropic/claude-haiku-5-5")),
             ]
@@ -1499,7 +1499,7 @@ mod tests {
 
         let text = report.to_string();
         assert!(text.contains("default connection: anthropic"), "{text}");
-        let hot_line = format!("  {:<10} anthropic/claude-opus-5-5 @ xhigh", "hot");
+        let hot_line = format!("  {:<10} anthropic/claude-opus-5-6 @ xhigh", "hot");
         assert!(text.contains(&hot_line), "{text}");
         let clean_line = format!("  {:<10} NOT ROUTED: no credentials", "clean");
         assert!(text.contains(&clean_line), "{text}");
@@ -1527,7 +1527,7 @@ mod tests {
         assert_eq!(router.default_connection(), Some("anthropic"));
         assert_eq!(
             router.for_gain(Gain::Warm).unwrap().model.to_string(),
-            "anthropic/claude-opus-5-5"
+            "anthropic/claude-opus-5-6"
         );
         let report = router.describe();
         let row = report
