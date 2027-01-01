@@ -4,9 +4,9 @@ use crate::StoreError;
 use crate::journal::stop_text;
 use crate::messages::{BouncePoint, IndexText, StoredMessage, append_in, query_messages};
 use crate::store::{Result, Store};
-use crate::takes::require_take_exists;
-use recode_core::{Block, Message, MessageKind, Role, StopReason, TakeId};
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::takes::{parse_message_id, require_take_exists};
+use recode_core::{Block, Message, MessageId, MessageKind, Role, RunId, StopReason, TakeId};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 /// The maximum number of effective guidance messages preserved by checked compaction.
@@ -75,6 +75,63 @@ pub struct CompactionSourcePage {
     pub next_offset: Option<u64>,
 }
 
+/// How a conversation is made shorter by whoever works in it. See [`Store::bounce_keeping`].
+#[derive(Clone, Copy, Debug)]
+pub struct Keeping<'a> {
+    /// The run that goes on, in the middle of a turn. Without one the conversation has to be idle.
+    pub run: Option<&'a RunId>,
+    /// What the summary was written from: the ids that [`Store::context_message_ids`] gives.
+    pub context: &'a [MessageId],
+    /// The first message that stays as it is, with everything after it. `None` keeps none.
+    pub keep_from: Option<&'a MessageId>,
+    /// New copies of guidance that was cut away. They stand after what stays.
+    pub copies: &'a [Message],
+    /// How much of the model's window the conversation took before, if known.
+    pub before_tokens: Option<u64>,
+    /// How much it takes now, if known.
+    pub after_tokens: Option<u64>,
+}
+
+/// The ids of the messages that [`Store::context`] gives, in its order.
+pub(crate) fn context_ids(conn: &Connection, take: &TakeId) -> Result<Vec<MessageId>> {
+    fn query_ids(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<MessageId>> {
+        let mut statement = conn.prepare(sql)?;
+        let raw_ids = statement
+            .query_map(params, |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        raw_ids.iter().map(|raw| parse_message_id(raw)).collect()
+    }
+
+    require_take_exists(conn, take)?;
+    let latest: Option<(u64, u64)> = conn
+        .query_row(
+            "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 ORDER BY n DESC LIMIT 1",
+            [take.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((from_seq, summary_seq)) = latest else {
+        return query_ids(
+            conn,
+            "SELECT id FROM messages WHERE take_id = ?1 ORDER BY seq",
+            [take.as_str()],
+        );
+    };
+    let mut ids = query_ids(
+        conn,
+        "SELECT id FROM messages WHERE take_id = ?1 AND seq = ?2",
+        params![take.as_str(), summary_seq],
+    )?;
+    ids.extend(query_ids(
+        conn,
+        "SELECT id FROM messages WHERE take_id = ?1 AND seq >= ?2 \
+           AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1) \
+         ORDER BY seq",
+        params![take.as_str(), from_seq],
+    )?);
+    Ok(ids)
+}
+
 /// Whether the conversation ends with a call that has no answer yet.
 fn ends_with_a_call(conn: &Connection, take: &TakeId) -> Result<bool> {
     let sql = "SELECT seq, body FROM messages WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1";
@@ -83,7 +140,21 @@ fn ends_with_a_call(conn: &Connection, take: &TakeId) -> Result<bool> {
     Ok(calls.is_some_and(|calls| !calls.is_empty()))
 }
 
-fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
+/// Refuses unless `run` is the one that works in the take, alone, and every call has its answer.
+fn only_at_work(conn: &Connection, take: &TakeId, run: &RunId) -> Result<()> {
+    let mut statement =
+        conn.prepare("SELECT id FROM runs WHERE take_id = ?1 AND state = 'running'")?;
+    let at_work = statement
+        .query_map([take.as_str()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if at_work != [run.as_str()] || ends_with_a_call(conn, take)? {
+        return Err(StoreError::ContextNotIdle);
+    }
+    Ok(())
+}
+
+/// The take's revision. Refuses while something is going on in it or is left open.
+fn idle_revision(conn: &Connection, take: &TakeId) -> Result<ContextRevision> {
     require_take_exists(conn, take)?;
     let revision: ContextRevision = conn.query_row(
         "SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE take_id = ?1), 0), \
@@ -124,7 +195,11 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     if unresolved || !is_settled {
         return Err(StoreError::ContextNotIdle);
     }
+    Ok(revision)
+}
 
+fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
+    let revision = idle_revision(conn, take)?;
     let latest_bounce: Option<(u64, u64)> = conn
         .query_row(
             "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 ORDER BY n DESC LIMIT 1",
@@ -197,16 +272,7 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
             "effective guidance changed during inspection".into(),
         ));
     }
-    if guidance.iter().any(|entry| {
-        entry.message.role != Role::User
-            || entry.message.meta.kind != MessageKind::Harness
-            || entry.message.origin.is_some()
-            || entry
-                .message
-                .blocks
-                .iter()
-                .any(|block| !matches!(block, Block::Text { .. }))
-    }) {
+    if !guidance.iter().all(|entry| is_guidance(&entry.message)) {
         return Err(StoreError::BadBounce(
             "effective guidance contains unsupported message content".into(),
         ));
@@ -218,7 +284,51 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     })
 }
 
-fn check_summary(summary: &Message) -> Result<()> {
+/// Guidance or a note, in words alone.
+fn is_guidance(message: &Message) -> bool {
+    let mut blocks = message.blocks.iter();
+    message.role == Role::User
+        && message.meta.kind == MessageKind::Harness
+        && message.origin.is_none()
+        && blocks.all(|block| matches!(block, Block::Text { .. }))
+}
+
+/// Writes down that the context now starts with the summary `summary_seq` and goes on with the messages from
+/// `from_seq`.
+fn insert_point(
+    tx: &Transaction<'_>,
+    take: &TakeId,
+    (from_seq, summary_seq): (u64, u64),
+    now: u64,
+    (before_tokens, after_tokens): (Option<u64>, Option<u64>),
+) -> Result<BouncePoint> {
+    let n: u64 = tx.query_row(
+        "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
+         before_tokens, after_tokens) \
+         SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?3, ?4, ?5, ?6 \
+         FROM bounces WHERE take_id = ?1 RETURNING n",
+        params![
+            take.as_str(),
+            from_seq,
+            summary_seq,
+            now,
+            before_tokens,
+            after_tokens
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(BouncePoint {
+        n,
+        from_seq,
+        summary_seq,
+        created_ms: now,
+        before_tokens,
+        after_tokens,
+    })
+}
+
+/// `shown` is whether pictures and documents may stand beside the text.
+fn check_summary(summary: &Message, shown: bool) -> Result<()> {
     if summary.role != Role::User
         || summary.meta.kind != MessageKind::BounceSummary
         || summary.origin.is_some()
@@ -235,10 +345,14 @@ fn check_summary(summary: &Message) -> Result<()> {
     let mut bytes = 0usize;
     let mut nonempty = false;
     for block in &summary.blocks {
-        let Block::Text { text } = block else {
-            return Err(StoreError::BadBounce(
-                "the summary must contain only text".into(),
-            ));
+        let text = match block {
+            Block::Text { text } => text,
+            Block::Image { .. } | Block::Document { .. } if shown => continue,
+            _ => {
+                return Err(StoreError::BadBounce(
+                    "the summary must contain only text".into(),
+                ));
+            }
         };
         bytes = bytes
             .checked_add(text.len())
@@ -479,7 +593,7 @@ impl Store {
         before_tokens: Option<u64>,
         after_tokens: Option<u64>,
     ) -> Result<BouncePoint> {
-        check_summary(summary)?;
+        check_summary(summary, false)?;
         let now = self.now_ms();
         self.write(|tx| {
             let current = snapshot_in(tx, take)?;
@@ -492,27 +606,74 @@ impl Store {
                 ));
             }
             let stored = append_in(tx, take.as_str(), summary, &IndexText::None, now)?;
-            let n: u64 = tx.query_row(
-                "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
-                 before_tokens, after_tokens) \
-                 SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?2, ?3, ?4, ?5 \
-                 FROM bounces WHERE take_id = ?1 RETURNING n",
-                params![take.as_str(), stored.seq, now, before_tokens, after_tokens],
-                |row| row.get(0),
-            )?;
+            let tokens = (before_tokens, after_tokens);
+            let point = insert_point(tx, take, (stored.seq, stored.seq), now, tokens)?;
             for original in current.guidance {
                 let copy =
                     Message::user_blocks(original.message.blocks).with_kind(MessageKind::Harness);
                 append_in(tx, take.as_str(), &copy, &IndexText::None, now)?;
             }
-            Ok(BouncePoint {
-                n,
-                from_seq: stored.seq,
-                summary_seq: stored.seq,
-                created_ms: now,
-                before_tokens,
-                after_tokens,
-            })
+            Ok(point)
+        })
+    }
+
+    /// Make the conversation shorter for whoever works in it: `summary` takes the place of everything before
+    /// `keeping.keep_from`, what comes from there on stays as it is, and `keeping.copies` stand after it.
+    ///
+    /// All of it is one transaction. It needs the context to be still `keeping.context`, the messages that the
+    /// summary was written from. In the middle of a turn, `keeping.run` has to be the only run at work and every call
+    /// has to have its answer. Without a run the same must be true as for [`Store::bounce_if_unchanged`]. Nothing that
+    /// is stored is touched, and the summary and the copies are left out of the search index. Pictures and documents
+    /// may stand beside the summary's text. The caller must redact first: this store never does.
+    pub fn bounce_keeping(
+        &self,
+        take: &TakeId,
+        summary: &Message,
+        keeping: &Keeping<'_>,
+    ) -> Result<BouncePoint> {
+        check_summary(summary, true)?;
+        if !keeping.copies.iter().all(is_guidance) {
+            return Err(StoreError::BadBounce(
+                "only guidance can be copied behind a summary".into(),
+            ));
+        }
+        let now = self.now_ms();
+        self.write(|tx| {
+            match keeping.run {
+                Some(run) => only_at_work(tx, take, run)?,
+                None => idle_revision(tx, take).map(|_| ())?,
+            }
+            let context = context_ids(tx, take)?;
+            if context != keeping.context {
+                return Err(StoreError::ContextChanged);
+            }
+            let kept: Option<u64> = match keeping.keep_from {
+                None => None,
+                // The first one of all would leave nothing for the summary to stand for.
+                Some(first) if context.iter().skip(1).any(|id| id == first) => Some(tx.query_row(
+                    "SELECT seq FROM messages WHERE take_id = ?1 AND id = ?2",
+                    params![take.as_str(), first.as_str()],
+                    |row| row.get(0),
+                )?),
+                Some(_) => {
+                    return Err(StoreError::BadBounce(
+                        "the messages that stay have to begin inside the conversation".into(),
+                    ));
+                }
+            };
+            if context.is_empty() {
+                return Err(StoreError::BadBounce(
+                    "there is no conversation context to compact".into(),
+                ));
+            }
+            let stored = append_in(tx, take.as_str(), summary, &IndexText::None, now)?;
+            let from = kept.unwrap_or(stored.seq);
+            let tokens = (keeping.before_tokens, keeping.after_tokens);
+            let point = insert_point(tx, take, (from, stored.seq), now, tokens)?;
+            for copy in keeping.copies {
+                append_in(tx, take.as_str(), copy, &IndexText::None, now)?;
+            }
+            Ok(point)
         })
     }
 }
