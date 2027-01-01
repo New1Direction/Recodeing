@@ -382,6 +382,7 @@ pub struct Agent {
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
     turn: agent::TurnSoFar,
+    persistent: agent::Persistent,
     /// What hooks said about calls that have no result yet, by call id.
     call_notes: std::sync::Mutex<HashMap<String, agent::CallNotes>>,
     /// The person's limits for a turn.

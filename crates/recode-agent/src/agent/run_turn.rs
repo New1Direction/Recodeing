@@ -37,6 +37,7 @@ impl Agent {
             cancel,
         };
         let max_requests = self.turn_request_limit();
+        let _awake = self.begin_persistent(on_update)?;
         self.turn_requests_started = 0;
         let mut warned_about_context = false;
         let mut last_context: Option<(u64, u64)> = None;
@@ -49,6 +50,7 @@ impl Agent {
                 return Err(interrupted());
             }
             self.wait_if_paused(cancel, on_update).await?;
+            self.check_time(index)?;
             let unplugged_prompt = self.unplugged_prompt();
             let mut request = self.step_request(index, unplugged_prompt.as_deref(), &tools)?;
             // Admitted once the request is whole, so its worst case counts everything it sends,
@@ -61,7 +63,7 @@ impl Agent {
                     let permit = self
                         .admit_request(&budget, &mut request, server_tools, journaled, on_update)
                         .await?;
-                    request.max_output_tokens = self.capped_output(permit.output());
+                    request.max_output_tokens = request.max_output_tokens.min(permit.output());
                     Some(permit)
                 }
                 None => {

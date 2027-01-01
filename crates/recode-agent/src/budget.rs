@@ -175,6 +175,8 @@ pub struct RunBudget {
     /// What this run cost. The kernel's total is the whole take's, which the ceiling needs. Locked
     /// after `state` and `summaries`, never before them.
     run: Mutex<RunSpend>,
+    /// What a request asks for that is not in persistent mode, when nobody chose the limit.
+    usual_output: Option<u32>,
 }
 
 /// What this run cost, apart from what its take had cost before it.
@@ -296,7 +298,21 @@ impl RunBudget {
             elsewhere: Mutex::new(Some(Usage::default())),
             summaries: Mutex::new(0),
             run: Mutex::new(RunSpend::NOTHING),
+            usual_output: None,
         })
+    }
+
+    /// A request asks for `usual` output tokens at most, unless it is in persistent mode. Nobody chose the limit of
+    /// this run, which has room for that mode.
+    pub fn with_usual_output(mut self, usual: u32) -> Self {
+        self.usual_output = Some(usual);
+        self
+    }
+
+    /// The limit on a reply in persistent mode, when nobody chose one and it is no more than any other reply has.
+    pub(crate) fn short_replies(&self) -> Result<Option<u32>, BudgetError> {
+        let most = self.output_per_request(true)?;
+        Ok(self.usual_output.filter(|usual| most <= *usual))
     }
 
     /// Admit a request only when its worst case fits under `limit` micro-dollars with the take's
@@ -314,6 +330,7 @@ impl RunBudget {
             elsewhere: Mutex::new(Some(Usage::default())),
             summaries: Mutex::new(0),
             run: Mutex::new(RunSpend::NOTHING),
+            usual_output: self.usual_output,
         })
     }
 
@@ -386,9 +403,11 @@ impl RunBudget {
 
     /// The most output tokens one request may ask for, before what is left of the run's output
     /// limit is taken into account.
-    pub(crate) fn output_per_request(&self) -> Result<u32, BudgetError> {
+    pub(crate) fn output_per_request(&self, is_persistent: bool) -> Result<u32, BudgetError> {
         let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        Ok(state.limits().output_per_request())
+        let most = state.limits().output_per_request();
+        let usual = self.usual_output.filter(|_| !is_persistent);
+        Ok(usual.map_or(most, |usual| most.min(usual)))
     }
 
     /// Atomically admit a request, its output cap and `estimate`, the most it can cost, held

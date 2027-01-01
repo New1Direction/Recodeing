@@ -200,6 +200,10 @@ fn resume_effort_until_and_web_slash_commands_work_in_tui() {
         UiAction::SetEffort(Some(Effort::High))
     );
     assert_eq!(
+        state.submit_text("/effort persistent".into()),
+        UiAction::SetEffort(Some(Effort::Persistent))
+    );
+    assert_eq!(
         state.submit_text("/until cargo test --lock-tests --sandboxed --minutes 45".into()),
         UiAction::SetUntil(Some(TuiUntilSpec {
             command: "cargo test".into(),

@@ -47,6 +47,7 @@ impl Agent {
             recorder: None,
             reopened_notice: None,
             turn: super::TurnSoFar::default(),
+            persistent: super::Persistent::default(),
             call_notes: std::sync::Mutex::default(),
             limits: super::TurnLimits::default(),
             tool_choice: super::ToolChoice::default(),
@@ -567,6 +568,9 @@ impl Agent {
         // A keep-rolling turn ends on its time limit; this keeps it finite all the same.
         if self.keep_rolling.is_some() && matches!(self.profile, AgentProfile::Normal) {
             limit = limit.max(super::finish::KEEP_ROLLING_REQUEST_LIMIT);
+        }
+        if self.is_persistent() && matches!(self.profile, AgentProfile::Normal) {
+            limit = limit.max(super::persistent::MOST_REQUESTS);
         }
         // What the person set stands, whatever raised or lowered the built-in limit.
         if let (AgentProfile::Normal, Some(max)) = (self.profile, self.limits.max_requests) {

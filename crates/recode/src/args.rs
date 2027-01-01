@@ -95,8 +95,9 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) ultraspeed: bool,
     /// How hard the model thinks on each step: low, medium, high, xhigh or max. Without it, the
-    /// connection's own default applies (for `claude-agent`, Claude Code's).
-    #[arg(long, value_name = "LEVEL", value_parser = |s: &str| recode_core::Effort::parse(s).ok_or("expected low, medium, high, xhigh or max"))]
+    /// connection's own default applies (for `claude-agent`, Claude Code's). With `persistent`, GPT-6.3 Astra
+    /// itself decides how long it works on a message, for up to 24 hours.
+    #[arg(long, value_name = "LEVEL", value_parser = |s: &str| recode_core::Effort::parse(s).ok_or("expected low, medium, high, xhigh, max or persistent"))]
     pub(crate) effort: Option<recode_core::Effort>,
     /// Take these tools away for this run, such as `execute_command,delegate_*`. The model is not
     /// offered them, and a call of one is refused. A tool that your settings switch off stays off.
@@ -240,7 +241,8 @@ pub(crate) struct Args {
     /// Maximum model calls shared across a swarm or conversation; higher values raise the normal turn limit.
     #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) max_requests: Option<u32>,
-    /// Largest output token cap sent with any one model request (default: 8192).
+    /// Largest output token cap sent with any one model request (default: 8192, or 128000 with
+    /// `--effort persistent`).
     #[arg(long, value_name = "TOKENS", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) output_per_request: Option<u32>,
     /// Limit the sum of output token caps requested across a run, without refunds.

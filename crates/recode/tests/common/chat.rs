@@ -1,5 +1,7 @@
 //! The plain chat of the real `recode`, typed at line by line. It needs `common/project.rs` beside it.
 
+#![allow(dead_code)]
+
 use crate::project::{OPEN, PATIENCE, Project};
 use serde_json::Value;
 use std::io::{Read as _, Write as _};

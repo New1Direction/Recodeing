@@ -34,13 +34,15 @@ pub enum OnRefusal {
 
 impl Agent {
     /// Switch the session's active provider and model for subsequent turns, preserving the
-    /// conversation history and updating the active take's model record.
+    /// conversation history and updating the active take's model record. Returns what the person is to
+    /// be told about the effort, which changes when the model cannot work in the persistent mode.
+    #[must_use]
     pub fn switch_model(
         &mut self,
         provider: Arc<dyn Provider>,
         connection: impl Into<String>,
         model: impl Into<String>,
-    ) {
+    ) -> Option<String> {
         let connection = connection.into();
         let model = model.into();
         self.provider = provider;
@@ -48,6 +50,7 @@ impl Agent {
         if let Some(session) = self.session.as_mut() {
             session.model = ModelRef::new(connection, model);
         }
+        self.leave_persistent()
     }
 
     /// The connection and model that requests go to now, which a switch changes. `None` when the
@@ -99,10 +102,17 @@ impl Agent {
         }
         on_update(Update::Withdrawn);
         on_update(Update::Notice(&notice));
+        if let Some(told) = self.leave_persistent() {
+            on_update(Update::Notice(&told));
+        }
     }
 
     /// What a turn that ended with `stop`, a stop that does not go on, reports.
     pub(crate) fn stop_message(&self, stop: &StopReason) -> Result<String, AgentError> {
+        let is_over = matches!(stop, StopReason::Other { name } if name == StopReason::OUT_OF_TIME);
+        if is_over {
+            return Ok(super::persistent::TIME_IS_OVER.into());
+        }
         let StopReason::Refusal { .. } = stop else {
             return clean_text(&format!("{stop:?}"));
         };

@@ -296,6 +296,7 @@ impl Agent {
         if self.failed {
             return Err(AgentError::Stop(super::stopped::NOT_WHOLE.into()));
         }
+        self.check_persistent()?;
         self.withheld_replies = 0;
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();

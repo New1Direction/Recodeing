@@ -14,7 +14,9 @@
 //! - A connection that takes no limit on searches has none under a ceiling, and neither has a model whose
 //!   context window is not known.
 //! - A search that is under way needs its tool: when that does not fit, the turn stops at the ceiling.
+//! - The clock of the persistent mode is no search. It always stays, with one look at it under a ceiling.
 
+use super::persistent::is_clock;
 use crate::budget::{BudgetError, InFlight, RunBudget, SERVER_TOOL_USES_UNDER_A_CEILING};
 use crate::*;
 use recode_core::content::Block;
@@ -92,7 +94,17 @@ impl Agent {
         let caps: ModelCaps = self.provider.caps(&request.model);
         let target = self.spend_target();
         let has_ceiling = budget.spend_ceiling()?.is_some();
-        if has_ceiling && !wanted.is_empty() {
+        let searches = |tools: &[ServerTool]| tools.iter().any(|tool| !is_clock(tool));
+        let clock: Vec<_> = wanted
+            .iter()
+            .filter(|tool| is_clock(tool))
+            .cloned()
+            .collect();
+        if has_ceiling && !clock.is_empty() {
+            request.server_tools = at_most(&clock, 1);
+            self.fit_reply(budget, request, &caps)?;
+        }
+        if has_ceiling && searches(&wanted) {
             for uses in STEPS {
                 request.server_tools = at_most(&wanted, uses);
                 let worst_case = worst_case_cost_micro_usd(&request.model, &caps, request);
@@ -114,7 +126,7 @@ impl Agent {
             }
         }
         request.server_tools = match has_ceiling {
-            true if !is_under_way(&request.messages) => Vec::new(),
+            true if !is_under_way(&request.messages) => at_most(&clock, 1),
             true => at_most(&wanted, 1),
             false => wanted.clone(),
         };
@@ -122,7 +134,7 @@ impl Agent {
         let permit = budget
             .admit_claimed(worst_case, target.as_ref(), journaled)
             .await?;
-        let is_off = request.server_tools.is_empty() && !wanted.is_empty();
+        let is_off = searches(&wanted) && !searches(&request.server_tools);
         if is_off && !self.search_is_off {
             on_update(Update::Notice(why_off(&caps)));
         }

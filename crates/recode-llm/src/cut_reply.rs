@@ -92,7 +92,12 @@ mod tests {
         let call = json!({"type": "function_call", "call_id": "1"});
         let back = |items: &[Value]| finished_part(items.to_vec(), &messages[1], &messages);
 
-        let cut = [deadline.clone(), time.clone(), thought.clone(), time.clone()];
+        let cut = [
+            deadline.clone(),
+            time.clone(),
+            thought.clone(),
+            time.clone(),
+        ];
         assert_eq!(back(&cut), cut[..2]);
         let whole = [deadline, thought, time, call];
         assert_eq!(back(&whole), whole);

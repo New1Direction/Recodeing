@@ -100,13 +100,11 @@ impl Agent {
                 }
             }
         }
-        request.max_output_tokens = self.capped_output(match &self.budget {
-            Some(budget) => budget.output_per_request()?,
-            None => self.unbudgeted_output(),
-        });
+        request.max_output_tokens = self.longest_reply()?;
         request.tools = tools.specs.clone();
         request.effort = self.request_effort;
         if self.allow_followup_effort_shift
+            && !self.is_persistent()
             && let Some(effort) = self.mechanical_followup_effort(index)
         {
             request.effort = Some(effort);

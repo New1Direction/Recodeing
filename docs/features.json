@@ -3266,10 +3266,14 @@
       ],
       "default_state": "opt_in",
       "files": [
+        "crates/recode-agent/src/agent/persistent.rs",
         "crates/recode-llm/src/openai_persistent.rs"
       ],
       "tests": [
-        "crates/recode-llm/tests/it/persistent.rs"
+        "crates/recode-agent/src/tests/persistent.rs",
+        "crates/recode-agent/tests/keep_awake.rs",
+        "crates/recode-llm/tests/it/persistent.rs",
+        "crates/recode/tests/persistent_cli.rs"
       ],
       "depends_on": [
         "reasoning-effort",
@@ -3280,7 +3284,8 @@
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "high",
-      "claims": {}
+      "claims": {},
+      "limits": "Only GPT-6.3 Astra at OpenAI has it, and it is a beta there. A dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
     },
     {
       "id": "engine-text-search",

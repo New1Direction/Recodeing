@@ -14,6 +14,8 @@ pub(crate) use ask_first::AskFirst;
 pub(crate) use hooks::CallNotes;
 pub(crate) use limits::{NO_HELPERS, TurnLimits};
 pub(crate) use loop_breaker::LoopBreaker;
+mod persistent;
+pub(crate) use persistent::Persistent;
 mod refusal;
 pub(crate) use refusal::DIFFERENT_MODEL;
 mod reply;

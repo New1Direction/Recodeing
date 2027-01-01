@@ -224,7 +224,7 @@ pub(crate) fn handle_repl_model_command(
     }
     match switch_live_backend(target, repl_provider, &avail, settings, mock) {
         Ok(new) => {
-            agent.switch_model(new.provider, &new.connection, &new.model);
+            let told = agent.switch_model(new.provider, &new.connection, &new.model);
             *repl_provider = new.connection;
             *repl_model = new.model;
             eprintln!(
@@ -232,8 +232,8 @@ pub(crate) fn handle_repl_model_command(
                 terminal_safe(repl_provider),
                 terminal_safe(repl_model)
             );
-            if let Some(why) = new.not_saved {
-                eprintln!("[{}]", terminal_safe(&why));
+            for note in [new.not_saved, told].into_iter().flatten() {
+                eprintln!("[{}]", terminal_safe(&note));
             }
         }
         Err(err) => {

@@ -49,6 +49,9 @@ pub const TOOL_PROMPT_TOKENS: u64 = 1_000;
 /// The cap on a reply of a run that has a limit and was given no other.
 pub const USUAL_OUTPUT: u32 = 8_192;
 
+/// The same in the persistent mode, where one reply can hold the thinking of hours: as much as its model can give.
+pub const LONGEST_OUTPUT: u32 = 128_000;
+
 /// The most input tokens `request` can count as: every byte of text a token, every image
 /// [`IMAGE_TOKEN_BOUND`], [`FRAMING_TOKENS`] for each system part and message, and
 /// [`TOOL_PROMPT_TOKENS`] when it offers tools.
