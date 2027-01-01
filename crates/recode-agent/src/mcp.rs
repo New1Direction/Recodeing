@@ -7,7 +7,7 @@
 //! itself before anything records, checks or shows it.
 
 use crate::agent::ToolChoice;
-use crate::{Agent, AgentError, require_clean};
+use crate::{Agent, AgentError, clean_text, require_clean};
 use async_trait::async_trait;
 use recode_core::config::Settings;
 use recode_core::{
@@ -282,25 +282,27 @@ impl Snapshot {
     }
 }
 
+/// Says which server holds the turn up, and how the conversation goes on.
 fn catalog_error(error: McpError) -> AgentError {
-    let reason = match &error {
-        McpError::NotReady { state, .. } if state == "awaiting-trust" => {
-            "project MCP trust is no longer valid"
-        }
-        McpError::NotReady { state, .. } if state == "awaiting-approval" => {
-            "a project MCP server approval is no longer valid"
-        }
-        McpError::NotReady { state, .. } if state == "project trust could not be verified" => {
-            "project MCP trust could not be verified"
-        }
-        McpError::NotReady { state, .. } if state == "project approval could not be verified" => {
-            "a project MCP server approval could not be verified"
-        }
-        _ => "inspect the hub status before continuing",
+    let McpError::NotReady { server, state } = error else {
+        return AgentError::Session(
+            "an MCP server or its tool list is not ready; `/mcp` lists the servers".into(),
+        );
     };
-    AgentError::Session(format!(
-        "an MCP server or its tool list is not ready: {reason}"
-    ))
+    let reason = match state.as_str() {
+        "awaiting-trust" => ": project MCP trust is no longer valid",
+        "awaiting-approval" => ": a project MCP server approval is no longer valid",
+        "project trust could not be verified" => ": project MCP trust could not be verified",
+        "project approval could not be verified" => {
+            ": a project MCP server approval could not be verified"
+        }
+        _ => "",
+    };
+    let said = format!(
+        "the MCP server `{server}` is not ready{reason}. In a chat, `/mcp off {server}` goes on without it. \
+         A chat that is resumed starts it again"
+    );
+    clean_text(&said).map_or_else(|error| error, AgentError::Session)
 }
 
 /// The agent does not yet expose server-initiated questions, progress, or host operations.

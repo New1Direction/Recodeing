@@ -52,7 +52,8 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 
 The conversation goes on with your next message. What the agent had written stays, and it is told which of its last
 calls have an unknown outcome. Nothing is sent or run again by itself: what you typed while it was working and it had
-not taken is in the input box again, before what you typed since.
+not taken is in the input box again, before what you typed since. When an MCP server has ended, the next message is
+refused with its name, and `/mcp off <server>` goes on without it ([more](MCP_GUIDE.md#limits)).
 
 ### Going back with `/rewind`
 

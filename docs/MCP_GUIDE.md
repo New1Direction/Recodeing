@@ -207,10 +207,8 @@ The choice is saved with the conversation, so resuming it keeps the same servers
 
 **Limits:** Turning a server on offers only what your settings, project trust and approvals
 already allow. A change of tools mid-conversation means the next request can't reuse the cached
-prompt, so it costs more once. A server that was not ready when a turn started still ends that
-conversation in this session, as before; turn it off at the start, then send your message. The
-choice is by name, so a new server later given the same name starts off in that conversation. The
-dashboard and `recode acp` have no MCP servers, so they have no `/mcp`.
+prompt, so it costs more once. The choice is by name, so a new server later given the same name starts
+off in that conversation. The dashboard and `recode acp` have no MCP servers, so they have no `/mcp`.
 
 ## Stop using a server
 
@@ -273,8 +271,10 @@ any file that holds the gallery token. Links work only on this Mac.
   before the first request starts without a question; one that starts on a call starts after the gate allowed it.
 - A saved tool list was checked for credentials when it was saved, against the values its environment
   had then. The list of the running server is checked against the current ones.
-- If a server cannot start when a tool is called, that call fails with the reason, and the next message
-  stops until you turn the server off with `/mcp off` or start a new conversation.
+- If a server cannot start when a tool is called, that call fails with the reason. If it ends during a call,
+  the turn stops, because nobody knows what the call did. Either way your next message is refused, with the
+  server's name, until you turn the server off with `/mcp off`. To start it again, leave the conversation and
+  resume it: a running session does not start a server again by itself.
 - Tool output and descriptions are external data. A server can change behavior without notice,
   and a call that was already sent may have an unknown outcome. Recodeing does not automatically
   retry it. Redaction is limited and may miss secrets or encoded values.

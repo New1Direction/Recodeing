@@ -11,6 +11,7 @@ All notable changes to **Recodeing** are documented in this file.
 ### Fixed
 
 - The plain text chat in a terminal (`--no-tui`) stays open after an answer that failed or that you stopped with `Ctrl-C`. Before, it ended.
+- When an MCP server is not ready, the message names the server and says how the chat goes on without it. Before, it said neither, and the chat was over.
 - In the debugger, what the agent had said before its answer broke off is shown as its own words. Before, it stood there as a message of yours.
 - **A saved chat that you open again says how its last answer ended**: finished, stopped or failed. Before, it always said that this was unknown.
 - In the debugger, a request that ended because you pressed **Stop** counts as stopped. Before, **Problems** also listed it as a failed request.
