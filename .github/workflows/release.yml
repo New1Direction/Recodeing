@@ -457,20 +457,18 @@ jobs:
             --version "$VERSION" \
             --formula packaging/homebrew/recode.rb \
             --out "$STAMPED"
-          CONTENT_B64=$(base64 -w 0 "$STAMPED")
           EXISTING_SHA=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/$TAP_REPO/contents/Formula/recode.rb" --jq .sha 2>/dev/null || true)
           PAYLOAD="$RUNNER_TEMP/tap-payload.json"
-          python3 -I -B -c '
-          import json, os, sys
-          body = {
-            "message": f"recode {os.environ[\"VERSION\"]}",
-            "content": os.environ["CONTENT_B64"],
-          }
-          if os.environ.get("EXISTING_SHA"):
-            body["sha"] = os.environ["EXISTING_SHA"]
-          with open(sys.argv[1], "w", encoding="utf-8") as fh:
-            json.dump(body, fh)
-          ' "$PAYLOAD"
+          python3 -IB - "$STAMPED" "$VERSION" "$EXISTING_SHA" > "$PAYLOAD" <<'PY'
+          import base64, json, sys
+          from pathlib import Path
+          stamped, version, previous = sys.argv[1:]
+          content = base64.b64encode(Path(stamped).read_bytes()).decode("ascii")
+          body = {"message": f"recode {version}", "content": content}
+          if previous:
+              body["sha"] = previous
+          json.dump(body, sys.stdout)
+          PY
           GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --method PUT "repos/$TAP_REPO/contents/Formula/recode.rb" --input "$PAYLOAD" >/dev/null
           echo "Updated Formula/recode.rb in $TAP_REPO to v$VERSION"
       - name: Publish VSIX to VS Code Marketplace & OpenVSX (when VSCE_PAT / OVSX_PAT are configured)
