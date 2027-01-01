@@ -11,6 +11,14 @@ use serde_json::{Value, json};
 
 const MODEL: &str = "claude-sonnet-5-5";
 
+/// What was written to the cache for five minutes, the only time that Recodeing asks the Messages API for.
+pub fn kept_short(tokens: u64) -> Option<recode_core::model::CacheCreation> {
+    Some(recode_core::model::CacheCreation {
+        ephemeral_5m_input_tokens: tokens,
+        ephemeral_1h_input_tokens: 0,
+    })
+}
+
 /// In micro-dollars, for a reply with the counts `first` at its beginning and `last` at its end.
 async fn cost(first: Value, last: Value) -> Option<u64> {
     let events = [

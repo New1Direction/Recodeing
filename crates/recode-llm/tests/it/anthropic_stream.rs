@@ -1,7 +1,8 @@
 //! The Anthropic adapter against a local server that replays fixture streams. The fixtures in
 //! `tests/fixtures/anthropic/` are built from the examples in the wire specification.
 
-use crate::common::{End, Reply, TestServer, kept_short};
+use crate::cache_price::kept_short;
+use crate::common::{End, Reply, TestServer};
 use futures_util::StreamExt;
 use recode_core::config::ConnectionKind;
 use recode_core::{

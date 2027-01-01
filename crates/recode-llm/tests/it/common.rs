@@ -69,14 +69,6 @@ pub enum Reply {
     Silent(Duration),
 }
 
-/// What was written to the cache for five minutes, the only time that Recodeing asks the Messages API for.
-pub fn kept_short(tokens: u64) -> Option<recode_core::model::CacheCreation> {
-    Some(recode_core::model::CacheCreation {
-        ephemeral_5m_input_tokens: tokens,
-        ephemeral_1h_input_tokens: 0,
-    })
-}
-
 impl Reply {
     /// A JSON error response.
     pub fn json(status: u16, body: &str) -> Reply {
