@@ -1,0 +1,105 @@
+//! What goes back to a provider of a reply that it cut off while the model was still thinking.
+//!
+//! Such a reply ends with its reasoning, or holds nothing else. The providers are reported to refuse every later request
+//! that has one in its conversation, so a single reply at its output limit would be the end of the conversation. What is
+//! left out here is not in the answer: nothing that the model said or called came after it. The saved conversation keeps
+//! it.
+//!
+//! # Limits
+//!
+//! - That they refuse it comes from reports of people who use them, not from their documentation. It was not tried with a
+//!   real provider.
+//! - Reasoning that text or a call follows goes back as it is.
+
+use recode_core::Message;
+use serde_json::Value;
+
+/// The `items` of `message`, one of `messages`, up to the last thing that the model said or called. The last message of a
+/// request goes back whole: a provider that paused a reply goes on from there.
+pub(crate) fn finished_part(
+    mut items: Vec<Value>,
+    message: &Message,
+    messages: &[Message],
+) -> Vec<Value> {
+    let is_last = messages
+        .last()
+        .is_some_and(|last| std::ptr::eq(last, message));
+    let is_reasoning = |item: &Value| {
+        let kind = item["type"].as_str();
+        matches!(kind, Some("thinking" | "redacted_thinking" | "reasoning"))
+    };
+    while !is_last && items.last().is_some_and(is_reasoning) {
+        items.pop();
+    }
+    items
+}
+
+/// Whether a reply of a chat server has more in it than what the model thought.
+pub(crate) fn has_an_answer(reply: &Value) -> bool {
+    let is_empty = |value: &Value| match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    };
+    let is_answer = |(key, value): (&String, &Value)| {
+        key != "role" && !key.starts_with("reasoning") && !is_empty(value)
+    };
+    reply
+        .as_object()
+        .is_none_or(|fields| fields.iter().any(is_answer))
+}
+
+/// The same of a reply of Gemini.
+pub(crate) fn has_parts(reply: &Value) -> bool {
+    let parts = reply["parts"].as_array();
+    parts.is_some_and(|parts| parts.iter().any(|part| part["thought"] != true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_reply_that_was_paused_goes_back_whole() {
+        let items = vec![json!({"type": "text"}), json!({"type": "thinking"})];
+        let messages = [Message::user("go"), Message::assistant(Vec::new())];
+        let back = finished_part(items.clone(), &messages[1], &messages);
+        assert_eq!(back, items);
+        let more = [messages[0].clone(), messages[1].clone(), Message::user("x")];
+        let back = finished_part(items.clone(), &more[1], &more);
+        assert_eq!(back, items[..1]);
+    }
+
+    #[test]
+    fn only_a_reply_without_an_answer_is_left_out() {
+        for (reply, wanted) in [
+            (json!({"role": "assistant", "content": null}), false),
+            (
+                json!({"role": "assistant", "content": "", "tool_calls": [], "reasoning_content": "x"}),
+                false,
+            ),
+            (json!({"role": "assistant", "content": "Yes."}), true),
+            (
+                json!({"role": "assistant", "content": [{"type": "text"}]}),
+                true,
+            ),
+            (
+                json!({"role": "assistant", "content": null, "tool_calls": [{"id": "1"}]}),
+                true,
+            ),
+            (
+                json!({"role": "assistant", "content": null, "refusal": "No."}),
+                true,
+            ),
+        ] {
+            assert_eq!(has_an_answer(&reply), wanted, "{reply}");
+        }
+        assert!(has_parts(
+            &json!({"parts": [{"thought": true}, {"text": "x"}]})
+        ));
+        assert!(has_parts(&json!({"parts": [{"functionCall": {}}]})));
+        assert!(!has_parts(&json!({"parts": [{"thought": true}]})));
+    }
+}

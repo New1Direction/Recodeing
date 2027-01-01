@@ -118,6 +118,14 @@ fn checked_bounce_refuses_active_failed_or_unresolved_work() {
             .code(),
         "context_not_idle"
     );
+    let call = Block::ToolCall {
+        id: "call-1".into(),
+        name: "read_file".into(),
+        input: serde_json::json!({}),
+    };
+    store
+        .append_message(&take.id, &Message::assistant(vec![call]))
+        .unwrap();
     store
         .end_run(
             &run,
@@ -129,7 +137,8 @@ fn checked_bounce_refuses_active_failed_or_unresolved_work() {
         .unwrap();
     assert_eq!(
         store.compaction_snapshot(&take.id).unwrap_err().code(),
-        "context_not_idle"
+        "context_not_idle",
+        "a call has no answer yet"
     );
     assert!(store.bounces(&take.id).unwrap().is_empty());
 
@@ -160,6 +169,53 @@ fn checked_bounce_refuses_active_failed_or_unresolved_work() {
         "context_not_idle"
     );
     assert!(store.bounces(&other.id).unwrap().is_empty());
+}
+
+/// A turn that failed or that the person stopped is over, and nobody will ever know what a call of it did. The
+/// conversation says so to the model, and is as settled as any other.
+#[test]
+fn a_conversation_with_an_answer_to_every_call_can_be_shortened_however_its_turns_ended() {
+    let failed = RunOutcome::Failed {
+        code: "context_overflow".into(),
+        message: "too long".into(),
+    };
+    let stopped = RunOutcome::Finished {
+        stop: StopReason::Cancelled,
+    };
+    for outcome in [failed, stopped] {
+        let store = memory();
+        let take = new_take(&store);
+        let run = RunId::new();
+        store.start_run(&take.id, &run).unwrap();
+        store.append_message(&take.id, &user("Do it")).unwrap();
+        let call = Block::ToolCall {
+            id: "call-1".into(),
+            name: "execute_command".into(),
+            input: serde_json::json!({}),
+        };
+        store
+            .append_message(&take.id, &Message::assistant(vec![call]))
+            .unwrap();
+        let intent = ToolIntent {
+            call_id: "call-1".into(),
+            tool: "execute_command".into(),
+            input_hash: "sha256:test".into(),
+            effect: Effect::NonIdempotentEffect,
+        };
+        store.tool_intent(&run, &intent).unwrap();
+        let answer = Block::tool_result_text("call-1", "Its outcome is unknown.", true);
+        store
+            .append_message(&take.id, &Message::tool_results(vec![answer]))
+            .unwrap();
+        store.end_run(&run, &outcome).unwrap();
+
+        let revision = store.compaction_snapshot(&take.id).unwrap().revision;
+        store
+            .bounce_if_unchanged(&take.id, &revision, &summary("What was done"))
+            .unwrap();
+        assert_eq!(store.context(&take.id).unwrap().len(), 1, "{outcome:?}");
+        assert_eq!(store.open_tool_calls(Some(&take.id)).unwrap().len(), 1);
+    }
 }
 
 #[test]

@@ -162,22 +162,6 @@ impl From<NothingInFlight> for BudgetError {
     }
 }
 
-impl BudgetError {
-    /// Whether `code` names a limit that refused a request before it was recorded or sent
-    /// (see [`RunBudget::reserve`]). A turn that ended this way left nothing unknown.
-    pub(crate) fn stopped_before_sending(code: &str) -> bool {
-        matches!(
-            code,
-            "request_limit"
-                | "output_limit"
-                | "cost_reservation_limit"
-                | "spend_limit"
-                | "spend_unknown"
-                | "spend_unpriced"
-        )
-    }
-}
-
 /// Counts admitted calls, including calls whose effects are unknown.
 pub struct RunBudget {
     state: Mutex<Budget>,

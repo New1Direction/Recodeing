@@ -441,7 +441,7 @@ pub(crate) fn unknown_tool_outcome(tool: &str, code: Option<&str>) -> AgentError
         _ => "",
     };
     AgentError::Session(format!(
-        "the tool `{tool}` outcome is unknown{cause}; start a new conversation and review changes"
+        "the tool `{tool}` outcome is unknown{cause}; review the project before you go on"
     ))
 }
 

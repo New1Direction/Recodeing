@@ -10,6 +10,14 @@ use recode_core::{
 };
 use std::collections::VecDeque;
 
+/// Says of `count` messages that waited what became of them.
+pub(super) fn not_run(count: usize) -> String {
+    match count {
+        1 => "1 queued message was not run".into(),
+        _ => format!("{count} queued messages were not run"),
+    }
+}
+
 pub(super) enum QuestionRequest {
     Choice(ChoiceRequest),
     Approval(ApprovalRequest),
@@ -131,7 +139,7 @@ pub(super) fn handle_live(
                 if discarded > 0 {
                     emitter.event(AgentEvent::Notice {
                         level: NoticeLevel::Warn,
-                        text: format!("{discarded} queued messages were not run after cut"),
+                        text: format!("{} after cut", not_run(discarded)),
                     });
                 }
                 cancel.cancel();
@@ -245,7 +253,8 @@ pub(super) fn handle_live(
                         "Shutdown requested; finishing the current turn.".to_owned()
                     } else {
                         format!(
-                            "Shutdown requested; finishing the current turn. {discarded} queued messages were not run."
+                            "Shutdown requested; finishing the current turn. {}.",
+                            not_run(discarded)
                         )
                     };
                     emitter.event(AgentEvent::Notice {

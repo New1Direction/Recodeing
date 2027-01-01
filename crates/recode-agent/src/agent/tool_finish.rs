@@ -136,7 +136,7 @@ impl Agent {
             && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
         {
             return Err(AgentError::Stop(
-                "an answer is required; start a new interactive conversation and review earlier changes"
+                "the agent's question needs an answer before it goes on; give it in your next message"
                     .into(),
             ));
         }

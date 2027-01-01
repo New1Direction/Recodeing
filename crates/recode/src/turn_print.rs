@@ -201,10 +201,12 @@ pub(crate) async fn run(agent: &mut Agent, prompt: &str, turns: &Turns<'_>) -> R
         )
         .await;
     interrupts.working(None)?;
+    if result.is_ok() || shown.mid_line {
+        println!();
+    }
     if cancel.is_cancelled() {
         bail!("turn interrupted; review any changes before continuing");
     }
     result?;
-    println!();
     Ok(())
 }

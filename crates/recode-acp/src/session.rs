@@ -275,11 +275,7 @@ async fn turn(
     // A permission request still open belongs to a turn that is over; its answer can no longer
     // allow anything.
     permissions.abort_all();
-    let cancelled = cancel.is_cancelled();
-    if cancelled {
-        agent.recover_cancelled_turn();
-    }
-    mapping::stop_reason(&result, cancelled, agent.model_stop())
+    mapping::stop_reason(&result, cancel.is_cancelled(), agent.model_stop())
         .map_err(|failure| rpc_error(ErrorCode::INTERNAL_ERROR, failure.code, failure.message))
 }
 

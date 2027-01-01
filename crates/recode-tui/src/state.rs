@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const MAX_DIFF_LINES: usize = 200;
 
 mod helper_report;
+mod turn_end;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -1307,42 +1308,6 @@ impl AppState {
         self.entries
             .iter()
             .any(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))
-    }
-
-    /// Messages typed during the turn that the agent has not taken yet.
-    pub fn take_steering(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.steer_outbox)
-    }
-
-    /// Put back messages the turn ended without taking, ahead of any typed since.
-    pub fn return_steering(&mut self, mut undelivered: Vec<String>) {
-        undelivered.append(&mut self.steer_outbox);
-        self.steer_outbox = undelivered;
-    }
-
-    pub fn finish_turn(&mut self) -> Option<UiAction> {
-        self.status.running = false;
-        self.turn_started = None;
-        self.active_thinking_idx = None;
-        self.active_text_idx = None;
-        // Messages the turn ended before taking start the next turn. They are on screen already.
-        let undelivered = self.take_steering();
-        if !undelivered.is_empty() {
-            if let Some(command) = self.pending_submit.take() {
-                self.push_notice(
-                    &format!(
-                        "Not run, because a message was still waiting: {}",
-                        redact_and_sanitize(command.trim())
-                    ),
-                    false,
-                );
-            }
-            return Some(UiAction::SubmitPrompt(undelivered.join("\n\n")));
-        }
-        self.pending_submit
-            .take()
-            .map(|pending| self.submit_text(pending))
-            .filter(|action| !matches!(action, UiAction::None))
     }
 }
 

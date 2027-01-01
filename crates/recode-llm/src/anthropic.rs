@@ -324,7 +324,7 @@ fn wire_messages(messages: &[Message]) -> Vec<Value> {
         .iter()
         .filter_map(|message| match message.role {
             Role::Assistant => {
-                let content = assistant_content(message);
+                let content = assistant_content(message, messages);
                 (!content.is_empty()).then_some(Turn::Assistant(content))
             }
             Role::User => Some(Turn::User(message)),
@@ -374,12 +374,12 @@ fn wire_messages(messages: &[Message]) -> Vec<Value> {
 }
 
 /// The `content` array for an assistant message. Empty when there is nothing sendable.
-fn assistant_content(message: &Message) -> Vec<Value> {
+fn assistant_content(message: &Message, messages: &[Message]) -> Vec<Value> {
     if let Some(origin) = &message.origin
         && origin.family == FAMILY
         && let Value::Array(wire) = &origin.wire
     {
-        return replay(wire);
+        return crate::cut_reply::finished_part(replay(wire), message, messages);
     }
     message
         .blocks

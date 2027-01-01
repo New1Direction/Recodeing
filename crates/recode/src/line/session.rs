@@ -3,7 +3,7 @@
 use super::emitter::Emitter;
 use super::input::parse_command;
 use super::live::{
-    PendingQuestion, QuestionRequest, close_question, handle_live, offer_question,
+    PendingQuestion, QuestionRequest, close_question, handle_live, not_run, offer_question,
     parse_handoff_command,
 };
 use super::meter::Meter;
@@ -333,7 +333,7 @@ impl Session<'_> {
         self.say_waiting();
         self.say(AgentEvent::Notice {
             level: NoticeLevel::Warn,
-            text: format!("{discarded} queued messages were not run after the turn stopped"),
+            text: format!("{} after the turn stopped", not_run(discarded)),
         });
     }
 }

@@ -1,10 +1,11 @@
 //! Checked, append-only compaction primitives. This module does not generate or redact summaries.
 
 use crate::StoreError;
+use crate::journal::stop_text;
 use crate::messages::{BouncePoint, IndexText, StoredMessage, append_in, query_messages};
 use crate::store::{Result, Store};
 use crate::takes::require_take_exists;
-use recode_core::{Block, Message, MessageKind, Role, TakeId};
+use recode_core::{Block, Message, MessageKind, Role, StopReason, TakeId};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +75,14 @@ pub struct CompactionSourcePage {
     pub next_offset: Option<u64>,
 }
 
+/// Whether the conversation ends with a call that has no answer yet.
+fn ends_with_a_call(conn: &Connection, take: &TakeId) -> Result<bool> {
+    let sql = "SELECT seq, body FROM messages WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1";
+    let last = query_messages(conn, take.as_str(), sql, [take.as_str()])?;
+    let calls = last.first().map(|last| last.message.tool_calls());
+    Ok(calls.is_some_and(|calls| !calls.is_empty()))
+}
+
 fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     require_take_exists(conn, take)?;
     let revision: ContextRevision = conn.query_row(
@@ -89,15 +98,15 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
             })
         },
     )?;
-    // A call that a dead process left open stays open: its outcome is unknown for good. Once a later
-    // run has finished, the conversation has an answer to it and is as settled as any other.
+    // A call that a dead process, a failed turn or the person's stop left open stays open: its outcome is unknown for
+    // good. Once the conversation has an answer to it, it is as settled as any other.
     let unresolved: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running') \
           OR EXISTS(SELECT 1 FROM model_calls WHERE take_id = ?1 AND state = 'sent') \
           OR EXISTS(SELECT 1 FROM tool_calls JOIN runs ON runs.id = tool_calls.run_id \
                     WHERE tool_calls.take_id = ?1 AND outcome IS NULL \
-                      AND runs.state != 'interrupted')",
-        [take.as_str()],
+                      AND runs.state NOT IN ('interrupted', 'failed') AND runs.stop IS NOT ?2)",
+        params![take.as_str(), stop_text(&StopReason::Cancelled)?],
         |row| row.get(0),
     )?;
     let latest_run: Option<String> = conn
@@ -107,11 +116,12 @@ fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
             |row| row.get(0),
         )
         .optional()?;
-    if unresolved
-        || latest_run
-            .as_deref()
-            .is_some_and(|state| state != "finished")
-    {
+    let is_settled = match latest_run.as_deref() {
+        None | Some("finished") => true,
+        Some("failed") => !ends_with_a_call(conn, take)?,
+        Some(_) => false,
+    };
+    if unresolved || !is_settled {
         return Err(StoreError::ContextNotIdle);
     }
 
@@ -247,7 +257,7 @@ impl Store {
     /// Inspect an idle, safely resumable take's context revision and bounded effective guidance.
     ///
     /// Guidance is unredacted. No model is contacted and no summary is generated. This method
-    /// refuses active, failed or unresolved work, unsupported guidance and guidance above the
+    /// refuses active work, a call without an answer, unsupported guidance and guidance above the
     /// limits. Database work and SQLite memory are not bounded by the guidance limits.
     pub fn compaction_snapshot(&self, take: &TakeId) -> Result<CompactionSnapshot> {
         self.read(|conn| snapshot_in(conn, take))

@@ -2,20 +2,6 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
-fn only_limits_checked_before_sending_count_as_stopped_before_sending() {
-    for limit in [
-        BudgetError::RequestsExhausted(1),
-        BudgetError::OutputExhausted,
-        BudgetError::CostExhausted,
-    ] {
-        assert!(BudgetError::stopped_before_sending(limit.code()));
-    }
-    for other in [BudgetError::Invalid, BudgetError::Unavailable] {
-        assert!(!BudgetError::stopped_before_sending(other.code()));
-    }
-}
-
-#[test]
 fn estimated_cost_reservations_are_atomic_and_not_refunded() {
     let budget = Arc::new(
         RunBudget::with_cost_reservation(
@@ -350,7 +336,6 @@ fn finishing_a_request_that_was_never_admitted_is_refused_and_counts_nothing() {
     let budget = RunBudget::new(ten_requests()).unwrap();
     let error = budget.finish(Some(&reported()), Some(5)).unwrap_err();
     assert_eq!(error.code(), "nothing_in_flight");
-    assert!(!BudgetError::stopped_before_sending(error.code()));
     let usage = budget.usage().unwrap();
     assert_eq!(usage.completed_requests, 0);
     assert_eq!(usage.input_tokens, None);
@@ -418,13 +403,7 @@ fn a_spend_ceiling_of_zero_is_refused() {
 }
 
 #[test]
-fn spend_refusals_happen_before_anything_is_sent_and_may_be_resumed() {
-    for refusal in [
-        BudgetError::SpendExhausted { limit: 1 },
-        BudgetError::SpendUnknown,
-    ] {
-        assert!(BudgetError::stopped_before_sending(refusal.code()));
-    }
+fn spend_refusals_keep_their_codes() {
     assert_eq!(
         BudgetError::SpendExhausted { limit: 1 }.code(),
         "spend_limit"

@@ -379,7 +379,7 @@ pub(crate) fn parse_effect(text: &str) -> Result<Effect> {
         .map_err(|_| corrupt("effect class", text))
 }
 
-fn stop_text(stop: &StopReason) -> Result<String> {
+pub(crate) fn stop_text(stop: &StopReason) -> Result<String> {
     serde_json::to_string(stop).map_err(|error| {
         StoreError::Corrupt(format!("a stop reason could not be written: {error}"))
     })

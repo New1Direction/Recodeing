@@ -4,8 +4,8 @@
 //!
 //! # Limits
 //!
-//! - A turn that fails or is stopped ends the plain chat, so going back past it takes the terminal
-//!   UI. `recode undo` still takes back its files.
+//! - Where nobody is at the terminal, a turn that fails ends the chat: the lines that follow were written for one that
+//!   went well.
 
 use crate::args::Args;
 use crate::model_list::ModelLists;
@@ -132,7 +132,12 @@ pub(crate) async fn run(
             if let Some(budget) = &spending.budget {
                 print_usage(&budget.usage()?);
             }
-            result?;
+            if let Err(error) = result {
+                if !turns.can_ask || turns.interrupts.is_ending() {
+                    return Err(error);
+                }
+                eprintln!("Error: {}", terminal_safe(&format!("{error:#}")));
+            }
         }
     }
     unasked_failure(turns.unasked)

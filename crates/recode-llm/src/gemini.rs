@@ -85,7 +85,9 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
             }
         }
         if let Some(origin) = sent {
-            contents.push(origin.wire.clone());
+            if crate::cut_reply::has_parts(&origin.wire) {
+                contents.push(origin.wire.clone());
+            }
             continue;
         }
         let role = match message.role {

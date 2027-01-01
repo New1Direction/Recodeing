@@ -1056,7 +1056,7 @@ recode --resume TAKE_ID -x "Continue"
 
 Inspect and apply work locally without calling a model. Apply appends the summary and copies the effective
 guidance into the future model context; the original messages remain in the saved history. The
-command refuses active, failed, or unresolved work, missing initial guidance, and a conversation
+command refuses active work, a tool call that has no answer yet, missing initial guidance, and a conversation
 that changes after review. It does not recover or retry interrupted work automatically. The
 summary is untrusted background and may be incomplete or wrong; the review does not inspect the
 whole conversation or establish the summary's quality. Export also omits tool inputs and results,

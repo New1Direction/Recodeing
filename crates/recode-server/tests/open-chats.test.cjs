@@ -593,6 +593,23 @@ test("a turn that failed out of sight is still said to have failed when its agen
   assert.equal(page.$("prompt").disabled, false);
 });
 
+test("a failure is said once, with how to go on, and the next message goes to the same chat", async () => {
+  const { page, a } = await atWork();
+  const why = { error: "The connection broke.", error_code: "network_error" };
+  a.keep(system("turn_failed", why));
+  a.say({ type: "result", subtype: "error_during_execution", is_error: true, ...why }, dashboard("closed", { message: "Session ended." }));
+  await page.pass(50);
+  assert.equal(page.thread().split("The connection broke.").length, 2, page.thread());
+  assert.match(page.thread(), /Turn failed.*Send another message to go on/s);
+  assert.doesNotMatch(page.thread(), /ended/);
+  await say(page, "Go on");
+  assert.equal(messages(a).at(-1), "Go on");
+  takes(a);
+  // Another message does not help here.
+  a.keep(system("turn_failed", { error: "No credentials.", error_code: "no_credentials" }));
+  assert.equal(page.thread().split("Send another message").length, 2, page.thread());
+});
+
 test("with two chats the box says which one gets the message", async () => {
   const { page } = await atWork();
   const label = () => { const one = page.$("composer-chat"); return one && !one.hidden ? one.textContent : ""; };

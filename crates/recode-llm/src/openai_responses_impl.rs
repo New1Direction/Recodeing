@@ -1,6 +1,7 @@
 //! Streaming, multimodal, and cross-provider mapping for the stateless OpenAI Responses API.
 
 use crate::conn::{ConnectionSpec, Secret};
+use crate::cut_reply::finished_part;
 use crate::http::{
     Flow, FrameDecoder, HttpFailure, Transport, Verdict, classify_generic, decode_sse,
     set_extra_headers, set_header,
@@ -13,8 +14,7 @@ use recode_core::{
     Block, CancellationToken, Completion, EventStream, ImageSource, LlmError, Message,
     ModelRequest, Origin, Part, Role, ServerTool, StopReason, StreamEvent, Tempo, Usage,
 };
-use reqwest::header::CONTENT_TYPE;
-use reqwest::header::HeaderMap;
+use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -101,7 +101,7 @@ fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
                 let wire = origin.wire.as_array().ok_or_else(|| {
                     LlmError::Routing("stored OpenAI response has invalid wire data".into())
                 })?;
-                input.extend(wire.iter().cloned());
+                input.extend(finished_part(wire.clone(), message, messages));
                 continue;
             }
             for block in &message.blocks {

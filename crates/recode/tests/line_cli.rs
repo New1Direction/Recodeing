@@ -1048,7 +1048,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
 }
 
 #[test]
-fn an_uncertain_saved_turn_is_not_resumed_or_retried() {
+fn an_uncertain_saved_turn_is_not_retried_and_its_conversation_goes_on() {
     use recode_store::Store;
 
     let temp = tempfile::tempdir().unwrap();
@@ -1080,15 +1080,15 @@ fn an_uncertain_saved_turn_is_not_resumed_or_retried() {
     assert_eq!(first_lines.last().unwrap()["error_code"], "outcome_unknown");
     fs::write(
         &script,
-        json!({"format":"recode-mock@v1", "steps":[{"text":"Must not run."}]}).to_string(),
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Here again."}]}).to_string(),
     )
     .unwrap();
     let resumed = command(&["--resume", &id, "-x", "Continue"]);
-    assert!(!resumed.status.success());
-    assert!(resumed.stdout.is_empty());
+    assert!(resumed.status.success());
+    assert_eq!(lines(&resumed).last().unwrap()["result"], "Here again.");
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let take = store.resolve_take(&id).unwrap();
-    assert_eq!(store.runs(&take.id).unwrap().len(), 1);
+    assert_eq!(store.model_calls(&take.id).unwrap().len(), 2);
 }
 
 #[test]

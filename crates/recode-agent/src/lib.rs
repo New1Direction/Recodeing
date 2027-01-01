@@ -393,7 +393,6 @@ pub struct Agent {
     /// What each take that this agent went away from had cost by then. All of it is in the budget,
     /// so only what came since is counted when the agent goes back to it.
     takes_left: HashMap<TakeId, budget::TakeSpend>,
-    cancelled_cleanly: bool,
     /// What ends the whole session, where a turn can be stopped without that (`agent::stopped`).
     session_cancel: Option<CancellationToken>,
     was_stopped: bool,

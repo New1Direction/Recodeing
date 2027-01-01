@@ -5,7 +5,7 @@
 #[path = "common/project.rs"]
 mod project;
 
-use project::{OPEN, PATIENCE, Project, WAITS, runs, said};
+use project::{OPEN, PATIENCE, Project, WAITS, runs};
 use recode_core::TakeId;
 use serde_json::{Value, json};
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -224,16 +224,36 @@ fn a_session_that_cannot_go_on_here_is_refused_with_the_reasons_code() {
     let (code, _) = editor.refused(take.as_str(), Path::new("project"));
     assert_eq!(code, "cwd_not_absolute");
 
-    // A turn that failed while the program was watching needs a person.
-    let failing = json!([{"error": {"code": "outcome_unknown"}}]);
-    let failed = project.turn_command("Fail", failing, &[]).output().unwrap();
-    assert!(!failed.status.success(), "{}", said(&failed));
-    let failed = project.takes().remove(0);
-    assert_ne!(failed, take);
-    let (code, message) = editor.refused(failed.as_str(), &project.root);
-    assert_eq!(code, "session_unfinished", "{message}");
-
     assert_eq!(stored(&project, &take), messages);
+    editor.close();
+}
+
+/// Up to 1.37.0 neither the same session nor its saved copy went on after a turn that failed.
+#[test]
+fn a_session_goes_on_after_a_turn_that_failed_and_so_does_its_saved_copy() {
+    let project = Project::new();
+    let cut = json!({"text": "Half of an answer that broke off.", "chunks": 6,
+        "error": {"code": "network_error", "mid_stream": true}});
+    let failing = json!([cut.clone(), {"text": "Here again."}, cut]);
+    let (mut editor, _) = Editor::start(&project, failing, &[]);
+    let here = editor.new_session(&project);
+    let (_, answer) = editor.ask("session/prompt", prompt(&here, "One"));
+    assert_eq!(answer["error"]["data"]["code"], "network_error", "{answer}");
+    assert_eq!(editor.prompt(&here, "Two"), "Here again.");
+    let (shown, answer) = editor.ask("session/prompt", prompt(&here, "Three"));
+    assert!(answer["error"].is_object(), "{answer}");
+    let shown = agent_text(&shown);
+    assert!(shown.starts_with("Half of"), "{shown}");
+    editor.close();
+
+    let steps = json!([{"text": "And once more."}]);
+    let (mut editor, _) = Editor::start(&project, steps, &[]);
+    let (updates, answer) = editor.load(&here, &project.root);
+    assert!(answer["result"].is_object(), "{answer}");
+    // What was on the screen when it broke off is there, once.
+    assert!(agent_text(&updates).ends_with(&format!("Here again.{shown}")));
+    assert_eq!(editor.next_kind(), "available_commands_update");
+    assert_eq!(editor.prompt(&here, "Four"), "And once more.");
     editor.close();
 }
 

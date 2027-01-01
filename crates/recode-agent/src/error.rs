@@ -53,6 +53,13 @@ pub enum AgentError {
     Budget(#[from] budget::BudgetError),
 }
 
+impl AgentError {
+    /// Whether a turn that was cancelled ended with this error for no other reason than that.
+    pub fn is_only_a_stop(&self) -> bool {
+        matches!(self, Self::Stop(_)) || self.code() == "cancelled"
+    }
+}
+
 impl Coded for AgentError {
     fn code(&self) -> &'static str {
         match self {

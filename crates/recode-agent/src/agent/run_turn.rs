@@ -167,7 +167,7 @@ impl Agent {
             }
             if cancel.is_cancelled() {
                 // The saved conversation has this reply already.
-                if keep && self.is_stopped(cancel) {
+                if keep {
                     self.messages.push(completion.message);
                 }
                 return Err(interrupted());

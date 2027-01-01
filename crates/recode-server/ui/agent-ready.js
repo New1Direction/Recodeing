@@ -333,13 +333,13 @@
         primary: { label: "Change it", action: () => document.getElementById("perm-trigger")?.click() },
       };
     }
-    if (/The agent stopped:|agent process exited|did not finish safely/i.test(t)) {
+    const stopped = /The agent stopped:\s*([^\n]*?)[\s.]*(?:\n|$)/.exec(t);
+    if (stopped) {
       return {
         kind: "",
-        title: "Session paused",
-        body: "Start a fresh conversation or check your connected model to continue.",
-        primary: { label: "New Conversation", action: () => document.getElementById("rail-new-chat-btn")?.click() },
-        secondary: { label: "Models", action: () => document.getElementById("models-trigger")?.click() },
+        title: "The agent stopped",
+        body: `${stopped[1]}. What was said is kept, and your next message starts it again.`,
+        secondary: { label: "New Conversation", action: () => document.getElementById("rail-new-chat-btn")?.click() },
       };
     }
     return null;
