@@ -43,6 +43,10 @@ test("the rules of a project are not shown as a message of a person", () => {
   assert.equal(said("message", "harness", "The person stopped this turn here."), "Note from Recodeing: The person stopped this turn here.");
 });
 
+test("an answer that broke off is not shown as a message of a person", () => {
+  assert.equal(said("message", "unfinished_reply", "The first half"), "Unfinished answer: The first half");
+});
+
 test("an agent can go on from what its model was asked and from what a person wrote, and from nothing else", () => {
   const is = (kind, name, by = 0) => isCheckpoint({ kind, name, by });
   assert.ok(is("request", "anthropic/claude-sonnet-5-5"));
@@ -51,7 +55,7 @@ test("an agent can go on from what its model was asked and from what a person wr
   assert.ok(!is("request", "anthropic/claude-sonnet-5-5", 2), "what a helper was asked is not in the chat");
   // The chat is in the middle of a call there.
   assert.ok(!is("message", "punch_in"));
-  for (const name of ["harness", "helper_report", "tool_results"]) assert.ok(!is("message", name), name);
+  for (const name of ["harness", "helper_report", "tool_results", "unfinished_reply"]) assert.ok(!is("message", name), name);
   for (const kind of Object.keys(KINDS).filter((one) => one !== "request" && one !== "message")) assert.ok(!is(kind, "normal"), kind);
 });
 

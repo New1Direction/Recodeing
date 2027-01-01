@@ -10,7 +10,8 @@
 //!
 //! # Limits
 //!
-//! - A run that was not recorded has times in milliseconds, no questions, no helpers and no first words.
+//! - A run that was not recorded has times in milliseconds, no questions, no helpers, no first words, and not what an
+//!   answer that broke off had said.
 //! - What the recording and the journal both lack is not in the index. [`Summary`] says how much is known to be missing.
 //! - One [`Index`] is for one thread at a time. Two processes can keep the same index up to date.
 

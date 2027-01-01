@@ -118,7 +118,14 @@ impl Writer<'_> {
             }
             What::Message { id, kind, label } => {
                 let turn = self.turn();
-                let lane = match &*kind {
+                // Of the agent's own there is only what it had said when its request broke off.
+                let is_unfinished = &*kind == "normal" && self.is_of_the_agent(&id)?;
+                let name = if is_unfinished {
+                    "unfinished_reply"
+                } else {
+                    &*kind
+                };
+                let lane = match name {
                     "normal" | "punch_in" | "line_up" => Lane::You,
                     "helper_report" => Lane::Helpers,
                     _ => Lane::Agent,
@@ -128,7 +135,7 @@ impl Writer<'_> {
                     by,
                     turn,
                     parent: turn,
-                    name: &kind,
+                    name,
                     label: &label,
                     of: Some(&id),
                     ..New::at(Kind::Message, at)

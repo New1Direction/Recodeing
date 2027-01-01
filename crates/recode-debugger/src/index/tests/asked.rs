@@ -176,6 +176,40 @@ fn a_call_and_a_message_are_found_by_the_names_the_conversation_has_for_them() {
     assert_eq!(index.find("no such thing").unwrap(), None);
 }
 
+/// What the agent had said when its request broke off is saved as a message of its own, in the middle of the turn.
+#[test]
+fn an_answer_that_broke_off_is_not_taken_for_words_of_the_person() {
+    let mut chat = chat();
+    let steering = Message::user("look there, too").with_kind(MessageKind::PunchIn);
+    let half = Message::assistant(vec![Block::text("The first half")]);
+    chat.at(1.0, 0, turn("rn_1"))
+        .at(1.1, 0, request("rn_1.1", "rn_1", 1, 0, &["ms_1"]));
+    for (at, message, kind) in [(1.2, &steering, "punch_in"), (1.3, &half, "normal")] {
+        chat.store.append_message(&chat.take, message).unwrap();
+        let said = What::Message {
+            id: message.id.as_str().into(),
+            kind: kind.into(),
+            label: message.text().into(),
+        };
+        chat.at(at, 0, said);
+    }
+    chat.save();
+    let index = chat.index();
+    let events = all(&index);
+    let said = events.iter().filter(|event| event.kind == Kind::Message);
+    let said: Vec<_> = said
+        .map(|event| (event.lane, event.name.as_str(), event.label.as_str()))
+        .collect();
+    let wanted = [
+        (Lane::You, "normal", "find the bug"),
+        (Lane::You, "punch_in", "look there, too"),
+        (Lane::Agent, "unfinished_reply", "The first half"),
+    ];
+    assert_eq!(said, wanted);
+    let found = index.find(half.id.as_str()).unwrap().unwrap();
+    assert_eq!(found.name, "unfinished_reply");
+}
+
 #[test]
 fn of_calls_with_the_same_id_the_last_one_is_found_as_the_conversation_shows_it() {
     let mut chat = chat();

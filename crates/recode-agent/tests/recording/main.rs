@@ -1,5 +1,6 @@
 //! What a turn leaves for the debugger: real turns with a scripted model, read back from the recording.
 
+mod broke_off;
 mod commands;
 
 use recode_agent::budget::{RunBudget, RunLimits};

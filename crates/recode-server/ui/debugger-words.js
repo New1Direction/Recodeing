@@ -35,6 +35,7 @@
     normal: "You",
     line_up: "You",
     punch_in: "You, while it worked",
+    unfinished_reply: "Unfinished answer",
     bounce_summary: "Summary of what came before",
     harness: "Note from Recodeing",
     pedal: "Automatic message",

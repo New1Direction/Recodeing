@@ -64,7 +64,7 @@ A **digest** is the SHA-256 of the bytes, in hexadecimal.
 | `open` | `pid`, `app`: the version of Recodeing, `root`: the project | A process begins to record |
 | `turn` | `run`, `message` (optional): the person's message, `label` | A turn begins |
 | `turn_end` | `run`, `state`, `code` (optional) | It ended |
-| `message` | `id`, `kind`, `label` | A message came in the middle of a turn, from the person, a helper or Recodeing |
+| `message` | `id`, `kind`, `label` | A message came in the middle of a turn, from the person, a helper or Recodeing. Of the agent there is one when its answer broke off: what it had said until then, of the kind `normal`, and the saved conversation has who said it |
 | `cut` | `how`: `compacted` or `edited`, `before`, `after` (both optional): tokens | Older parts of the conversation were left out or made shorter |
 | `paused`, `resumed` | nothing | The person had the agent wait |
 
