@@ -66,7 +66,8 @@ The built files stay on the run's page for 7 days.
 Run `python3 -IB bench/release_profiles.py --binary /absolute/path/to/recode` to measure
 a trusted local build without installing it. The script records the version, SHA-256, size,
 startup time, peak memory and first request against a local scripted model. It uses a temporary
-home and requires a C compiler for the timing helper.
+home and requires a C compiler for the timing helper. Set `BENCH_DIR` to a writable
+directory outside any project if the system temporary directory is unsuitable.
 
 On a build machine, compare the checked-in release profile with thin LTO and eight codegen
 units, separately and together. Run this from the same checkout for every profile.

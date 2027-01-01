@@ -69,6 +69,14 @@ def main(argv: list[str]) -> None:
     source.add_argument("--binary", type=Path, help="measure this executable without installing or building")
     source.add_argument("--build", nargs="+", choices=PROFILES, help="build and measure one profile at a time")
     args = parser.parse_args(argv)
+    # A boxed build can have a private TMPDIR and no access to /tmp or /var/tmp.
+    # Discover a bad scratch directory before spending minutes compiling.
+    scratch = os.environ.setdefault("BENCH_DIR", tempfile.gettempdir())
+    try:
+        with tempfile.TemporaryDirectory(dir=scratch):
+            pass
+    except OSError as error:
+        raise SystemExit(f"Cannot create a project in BENCH_DIR: {error}") from error
     if args.binary is not None:
         program = args.binary.resolve(strict=True)
         print(json.dumps({"profile": "existing", "build_seconds": None, **measure(program)}))

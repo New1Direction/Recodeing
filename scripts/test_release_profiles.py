@@ -44,7 +44,8 @@ class ReleaseProfilesTest(unittest.TestCase):
             program = Path(tmp) / "mine"
             program.write_text("#!/bin/sh\nexit 0\n")
             program.chmod(0o700)
-            with mock.patch.object(profiles, "measure", return_value={"measured": True}) as measure, \
+            with mock.patch.dict(os.environ, BENCH_DIR=tmp), \
+                    mock.patch.object(profiles, "measure", return_value={"measured": True}) as measure, \
                     mock.patch.object(profiles, "build") as build, mock.patch("builtins.print"):
                 profiles.main(["--binary", str(program)])
                 measure.assert_called_once_with(program.resolve())
@@ -57,3 +58,11 @@ class ReleaseProfilesTest(unittest.TestCase):
         self.assertIsNone(profiles.over_budget(rules, result, None))
         rules.judged.assert_not_called()
         self.assertEqual(profiles.over_budget(rules, result, {"size_bytes": 97}), ["size_bytes over budget"])
+
+    def test_bad_bench_directory_stops_before_cargo(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, BENCH_DIR=str(Path(tmp) / "missing")), \
+                mock.patch.object(profiles.subprocess, "check_output") as run:
+            with self.assertRaisesRegex(SystemExit, "BENCH_DIR"):
+                profiles.main(["--build", "release"])
+            run.assert_not_called()
