@@ -1813,8 +1813,10 @@ dashboard does not start with `RECODE_LABS=1`. `recode update` replaces a smalle
 every part.
 
 **Limits:** what a program has is decided when it is compiled; it cannot load a part later. On Linux
-(x86-64), a release build of `minimal` has 30.7 MB, `standard` 51.7 MB and `full` 54.3 MB: `cloud`, `labs` and
-`vm-room` are small, so `standard` is for leaving them out, not for saving space. The Mac app needs the
+(x86-64), a release build of `minimal` has 27.6 MB, `standard` 51.0 MB and `full` 53.2 MB: `cloud`, `labs` and
+`vm-room` are small, so `standard` is for leaving them out, not for saving space. On Linux with glibc the C++
+library is part of a release build when the compiler has `libstdc++.a`. Without that file, which Fedora keeps in the
+package `libstdc++-static`, the program loads the system's copy and needs about 1.5 MB more memory. The Mac app needs the
 dashboard. The pages of the labs features are in every dashboard: without `labs` nothing starts them. What the program
 lists as its database tables, and the data that a labs feature saved, stay as they are in every build.
 

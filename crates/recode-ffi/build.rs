@@ -117,12 +117,41 @@ fn main() {
                 .flag("-fno-omit-frame-pointer")
                 .flag("-g");
         }
+        if release && sanitize.is_none() && cpp_library_goes_in(&cpp) {
+            cpp.cpp_link_stdlib_static(true);
+        }
         cpp.compile("recode_engine");
     }
 
     if let Some(list) = &sanitize {
         link_sanitizer_runtimes(list);
     }
+}
+
+/// Whether the C++ library becomes part of a release build: on Linux with glibc, when the compiler has it
+/// as an archive. A program that loads the system's copy at every start needs about 1.5 MB more memory.
+///
+/// # Limits
+///
+/// - Some systems keep the archive in a package of its own (`libstdc++-static` on Fedora). Without it the
+///   program loads the system's copy.
+/// - When `CXXSTDLIB` or `CXXSTDLIB_STATIC` is set, which the `cc` crate reads, that decides.
+fn cpp_library_goes_in(cpp: &cc::Build) -> bool {
+    let target = |name: &str| std::env::var(name).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") != "linux" || target("CARGO_CFG_TARGET_ENV") != "gnu" {
+        return false;
+    }
+    if std::env::vars_os().any(|(name, _)| name.to_string_lossy().contains("CXXSTDLIB")) {
+        return false;
+    }
+    // The compiler answers with the whole path, or with the bare name when it has no such file.
+    cpp.try_get_compiler()
+        .ok()
+        .and_then(|compiler| {
+            let mut ask = compiler.to_command();
+            ask.arg("-print-file-name=libstdc++.a").output().ok()
+        })
+        .is_some_and(|said| Path::new(String::from_utf8_lossy(&said.stdout).trim()).is_absolute())
 }
 
 /// rustc drives the linker in a way that makes clang skip the sanitizer runtime, so name it.
