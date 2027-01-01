@@ -1,6 +1,6 @@
 {
  "format": "recode-released-names@v1",
- "release": "v1.37.0",
+ "release": "v1.38.0",
  "names": {
   "features": [
    "acp-agent",
@@ -132,6 +132,7 @@
    "giant-dump-guard",
    "github-action",
    "github-setup",
+   "go-on-after-failure",
    "guarded-files",
    "handoff",
    "history-list-search",
