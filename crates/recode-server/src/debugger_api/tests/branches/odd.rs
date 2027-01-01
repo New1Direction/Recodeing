@@ -2,7 +2,8 @@
 //! nobody may open, files with a second name, and names that a program can take for something else.
 
 use super::*;
-use std::process::Child;
+use std::sync::mpsc;
+use std::thread;
 
 impl Recorded {
     /// The group of one branch that did what `script` says, and its id.
@@ -237,24 +238,38 @@ async fn what_stays_behind_of_the_files_of_now_is_named() {
     assert_eq!(missing, &json!([".env", "large.bin", "shut"]), "{group}");
 }
 
-/// Opens every pipe of the test after a while. Who opens one waits until somebody else does, so without this a fault would be
-/// a test that never ends.
-struct Opens(Child);
+/// Unblock any stuck FIFO after the test's deadline. The timer must work even if
+/// the runtime is blocked. A shell running `sleep` left its child holding both output pipes.
+struct Opens {
+    stop: mpsc::Sender<()>,
+    worker: Option<thread::JoinHandle<()>>,
+}
 
 impl Opens {
     fn later(chat: &Recorded) -> Self {
-        let script =
-            r#"sleep 40; find "$0" -type p -exec /bin/sh -c 'exec 3<>"$0"' {} \; 2> /dev/null"#;
-        let mut opens = Command::new("/bin/sh");
-        opens.args(["-c", script]).arg(chat.dir.path());
-        Self(opens.spawn().unwrap())
+        let folder = chat.dir.path().to_path_buf();
+        let (stop, wait) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(40)) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let script = r#"find "$0" -type p -exec /bin/sh -c 'exec 3<>"$0"' {} \;"#;
+                Command::new("/bin/sh")
+                    .args(["-c", script])
+                    .arg(folder)
+                    .status()
+                    .unwrap();
+            }
+        });
+        Self {
+            stop,
+            worker: Some(worker),
+        }
     }
 }
 
 impl Drop for Opens {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.stop.send(());
+        self.worker.take().unwrap().join().unwrap();
     }
 }
 

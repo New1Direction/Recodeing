@@ -1,0 +1,4 @@
+# Keep the default 100 ms window. This test must leave no pipe open after it exits.
+[[profile.default.overrides]]
+filter = 'test(=debugger_api::tests::branches::odd::pipes_and_sockets_hold_nothing_up)'
+leak-timeout = { period = "100ms", result = "fail" }
