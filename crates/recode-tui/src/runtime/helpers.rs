@@ -45,9 +45,7 @@ pub(super) fn apply_model_switch(
 
 pub(super) fn apply_effort(agent: &mut Agent, state: &mut AppState, effort: Option<Effort>) {
     if effort == Some(Effort::Persistent) && !agent.has_persistent_mode() {
-        let model = redact_and_sanitize(&state.status.model);
-        let why =
-            format!("{model} has no persistent mode. GPT-6.3 Astra has: choose it with /model.");
+        let why = redact_and_sanitize(&agent.lacks_persistent_mode());
         state.push_notice(&why, true);
         return;
     }

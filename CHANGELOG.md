@@ -6,16 +6,18 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Added
 
-- **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI key or a ChatGPT plan. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. When OpenAI cannot be reached for the next request, the agent waits and goes on by itself. The mode can use much more of a plan or a key than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
+- **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI API key. OpenAI refuses the mode with a ChatGPT plan, so choose another effort there. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. When OpenAI cannot be reached for the next request, the agent waits and goes on by itself. The mode can cost much more than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
 
 ### Changed
 
 - **An agent that says very much is heard to the end.** The app ended a chat when its agent had written 50,000 lines since it started, with "The agent returned an invalid or oversized event". Now 50,000 lines pass at once and as many again every minute, and an agent that writes more than that has to wait.
+- With a ChatGPT plan, the tools go to the model as one group, which is how OpenAI's pages ask other programs to send them. One by one they still worked on 1 January 2027.
 - On Linux with glibc and GCC, release builds use less memory by linking the C++ library statically when `libstdc++.a` is installed. You can keep dynamic linking with `CXXSTDLIB_STATIC=0`.
 
 ### Fixed
 
-- **With a ChatGPT plan, the tools go to the model as one group.** That is how OpenAI's pages ask other programs to send them. Requests with the tools one by one may be refused.
+- The guide to the ChatGPT plan now says how its cost is counted: at OpenAI's list price, as with a Claude plan. It said that the cost is unknown.
+- When OpenAI refuses a request of a ChatGPT plan before it begins, you see its words. Before, you saw the raw answer around them.
 - **Under a spending limit, a request that found no connection costs nothing.** It was never sent. Before, its cost counted as unknown, and `--max-cost` refused every later request in that chat. The message now says "could not connect to …, so nothing was sent".
 - **A chat keeps its name after a long turn.** In the list and at the top of the page it is called by how it began. Before, it could become "Saved session" or "Chat", or be called by a later message.
 - In a chat of the app, the sign of a warning is beside its text. Before, it had a line of its own.

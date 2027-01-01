@@ -57,7 +57,7 @@ fn a_model_without_the_mode_gets_nothing() {
     let output = recode(&project, &["high"], &["-x", "go"]).output().unwrap();
     let said = said(&output);
     assert!(!output.status.success(), "{said}");
-    assert!(said.contains("first has no persistent mode"), "{said}");
+    assert!(said.contains("first has no persistent mode here"), "{said}");
     assert_eq!(project.requests(), 0);
 }
 
@@ -66,7 +66,7 @@ fn another_model_in_the_plain_chat_goes_on_with_its_usual_effort() {
     let project = Project::new();
     let mut chat = Chat::of(recode(&project, &["high"], &[]));
     let switched = chat.says("/model openai/second");
-    let words = "second has no persistent mode. It goes on with its usual effort.";
+    let words = "second has no persistent mode here. It goes on with its usual effort.";
     assert!(switched.contains(words), "{switched}");
     chat.says("go on");
     assert_eq!(chat.quits(), "Done.\n");

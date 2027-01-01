@@ -31,7 +31,7 @@ The names under `routing.connections` that are read are `anthropic`, `openai`, `
 | `routing.connections.<name>.price.cache_read` | not set | The same for tokens read from the provider's cache. Not set: as `input` |
 | `routing.connections.<name>.price.cache_write` | not set | The same for tokens written to the provider's cache. Not set: as `input` |
 | `routing.channels.<name>.model` | required | The model for one use, as `connection/model`. The name is `needle`, for helpers that search code, or `ear`, which has no effect |
-| `routing.channels.<name>.effort` | not set | How hard that model thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `persistent`, which only [GPT-6.3 Astra](PERSISTENT_MODE.md) has |
+| `routing.channels.<name>.effort` | not set | How hard that model thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `persistent`, which only [GPT-6.3 Astra](PERSISTENT_MODE.md) has, with an OpenAI API key |
 | `routing.channels.<name>.max_output_tokens` | not set | The longest reply of that model, in tokens. At least 1 |
 | `routing.needle` | `false` | Helpers use a small fast model of the same provider when `routing.channels` names none. Also `--needle` |
 | `routing.on_refusal` | not set | The model that answers when yours declines: a connection or `connection/model` ([on refusal](REFERENCE.md#on-refusal-another-model-answers)). Not set: the turn ends |

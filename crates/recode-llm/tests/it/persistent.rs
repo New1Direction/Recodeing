@@ -1,5 +1,6 @@
 //! Persistent mode of GPT-6.3 Astra, as developers.openai.com/api/docs/guides/persistent-reasoning describes it
-//! (read on 2027-01-01), against a server on this machine. None of it was answered by OpenAI.
+//! (read on 2027-01-01), against a server on this machine. None of it was answered by OpenAI. With a ChatGPT plan
+//! OpenAI refuses the mode, and that was tried.
 
 use crate::common::{End, Reply, TestServer};
 use recode_core::config::ConnectionKind;
@@ -283,7 +284,7 @@ async fn on_the_plan(request: ModelRequest, item: Value) -> (Value, Completion) 
 }
 
 #[tokio::test]
-async fn a_plan_gets_the_tools_in_one_group_and_the_hosted_ones_beside_it() {
+async fn a_plan_gets_the_tools_in_one_group_and_the_search_beside_it() {
     // Another model made the first call, so that it has to be written anew.
     let mut request = asked(vec![
         Message::user("go"),
@@ -294,13 +295,12 @@ async fn a_plan_gets_the_tools_in_one_group_and_the_hosted_ones_beside_it() {
         }]),
         result("call_0"),
     ]);
-    request
-        .server_tools
-        .insert(0, ServerTool::WebSearch { max_uses: Some(3) });
+    request.effort = Some(Effort::High);
+    request.server_tools = vec![ServerTool::WebSearch { max_uses: Some(3) }];
     let call = json!({"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_file","namespace":"recodeing","arguments":"{\"path\":\"x\"}","status":"completed"});
     let (body, reply) = on_the_plan(request.clone(), call.clone()).await;
     let tools = body["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3, "{tools:?}");
+    assert_eq!(tools.len(), 2, "{tools:?}");
     assert_eq!(tools[0]["type"], "namespace");
     assert_eq!(tools[0]["name"], "recodeing");
     assert!(!tools[0]["description"].as_str().unwrap().is_empty());
@@ -309,19 +309,13 @@ async fn a_plan_gets_the_tools_in_one_group_and_the_hosted_ones_beside_it() {
     assert_eq!(inside[0]["type"], "function");
     assert_eq!(inside[0]["name"], "read_file");
     assert_eq!(tools[1], json!({"type":"web_search"}));
-    assert_eq!(tools[2], json!({"type":"clock"}));
-    assert_eq!(
-        body["reasoning"]["experimental"]["persistent"]["deadline"],
-        "24h"
-    );
+    assert_eq!(body["reasoning"]["effort"], "high");
     assert_eq!(body["input"][1]["namespace"], "recodeing");
 
     assert_eq!(reply.stop, StopReason::ToolUse);
     assert_eq!(reply.message.tool_calls()[0].name, "read_file");
     request.messages.push(reply.message);
     request.messages.push(result("call_1"));
-    request.effort = None;
-    request.server_tools.truncate(1);
     let (body, _) = on_the_plan(request, answer("Done.")["output"][0].clone()).await;
     assert_eq!(body["input"][3], call, "it goes back as it came");
     assert_eq!(body["tools"].as_array().unwrap().len(), 2);
@@ -338,7 +332,7 @@ async fn a_plan_without_tools_gets_no_empty_group() {
 }
 
 #[tokio::test]
-async fn only_openai_itself_has_it_and_only_for_this_model() {
+async fn only_an_api_key_of_openai_has_it_and_only_for_this_model() {
     let spec = |kind| {
         ConnectionSpec::new("openai", kind, "http://127.0.0.1:9")
             .with_key("OPENAI_API_KEY", Some("test-key"))
@@ -355,7 +349,12 @@ async fn only_openai_itself_has_it_and_only_for_this_model() {
         efforts.contains(&Effort::Persistent)
     };
     assert!(has(&key, MODEL));
-    assert!(has(&plan, MODEL));
+    // OpenAI says HTTP 400 to it, "Unsupported tool type: clock", and without the clock it says HTTP 400 too: "Include a
+    // hosted clock" (tried with a plan on 2027-01-01).
+    assert!(!has(&plan, MODEL));
+    let mut others = key.caps(MODEL).efforts;
+    others.retain(|effort| *effort != Effort::Persistent);
+    assert_eq!(plan.caps(MODEL).efforts, others);
     assert!(!has(&key, "gpt-6-astra"));
     assert!(!has(&plan, "gpt-6.1-sol"));
     assert!(!has(&chat, MODEL), "a chat server has no such setting");

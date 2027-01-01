@@ -10,7 +10,8 @@
 //! | Request body | as built | `store: false`, `stream: true`, and no field the plan route rejects |
 //! | HTTP 429 | retried | never retried |
 //! | Plan refusals | not applicable | `LlmError::Plan`, code `plan_refused`, never retried |
-//! | Price | from the model table | unknown: the plan is billed by OpenAI, not per token here |
+//! | Price | from the model table | a plan has none: its tokens are counted at list price |
+//! | Persistent mode | with GPT-6.3 Astra | never: OpenAI refuses it with a plan |
 //!
 //! # Limits
 //!
@@ -18,8 +19,9 @@
 //!   key that happens to be set is not used.
 //! - The output limit a caller asks for is not sent, because the plan route rejects the field.
 //! - The reply must be a stream. A plain JSON reply is refused.
-//! - Reasoning items are requested encrypted for replay (`include`), as for `openai`. Whether the
-//!   plan route accepts that has not been checked against the real service.
+//! - Reasoning items are requested encrypted for replay (`include`), as for `openai`. The plan route
+//!   took that field on 2027-01-01. No reasoning came with those replies, so sending some back has not
+//!   been tried.
 //! - Messages written through `openai` are replayed as they are. Encrypted reasoning made under
 //!   an API key may be refused by the plan route, and the other way round.
 
@@ -27,7 +29,9 @@ use super::{CONNECTION, ChatGptAuth, ChatGptError};
 use crate::caps;
 use crate::http::{HttpOptions, Transport};
 use async_trait::async_trait;
-use recode_core::{CancellationToken, EventStream, LlmError, ModelCaps, ModelRequest, Provider};
+use recode_core::{
+    CancellationToken, Effort, EventStream, LlmError, ModelCaps, ModelRequest, Provider,
+};
 
 /// The `chatgpt` connection.
 #[derive(Debug)]
@@ -82,14 +86,17 @@ impl Provider for ChatGptProvider {
     }
 
     fn caps(&self, model: &str) -> ModelCaps {
+        let mut known = caps::caps(model);
+        // OpenAI refuses it with a plan: see `caps::PERSISTENT_IS_AT`.
+        known.efforts.retain(|effort| *effort != Effort::Persistent);
         ModelCaps {
-            // Plan usage has no per-token price here. Unknown, not zero.
+            // A plan has no price for a token. What is counted for it comes from the list prices.
             price: None,
             // The plan route rejects `max_output_tokens`, so it is never sent.
             ignores_output_cap: true,
             // Nor does it take `max_tool_calls`, the only limit on searches there is.
             ignores_search_cap: true,
-            ..caps::caps(model)
+            ..known
         }
     }
 

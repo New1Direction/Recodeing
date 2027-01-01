@@ -13,12 +13,13 @@ use std::future::Future;
 
 const ASTRA: (&str, &str) = ("openai", "gpt-6.3-astra");
 
-/// A dashboard with a key for OpenAI, and a chat with the model.
+/// A dashboard with a key for OpenAI and someone signed in with ChatGPT, and a chat with the model.
 async fn chat_with((provider, model): (&str, &str)) -> (Dashboard, Arc<Chat>) {
     let mut dash = dashboard();
     let mut state = Arc::try_unwrap(dash.state).unwrap_or_else(|_| panic!("unique"));
     let dirs = crate::tests::temp_dirs(&dash._dir.path().join("home"));
     recode_ext::secrets::set(&dirs, "OPENAI_API_KEY", Some("test-key")).unwrap();
+    crate::tests::sign_in_to_chatgpt(&dirs);
     state.dirs_override = Some(dirs);
     dash.state = Arc::new(state);
     let first = dash.chats.current();
@@ -76,7 +77,7 @@ async fn the_persistent_mode_is_offered_only_for_a_model_that_has_it_where_it_is
         (ASTRA, true),
         (("openai", "gpt-6-sol"), false),
         (("openrouter", "openai/gpt-6.3-astra"), false),
-        // Nobody signed in with ChatGPT here.
+        // OpenAI refuses it with a plan.
         (("chatgpt", "gpt-6.3-astra"), false),
         (("anthropic", "claude-sonnet-5-5"), false),
     ] {
@@ -107,7 +108,7 @@ async fn a_model_without_the_persistent_mode_refuses_it_and_the_agent_goes_on() 
     let chosen = json!({"orchestrator": "deep", "effort": "persistent"});
     let (code, answer) = read(choose(&dash, &chat, chosen).await).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{answer}");
-    let why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has, with an OpenAI key or a ChatGPT plan.";
+    let why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
     assert_eq!(answer["message"], why);
     let now = now(&dash, &chat).await;
     assert_eq!(now["orchestrator"], "smart");

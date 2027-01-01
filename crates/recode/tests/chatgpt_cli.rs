@@ -62,14 +62,18 @@ fn write(path: &Path, text: &str) {
 }
 
 fn completed_stream() -> Vec<u8> {
+    stream_of("gpt-6.1-sol")
+}
+
+fn stream_of(model: &str) -> Vec<u8> {
     let item = json!({"type":"message","role":"assistant",
         "content":[{"type":"output_text","text":"Plan says hello."}]});
     let events = [
-        json!({"type":"response.created","response":{"model":"gpt-6.1-sol"}}),
+        json!({"type":"response.created","response":{"model":model}}),
         json!({"type":"response.output_text.delta","output_index":0,"delta":"Plan says hello."}),
         json!({"type":"response.output_item.done","output_index":0,"item":item}),
         json!({"type":"response.completed","response":{"status":"completed",
-            "model":"gpt-6.1-sol","output":[item],"usage":{"input_tokens":5,"output_tokens":4}}}),
+            "model":model,"output":[item],"usage":{"input_tokens":5,"output_tokens":4}}}),
     ];
     events
         .iter()
@@ -217,4 +221,64 @@ async fn a_plan_usage_limit_stops_the_run_after_one_request() {
     assert!(text.contains("Usage"), "{text}");
     assert!(!text.contains("Plan says hello."), "{text}");
     assert_eq!(server.hits(), 1, "the request was sent again");
+}
+
+/// OpenAI refuses the mode with a plan, so the plan is not asked for it.
+#[tokio::test]
+async fn a_plan_has_no_persistent_mode_and_is_not_asked_for_it() {
+    let reply = test_server::Reply::sse(&completed_stream(), 64);
+    let server = test_server::TestServer::start(vec![reply]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    store_sign_in(dir.path());
+    write(
+        &dir.path().join("recode-home/config/settings.json"),
+        &chatgpt_settings(&server.url()),
+    );
+    let output = command(dir.path(), &project)
+        .args(["--provider", "chatgpt", "--model", "gpt-6.3-astra"])
+        .args(["--effort", "persistent", "--no-save", "-x", "Say hello"])
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    let words = "gpt-6.3-astra has no persistent mode here, so nothing was sent.";
+    assert!(said.contains(words), "{said}");
+    assert!(said.contains("not with a ChatGPT plan"), "{said}");
+    assert_eq!(server.hits(), 0);
+}
+
+/// A plan has no price for a token, so its tokens are counted at list price. OpenAI takes no limit on the length of a
+/// reply with a plan, so a request is held at the longest one: 128,000 tokens at $40 a million are $5.12.
+#[tokio::test]
+async fn a_spending_limit_counts_a_plan_at_list_price() {
+    for (limit, is_sent) in [("5", false), ("6", true)] {
+        let reply = test_server::Reply::sse(&stream_of("gpt-6.3-astra"), 64);
+        let server = test_server::TestServer::start(vec![reply]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        store_sign_in(dir.path());
+        write(
+            &dir.path().join("recode-home/config/settings.json"),
+            &chatgpt_settings(&server.url()),
+        );
+        let output = command(dir.path(), &project)
+            .args(["--provider", "chatgpt", "--model", "gpt-6.3-astra"])
+            .args(["--max-cost", limit, "--no-save", "--output-format", "json"])
+            .args(["-x", "Say hello"])
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), is_sent, "{said}");
+        assert_eq!(server.hits(), usize::from(is_sent), "{said}");
+        if is_sent {
+            // 5 tokens in at $8 a million, and 4 out at $40.
+            let told: serde_json::Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(told["usage"]["spent_micro_usd"], 200, "{said}");
+        }
+    }
 }

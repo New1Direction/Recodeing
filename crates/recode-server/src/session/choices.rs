@@ -458,9 +458,8 @@ pub(crate) async fn switch(
         let (provider, model) = (at.provider.as_deref(), at.model.as_deref());
         if !has_persistent_mode(&state, provider, model).await {
             let model = model.unwrap_or("This model");
-            let why = format!(
-                "{model} has no persistent mode here. GPT-6.3 Astra has, with an OpenAI key or a ChatGPT plan."
-            );
+            let at = recode_llm::caps::PERSISTENT_IS_AT;
+            let why = format!("{model} has no persistent mode here. {at}");
             return bad_request(&state, &why);
         }
     }

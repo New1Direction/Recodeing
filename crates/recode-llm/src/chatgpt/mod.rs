@@ -21,8 +21,8 @@
 //!
 //! # Limits
 //!
-//! - OpenAI describes this as a preview and can change or end it. Nothing here has been run
-//!   against the real service; every test uses a local fake.
+//! - OpenAI describes this as a preview and can change or end it. Against the real service only
+//!   signing in and two short chats were tried (2027-01-01); every test uses a local fake.
 //! - Whether a given account, plan or this app is eligible is only known once a real sign-in is
 //!   tried.
 //! - There is no device-code flow. The browser must run on the same machine.

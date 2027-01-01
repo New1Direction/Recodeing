@@ -109,7 +109,8 @@ fn the_persistent_mode_is_only_for_a_model_that_has_it() {
     assert_eq!(agent.current_effort(), Some(Effort::High));
     assert_eq!(state.current_effort, Some(Effort::High));
     let said = said_last(&state);
-    assert!(said.contains("plain has no persistent mode"), "{said}");
+    let words = "plain has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+    assert!(said.contains(words), "{said}");
 
     let (mut agent, mut state) = chat("able", &[Effort::High, Effort::Persistent], folder.path());
     apply_effort(&mut agent, &mut state, mode);
@@ -126,5 +127,8 @@ fn the_persistent_mode_is_only_for_a_model_that_has_it() {
     apply_model_switch(&mut agent, &mut state, &plain, "plain");
     assert_eq!((agent.current_effort(), state.current_effort), (None, None));
     let said = said_last(&state);
-    assert!(said.contains("plain has no persistent mode"), "{said}");
+    assert!(
+        said.contains("plain has no persistent mode here."),
+        "{said}"
+    );
 }

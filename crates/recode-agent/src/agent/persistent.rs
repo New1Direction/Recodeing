@@ -22,6 +22,7 @@
 use crate::budget::RunBudget;
 use crate::*;
 use recode_core::{Effort, ModelCaps, ServerTool};
+use recode_llm::caps::PERSISTENT_IS_AT;
 use recode_llm::worst_case::{USUAL_OUTPUT, worst_case_cost_micro_usd};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -128,13 +129,19 @@ impl Agent {
         caps.efforts.contains(&Effort::Persistent)
     }
 
+    /// For a person who asks for the mode when the model in use does not have it.
+    pub fn lacks_persistent_mode(&self) -> String {
+        let model = &self.model;
+        format!("{model} has no persistent mode here. {PERSISTENT_IS_AT}")
+    }
+
     /// Before a turn, when nothing of it is saved or sent: nothing takes the place of the mode.
     pub(super) fn check_persistent(&self) -> Result<(), AgentError> {
         if !self.is_persistent() || self.has_persistent_mode() {
             return Ok(());
         }
         Err(AgentError::Session(format!(
-            "{} has no persistent mode, so nothing was sent. Choose another effort, or a model that has the mode, such as gpt-6.3-astra",
+            "{} has no persistent mode here, so nothing was sent. Choose another effort. {PERSISTENT_IS_AT}",
             self.model
         )))
     }
@@ -265,7 +272,7 @@ impl Agent {
         self.check_persistent().err()?;
         self.request_effort = None;
         Some(format!(
-            "{} has no persistent mode. It goes on with its usual effort.",
+            "{} has no persistent mode here. It goes on with its usual effort.",
             self.model
         ))
     }

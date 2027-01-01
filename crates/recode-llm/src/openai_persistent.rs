@@ -13,6 +13,7 @@
 //! # Limits
 //!
 //! - It is a beta: "The API may change."
+//! - Only with an API key. A ChatGPT plan refuses the clock, and the mode without it: see `caps::PERSISTENT_IS_AT`.
 //! - When the person turns the mode off, those items are no longer sent, because they would turn it on again. OpenAI then
 //!   reads the conversation anew from the first of them on.
 

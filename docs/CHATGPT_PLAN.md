@@ -8,8 +8,9 @@ never switches between the two on its own.
 
 What was verified, and how: every step below is covered by tests that run against a local stand-in
 for OpenAI's sign-in and API servers (`cargo test -p recode-llm chatgpt`,
-`cargo test -p recode-server chatgpt`, `cargo test -p recode --test chatgpt_cli`). Nothing has
-been run against OpenAI's real service. See [Limits](#limits).
+`cargo test -p recode-server chatgpt`, `cargo test -p recode --test chatgpt_cli`). On 1 January 2027
+a real plan was tried too: signing in, and two short chats in which GPT-6.3 Astra read a file and
+answered. See [Limits](#limits).
 
 ## Connect
 
@@ -43,8 +44,8 @@ recode --provider chatgpt --model gpt-6.1-sol --gate ask --booth required
 `--model` is required. Use a model id from the Models panel; which ones exist depends on your
 plan. The desktop app's settings file accepts `provider=chatgpt` in the same way.
 
-With GPT-6.3 Astra, `--effort persistent` lets the model work on one task for up to a day: see
-[the persistent mode](PERSISTENT_MODE.md).
+The [persistent mode](PERSISTENT_MODE.md) of GPT-6.3 Astra needs an OpenAI API key, because OpenAI
+refuses it with a plan. Choose another effort here.
 
 If you are not signed in, the command stops and says so. It does not use `OPENAI_API_KEY`, even
 when that is set.
@@ -152,9 +153,10 @@ above. No HTTP 429 is ever retried on this connection.
 - **Plans.** OpenAI's material names Plus and Pro. Other plans are not known to work.
 - **Eligibility is unverified.** Whether OpenAI accepts this app, your account or your region is
   known only when a real account tries it. If it is refused, the Models panel says so.
-- **Not tested against the real service.** The tests use a local stand-in that follows OpenAI's
-  published pages. They show that Recodeing does what those pages say. They cannot show that the
-  service does.
+- **Hardly tested against the real service.** Only signing in and two short chats with GPT-6.3 Astra
+  were (on 1 January 2027). For everything else, such as a plan that is used up, a sign-in that has
+  run out, pictures and web search, the tests use a local stand-in that follows OpenAI's published
+  pages. They show that Recodeing does what those pages say. They cannot show that the service does.
 - **ID token signature.** The ID token's RS256 signature is checked against the keys at
   `https://auth.openai.com/.well-known/jwks.json`, along with its issuer, audience, expiry and
   nonce. That address and the algorithm come from OpenAI's general "Sign in with ChatGPT" page;
@@ -166,9 +168,12 @@ above. No HTTP 429 is ever retried on this connection.
 - **Port 1455** must be free for the first sign-in.
 - **Output limit.** The plan route rejects `max_output_tokens`, so a reply's length is whatever
   the model decides.
-- **Cost.** Plan usage has no per-token price here. Cost is shown as unknown, not as zero.
+- **Cost.** A plan has no price for a token. Recodeing counts the tokens at OpenAI's list price, as it
+  does with a Claude plan: what the same work would cost with an API key, not what you pay. A
+  [spending limit](REFERENCE.md#spend-ceiling) counts the same way. Since a reply can be as long as the
+  model decides, each request is held at the longest one before it is sent. With GPT-6.3 Astra that is
+  a little more than $5, so a limit below that sends nothing.
 - **Switching between `openai` and `chatgpt`** in one conversation may fail: reasoning that one
   wrote is sent back encrypted, and the other may refuse it.
 - **Images and web search** are sent the same way as for `openai`. Whether your plan and model
-  accept them is OpenAI's decision. The same goes for the [persistent mode](PERSISTENT_MODE.md):
-  OpenAI's pages do not say whether a plan accepts it from another program.
+  accept them is OpenAI's decision.

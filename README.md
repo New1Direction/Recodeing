@@ -164,13 +164,13 @@ Build the macOS app bundle with `scripts/build-macos-app.sh` ([guide](docs/DASHB
 ### One task for up to a day (GPT-6.3 Astra)
 
 ```sh
-recode --full-auto --provider chatgpt --model gpt-6.3-astra --effort persistent \
+recode --full-auto --provider openai --model gpt-6.3-astra --effort persistent --max-cost 20 \
   -p "Move the billing code to the new API and make every test pass."
 ```
 
-In its persistent mode, GPT-6.3 Astra decides itself how long it works on your task, up to 24 hours. Use it with an OpenAI key or a ChatGPT plan; in the app it is **Persistent** in the effort menu.
+In its persistent mode, GPT-6.3 Astra decides itself how long it works on your task, up to 24 hours. It needs an OpenAI API key; in the app it is **Persistent** in the effort menu.
 
-**Limits:** It can use much more of a plan or a key than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
+**Limits:** OpenAI refuses this mode with a ChatGPT plan, so choose another effort there. It can cost much more than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
 
 ## Two models at once (Opus 5.6 + Gemini 4 Neon)
 

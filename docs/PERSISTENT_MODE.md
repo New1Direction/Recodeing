@@ -6,18 +6,19 @@ asking you to go on.
 
 It is a mode of the model. OpenAI calls it
 [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) and offers
-it as a beta. Recodeing has it with an OpenAI API key and with a [ChatGPT plan](CHATGPT_PLAN.md).
+it as a beta. Recodeing has it with an OpenAI API key. With a [ChatGPT plan](CHATGPT_PLAN.md) OpenAI
+refuses it to other programs, so choose another effort there: see [Limits](#limits).
 
 ## Turn it on
 
 | Where | How |
 | --- | --- |
-| The app and the dashboard | Choose GPT-6.3 Astra, then **Persistent** in the effort menu beside the message box. The choice is there only when the chat's model has the mode |
+| The app and the dashboard | Choose GPT-6.3 Astra under your OpenAI key, then **Persistent** in the effort menu beside the message box. The choice is there only when the chat's model has the mode |
 | The terminal UI | `/effort persistent` |
 | The command line | `--effort persistent` |
 
 ```sh
-recode --full-auto --provider chatgpt --model gpt-6.3-astra --effort persistent \
+recode --full-auto --provider openai --model gpt-6.3-astra --effort persistent --max-cost 20 \
   -p "Move the billing code to the new API and make every test pass."
 ```
 
@@ -50,12 +51,9 @@ and **Stop**, which works at any moment.
 
 ## What it costs
 
-OpenAI says that the mode uses more tokens than the other efforts. How many is up to the model.
-
-- **With an API key** you can set a [spending limit](REFERENCE.md#spend-ceiling), such as
-  `--max-cost 20`. A request that could go over it is not sent.
-- **With a ChatGPT plan** the requests count against the limits of your plan. They have no price, so a
-  spending limit cannot be used. When the plan's limit is reached, the turn ends and says so.
+OpenAI says that the mode uses more tokens than the other efforts. How many is up to the model. Set a
+[spending limit](REFERENCE.md#spend-ceiling), such as `--max-cost 20`: a request that could go over it
+is not sent.
 
 ## Limits
 
@@ -71,11 +69,12 @@ OpenAI says that the mode uses more tokens than the other efforts. How many is u
   On Linux nothing keeps the computer awake.
 - **Helpers have an effort of their own** and do not take over this one.
 - **A [branch in the debugger](DEBUGGER.md) ends after 45 minutes**, in this mode too.
-- **Only at OpenAI itself.** The same model from another provider, such as OpenRouter, has no
-  persistent mode here.
+- **Only with an OpenAI API key.** The same model from another provider, such as OpenRouter, has no
+  persistent mode here. Nor has it with a ChatGPT plan. That was tried with a real plan on 1 January
+  2027: OpenAI refuses the clock that the mode needs ("Unsupported tool type: clock"), and without it
+  the mode ("Include a hosted clock").
 - **What was verified, and how:** the tests use a local stand-in that checks each request against
   OpenAI's published pages (`cargo test -p recode-llm persistent`,
   `cargo test -p recode-agent persistent`, `cargo test -p recode --test persistent_cli`). They show
-  that Recodeing does what those pages say. Nothing has been sent to OpenAI's real service yet, and
-  its pages do not say whether a ChatGPT plan accepts this mode from another program. If it does not,
-  the message says so, and another effort works.
+  that Recodeing does what those pages say. With an API key, the mode has not been tried at OpenAI's
+  real service yet.

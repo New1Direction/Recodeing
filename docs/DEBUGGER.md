@@ -222,8 +222,8 @@ Only the page with your own session token can read any of this. Guests of a [sha
 
 - Not in your home folder, and not in a folder without a repository that is too large for a checkpoint.
 - Models without a known price, such as the ones on your own computer, cannot be used: nobody could hold them to a limit.
-- With a Claude, ChatGPT or Gemini plan the limit counts at list prices, and one request there can count as one to three dollars at most, because those
-  connections do not let Recodeing set how long a reply can be. So few branches fit in a small limit.
+- With a Claude, ChatGPT or Gemini plan the limit counts at list prices. Those connections do not let Recodeing set how long a reply can be, so each
+  request is held at the longest one before it is sent: one to five dollars, and its input beside that. So few branches fit in a small limit.
 - A branch works for at most 45 minutes, and its check for at most 10.
 - What an agent installs or builds where Git ignores it is gone when it is done, and its check does not have it.
 - Peak memory and processor time are those of the commands, not of the agent.

@@ -114,7 +114,9 @@ async fn a_model_without_the_mode_gets_no_request() {
     let take = place.agent.attach_store(store.clone(), None).await;
     let take = take.unwrap();
     let error = place.turn("go").await.unwrap_err().to_string();
-    assert!(error.contains("astra has no persistent mode"), "{error}");
+    let words = "astra has no persistent mode here, so nothing was sent. Choose another effort. \
+                 GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+    assert!(error.contains(words), "{error}");
     assert_eq!(place.provider.request_count(), 0);
     assert!(store.messages(&take).unwrap().is_empty());
 
@@ -272,7 +274,7 @@ async fn another_model_after_a_refusal_goes_on_without_the_mode() {
     place.turn("go").await.unwrap();
     let request = other.last_request().unwrap();
     assert_eq!((request.effort, request.server_tools.len()), (None, 0));
-    assert_eq!(place.told("flash has no persistent mode"), 1);
+    assert_eq!(place.told("flash has no persistent mode here"), 1);
     place.turn("and again").await.unwrap();
 }
 
@@ -287,7 +289,7 @@ async fn a_model_that_the_person_switches_to_keeps_the_mode_only_when_it_has_it(
     let steps = vec![MockStep::text("Hi.")];
     let other = Arc::new(MockProvider::with_steps("other", steps));
     let told = place.agent.switch_model(other, "other", "flash");
-    let words = "flash has no persistent mode. It goes on with its usual effort.";
+    let words = "flash has no persistent mode here. It goes on with its usual effort.";
     assert_eq!(told.as_deref(), Some(words));
     assert_eq!(place.agent.current_effort(), None);
     place.turn("go").await.unwrap();

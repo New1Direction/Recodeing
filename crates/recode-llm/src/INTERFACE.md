@@ -273,7 +273,7 @@ summaries and non-default request tempos are not supported.
 The adapter has local HTTP round-trip tests but has not been verified against the live service.
 
 `Effort::Persistent` is the persistent mode of GPT-6.3 Astra. `caps` lists it only for that model at
-OpenAI itself (the connections `openai` and `chatgpt`). A request in it has
+OpenAI itself with an API key (the connection `openai`): with a ChatGPT plan OpenAI refuses it. A request in it has
 `reasoning.experimental.persistent` with the deadline "24h" and no `reasoning.effort`. The caller
 offers `ServerTool::Clock`, which OpenAI runs; its items come back in `Origin::wire` and are sent again
 with the rest. When the person writes again after a finished answer, OpenAI begins a new day by
@@ -319,7 +319,7 @@ The router does not build this connection: it has no sign-in file to read. Hand 
 ordinary connection with its own key; it never receives the plan's token. The `recode` binary
 builds the provider itself for `--provider chatgpt`.
 
-**Limits:** Nothing here has been run against OpenAI's real service. The plan route rejects
+**Limits:** Against OpenAI's real service only signing in and two short chats were tried (2027-01-01). The plan route rejects
 `max_output_tokens`, so the caller's output limit is not sent. There is no fallback to an API
 key and none to another connection. Extra headers from settings are not sent. The tokens are
 plain text in a `0600` file. The ID token is not kept, so `id_token_hint` is never sent.

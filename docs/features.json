@@ -3280,14 +3280,13 @@
       "depends_on": [
         "reasoning-effort",
         "provider-openai",
-        "auth-chatgpt-plan",
         "compaction-auto"
       ],
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "high",
       "claims": {},
-      "limits": "Only GPT-6.3 Astra at OpenAI has it, and it is a beta there. A dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
+      "limits": "Only GPT-6.3 Astra with an OpenAI API key has it, and it is a beta there. OpenAI refuses it with a ChatGPT plan. A dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
     },
     {
       "id": "engine-text-search",

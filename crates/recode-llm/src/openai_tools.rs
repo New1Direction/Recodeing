@@ -1,8 +1,9 @@
 //! The tools of a request to OpenAI's Responses API, for each way to reach it.
 //!
-//! With an API key every tool stands by itself. A ChatGPT plan takes a program's own tools only in a group that has a
-//! name, and OpenAI's beside it (developers.openai.com/siwc/token-sharing-open-source/preview-limitations, read on
-//! 2027-01-01).
+//! With an API key every tool stands by itself. With a ChatGPT plan, OpenAI's pages ask for a program's own tools in a
+//! group that has a name, and for OpenAI's beside it
+//! (developers.openai.com/siwc/token-sharing-open-source/preview-limitations, read on 2027-01-01). On that day the plan
+//! took them one by one too.
 //!
 //! # Limits
 //!
