@@ -77,6 +77,9 @@
 999 engine/tests/test_glob.cpp
 1355 engine/tests/test_html.cpp
 1634 engine/tests/test_regex.cpp
+3215 engine/third_party/fastdb/fastdb.cc
+878 engine/third_party/fastdb/fastdb_c.cc
+1580 engine/third_party/fastdb/typed.h
 1297 eval/run_matrix.py
 1565 eval/tasks.py
 2572 eval/tasks_hard.py

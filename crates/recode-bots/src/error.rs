@@ -53,6 +53,8 @@ pub enum BotsError {
     Environment(String),
     #[error("external process failed: {0}")]
     Process(String),
+    #[error("fastDB mirror error: {0}")]
+    FastDb(String),
 }
 
 impl Coded for BotsError {
@@ -78,6 +80,7 @@ impl Coded for BotsError {
             Self::Slack(_) => "bots_slack",
             Self::Environment(_) => "bots_environment",
             Self::Process(_) => "bots_process",
+            Self::FastDb(_) => "bots_fastdb",
         }
     }
 
@@ -115,6 +118,7 @@ mod tests {
             BotsError::Linear("l".into()),
             BotsError::Slack("s".into()),
             BotsError::BaseInUse("b".into()),
+            BotsError::FastDb("f".into()),
         ];
         for error in errors {
             let code = error.code();

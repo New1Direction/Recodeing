@@ -130,13 +130,16 @@ fn main() {
             .file(fastdb.join("fastdb_c.cc"))
             .include(&fastdb)
             .std("c++20")
-            .opt_level(2)
             .warnings(true)
             .extra_warnings(true)
             .flag_if_supported("-fno-exceptions")
-            .flag_if_supported("-fno-rtti");
+            .flag_if_supported("-fno-rtti")
+            .flag_if_supported("-ffunction-sections")
+            .flag_if_supported("-fdata-sections");
         if release {
-            fdb.define("NDEBUG", None);
+            fdb.opt_level_str("s").define("NDEBUG", None);
+        } else {
+            fdb.opt_level(2);
         }
         if let Some(list) = &sanitize {
             fdb.flag(format!("-fsanitize={list}"))

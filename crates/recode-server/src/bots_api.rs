@@ -77,7 +77,7 @@ impl BotsRuntime {
     }
 
     /// Bots stored in `data_dir` with explicit fastDB shadow-mirror configuration.
-    pub(crate) fn at_with_mirror(
+    fn at_with_mirror(
         data_dir: PathBuf,
         agent_bin: PathBuf,
         mirror_cfg: MirrorConfig,

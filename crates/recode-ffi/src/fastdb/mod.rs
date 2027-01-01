@@ -7,215 +7,17 @@
 //!   [`FastDb::open_readonly_checkpoint`].
 //! - Only the `Db` and `local::Store` subset needed by Recodeing is wrapped here.
 
-use std::ffi::{CString, c_char, c_int, c_void};
+mod sys;
+
+use std::ffi::{CString, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RawSync {
-    Full = 0,
-    Normal = 1,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawOptions {
-    sync: RawSync,
-    map_size: u64,
-    checkpoint_bytes: u64,
-    memory_limit: u64,
-    check_on_open: c_int,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct RawStats {
-    version: u64,
-    pages: u64,
-    free_pages: u64,
-    log_bytes: u64,
-    checkpoints: u64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawSlice {
-    data: *const c_char,
-    len: usize,
-}
-
-#[repr(C)]
-struct RawPutOptions {
-    has_expected_revision: c_int,
-    expected_revision: u64,
-    expires_at: u64,
-    model: RawSlice,
-    embedding: *const f32,
-    embedding_len: usize,
-    source_run: RawSlice,
-    source_sequence: u64,
-}
-
-#[repr(C)]
-struct RawRecord {
-    scope: RawSlice,
-    key: RawSlice,
-    value: RawSlice,
-    revision: u64,
-    updated_at: u64,
-    expires_at: u64,
-    model: RawSlice,
-    embedding: *const f32,
-    embedding_len: usize,
-    source_run: RawSlice,
-    source_sequence: u64,
-}
-
-#[repr(C)]
-struct RawEvent {
-    scope: RawSlice,
-    run: RawSlice,
-    sequence: u64,
-    time: u64,
-    kind: RawSlice,
-    payload: RawSlice,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct RawBatch {
-    first: u64,
-    last: u64,
-    inserted: u64,
-}
-
-#[repr(C)]
-struct RawRun {
-    scope: RawSlice,
-    run: RawSlice,
-    last: u64,
-    pruned: u64,
-}
-
-#[repr(C)]
-struct FastDbRaw {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
-struct ReadTxnRaw {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
-struct WriteTxnRaw {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
-struct StoreRaw {
-    _private: [u8; 0],
-}
-
-type RecordCb = unsafe extern "C" fn(*const RawRecord, *mut c_void) -> c_int;
-type EventCb = unsafe extern "C" fn(*const RawEvent, *mut c_void) -> c_int;
-
-unsafe extern "C" {
-    fn fastdb_options_default() -> RawOptions;
-    fn fastdb_open(
-        path: *const c_char,
-        opt: *const RawOptions,
-        out: *mut *mut FastDbRaw,
-    ) -> c_int;
-    fn fastdb_open_readonly_checkpoint(
-        path: *const c_char,
-        opt: *const RawOptions,
-        out: *mut *mut FastDbRaw,
-    ) -> c_int;
-    fn fastdb_close(db: *mut FastDbRaw);
-    fn fastdb_checkpoint(db: *mut FastDbRaw) -> c_int;
-    fn fastdb_verify(db: *mut FastDbRaw) -> c_int;
-    fn fastdb_stats(db: *mut FastDbRaw, out: *mut RawStats) -> c_int;
-
-    fn fastdb_read_begin(db: *mut FastDbRaw) -> *mut ReadTxnRaw;
-    fn fastdb_read_end(r: *mut ReadTxnRaw);
-
-    fn fastdb_write_begin(db: *mut FastDbRaw) -> *mut WriteTxnRaw;
-    fn fastdb_write_commit(w: *mut WriteTxnRaw) -> c_int;
-    fn fastdb_write_abort(w: *mut WriteTxnRaw);
-
-    fn fastdb_store_open(
-        db: *mut FastDbRaw,
-        name: *const c_char,
-        name_len: usize,
-        out: *mut *mut StoreRaw,
-    ) -> c_int;
-    fn fastdb_store_open_readonly(
-        db: *mut FastDbRaw,
-        name: *const c_char,
-        name_len: usize,
-        out: *mut *mut StoreRaw,
-    ) -> c_int;
-    fn fastdb_store_close(store: *mut StoreRaw);
-
-    fn fastdb_store_put(
-        store: *const StoreRaw,
-        w: *mut WriteTxnRaw,
-        scope: RawSlice,
-        key: RawSlice,
-        value: RawSlice,
-        now: u64,
-        opt: *const RawPutOptions,
-        out_revision: *mut u64,
-    ) -> c_int;
-    fn fastdb_store_get(
-        store: *const StoreRaw,
-        r: *const ReadTxnRaw,
-        scope: RawSlice,
-        key: RawSlice,
-        now: u64,
-        out: *mut RawRecord,
-    ) -> c_int;
-    fn fastdb_store_prefix(
-        store: *const StoreRaw,
-        r: *const ReadTxnRaw,
-        scope: RawSlice,
-        prefix: RawSlice,
-        now: u64,
-        limit: usize,
-        after: RawSlice,
-        cb: RecordCb,
-        ctx: *mut c_void,
-    ) -> c_int;
-    fn fastdb_store_append_batch(
-        store: *const StoreRaw,
-        w: *mut WriteTxnRaw,
-        events: *const RawEvent,
-        count: usize,
-        out: *mut RawBatch,
-    ) -> c_int;
-    fn fastdb_store_run(
-        store: *const StoreRaw,
-        r: *const ReadTxnRaw,
-        scope: RawSlice,
-        run: RawSlice,
-        out: *mut RawRun,
-    ) -> c_int;
-    fn fastdb_store_replay(
-        store: *const StoreRaw,
-        r: *const ReadTxnRaw,
-        scope: RawSlice,
-        run: RawSlice,
-        after: u64,
-        limit: usize,
-        cb: EventCb,
-        ctx: *mut c_void,
-    ) -> c_int;
-    fn fastdb_store_verify(store: *const StoreRaw, r: *const ReadTxnRaw) -> c_int;
-}
+use sys::{
+    FastDbRaw, RawBatch, RawEvent, RawOptions, RawRecord, RawRun, RawStats, RawSync, ReadTxnRaw,
+    StoreRaw, WriteTxnRaw, empty_slice, slice_from_bytes, slice_to_vec,
+};
 
 /// Durability mode for fastDB commits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,7 +51,7 @@ pub struct FastDbOptions {
 impl Default for FastDbOptions {
     fn default() -> Self {
         // SAFETY: `fastdb_options_default` is a pure function returning default POD options.
-        let raw = unsafe { fastdb_options_default() };
+        let raw = unsafe { sys::fastdb_options_default() };
         Self {
             sync: match raw.sync {
                 RawSync::Full => FastDbSync::Full,
@@ -367,33 +169,6 @@ impl recode_core::Coded for FastDbError {
     }
 }
 
-fn slice_from_bytes(bytes: &[u8]) -> RawSlice {
-    if bytes.is_empty() {
-        RawSlice {
-            data: ptr::null(),
-            len: 0,
-        }
-    } else {
-        RawSlice {
-            data: bytes.as_ptr().cast::<c_char>(),
-            len: bytes.len(),
-        }
-    }
-}
-
-/// Copy a `RawSlice` returned by fastDB into an owned `Vec<u8>`.
-///
-/// # Safety
-/// `raw.data` must be valid for `raw.len` readable bytes (or `raw.len == 0`).
-unsafe fn slice_to_vec(raw: RawSlice) -> Vec<u8> {
-    if raw.len == 0 || raw.data.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: caller guarantees `raw.data` points to `raw.len` readable bytes.
-    let bytes = unsafe { std::slice::from_raw_parts(raw.data.cast::<u8>(), raw.len) };
-    bytes.to_vec()
-}
-
 /// Owned record copied out of a fastDB read transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FastDbRecord {
@@ -457,7 +232,7 @@ impl Drop for FastDb {
     fn drop(&mut self) {
         // SAFETY: `self.raw` came from `fastdb_open` or `fastdb_open_readonly_checkpoint` and is
         // closed exactly once here after all stores and transactions borrowing it have dropped.
-        unsafe { fastdb_close(self.raw.as_ptr()) };
+        unsafe { sys::fastdb_close(self.raw.as_ptr()) };
     }
 }
 
@@ -470,7 +245,7 @@ impl FastDb {
         let mut out: *mut FastDbRaw = ptr::null_mut();
         // SAFETY: `cpath` is NUL-terminated, `raw_opt` is a valid `fastdb_options_t`, and `out`
         // receives an owned `fastdb_db_t*` when `FASTDB_OK` is returned.
-        let rc = unsafe { fastdb_open(cpath.as_ptr(), &raw_opt, &mut out) };
+        let rc = unsafe { sys::fastdb_open(cpath.as_ptr(), &raw_opt, &mut out) };
         FastDbStatus::from_raw(rc)?;
         let raw = NonNull::new(out).ok_or(FastDbError::Status(FastDbStatus::Io))?;
         Ok(Arc::new(Self { raw }))
@@ -488,7 +263,8 @@ impl FastDb {
         let mut out: *mut FastDbRaw = ptr::null_mut();
         // SAFETY: `cpath` is NUL-terminated, `raw_opt` is valid, and `out` receives an owned
         // read-only `fastdb_db_t*` when `FASTDB_OK` is returned.
-        let rc = unsafe { fastdb_open_readonly_checkpoint(cpath.as_ptr(), &raw_opt, &mut out) };
+        let rc =
+            unsafe { sys::fastdb_open_readonly_checkpoint(cpath.as_ptr(), &raw_opt, &mut out) };
         FastDbStatus::from_raw(rc)?;
         let raw = NonNull::new(out).ok_or(FastDbError::Status(FastDbStatus::Io))?;
         Ok(Arc::new(Self { raw }))
@@ -501,7 +277,7 @@ impl FastDb {
         // SAFETY: `self.raw` is a live `fastdb_db_t*`, `name_slice` points to valid UTF-8 bytes
         // for the duration of the call, and `out` receives an owned `fastdb_store_t*` on success.
         let rc = unsafe {
-            fastdb_store_open(self.raw.as_ptr(), name_slice.data, name_slice.len, &mut out)
+            sys::fastdb_store_open(self.raw.as_ptr(), name_slice.data, name_slice.len, &mut out)
         };
         FastDbStatus::from_raw(rc)?;
         let raw = NonNull::new(out).ok_or(FastDbError::Status(FastDbStatus::Io))?;
@@ -518,7 +294,12 @@ impl FastDb {
         // SAFETY: `self.raw` is a live `fastdb_db_t*`, `name_slice` is valid for this call, and
         // `out` receives an owned `fastdb_store_t*` on success.
         let rc = unsafe {
-            fastdb_store_open_readonly(self.raw.as_ptr(), name_slice.data, name_slice.len, &mut out)
+            sys::fastdb_store_open_readonly(
+                self.raw.as_ptr(),
+                name_slice.data,
+                name_slice.len,
+                &mut out,
+            )
         };
         FastDbStatus::from_raw(rc)?;
         let raw = NonNull::new(out).ok_or(FastDbError::Status(FastDbStatus::Io))?;
@@ -531,7 +312,7 @@ impl FastDb {
     /// Begin a snapshot read transaction.
     pub fn read(&self) -> Result<FastDbReadTxn<'_>, FastDbError> {
         // SAFETY: `self.raw` is live for at least the lifetime `'_` of the returned transaction.
-        let ptr = unsafe { fastdb_read_begin(self.raw.as_ptr()) };
+        let ptr = unsafe { sys::fastdb_read_begin(self.raw.as_ptr()) };
         let raw = NonNull::new(ptr).ok_or(FastDbError::TxnAlloc)?;
         Ok(FastDbReadTxn { raw, _db: self })
     }
@@ -539,7 +320,7 @@ impl FastDb {
     /// Begin an exclusive write transaction. Aborts automatically on drop unless committed.
     pub fn write(&self) -> Result<FastDbWriteTxn<'_>, FastDbError> {
         // SAFETY: `self.raw` is live for at least the lifetime `'_` of the returned transaction.
-        let ptr = unsafe { fastdb_write_begin(self.raw.as_ptr()) };
+        let ptr = unsafe { sys::fastdb_write_begin(self.raw.as_ptr()) };
         let raw = NonNull::new(ptr).ok_or(FastDbError::TxnAlloc)?;
         Ok(FastDbWriteTxn {
             raw: Some(raw),
@@ -550,14 +331,14 @@ impl FastDb {
     /// Flush the WAL into the main database file.
     pub fn checkpoint(&self) -> Result<(), FastDbError> {
         // SAFETY: `self.raw` is a live `fastdb_db_t*`.
-        let rc = unsafe { fastdb_checkpoint(self.raw.as_ptr()) };
+        let rc = unsafe { sys::fastdb_checkpoint(self.raw.as_ptr()) };
         FastDbStatus::from_raw(rc)
     }
 
     /// Run full structural B+tree verification.
     pub fn verify(&self) -> Result<(), FastDbError> {
         // SAFETY: `self.raw` is a live `fastdb_db_t*`.
-        let rc = unsafe { fastdb_verify(self.raw.as_ptr()) };
+        let rc = unsafe { sys::fastdb_verify(self.raw.as_ptr()) };
         FastDbStatus::from_raw(rc)
     }
 
@@ -565,7 +346,7 @@ impl FastDb {
     pub fn stats(&self) -> Result<FastDbStats, FastDbError> {
         let mut raw = RawStats::default();
         // SAFETY: `self.raw` is a live `fastdb_db_t*` and `raw` is a valid out-pointer.
-        let rc = unsafe { fastdb_stats(self.raw.as_ptr(), &mut raw) };
+        let rc = unsafe { sys::fastdb_stats(self.raw.as_ptr(), &mut raw) };
         FastDbStatus::from_raw(rc)?;
         Ok(FastDbStats {
             version: raw.version,
@@ -586,7 +367,7 @@ pub struct FastDbReadTxn<'a> {
 impl Drop for FastDbReadTxn<'_> {
     fn drop(&mut self) {
         // SAFETY: `self.raw` was created by `fastdb_read_begin` on `self._db` and ends once here.
-        unsafe { fastdb_read_end(self.raw.as_ptr()) };
+        unsafe { sys::fastdb_read_end(self.raw.as_ptr()) };
     }
 }
 
@@ -604,7 +385,7 @@ impl FastDbWriteTxn<'_> {
         };
         // SAFETY: `fastdb_write_commit` always consumes and frees `raw` (even on error), and
         // `self.raw.take()` ensures `Drop` will not touch it again.
-        let rc = unsafe { fastdb_write_commit(raw.as_ptr()) };
+        let rc = unsafe { sys::fastdb_write_commit(raw.as_ptr()) };
         FastDbStatus::from_raw(rc)
     }
 
@@ -617,7 +398,7 @@ impl Drop for FastDbWriteTxn<'_> {
     fn drop(&mut self) {
         if let Some(raw) = self.raw.take() {
             // SAFETY: `raw` was not committed and is aborted/freed exactly once here.
-            unsafe { fastdb_write_abort(raw.as_ptr()) };
+            unsafe { sys::fastdb_write_abort(raw.as_ptr()) };
         }
     }
 }
@@ -640,7 +421,7 @@ impl Drop for FastDbStore {
     fn drop(&mut self) {
         // SAFETY: `self.raw` was opened from `self.db` (still alive during `Drop::drop`) and is
         // freed exactly once here.
-        unsafe { fastdb_store_close(self.raw.as_ptr()) };
+        unsafe { sys::fastdb_store_close(self.raw.as_ptr()) };
     }
 }
 
@@ -662,7 +443,7 @@ impl FastDbStore {
         let mut rev: u64 = 0;
         // SAFETY: `self.raw` and `txn` are live; all input slices remain valid during the call.
         let rc = unsafe {
-            fastdb_store_put(
+            sys::fastdb_store_put(
                 self.raw.as_ptr(),
                 txn.as_ptr(),
                 slice_from_bytes(scope),
@@ -686,37 +467,22 @@ impl FastDbStore {
         now: u64,
     ) -> Option<FastDbRecord> {
         let mut raw = RawRecord {
-            scope: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
-            key: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
-            value: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
+            scope: empty_slice(),
+            key: empty_slice(),
+            value: empty_slice(),
             revision: 0,
             updated_at: 0,
             expires_at: 0,
-            model: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
+            model: empty_slice(),
             embedding: ptr::null(),
             embedding_len: 0,
-            source_run: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
+            source_run: empty_slice(),
             source_sequence: 0,
         };
         // SAFETY: `self.raw` and `txn.raw` are live; returned slice views stay valid until `txn`
         // ends, and we copy them out into owned `Vec<u8>` immediately.
         let found = unsafe {
-            fastdb_store_get(
+            sys::fastdb_store_get(
                 self.raw.as_ptr(),
                 txn.raw.as_ptr(),
                 slice_from_bytes(scope),
@@ -775,7 +541,7 @@ impl FastDbStore {
         let mut out = Vec::new();
         // SAFETY: `self.raw` and `txn.raw` are live; `collect` copies slices without panicking.
         let rc = unsafe {
-            fastdb_store_prefix(
+            sys::fastdb_store_prefix(
                 self.raw.as_ptr(),
                 txn.raw.as_ptr(),
                 slice_from_bytes(scope),
@@ -816,7 +582,13 @@ impl FastDbStore {
         let mut out = RawBatch::default();
         // SAFETY: `raw_events` and every borrowed slice in `events` stay alive for the call.
         let rc = unsafe {
-            fastdb_store_append_batch(self.raw.as_ptr(), txn.as_ptr(), ptr, raw_events.len(), &mut out)
+            sys::fastdb_store_append_batch(
+                self.raw.as_ptr(),
+                txn.as_ptr(),
+                ptr,
+                raw_events.len(),
+                &mut out,
+            )
         };
         FastDbStatus::from_raw(rc)?;
         Ok(FastDbBatchResult {
@@ -834,20 +606,14 @@ impl FastDbStore {
         run: &[u8],
     ) -> Option<FastDbRunInfo> {
         let mut out = RawRun {
-            scope: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
-            run: RawSlice {
-                data: ptr::null(),
-                len: 0,
-            },
+            scope: empty_slice(),
+            run: empty_slice(),
             last: 0,
             pruned: 0,
         };
         // SAFETY: `self.raw` and `txn.raw` are live; `out` is a valid out-pointer.
         let found = unsafe {
-            fastdb_store_run(
+            sys::fastdb_store_run(
                 self.raw.as_ptr(),
                 txn.raw.as_ptr(),
                 slice_from_bytes(scope),
@@ -898,7 +664,7 @@ impl FastDbStore {
         let mut out = Vec::new();
         // SAFETY: `self.raw` and `txn.raw` are live; `collect` copies slices without panicking.
         let rc = unsafe {
-            fastdb_store_replay(
+            sys::fastdb_store_replay(
                 self.raw.as_ptr(),
                 txn.raw.as_ptr(),
                 slice_from_bytes(scope),
@@ -916,7 +682,7 @@ impl FastDbStore {
     /// Verify all `local::Store` invariants within `txn`.
     pub fn verify(&self, txn: &FastDbReadTxn<'_>) -> Result<(), FastDbError> {
         // SAFETY: `self.raw` and `txn.raw` are live.
-        let rc = unsafe { fastdb_store_verify(self.raw.as_ptr(), txn.raw.as_ptr()) };
+        let rc = unsafe { sys::fastdb_store_verify(self.raw.as_ptr(), txn.raw.as_ptr()) };
         FastDbStatus::from_raw(rc)
     }
 }

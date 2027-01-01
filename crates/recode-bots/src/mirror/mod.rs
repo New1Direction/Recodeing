@@ -8,9 +8,16 @@
 //! - Strictly fail-open: every `fastDB` error is logged and counted without failing SQLite writes.
 //! - Trips an in-process circuit breaker on `Corrupt`, `Full`, or repeated `Io` errors.
 
-use crate::model::{Event, Run};
+mod parity;
+
+pub use parity::ParityReport;
+
+use crate::error::{BotsError, Result};
+use crate::model::Run;
 use crate::store::runs;
-use rusqlite::{Connection, Row, params};
+use parity::fetch_events_after;
+use recode_core::Coded;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -26,11 +33,11 @@ use recode_ffi::fastdb::{
 };
 
 const STORE_NAME: &str = "bots";
-const SCOPE_EVENTS: &[u8] = b"bot_events";
-const SCOPE_RUNS: &[u8] = b"bot_runs";
+pub(super) const SCOPE_EVENTS: &[u8] = b"bot_events";
+pub(super) const SCOPE_RUNS: &[u8] = b"bot_runs";
 const SCOPE_META: &[u8] = b"mirror_meta";
 const KEY_CURSOR: &[u8] = b"cursor";
-const EVENT_CHUNK_LIMIT: i64 = 1000;
+pub(super) const EVENT_CHUNK_LIMIT: i64 = 1000;
 const MAX_CONSECUTIVE_IO_ERRORS: u32 = 5;
 const MAX_LATENCY_SAMPLES: usize = 256;
 const DEFAULT_MAP_SIZE: u64 = 256 << 20;
@@ -94,18 +101,18 @@ impl MirrorConfig {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct MirrorCursor {
-    start_sqlite_seq: i64,
-    last_sqlite_seq: i64,
+pub(super) struct MirrorCursor {
+    pub(super) start_sqlite_seq: i64,
+    pub(super) last_sqlite_seq: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct MirroredEventPayload {
-    sqlite_seq: i64,
-    task_id: Option<String>,
-    actor: String,
-    text: String,
-    data: serde_json::Value,
+pub(super) struct MirroredEventPayload {
+    pub(super) sqlite_seq: i64,
+    pub(super) task_id: Option<String>,
+    pub(super) actor: String,
+    pub(super) text: String,
+    pub(super) data: serde_json::Value,
 }
 
 /// Rolling latency percentiles in microseconds.
@@ -162,16 +169,6 @@ pub struct MirrorMetricsSnapshot {
     pub last_error: Option<String>,
 }
 
-/// Result of comparing SQLite `bots.db` against `bots.fastdb`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct ParityReport {
-    pub ok: bool,
-    pub bots_checked: usize,
-    pub events_checked: usize,
-    pub runs_checked: usize,
-    pub mismatches: Vec<String>,
-}
-
 #[derive(Default)]
 struct MetricsState {
     sync_calls: u64,
@@ -187,9 +184,9 @@ struct MetricsState {
 }
 
 #[cfg(unix)]
-struct MirrorInner {
-    store: FastDbStore,
-    cursor: MirrorCursor,
+pub(super) struct MirrorInner {
+    pub(super) store: FastDbStore,
+    pub(super) cursor: MirrorCursor,
     run_digests: HashMap<String, Vec<u8>>,
     consecutive_io_errors: u32,
     metrics: MetricsState,
@@ -201,19 +198,18 @@ pub struct FastDbMirror {
     sync_mode: MirrorSync,
     tripped: AtomicBool,
     #[cfg(unix)]
-    inner: Mutex<MirrorInner>,
+    pub(super) inner: Mutex<MirrorInner>,
 }
 
 impl FastDbMirror {
-    /// Open or create `<data_dir>/bots.fastdb` if `config.enabled` is true.
-    ///
-    /// Fail-open helper: returns `Ok(None)` when disabled; logs and returns `Err` only to the
-    /// caller that decides whether to degrade gracefully.
-    pub fn open(path: PathBuf, sync_mode: MirrorSync) -> std::result::Result<Self, String> {
+    /// Open or create `<data_dir>/bots.fastdb`.
+    pub fn open(path: PathBuf, sync_mode: MirrorSync) -> Result<Self> {
         #[cfg(not(unix))]
         {
             let _ = (path, sync_mode);
-            Err("fastDB shadow mirror is only supported on Unix".to_owned())
+            Err(BotsError::FastDb(
+                "fastDB shadow mirror is only supported on Unix".to_owned(),
+            ))
         }
 
         #[cfg(unix)]
@@ -225,11 +221,13 @@ impl FastDbMirror {
                 memory_limit: 0,
                 check_on_open: true,
             };
-            let db = FastDb::open(&path, opts).map_err(|e| e.to_string())?;
-            let store = db.open_store(STORE_NAME).map_err(|e| e.to_string())?;
+            let db = FastDb::open(&path, opts).map_err(|e| BotsError::FastDb(e.to_string()))?;
+            let store = db
+                .open_store(STORE_NAME)
+                .map_err(|e| BotsError::FastDb(e.to_string()))?;
 
             let (cursor, run_digests) = {
-                let r = db.read().map_err(|e| e.to_string())?;
+                let r = db.read().map_err(|e| BotsError::FastDb(e.to_string()))?;
                 let cursor = store
                     .get(&r, SCOPE_META, KEY_CURSOR, 0)
                     .and_then(|rec| serde_json::from_slice::<MirrorCursor>(&rec.value).ok())
@@ -240,7 +238,7 @@ impl FastDbMirror {
                 loop {
                     let page = store
                         .prefix(&r, SCOPE_RUNS, b"", 0, 512, &after)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| BotsError::FastDb(e.to_string()))?;
                     if page.is_empty() {
                         break;
                     }
@@ -317,8 +315,9 @@ impl FastDbMirror {
 
         loop {
             let read_start = Instant::now();
-            let new_events = fetch_events_after(conn, inner.cursor.last_sqlite_seq, EVENT_CHUNK_LIMIT)
-                .map_err(MirrorOpError::Sqlite)?;
+            let new_events =
+                fetch_events_after(conn, inner.cursor.last_sqlite_seq, EVENT_CHUNK_LIMIT)
+                    .map_err(MirrorOpError::Sqlite)?;
 
             let changed_runs: Vec<(String, String, u64, Vec<u8>)> = if !synced_runs {
                 synced_runs = true;
@@ -348,7 +347,6 @@ impl FastDbMirror {
                 break;
             }
 
-            // Prepare payloads before starting the fastDB write transaction.
             let mut per_bot: BTreeMap<String, Vec<(u64, String, Vec<u8>)>> = BTreeMap::new();
             let mut next_seq = inner.cursor.last_sqlite_seq;
             for ev in &new_events {
@@ -425,7 +423,6 @@ impl FastDbMirror {
             w.commit().map_err(MirrorOpError::FastDb)?;
             let write_us = write_start.elapsed().as_micros() as u64;
 
-            // Commit succeeded: update in-memory cursor, digests, and metrics.
             inner.cursor = next_cursor;
             for (run_id, _, _, bytes) in changed_runs {
                 inner.run_digests.insert(run_id, bytes);
@@ -559,231 +556,28 @@ impl FastDbMirror {
             "stats": stats,
         })
     }
-
-    /// Verify 100% parity between committed SQLite `bot_events` + `bot_runs` and `bots.fastdb`.
-    pub fn verify_parity(&self, conn: &Connection) -> std::result::Result<ParityReport, String> {
-        #[cfg(not(unix))]
-        {
-            let _ = conn;
-            Err("fastDB shadow mirror is only supported on Unix".to_owned())
-        }
-
-        #[cfg(unix)]
-        {
-            let inner = self
-                .inner
-                .lock()
-                .map_err(|_| "mirror mutex poisoned".to_owned())?;
-            let db = inner.store.db();
-            db.verify().map_err(|e| format!("fastdb verify: {e}"))?;
-            let r = db.read().map_err(|e| format!("fastdb read: {e}"))?;
-            inner
-                .store
-                .verify(&r)
-                .map_err(|e| format!("fastdb store verify: {e}"))?;
-
-            let mut report = ParityReport {
-                ok: true,
-                ..ParityReport::default()
-            };
-
-            // 1. Compare all bot_events with seq > start_sqlite_seq grouped by bot_id, including
-            //    bots with zero SQLite events (detects any phantom events in fastDB).
-            let mut sqlite_by_bot: BTreeMap<String, Vec<Event>> = BTreeMap::new();
-            {
-                let mut stmt = conn
-                    .prepare("SELECT id FROM bots")
-                    .map_err(|e| format!("sqlite bots read: {e}"))?;
-                let bot_ids = stmt
-                    .query_map([], |row| row.get::<_, String>(0))
-                    .map_err(|e| format!("sqlite bots query: {e}"))?;
-                for bot_id in bot_ids {
-                    let id = bot_id.map_err(|e| format!("sqlite bot id: {e}"))?;
-                    sqlite_by_bot.entry(id).or_default();
-                }
-            }
-            let mut cursor = inner.cursor.start_sqlite_seq;
-            loop {
-                let page = fetch_events_after(conn, cursor, EVENT_CHUNK_LIMIT)
-                    .map_err(|e| format!("sqlite events read: {e}"))?;
-                if page.is_empty() {
-                    break;
-                }
-                for ev in page {
-                    cursor = ev.seq;
-                    sqlite_by_bot.entry(ev.bot_id.clone()).or_default().push(ev);
-                }
-            }
-
-            report.bots_checked = sqlite_by_bot.len();
-            for (bot_id, expected) in &sqlite_by_bot {
-                let mut replayed = Vec::new();
-                let mut after = 0u64;
-                loop {
-                    let page = inner
-                        .store
-                        .replay(&r, SCOPE_EVENTS, bot_id.as_bytes(), after, 512)
-                        .map_err(|e| format!("fastdb replay({bot_id}): {e}"))?;
-                    if page.is_empty() {
-                        break;
-                    }
-                    after = page[page.len() - 1].sequence;
-                    let page_len = page.len();
-                    replayed.extend(page);
-                    if page_len < 512 {
-                        break;
-                    }
-                }
-                if replayed.len() != expected.len() {
-                    report.mismatches.push(format!(
-                        "bot {bot_id}: event count mismatch (sqlite={}, fastdb={})",
-                        expected.len(),
-                        replayed.len()
-                    ));
-                    continue;
-                }
-                for (idx, (sq, fd)) in expected.iter().zip(replayed.iter()).enumerate() {
-                    report.events_checked += 1;
-                    let expected_seq = (idx as u64) + 1;
-                    if fd.sequence != expected_seq {
-                        report.mismatches.push(format!(
-                            "bot {bot_id} idx {idx}: sequence {} != {}",
-                            fd.sequence, expected_seq
-                        ));
-                    }
-                    if fd.kind.as_slice() != sq.kind.as_bytes() {
-                        report.mismatches.push(format!(
-                            "bot {bot_id} seq {}: kind mismatch",
-                            sq.seq
-                        ));
-                    }
-                    if fd.time != sq.created_at_ms.max(0) as u64 {
-                        report.mismatches.push(format!(
-                            "bot {bot_id} seq {}: created_at_ms mismatch",
-                            sq.seq
-                        ));
-                    }
-                    match serde_json::from_slice::<MirroredEventPayload>(&fd.payload) {
-                        Ok(parsed) => {
-                            let expected_payload = MirroredEventPayload {
-                                sqlite_seq: sq.seq,
-                                task_id: sq.task_id.clone(),
-                                actor: sq.actor.clone(),
-                                text: sq.text.clone(),
-                                data: sq.data.clone(),
-                            };
-                            if parsed != expected_payload {
-                                report.mismatches.push(format!(
-                                    "bot {bot_id} seq {}: payload mismatch",
-                                    sq.seq
-                                ));
-                            }
-                        }
-                        Err(e) => report.mismatches.push(format!(
-                            "bot {bot_id} seq {}: invalid payload json: {e}",
-                            sq.seq
-                        )),
-                    }
-                }
-            }
-
-            // 2. Compare all bot_runs.
-            let sqlite_runs =
-                runs::list_all(conn).map_err(|e| format!("sqlite runs read: {e}"))?;
-            let mut fastdb_runs: BTreeMap<String, Run> = BTreeMap::new();
-            let mut after: Vec<u8> = Vec::new();
-            loop {
-                let page = inner
-                    .store
-                    .prefix(&r, SCOPE_RUNS, b"", 0, 512, &after)
-                    .map_err(|e| format!("fastdb prefix(bot_runs): {e}"))?;
-                if page.is_empty() {
-                    break;
-                }
-                for rec in &page {
-                    let key = String::from_utf8_lossy(&rec.key).into_owned();
-                    match serde_json::from_slice::<Run>(&rec.value) {
-                        Ok(run) => {
-                            fastdb_runs.insert(key, run);
-                        }
-                        Err(e) => report
-                            .mismatches
-                            .push(format!("run {key}: invalid json in fastdb: {e}")),
-                    }
-                }
-                if page.len() < 512 {
-                    break;
-                }
-                after = page[page.len() - 1].key.clone();
-            }
-
-            if fastdb_runs.len() != sqlite_runs.len() {
-                report.mismatches.push(format!(
-                    "bot_runs count mismatch (sqlite={}, fastdb={})",
-                    sqlite_runs.len(),
-                    fastdb_runs.len()
-                ));
-            }
-            for sq_run in &sqlite_runs {
-                report.runs_checked += 1;
-                let key = format!("{}/{}", sq_run.bot_id, sq_run.id);
-                match fastdb_runs.get(&key) {
-                    Some(fd_run) if fd_run == sq_run => {}
-                    Some(_) => report
-                        .mismatches
-                        .push(format!("run {key}: fields differ between sqlite and fastdb")),
-                    None => report
-                        .mismatches
-                        .push(format!("run {key}: missing from fastdb")),
-                }
-            }
-
-            report.ok = report.mismatches.is_empty();
-            Ok(report)
-        }
-    }
 }
 
 #[cfg(unix)]
 #[derive(Debug, thiserror::Error)]
 enum MirrorOpError {
     #[error("sqlite read error: {0}")]
-    Sqlite(crate::BotsError),
+    Sqlite(BotsError),
     #[error("fastDB error: {0}")]
     FastDb(FastDbError),
     #[error("json encode error: {0}")]
     Encode(String),
 }
 
-fn event_from_row(row: &Row<'_>) -> rusqlite::Result<(Event, String)> {
-    Ok((
-        Event {
-            seq: row.get(0)?,
-            bot_id: row.get(1)?,
-            task_id: row.get(2)?,
-            kind: row.get(3)?,
-            actor: row.get(4)?,
-            text: row.get(5)?,
-            data: serde_json::Value::Null,
-            created_at_ms: row.get(7)?,
-        },
-        row.get(6)?,
-    ))
-}
-
-fn fetch_events_after(conn: &Connection, after_seq: i64, limit: i64) -> crate::Result<Vec<Event>> {
-    let mut stmt = conn.prepare(
-        "SELECT seq, bot_id, task_id, kind, actor, text, data_json, created_at_ms \
-         FROM bot_events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(params![after_seq, limit], event_from_row)?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (ev, data_json) = row?;
-        let data = serde_json::from_str(&data_json)?;
-        out.push(Event { data, ..ev });
+#[cfg(unix)]
+impl Coded for MirrorOpError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Sqlite(e) => e.code(),
+            Self::FastDb(e) => e.code(),
+            Self::Encode(_) => "bots_mirror_encode",
+        }
     }
-    Ok(out)
 }
 
 #[cfg(test)]

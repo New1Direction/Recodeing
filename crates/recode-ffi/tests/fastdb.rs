@@ -1,8 +1,6 @@
 #![cfg(unix)]
 
-use recode_ffi::fastdb::{
-    FastDb, FastDbEventInput, FastDbOptions, FastDbStatus, FastDbSync,
-};
+use recode_ffi::fastdb::{FastDb, FastDbEventInput, FastDbOptions, FastDbStatus, FastDbSync};
 
 #[test]
 fn store_put_append_batch_replay_and_reopen() {
@@ -22,11 +20,23 @@ fn store_put_append_batch_replay_and_reopen() {
 
         let mut w = db.write().unwrap();
         let rev = store
-            .put(&mut w, b"bot_runs", b"bot_1/run_1", b"{\"state\":\"running\"}", 100)
+            .put(
+                &mut w,
+                b"bot_runs",
+                b"bot_1/run_1",
+                b"{\"state\":\"running\"}",
+                100,
+            )
             .unwrap();
         assert_eq!(rev, 1);
         let rev2 = store
-            .put(&mut w, b"bot_runs", b"bot_1/run_2", b"{\"state\":\"exited\"}", 101)
+            .put(
+                &mut w,
+                b"bot_runs",
+                b"bot_1/run_2",
+                b"{\"state\":\"exited\"}",
+                101,
+            )
             .unwrap();
         assert_eq!(rev2, 2);
 
@@ -76,7 +86,9 @@ fn store_put_append_batch_replay_and_reopen() {
         let ro_store = ro.open_store_readonly("bots").unwrap();
         let ro_r = ro.read().unwrap();
         ro_store.verify(&ro_r).unwrap();
-        let ro_events = ro_store.replay(&ro_r, b"bot_events", b"bot_1", 0, 10).unwrap();
+        let ro_events = ro_store
+            .replay(&ro_r, b"bot_events", b"bot_1", 0, 10)
+            .unwrap();
         assert_eq!(ro_events.len(), 2);
     }
 
@@ -86,7 +98,9 @@ fn store_put_append_batch_replay_and_reopen() {
     db.verify().unwrap();
     let r = db.read().unwrap();
     store.verify(&r).unwrap();
-    let runs = store.prefix(&r, b"bot_runs", b"bot_1/", 200, 10, b"").unwrap();
+    let runs = store
+        .prefix(&r, b"bot_runs", b"bot_1/", 200, 10, b"")
+        .unwrap();
     assert_eq!(runs.len(), 2);
     assert_eq!(runs[0].key, b"bot_1/run_1");
     assert_eq!(runs[1].key, b"bot_1/run_2");

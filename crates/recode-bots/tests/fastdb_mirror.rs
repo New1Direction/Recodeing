@@ -4,9 +4,9 @@ use recode_bots::BotsError;
 use recode_bots::db;
 use recode_bots::mirror::{FastDbMirror, MirrorConfig, MirrorSync};
 use recode_bots::model::NewBot;
+use recode_bots::store::bots;
 use recode_bots::store::events::{self, NewEvent, actor};
 use recode_bots::store::runs::{self, NewRun, RunEnd};
-use recode_bots::store::bots;
 use recode_ffi::fastdb::{FastDb, FastDbOptions, FastDbSync};
 
 fn sample_bot(name: &str, project: &std::path::Path) -> NewBot {
@@ -136,11 +136,15 @@ fn dual_write_mirrors_interleaved_events_runs_redaction_and_survives_rollback() 
     let raw_bytes = std::fs::read(&fdb_path).unwrap();
     let log_bytes = std::fs::read(fdb_path.with_extension("fastdb.log")).unwrap_or_default();
     assert!(
-        !raw_bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+        !raw_bytes
+            .windows(secret.len())
+            .any(|w| w == secret.as_bytes()),
         "unredacted secret found in bots.fastdb"
     );
     assert!(
-        !log_bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+        !log_bytes
+            .windows(secret.len())
+            .any(|w| w == secret.as_bytes()),
         "unredacted secret found in bots.fastdb.log"
     );
 
