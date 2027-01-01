@@ -2,11 +2,12 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
-## [Unreleased]
+## [1.39.0] - 2027-01-01
 
 ### Added
 
 - **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI API key. OpenAI refuses the mode with a ChatGPT plan, so choose another effort there. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. When OpenAI cannot be reached for the next request, the agent waits and goes on by itself. The mode can cost much more than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
+- To measure another way to store them: with `RECODE_BOTS_FASTDB=1`, the runs and events of Background Bots are also written to a second file, `bots.fastdb`. It is off by default, and `bots.db` stays the one that counts ([settings](docs/SETTINGS.md)).
 
 ### Changed
 
