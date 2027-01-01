@@ -77,6 +77,58 @@ fn a_message_the_turn_did_not_take_starts_the_next_turn_without_showing_twice() 
     assert_eq!(state.entries.len(), shown);
 }
 
+/// What was written for a turn that went on may no longer be what the person wants, so nothing goes out by itself.
+#[test]
+fn after_a_turn_that_failed_what_was_waiting_for_the_agent_is_in_the_input_box_again() {
+    let mut state = AppState::new(test_status(), Vec::new());
+    state.begin_turn();
+    type_and_enter(&mut state, "first");
+    let taken_back = state.take_steering();
+    type_and_enter(&mut state, "second");
+    state.return_steering(taken_back);
+    state.handle_paste("still typing");
+    state.move_left();
+    assert_eq!(state.finish_failed_turn(), None);
+    assert!(!state.status.running);
+    assert_eq!(state.input, "first\n\nsecond\n\nstill typing");
+    state.insert_char('X');
+    assert_eq!(state.input, "first\n\nsecond\n\nstill typinXg");
+    let said = &state.entries.last().unwrap().text;
+    assert!(said.contains("not sent"), "{said}");
+    assert!(state.take_steering().is_empty());
+
+    // Without anything waiting there is nothing to say.
+    let shown = state.entries.len();
+    state.begin_turn();
+    assert_eq!(state.finish_failed_turn(), None);
+    assert_eq!(state.entries.len(), shown);
+}
+
+#[test]
+fn after_a_turn_that_failed_a_waiting_command_runs_unless_it_asks_the_agent() {
+    let mut state = AppState::new(test_status(), Vec::new());
+    state.begin_turn();
+    type_and_enter(&mut state, "/diff");
+    assert!(matches!(
+        state.finish_failed_turn(),
+        Some(UiAction::InlineShell(_))
+    ));
+    assert_eq!(state.input, "");
+
+    state.begin_turn();
+    type_and_enter(&mut state, "/critique header");
+    let shown = state.entries.len();
+    assert_eq!(state.finish_failed_turn(), None);
+    assert_eq!(state.input, "/critique header");
+    // It does not look as if it had been sent.
+    let more = &state.entries[shown..];
+    assert!(
+        more.iter()
+            .all(|entry| !matches!(entry.kind, EntryKind::User)),
+        "{more:?}"
+    );
+}
+
 #[test]
 fn a_command_typed_while_the_agent_works_waits_for_the_turn_to_end() {
     let mut state = AppState::new(test_status(), Vec::new());

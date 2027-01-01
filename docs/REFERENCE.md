@@ -356,15 +356,16 @@ data under that directory. The command prints the take ID; use `--list-takes` to
 and `--resume TAKE_ID` to continue a take from its original project with the same
 provider and model. `--no-save` keeps a conversation in memory.
 
-A take opens again when `recode` was killed or the machine went down in the middle of a turn. The
+A conversation goes on after a turn that failed, for example because the connection dropped, and a take opens
+again when `recode` was killed or the machine went down in the middle of a turn. The
 model is told what is known of each tool call it was waiting for: it changed nothing, it finished
 but its output was not saved, or its outcome is unknown. You are told which tools may or may not have
 done something, so that you can review the project first. Nothing is run or sent again by itself.
 **Limits:** the output of the calls of the step that was cut off is lost, also of those that had
 finished. A command can outlive the `recode` that started it, and is not looked for or stopped. A
 lost model request counts as unknown cost, so a take under a spend ceiling stops at its next
-request. A turn that you stopped, or that failed while `recode` was running, still cannot be
-resumed: start a new take and review any changes first.
+request. A few takes that failed in the middle of a step in 1.37.0 or earlier cannot go on (`session_unfinished`);
+[fork one](DASHBOARD.md#forking-a-conversation) from an earlier reply.
 
 ### Listing saved conversations
 
@@ -477,8 +478,8 @@ ignores. A turn that changed nothing but
 files in such a folder is not listed. The last 100 turns of a
 project are kept. What commands did outside the project stays done. Files over 512 KB, or files
 beyond the first 1,500 files or 16 MB that were edited by a shell command rather than a file tool,
-are not kept (and are named with that reason). A turn that fails ends a plain
-session, so only the terminal UI can go back past it.
+are not kept (and are named with that reason). A plain session that is not typed at a terminal, such as one that
+a script writes to, ends with the first turn that fails.
 
 ## Hooks
 
@@ -847,8 +848,8 @@ when processed. A turn can still succeed after a rejected line, so clients must 
 errors. Unlike the batch mode, live input is validated as it arrives; earlier turns may already
 have changed files when a later line is rejected. Exceeding the byte limit or an input read error
 reports an error and cancels the session. A cut can race with completion and does not roll back
-file changes or prove that a provider did no work. A started saved turn that was cut cannot be
-resumed. One-shot and queued JSON sessions cannot answer permission questions.
+file changes or prove that a provider did no work. A saved conversation goes on after a cut with
+`--resume`. One-shot and queued JSON sessions cannot answer permission questions.
 The process does not authenticate whoever controls its stdin; a client should render review text
 as untrusted data. An approval covers the proposed input, not changes to files or the environment
 while the person is reviewing it. The gate is not a sandbox, and a command or external tool may
@@ -1056,7 +1057,7 @@ recode --resume TAKE_ID -x "Continue"
 
 Inspect and apply work locally without calling a model. Apply appends the summary and copies the effective
 guidance into the future model context; the original messages remain in the saved history. The
-command refuses active, failed, or unresolved work, missing initial guidance, and a conversation
+command refuses active work, a tool call that has no answer yet, missing initial guidance, and a conversation
 that changes after review. It does not recover or retry interrupted work automatically. The
 summary is untrusted background and may be incomplete or wrong; the review does not inspect the
 whole conversation or establish the summary's quality. Export also omits tool inputs and results,
@@ -1359,7 +1360,8 @@ at an idle prompt exits. At an approval prompt it exits before that tool starts;
 changes. Worktree tasks (`--worktree-task`) stop in the same way: what each one had changed stays on its
 branch, no further task starts, and nothing more is merged. This handling is not yet wired to evaluation,
 standalone worker batches, or swarm plan/apply commands: these end at once, and a hook or check that runs
-then goes on. A turn or swarm stopped this way is not resumed.
+then goes on. A swarm stopped this way is not resumed. A conversation goes on with your next message, or with
+`--resume`.
 
 A run that is asked to end in another way does the same: when its terminal is closed, and at `SIGTERM`, which `kill`,
 a service manager and a cancelled job send. It then ends with exit code 129 or 143. If its work is not over after four
@@ -2837,8 +2839,8 @@ or recognized credential patterns. Model-visible results over 2 KiB when JSON-en
 marked as such; the complete model report is limited to 64 KiB. Call IDs are unique within each
 batch, not persisted across tool calls. A timeout after dispatch is an unknown outcome, not proof
 that work stopped. If any call has an unknown outcome, the agent shows the statuses and stops the
-turn without another model request or automatic retry; that interrupted take cannot be resumed
-automatically. Snapshots may be incomplete or stale by
+turn without another model request or automatic retry; your next message goes on in the same
+conversation. Snapshots may be incomplete or stale by
 the time results are read, and copying them adds overhead; batching is not guaranteed to be faster.
 
 The current input format is `recode-worker-batch@v3`; each call names `local-a` or `local-b`, has a

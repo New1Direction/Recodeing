@@ -286,7 +286,8 @@ pub struct Completion {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum StreamEvent {
-    /// The provider accepted the request.
+    /// The provider accepted the request. A second one says that the reply starts over: what came before it is not part
+    /// of the reply.
     Start {
         model: String,
     },

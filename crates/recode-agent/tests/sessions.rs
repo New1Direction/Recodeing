@@ -68,8 +68,9 @@ async fn saves_redacted_turns_journals_tools_and_resumes_history() {
     assert_eq!(store.messages(&take).unwrap().len(), 6);
 }
 
+/// The turn said why it failed. The same request is not sent again; what the person writes next is a new one.
 #[tokio::test]
-async fn refuses_to_resume_a_failed_turn() {
+async fn a_conversation_whose_last_turn_failed_goes_on_from_its_saved_copy() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open_in_memory().unwrap());
     let provider = Arc::new(MockProvider::with_steps(
@@ -80,12 +81,18 @@ async fn refuses_to_resume_a_failed_turn() {
     let take = agent.attach_store(store.clone(), None).await.unwrap();
     assert!(agent.turn("Do work", |_| {}).await.is_err());
     assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Failed);
-    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
-    let mut resumed = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
-    assert!(matches!(
-        resumed.attach_store(store, Some(take.to_string())).await,
-        Err(AgentError::Session(_))
-    ));
+    let steps = vec![MockStep::text("Going on.")];
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut resumed = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    let resume = Some(take.to_string());
+    resumed.attach_store(store.clone(), resume).await.unwrap();
+    assert_eq!(provider.request_count(), 0);
+    resumed.turn("Go on", |_| {}).await.unwrap();
+    let request = &provider.requests()[0].messages;
+    let texts: Vec<_> = request.iter().map(|message| message.text()).collect();
+    assert_eq!(texts, ["Do work", "Go on"]);
+    // What the lost request cost is still unknown.
+    assert_eq!(store.take(&take).unwrap().totals.cost_micro_usd(), None);
 }
 
 /// A run limit is checked before a request is recorded or sent, so a turn it stops has nothing

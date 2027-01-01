@@ -2,6 +2,23 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [1.38.0] - 2027-01-01
+
+### Changed
+
+- **A chat goes on after an answer that failed.** When the connection drops or the model is busy, what the agent had written stays, and your next message goes on in the same chat. Before, such a chat was over, and you had to start a new one. The agent is told which of its last calls have an unknown result, so that it looks before it repeats one. Nothing is sent or run again by itself. It is the same in the terminal, also when you press `Esc` while a command runs, in an editor, and for chats that ended like that in an earlier version. [Limits](docs/DASHBOARD.md#use-the-live-session).
+
+### Fixed
+
+- **With a Claude plan, an answer whose connection dropped is in the chat once.** The `claude` program then asks again by itself. Before, the half answer stayed, and the whole one followed right behind it: in the chat, and in what the agent got with your next message. A command that broke off before it was complete does not count as asked for any more. Programs that read `--stream-json --partial-messages` see [another `message_start`](spec/recode-line-v1.md) when an answer starts over.
+- When you load the page again, a message that the agent never got says so. Before, it looked as if it had been sent.
+- The plain text chat in a terminal (`--no-tui`) stays open after an answer that failed or that you stopped with `Ctrl-C`. Before, it ended.
+- When an MCP server is not ready, the message names the server and says how the chat goes on without it. Before, it said neither, and the chat was over.
+- In the debugger, what the agent had said before its answer broke off is shown as its own words. Before, it stood there as a message of yours.
+- **A saved chat that you open again says how its last answer ended**: finished, stopped or failed. Before, it always said that this was unknown.
+- In the debugger, a request that ended because you pressed **Stop** counts as stopped. Before, **Problems** also listed it as a failed request.
+- The summary of `--output-format json` puts a blank line between what the agent said before and after it used a tool. Before, the two ran together.
+
 ## [1.37.0] - 2027-01-01
 
 ### Added

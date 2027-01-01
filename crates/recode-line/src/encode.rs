@@ -17,9 +17,10 @@
 //!   started it.
 //! - **The result.** Step count, last reply, totals from the last meter, blocked calls.
 
+use crate::draft::{BlockKind, Draft};
 use crate::error::LineError;
 use crate::message::{
-    AssistantBody, AssistantLine, ContentBlock, Delta, DraftBody, Init, McpServerInfo, MediaSource,
+    AssistantBody, AssistantLine, ContentBlock, Delta, Init, McpServerInfo, MediaSource,
     MessageType, OutMessage, OverdubStatus, PermissionDenial, Refusal, ResultLine, ResultSubtype,
     StreamEvent, StreamEventLine, SystemMessage, ToolMeta, ToolResultContent, UserBody, UserLine,
     Verdict, WireUsage,
@@ -172,67 +173,6 @@ enum Outcome {
         message: String,
         retryable: bool,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BlockKind {
-    Text,
-    Thinking,
-    Tool,
-}
-
-/// The reply the model is writing right now.
-#[derive(Debug, Default)]
-struct Draft {
-    /// `message_start` has been written.
-    announced: bool,
-    next_index: u32,
-    open: Option<(BlockKind, u32)>,
-    /// Text so far, kept so an abandoned request can be reported.
-    text: String,
-}
-
-impl Draft {
-    /// Make a block of `kind` the open one, closing another first. Returns its index.
-    fn open_block(
-        &mut self,
-        kind: BlockKind,
-        empty: ContentBlock,
-        events: &mut Vec<StreamEvent>,
-    ) -> u32 {
-        if !self.announced {
-            self.announced = true;
-            events.push(StreamEvent::MessageStart {
-                message: DraftBody::default(),
-            });
-        }
-        if let Some((open, index)) = self.open {
-            // Consecutive text (or thinking) deltas extend one block; every tool call is its own.
-            if open == kind && kind != BlockKind::Tool {
-                return index;
-            }
-            events.push(StreamEvent::ContentBlockStop { index });
-        }
-        let index = self.next_index;
-        self.next_index += 1;
-        events.push(StreamEvent::ContentBlockStart {
-            index,
-            content_block: empty,
-        });
-        self.open = Some((kind, index));
-        index
-    }
-
-    /// The whole message arrived: close what is open.
-    fn close(&mut self, events: &mut Vec<StreamEvent>) {
-        if !self.announced {
-            return;
-        }
-        if let Some((_, index)) = self.open.take() {
-            events.push(StreamEvent::ContentBlockStop { index });
-        }
-        events.push(StreamEvent::MessageStop);
-    }
 }
 
 /// One tool call, as far as the encoder has seen it.
@@ -793,6 +733,13 @@ impl Encoder {
                     });
                     push_stream(out, events, &parent, &session);
                 }
+            }
+            AgentEvent::Withdrawn { .. } => {
+                let mut events = Vec::new();
+                if let Some(draft) = &mut self.scope_mut(scope).draft {
+                    draft.start_over(&mut events);
+                }
+                push_stream(out, events, &parent, &session);
             }
             AgentEvent::ThinkingDelta { delta, .. } => {
                 if delta.is_empty() || !self.options.thinking || !self.options.partial_messages {

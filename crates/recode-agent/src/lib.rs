@@ -37,7 +37,7 @@ mod mcp_switch;
 mod mentions;
 mod needle;
 mod outside_sandbox;
-pub use agent::{OnRefusal, unknown_tool_names, unknown_tools};
+pub use agent::{OnRefusal, STARTS_OVER, unknown_tool_names, unknown_tools};
 pub use needle::Needle;
 mod agent;
 mod notes;
@@ -198,7 +198,8 @@ pub enum Update<'a> {
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
     /// The text streamed since the last finished message is not part of the reply: the provider
-    /// declined it and another model answers (`agent::refusal`). Collected text drops it.
+    /// declined it and another model answers (`agent::refusal`), or the reply starts over.
+    /// Collected text drops it.
     Withdrawn,
     /// Unplugged mode's meter line after a step, exactly as the model reads it: step, context,
     /// tokens, cost against the spend ceiling and elapsed time.
@@ -230,6 +231,8 @@ pub enum TurnObservation<'a> {
     TextDelta(&'a str),
     /// A redacted thinking delta emitted incrementally before completion.
     ThinkingDelta(&'a str),
+    /// The reply starts over: what was shown of it so far is not part of it.
+    Withdrawn,
     /// The model started writing a tool call before arguments finished streaming.
     ToolCallDraft {
         call_id: &'a str,
@@ -393,7 +396,6 @@ pub struct Agent {
     /// What each take that this agent went away from had cost by then. All of it is in the budget,
     /// so only what came since is counted when the agent goes back to it.
     takes_left: HashMap<TakeId, budget::TakeSpend>,
-    cancelled_cleanly: bool,
     /// What ends the whole session, where a turn can be stopped without that (`agent::stopped`).
     session_cancel: Option<CancellationToken>,
     was_stopped: bool,

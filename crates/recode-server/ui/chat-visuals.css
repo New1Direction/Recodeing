@@ -350,8 +350,17 @@
 }
 
 /* The agent has not taken this message yet. Its tag says what it waits for. */
-#timeline > .entry.is-waiting {
+#timeline > .entry:is(.is-waiting, .is-unused) {
   border-style: dashed;
+}
+
+/* The agent never got it, and its tag says so. */
+#timeline > .entry.is-unused .entry-head {
+  display: block;
+}
+
+#timeline > .entry.is-unused .entry-head > :not(.entry-tag) {
+  display: none;
 }
 
 /* Which chat gets what is typed below. */

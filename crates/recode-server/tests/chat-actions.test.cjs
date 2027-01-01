@@ -217,6 +217,21 @@ test("a loop ends when its agent is stopped on another page", async () => {
   assert.equal(page.$("composer-ralph-pill").hidden, true);
 });
 
+test("a loop ends when a turn of it fails", async () => {
+  const { page, a } = await atRest({});
+  await say(page, "/ralph every test passes");
+  takes(a);
+  a.keep(system("turn_failed", { error: "The model is busy." }), dashboard("closed", { message: "Session ended." }));
+  await page.pass(200);
+  assert.match(page.thread(), /Ralph loop stopped/);
+  assert.equal(page.$("composer-ralph-pill").hidden, true);
+  await say(page, "Only the docs, please");
+  takes(a);
+  a.keep(reply("Done.", "msg_2"), ...ended);
+  await page.pass(200);
+  assert.match(messages(a).at(-1), /Only the docs/, "no other round begins");
+});
+
 test("keep rolling is set for the chat in which it was chosen", async () => {
   const until = { command: "npm test", minutes: 30 };
   const { page } = await endsInItsChat({

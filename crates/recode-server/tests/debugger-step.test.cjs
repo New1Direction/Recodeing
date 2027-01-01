@@ -113,3 +113,13 @@ test("a step that has failed says what it came from, also when the page has not 
   assert.deepEqual(page.asks, ["GET /events/6", "GET /trail/6"]);
   assert.match(words(page.find(".dbg-head")), /Failed/);
 });
+
+test("a request that was stopped says so in words, and not that it failed", async () => {
+  const cut = step(6, "request", "models", [6, 40], { parent: 5, name: MODEL, label: "", state: "stopped" });
+  const request = { code: "cancelled", step: 2, usage: {}, cost: null, context: null, stop: null };
+  const chat = recorded(STEPS.slice(0, 5).concat(cut), { "/events/": () => detail(6, { event: cut, request }) });
+  const page = await withChat({ threads: { tk_a: chat } });
+  await page.toggle();
+  assert.match(words(page.find(".dbg-head")), /Stopped/);
+  assert.equal(words(page.find(".dbg-why")), "It was stopped before it was done.");
+});

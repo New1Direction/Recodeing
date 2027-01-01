@@ -1064,18 +1064,17 @@ async fn does_not_execute_a_tool_call_from_a_truncated_reply() {
         vec![
             MockStep::tool("write_file", json!({"path":"oops.txt", "content":"bad"}))
                 .with_stop(StopReason::MaxTokens),
+            MockStep::text("It was cut off."),
         ],
     ));
-    let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
     assert!(matches!(
         agent.turn("Try writing", |_| {}).await,
         Err(AgentError::Stop(_))
     ));
+    agent.turn("Continue", |_| {}).await.unwrap();
+    assert!(format!("{:?}", provider.requests()[1].messages).contains("before this call ran"));
     assert!(!dir.path().join("oops.txt").exists());
-    assert!(matches!(
-        agent.turn("Continue", |_| {}).await,
-        Err(AgentError::Stop(_))
-    ));
 }
 
 #[cfg(unix)]

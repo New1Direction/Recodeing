@@ -1,5 +1,6 @@
 //! The ways a front end starts a turn, and the tools a turn offers.
 
+use super::stopped::EndedBy;
 use crate::*;
 
 impl Agent {
@@ -293,11 +294,8 @@ impl Agent {
             ));
         }
         if self.failed {
-            return Err(AgentError::Stop(
-                "the previous turn failed; start a new conversation".into(),
-            ));
+            return Err(AgentError::Stop(super::stopped::NOT_WHOLE.into()));
         }
-        self.cancelled_cleanly = false;
         self.withheld_replies = 0;
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();
@@ -371,11 +369,23 @@ impl Agent {
             )
             .await;
         let reason = crate::background::stop_reason(&result, &cancel);
+        // Whether the next turn can begin after this one failed. It is made whole before the notes about its helpers,
+        // because the answer to a call has to follow it at once.
+        let mut is_whole = false;
         let result = match result {
             Err(error) if self.is_stop(&error, &cancel) => {
                 self.was_stopped = true;
-                let closed = self.close_stopped_turn(unsaid, &mut on_observation).await;
+                let by = EndedBy::ThePerson;
+                let closed = self.close_turn(unsaid, by, &mut on_observation).await;
                 closed.map(|()| None)
+            }
+            Err(error) => {
+                if self.goes_on_after_a_failure() {
+                    let by = EndedBy::AFailure;
+                    let closed = self.close_turn(unsaid, by, &mut on_observation).await;
+                    is_whole = closed.is_ok();
+                }
+                Err(error)
             }
             result => result,
         };
@@ -415,17 +425,21 @@ impl Agent {
         self.see_to_the_room();
         let last_context = match (result, end) {
             (Ok(ctx), Ok(())) => ctx,
-            (Err(err), Ok(())) => {
-                // A turn of the person's that a limit ended is whole, and the next one can begin.
-                self.failed = !(matches!(self.profile, AgentProfile::Normal)
-                    && super::ended_by_a_limit(err.code()));
-                self.cancelled_cleanly = cancel.is_cancelled()
-                    && (matches!(&err, AgentError::Stop(_)) || err.code() == "cancelled");
+            (Err(mut err), Ok(())) => {
+                self.failed = !is_whole;
+                if is_whole
+                    && let AgentError::Model {
+                        code: "context_overflow",
+                        message,
+                    } = &mut err
+                {
+                    let helps = self.shorten_what_did_not_fit(&mut on_observation, &cancel);
+                    *message = format!("{}. {}", message.trim_end_matches('.'), helps.await);
+                }
                 return Err(err);
             }
             (Err(err), Err(_)) | (Ok(_), Err(err)) => {
                 self.failed = true;
-                self.cancelled_cleanly = false;
                 return Err(err);
             }
         };
@@ -434,10 +448,10 @@ impl Agent {
             && !cancel.is_cancelled()
             && used >= ceiling
         {
-            match self.auto_compact(used, &cancel).await {
-                Ok((before, after)) => {
+            match self.auto_compact(Some(used), &cancel).await {
+                Ok(after) => {
                     on_observation(TurnObservation::Bounced {
-                        before_tokens: Some(before),
+                        before_tokens: Some(used),
                         after_tokens: Some(after),
                     });
                     on_update(Update::Notice("Automatic context compaction completed."));

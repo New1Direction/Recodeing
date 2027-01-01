@@ -53,7 +53,6 @@ impl Agent {
             pending_hook_context: None,
             overdubs_counted: None,
             takes_left: HashMap::new(),
-            cancelled_cleanly: false,
             session_cancel: None,
             was_stopped: false,
             withheld_replies: 0,
@@ -537,18 +536,6 @@ impl Agent {
         self.external_cli_worker = Some(config);
     }
 
-    /// Recover from a turn that stopped solely due to user cancellation, allowing follow-up
-    /// turns without resetting unknown-outcome or redaction safety stops.
-    pub fn recover_cancelled_turn(&mut self) -> bool {
-        if self.failed && self.cancelled_cleanly {
-            self.failed = false;
-            self.cancelled_cleanly = false;
-            true
-        } else {
-            false
-        }
-    }
-
     /// The active conversation's take ID (persisted take ID or in-memory take ID).
     pub fn current_take_id(&self) -> TakeId {
         self.session
@@ -703,7 +690,6 @@ impl Agent {
         self.takes_left
             .extend(counted.map(|counted| (left, counted)));
         self.failed = false;
-        self.cancelled_cleanly = false;
         self.load_mcp_off().await?;
         Ok((id, messages))
     }

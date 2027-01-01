@@ -559,6 +559,20 @@ test("a message that waits for the agent is not taken for one that an earlier st
   assert.equal(next.rows(".entry.user.is-waiting").length, 0);
 });
 
+test("a message that the agent never got says so after a reload", async () => {
+  const { page, a } = await atWork();
+  const history = [sent(a.got[0]), user("Fix the limiter")];
+  await say(page, "and run the tests");
+  const why = { error: "The connection broke.", error_code: "network_error" };
+  history.push(sent(a.got.at(-1)), reply("Half of it"), system("turn_failed", why), dashboard("closed"));
+  a.keep(...history.slice(2));
+  await page.pass(50);
+  assert.equal(page.$("prompt").value, "and run the tests", "it is back in the box");
+  const { next } = await loadAgain(page, history, false);
+  const isSaid = (row) => row.matches(".is-unused") && /The agent did not get this/.test(row.textContent);
+  assert.deepEqual(next.rows(".entry.user").map(isSaid), [false, true]);
+});
+
 test("a correction that the agent works on after a stop is not back in the box after a reload", async () => {
   const { page, a } = await atWork();
   const history = [sent(a.got[0]), user("Fix the limiter"), dashboard("stopping")];

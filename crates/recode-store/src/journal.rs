@@ -379,7 +379,7 @@ pub(crate) fn parse_effect(text: &str) -> Result<Effect> {
         .map_err(|_| corrupt("effect class", text))
 }
 
-fn stop_text(stop: &StopReason) -> Result<String> {
+pub(crate) fn stop_text(stop: &StopReason) -> Result<String> {
     serde_json::to_string(stop).map_err(|error| {
         StoreError::Corrupt(format!("a stop reason could not be written: {error}"))
     })
@@ -398,7 +398,7 @@ fn parse_run_id(text: &str) -> Result<RunId> {
 // Rows
 // -------------------------------------------------------------------------------------------
 
-const RUN_COLUMNS: &str =
+pub(crate) const RUN_COLUMNS: &str =
     "id, take_id, seq, owner, state, stop, error_code, error_message, started_ms, ended_ms";
 
 struct RunRow {
@@ -446,10 +446,10 @@ impl RunRow {
     }
 }
 
-fn query_runs(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<RunRecord>> {
+pub(crate) fn query_runs(conn: &Connection, sql: &str, by: impl Params) -> Result<Vec<RunRecord>> {
     let mut statement = conn.prepare_cached(sql)?;
     let rows = statement
-        .query_map(params, read_run_row)?
+        .query_map(by, read_run_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter().map(RunRow::into_record).collect()
 }

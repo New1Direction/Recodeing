@@ -174,6 +174,8 @@ const MAX_REMEMBERED_PREVIEWS: usize = 32;
 #[derive(Default)]
 pub(crate) struct ToolCalls {
     announced: HashSet<String>,
+    /// The calls that the reply which is being written has begun.
+    drafts: Vec<String>,
     /// The edits of recent `patch` previews, by review id.
     previews: VecDeque<(String, Value)>,
 }
@@ -197,8 +199,25 @@ impl ToolCalls {
                     ContentBlock::from(*text),
                 ))]
             }
+            // What the client has shown stays there. It is told that this does not count.
+            TurnObservation::Withdrawn => {
+                let text = format!("\n\n{}\n\n", recode_agent::STARTS_OVER);
+                let failed = ToolCallUpdateFields::new().status(ToolCallStatus::Failed);
+                let ended = self.drafts.drain(..).map(|id| {
+                    SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, failed.clone()))
+                });
+                let said = ContentChunk::new(ContentBlock::from(text));
+                std::iter::once(SessionUpdate::AgentMessageChunk(said))
+                    .chain(ended)
+                    .collect()
+            }
+            TurnObservation::AssistantMessage(_) => {
+                self.drafts.clear();
+                Vec::new()
+            }
             TurnObservation::ToolCallDraft { call_id, name } => {
                 if self.announced.insert((*call_id).to_owned()) {
+                    self.drafts.push((*call_id).to_owned());
                     vec![SessionUpdate::ToolCall(
                         AcpToolCall::new((*call_id).to_owned(), *name)
                             .name((*name).to_owned())
@@ -344,7 +363,7 @@ pub(crate) fn stop_reason(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recode_core::Effect;
+    use recode_core::{Effect, Message};
     use serde_json::json;
 
     fn call(name: &str, input: Value) -> ToolCall {
@@ -407,6 +426,36 @@ mod tests {
                 PathBuf::from("/elsewhere/b.rs")
             ]
         );
+    }
+
+    /// A client cannot take a chunk back, so it says what the text above it is worth.
+    #[test]
+    fn a_reply_that_starts_over_says_so_and_ends_the_calls_it_had_begun() {
+        let mut calls = ToolCalls::default();
+        let root = Path::new("/project");
+        let draft = |call_id| TurnObservation::ToolCallDraft {
+            call_id,
+            name: "read_file",
+        };
+        calls.updates(&draft("c1"), root);
+        let whole = Message::assistant(Vec::new());
+        calls.updates(&TurnObservation::AssistantMessage(&whole), root);
+        calls.updates(&draft("c2"), root);
+
+        let over = calls.updates(&TurnObservation::Withdrawn, root);
+        assert!(
+            matches!(
+                &over[..],
+                [
+                    SessionUpdate::AgentMessageChunk(ContentChunk { content: ContentBlock::Text(t), .. }),
+                    SessionUpdate::ToolCallUpdate(call),
+                ] if t.text.trim() == recode_agent::STARTS_OVER
+                    && call.tool_call_id.to_string() == "c2"
+                    && call.fields.status == Some(ToolCallStatus::Failed)
+            ),
+            "{over:?}"
+        );
+        assert_eq!(calls.updates(&TurnObservation::Withdrawn, root).len(), 1);
     }
 
     #[test]

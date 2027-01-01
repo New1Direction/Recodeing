@@ -866,7 +866,7 @@ fn live_cut_stops_an_already_running_command_without_retrying() {
 }
 
 #[test]
-fn a_cut_saved_turn_is_not_resumed_automatically() {
+fn a_cut_saved_turn_goes_on_when_the_person_opens_it_again() {
     use recode_store::Store;
 
     let temp = tempfile::tempdir().unwrap();
@@ -891,7 +891,7 @@ fn a_cut_saved_turn_is_not_resumed_automatically() {
     assert_eq!(values.last().unwrap()["subtype"], "error_cancelled");
     fs::write(
         &script,
-        json!({"format":"recode-mock@v1", "steps":[{"text":"Must not run."}]}).to_string(),
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Here again."}]}).to_string(),
     )
     .unwrap();
     let resumed = Command::new(env!("CARGO_BIN_EXE_recode"))
@@ -904,11 +904,11 @@ fn a_cut_saved_turn_is_not_resumed_automatically() {
         .args(["-x", "Continue"])
         .output()
         .unwrap();
-    assert!(!resumed.status.success());
-    assert!(resumed.stdout.is_empty());
+    assert!(resumed.status.success());
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let take = store.resolve_take(&id).unwrap();
-    assert_eq!(store.runs(&take.id).unwrap().len(), 1);
+    let messages = store.messages(&take.id).unwrap();
+    assert_eq!(messages.last().unwrap().message.text(), "Here again.");
 }
 
 #[test]
@@ -1356,7 +1356,7 @@ fn live_cut_discards_queued_messages_and_reports_cancellation() {
             && v["text"]
                 .as_str()
                 .unwrap()
-                .contains("queued messages were not run")
+                .contains("1 queued message was not run")
     }));
     assert!(!serde_json::to_string(&values).unwrap().contains("Queued"));
     assert_eq!(values.last().unwrap()["num_turns"], 1);
@@ -1774,7 +1774,7 @@ fn a_failed_live_turn_discards_queued_messages_without_retrying() {
             && value["text"]
                 .as_str()
                 .unwrap()
-                .contains("queued messages were not run")
+                .contains("1 queued message was not run")
     }));
     assert_eq!(values.last().unwrap()["subtype"], "error_during_execution");
     assert_eq!(values.last().unwrap()["num_turns"], 1);

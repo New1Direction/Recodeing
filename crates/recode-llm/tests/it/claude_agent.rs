@@ -376,6 +376,135 @@ async fn an_error_after_the_reply_began_is_a_stream_error_of_unknown_cost() {
     }
 }
 
+/// Claude Code sends what it has of a reply once more, under another id, when its connection is gone for good.
+#[tokio::test]
+async fn a_reply_that_was_cut_off_is_told_once() {
+    let (told, ended) = told_in_mode("cut_for_good").await;
+
+    assert_eq!(told, ["start", "PARTIAL-", "REPLY"]);
+    let error = ended.unwrap_err();
+    assert!(matches!(error, LlmError::Stream { .. }), "{error:?}");
+    let said = error.to_string();
+    assert!(said.contains("Connection dropped (ECONNRESET)"), "{said}");
+    assert_eq!(said.matches("the reply stream broke").count(), 1, "{said}");
+}
+
+/// After a short drop Claude Code asks again by itself. What came before is not part of the reply.
+#[tokio::test]
+async fn a_reply_that_starts_over_says_so() {
+    let (told, ended) = told_in_mode("cut_once").await;
+
+    assert_eq!(
+        told,
+        [
+            "start",
+            "PARTIAL-",
+            "REPLY",
+            "start",
+            "All of it, from the start."
+        ]
+    );
+    assert_eq!(ended.unwrap().message.text(), "All of it, from the start.");
+}
+
+/// What Claude Code has told whole is part of the reply: the model is shown it, and goes on after it.
+#[tokio::test]
+async fn a_reply_that_goes_on_keeps_what_was_told_whole() {
+    let (told, ended) = told_in_mode("cut_after_text").await;
+    assert_eq!(told, ["start", "Looking.", "All of it, from the start."]);
+    let text = "Looking.\nAll of it, from the start.";
+    assert_eq!(ended.unwrap().message.text(), text);
+
+    let (told, ended) = told_in_mode("cut_in_text").await;
+    let (thought, whole) = ("(Looking.)", "All of it, from the start.");
+    assert_eq!(told, ["start", thought, "PARTIAL", "start", thought, whole]);
+    assert_eq!(ended.unwrap().message.text(), whole);
+
+    let (told, ended) = told_in_mode("cut_again").await;
+    let kept = "Looking.";
+    assert_eq!(told, ["start", kept, "PARTIAL", "start", kept, whole]);
+    assert_eq!(ended.unwrap().message.text(), text);
+}
+
+/// Claude Code knows nothing of a call that was cut off and asks for it again, so it must not run, even if it can be read.
+#[tokio::test]
+async fn a_call_that_was_cut_off_is_no_call() {
+    let (told, ended) = told_in_mode("cut_in_a_call").await;
+
+    let (kept, rest) = ("Looking.", "All of it, from the start.");
+    assert_eq!(told, ["start", kept, "a call", "start", kept, rest]);
+    let message = ended.unwrap().message;
+    assert_eq!(message.text(), format!("{kept}\n{rest}"));
+    assert!(message.tool_calls().is_empty(), "{message:?}");
+}
+
+/// What a request tells while it is answered in the way of `mode`, and how it ends.
+async fn told_in_mode(mode: &str) -> (Vec<String>, Result<recode_core::Completion, LlmError>) {
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some(mode.into()),
+        reply_text: "All of it, from the start.".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let messages = vec![Message::user("hi")];
+    let mut request = ModelRequest::simple("sonnet", Channel::Main, "sys", messages);
+    request.tools = vec![sample_tool("lookup")];
+    let stream = provider.stream(request, CancellationToken::new());
+    let mut told = Vec::new();
+    let ended = drain_with(stream.await.unwrap(), |event| match event {
+        StreamEvent::Start { .. } => told.push("start".to_owned()),
+        StreamEvent::Text { delta, .. } => told.push(delta.clone()),
+        StreamEvent::Thinking { delta, .. } => told.push(format!("({delta})")),
+        StreamEvent::ToolCallStart { .. } => told.push("a call".to_owned()),
+        _ => {}
+    })
+    .await;
+    (told, ended)
+}
+
+/// What the terminal does: the same provider is asked again, and its program may be gone.
+#[tokio::test]
+async fn the_request_after_an_answer_that_broke_off_gives_a_fresh_program_the_whole_conversation() {
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some("overloaded_after_text".into()),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let mut messages = vec![Message::user("Explain the limiter")];
+    let ask = |messages: &[Message]| {
+        let request = ModelRequest::simple("sonnet", Channel::Main, "sys", messages.to_vec());
+        provider.stream(request, CancellationToken::new())
+    };
+    let broken = recode_llm::drain(ask(&messages).await.unwrap()).await;
+    assert!(matches!(broken, Err(LlmError::Stream { .. })), "{broken:?}");
+    fake.set_scenario(FakeScenario {
+        reply_text: "Here again.".into(),
+        ..FakeScenario::default()
+    });
+    messages.push(Message::assistant(vec![Block::text("PARTIAL-REPLY")]));
+    messages.push(Message::user("Go on"));
+
+    let next = recode_llm::drain(ask(&messages).await.unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(next.message.text(), "Here again.");
+    let runs = fake.recorded_runs();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the program that broke off is not asked again"
+    );
+    let given = runs
+        .iter()
+        .map(|run| serde_json::to_string(&run.stdin_messages).unwrap());
+    let given: Vec<String> = given.filter(|given| given.contains("Go on")).collect();
+    assert_eq!(given.len(), 1, "sent once: {given:?}");
+    for known in ["Explain the limiter", "PARTIAL-REPLY"] {
+        assert!(given[0].contains(known), "{known}: {}", given[0]);
+    }
+}
+
 /// The model's safeguards declining a request is a refusal the agent can act on, not a broken
 /// stream: Claude Code's `stop_reason: "refusal"` line decides it, whatever `result` says.
 #[tokio::test]

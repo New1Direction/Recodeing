@@ -1,16 +1,22 @@
-//! A turn that the person stops, after which the conversation goes on.
+//! A turn that ends early, because the person stops it or because it fails, after which the conversation goes on.
 //!
 //! The conversation is made whole first, because a provider refuses one with an unanswered call: what the model had
-//! said is kept, each call of its last reply gets an answer that says what is known of it and no more, and a note
-//! tells the model that it was stopped.
+//! said is kept, and each call of its last reply gets an answer that says what is known of it and no more. A note tells
+//! the model when the person stopped it. A failure leaves none: the person is told what went wrong, and the answers
+//! hold what the model has to know.
+//!
+//! Nothing is sent or run again here (AGENTS.md, rules 5 and 7). The next request goes out when the person writes.
 //!
 //! # Limits
 //!
-//! - It holds in front ends that ask for it ([`Agent::goes_on_after_a_stop`]). In the others a cancelled turn has
-//!   failed, as before.
+//! - A stop is no error only in front ends that ask for it ([`Agent::goes_on_after_a_stop`]). In the others a turn that
+//!   was cancelled has failed.
 //! - Of a reply that was cut off only the text is kept, and only where it is shown as it arrives
 //!   ([`Agent::set_stream_deltas`]). Thinking, and calls the model was still writing, are dropped.
 //! - What the request that was cut off cost is not known.
+//! - When the rest of the turn cannot be saved, as on a full disk, the conversation goes on once it is opened again
+//!   (`reopen.rs`). So it does when the whole session ended during the turn.
+//! - The turn of a helper or of a swarm role is not made whole. Nobody writes to it again.
 
 use crate::*;
 use recode_core::MessageKind;
@@ -18,6 +24,16 @@ use recode_core::MessageKind;
 const NOTE: &str = "The person stopped this turn here. What it was doing is not finished.";
 pub(crate) const NOT_RUN: &str =
     "The person stopped this turn before this call ran, so it changed nothing.";
+/// Why nothing goes out after a turn whose end is not saved whole.
+pub(crate) const NOT_WHOLE: &str =
+    "the end of the last turn could not be saved; open this conversation again to go on";
+
+/// What ended a turn early.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EndedBy {
+    ThePerson,
+    AFailure,
+}
 
 /// What a turn has shown and the conversation does not have yet.
 #[derive(Default)]
@@ -32,10 +48,10 @@ impl Unsaid {
         match observation {
             TurnObservation::RequestStarted { .. } => *self = Self::default(),
             TurnObservation::TextDelta(text) => self.text.push_str(text),
-            // The reply is whole. It is in the conversation, or it was left out for a reason.
-            TurnObservation::AssistantMessage(_) | TurnObservation::ModelCompleted { .. } => {
-                self.text.clear();
-            }
+            // The reply starts over, or it is whole: then it is in the conversation, or it was left out for a reason.
+            TurnObservation::Withdrawn
+            | TurnObservation::AssistantMessage(_)
+            | TurnObservation::ModelCompleted { .. } => self.text.clear(),
             TurnObservation::ToolStarted { call, effect } => {
                 self.begun.push((call.id.clone(), *effect));
             }
@@ -50,15 +66,20 @@ impl Unsaid {
         }
     }
 
-    fn answer(&self, id: &str) -> Block {
+    fn answer(&self, id: &str, by: EndedBy) -> Block {
         let is_of_it =
             |block: &&Block| matches!(block, Block::ToolResult { call_id, .. } if call_id == id);
         if let Some(result) = self.results.iter().find(is_of_it) {
             return result.clone();
         }
-        let text = match self.begun.iter().find(|(begun, _)| begun == id) {
+        let begun = self.begun.iter().find(|(begun, _)| begun == id);
+        let begun = begun.map(|(_, effect)| *effect);
+        if by == EndedBy::AFailure {
+            return Block::tool_result_text(id, crate::reopen::broke_off(begun), true);
+        }
+        let text = match begun {
             None => NOT_RUN,
-            Some((_, Effect::ReadOnly)) => {
+            Some(Effect::ReadOnly) => {
                 "The person stopped this turn while this call was running, so there is no result. \
                  It only reads: make the call again if you still need it."
             }
@@ -98,14 +119,22 @@ impl Agent {
 
     /// Whether a turn ended with `error` because the person stopped it.
     pub(super) fn is_stop(&self, error: &AgentError, cancel: &CancellationToken) -> bool {
-        self.is_stopped(cancel)
-            && (matches!(error, AgentError::Stop(_)) || error.code() == "cancelled")
+        self.is_stopped(cancel) && error.is_only_a_stop()
     }
 
-    /// Make the conversation whole after the person stopped the turn.
-    pub(super) async fn close_stopped_turn(
+    /// Whether the person can write on after a turn that failed. When the whole session ends there may be no time to
+    /// make the conversation whole.
+    pub(super) fn goes_on_after_a_failure(&self) -> bool {
+        let session = self.session_cancel.as_ref();
+        matches!(self.profile, AgentProfile::Normal)
+            && !session.is_some_and(CancellationToken::is_cancelled)
+    }
+
+    /// Make the conversation whole after a turn that ended early. It adds nothing to one that is.
+    pub(super) async fn close_turn(
         &mut self,
         unsaid: Unsaid,
+        by: EndedBy,
         on_observation: &mut impl FnMut(TurnObservation<'_>),
     ) -> Result<(), AgentError> {
         let text = clean_text(&unsaid.text).unwrap_or_default();
@@ -118,14 +147,16 @@ impl Agent {
         let calls = self.messages.last().map(Message::tool_calls);
         let calls = calls.unwrap_or_default();
         if !calls.is_empty() {
-            let answers = calls.iter().map(|call| unsaid.answer(&call.id));
+            let answers = calls.iter().map(|call| unsaid.answer(&call.id, by));
             let answers = Message::tool_results(answers.collect());
             self.append_message(&answers).await?;
             self.messages.push(answers);
         }
-        let note = Message::user(NOTE).with_kind(MessageKind::Harness);
-        self.append_message(&note).await?;
-        self.messages.push(note);
+        if by == EndedBy::ThePerson {
+            let note = Message::user(NOTE).with_kind(MessageKind::Harness);
+            self.append_message(&note).await?;
+            self.messages.push(note);
+        }
         Ok(())
     }
 }
@@ -146,22 +177,27 @@ mod tests {
         }
         let result = Block::tool_result_text("done", "all of it", false);
         unsaid.results.push(result.clone());
-        assert_eq!(unsaid.answer("done"), result);
-        for (id, says) in [
-            ("read", "only reads"),
-            ("write", "outcome is unknown"),
-            ("later", "changed nothing"),
-        ] {
-            let Block::ToolResult {
-                call_id,
-                is_error,
-                parts,
-            } = unsaid.answer(id)
-            else {
-                panic!("an answer")
-            };
-            assert!(call_id == id && is_error);
-            assert!(format!("{parts:?}").contains(says), "{id}: {parts:?}");
+        for by in [EndedBy::ThePerson, EndedBy::AFailure] {
+            assert_eq!(unsaid.answer("done", by), result);
+            for (id, says) in [
+                ("read", "only reads"),
+                ("write", "outcome is unknown"),
+                ("later", "changed nothing"),
+            ] {
+                let Block::ToolResult {
+                    call_id,
+                    is_error,
+                    parts,
+                } = unsaid.answer(id, by)
+                else {
+                    panic!("an answer")
+                };
+                assert!(call_id == id && is_error);
+                let text = format!("{parts:?}");
+                assert!(text.contains(says), "{id}: {text}");
+                let is_by_person = text.contains("The person stopped");
+                assert_eq!(is_by_person, by == EndedBy::ThePerson, "{id}: {text}");
+            }
         }
     }
 }

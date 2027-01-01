@@ -986,6 +986,7 @@
       "default_state": "opt_in",
       "files": [
         "crates/recode-line/src/lib.rs",
+        "crates/recode-line/src/draft.rs",
         "crates/recode-line/src/encode.rs",
         "crates/recode-line/src/message.rs",
         "crates/recode-line/src/io.rs",
@@ -999,6 +1000,7 @@
         "crates/recode-line/tests/properties.rs",
         "crates/recode-line/tests/decode.rs",
         "crates/recode-line/tests/review.rs",
+        "crates/recode-line/tests/start_over.rs",
         "crates/recode-line/tests/start_without_take.rs",
         "crates/recode/tests/line_cli.rs",
         "crates/recode/tests/line_cost_cli.rs"
@@ -1875,6 +1877,45 @@
       }
     },
     {
+      "id": "go-on-after-failure",
+      "name": "A conversation goes on after an answer that failed, and nothing is sent or run again by itself",
+      "group": "history",
+      "tier": "core",
+      "part": "always",
+      "surfaces": [
+        "cli",
+        "tui",
+        "dashboard",
+        "acp",
+        "line_protocol",
+        "solo"
+      ],
+      "default_state": "on",
+      "files": [
+        "crates/recode-agent/src/agent/stopped.rs",
+        "crates/recode-llm/src/cut_reply.rs",
+        "crates/recode-tui/src/state/turn_end.rs"
+      ],
+      "tests": [
+        "crates/recode-agent/tests/stopped.rs",
+        "crates/recode-agent/tests/reopen.rs",
+        "crates/recode-agent/tests/recording/broke_off.rs",
+        "crates/recode-llm/tests/it/cut_reply.rs",
+        "crates/recode/tests/failed_turn_cli.rs",
+        "crates/recode/tests/claude_agent_cli.rs",
+        "crates/recode-server/tests/open-chats.test.cjs"
+      ],
+      "depends_on": [
+        "crash-recovery"
+      ],
+      "in_solo": "yes",
+      "duplicated_in": [
+        "solo/src/turn.cpp"
+      ],
+      "maintenance": "medium",
+      "claims": {}
+    },
+    {
       "id": "fork",
       "name": "Fork a conversation (alt take)",
       "group": "history",
@@ -2513,6 +2554,7 @@
       "default_state": "on",
       "files": [
         "crates/recode-llm/src/claude_agent/mod.rs",
+        "crates/recode-llm/src/claude_agent/cut.rs",
         "crates/recode-llm/src/claude_agent/probe.rs",
         "crates/recode-llm/src/claude_agent/process.rs",
         "crates/recode-llm/src/claude_agent/protocol.rs",
@@ -11733,7 +11775,7 @@
           "Copy Private Cloud Link",
           "Connect an AI model to start",
           "Permission needed to make changes",
-          "Session paused"
+          "The agent stopped"
         ]
       }
     },

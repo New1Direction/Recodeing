@@ -5,7 +5,7 @@
 1529 crates/recode-agent/src/swarm/snapshot.rs
 1178 crates/recode-agent/src/unplugged.rs
 974 crates/recode-agent/tests/delegate.rs
-1196 crates/recode-agent/tests/first_agent.rs
+1195 crates/recode-agent/tests/first_agent.rs
 1778 crates/recode-agent/tests/swarm.rs
 1005 crates/recode-core/src/theme.rs
 1549 crates/recode-ext/src/charts.rs
@@ -19,13 +19,13 @@
 1836 crates/recode-gate/src/shell.rs
 1979 crates/recode-gate/tests/pipeline.rs
 951 crates/recode-gate/tests/review.rs
-1881 crates/recode-line/src/encode.rs
+1828 crates/recode-line/src/encode.rs
 958 crates/recode-line/src/message.rs
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
 2477 crates/recode-llm/src/anthropic.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
-987 crates/recode-llm/src/claude_agent/provider.rs
+979 crates/recode-llm/src/claude_agent/provider.rs
 1630 crates/recode-llm/src/mock.rs
 944 crates/recode-llm/src/openai_chat_impl.rs
 1182 crates/recode-llm/src/openai_responses_impl.rs
@@ -38,7 +38,7 @@
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
 933 crates/recode-server/src/providers_api.rs
-867 crates/recode-server/src/store_api.rs
+855 crates/recode-server/src/store_api.rs
 1385 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 815 crates/recode-server/ui/bots.js
@@ -62,7 +62,7 @@
 1071 crates/recode-tools/src/vm.rs
 1917 crates/recode-tools/tests/file_tools.rs
 1509 crates/recode-tools/tests/patch_files.rs
-1394 crates/recode-tui/src/state.rs
+1359 crates/recode-tui/src/state.rs
 932 crates/recode/src/evaluation.rs
 1097 crates/recode/tests/capabilities.rs
 4670 crates/recode/tests/cli.rs

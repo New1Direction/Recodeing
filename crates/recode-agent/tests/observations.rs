@@ -62,6 +62,7 @@ async fn observations_preserve_message_and_tool_call_order() {
                     call.id,
                     output.text().trim()
                 )),
+                TurnObservation::Withdrawn => events.push("withdrawn".into()),
                 TurnObservation::TextDelta(_)
                 | TurnObservation::ThinkingDelta(_)
                 | TurnObservation::ToolCallDraft { .. }

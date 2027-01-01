@@ -140,7 +140,7 @@ fn input_messages(
                 if strip_prior_reasoning && let Some(obj) = wire.as_object_mut() {
                     obj.remove("reasoning_content");
                 }
-                messages.push(wire);
+                messages.extend(Some(wire).filter(crate::cut_reply::has_an_answer));
                 continue;
             }
             let mut texts = Vec::new();

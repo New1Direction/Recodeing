@@ -97,3 +97,63 @@ fn a_password_beside_its_name_is_not_in_the_list_of_chats() {
     let plain = "Fix the token count\n and say so";
     assert_eq!(crate::history_api::start_for_a_list(plain), plain);
 }
+
+/// A page that opens a saved chat is told how its last turn ended, in the words it was told when it did. Where nobody
+/// knows, it is told nothing.
+#[test]
+fn a_saved_chat_says_how_its_last_turn_ended() {
+    use recode_core::{Gain, Message, ModelRef, RunId, StopReason};
+    use recode_store::{NewTake, RunOutcome, Store};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("recode.db");
+    let store = Store::open(&file).unwrap();
+    let place = folder.path().display().to_string();
+    let last_line = |ends: &[Option<RunOutcome>]| {
+        let model = ModelRef::new("anthropic", "test-model");
+        let take = NewTake::new(&place, &place, Gain::default(), model);
+        let id = store.create_take(&take).unwrap().id;
+        store.append_message(&id, &Message::user("go")).unwrap();
+        for end in ends {
+            let run = RunId::new();
+            store.start_run(&id, &run).unwrap();
+            if let Some(end) = end {
+                store.end_run(&run, end).unwrap();
+            }
+        }
+        let opened = super::load_take_sync(&file, folder.path(), id.as_str());
+        let opened = opened.unwrap_or_else(|_| panic!("the chat opens"));
+        let line = opened.history.lines().last().unwrap().clone();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let finished = |stop| Some(RunOutcome::Finished { stop });
+    let failed = || {
+        let code = "invalid_request".to_string();
+        let message = format!("The key sk-ant-api03-{} was refused.", "x".repeat(40));
+        Some(RunOutcome::Failed { code, message })
+    };
+
+    let line = last_line(&[failed(), finished(StopReason::EndTurn)]);
+    assert_eq!(line["subtype"], "turn_finished", "the newest turn counts");
+    assert_eq!(line["stop_reason"], "end_turn");
+    assert!(line["created_ms"].as_u64().unwrap() > 0);
+    assert!(
+        line.get("steps").is_none(),
+        "what was not counted is not zero"
+    );
+
+    let line = last_line(&[finished(StopReason::Cancelled)]);
+    assert_eq!(line["stop_reason"], "cancelled");
+
+    let line = last_line(&[finished(StopReason::EndTurn), failed()]);
+    assert_eq!(line["subtype"], "turn_failed");
+    assert_eq!(line["error_code"], "invalid_request");
+    let why = line["error"].as_str().unwrap();
+    assert!(
+        why.ends_with("was refused.") && !why.contains("sk-ant"),
+        "{why}"
+    );
+
+    for not_over in [&[][..], &[None]] {
+        assert_eq!(last_line(not_over)["type"], "user");
+    }
+}

@@ -12,7 +12,7 @@ mod loop_breaker;
 pub(crate) use admit::Channels;
 pub(crate) use ask_first::AskFirst;
 pub(crate) use hooks::CallNotes;
-pub(crate) use limits::{NO_HELPERS, TurnLimits, ended_by_a_limit};
+pub(crate) use limits::{NO_HELPERS, TurnLimits};
 pub(crate) use loop_breaker::LoopBreaker;
 mod refusal;
 pub(crate) use refusal::DIFFERENT_MODEL;
@@ -35,3 +35,4 @@ pub(crate) use tool_choice::ToolChoice;
 pub use tool_choice::{unknown_tool_names, unknown_tools};
 
 pub use refusal::OnRefusal;
+pub use reply::STARTS_OVER;

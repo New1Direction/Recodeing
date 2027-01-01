@@ -12,7 +12,9 @@ use super::*;
 use crate::event::{Crowd, Event, Kind, Lane, State};
 use crate::sort::Sort;
 use crate::trace::{Added, Cause, Change, End, Held, Rest, VERSION, What};
-use recode_core::{Block, Channel, Effect, Message, ModelRef, RunId, StopReason, Usage};
+use recode_core::{
+    Block, Channel, Effect, Message, MessageKind, ModelRef, RunId, StopReason, Usage,
+};
 use recode_store::{
     ModelCallDone, ModelCallStart, NewTake, RunOutcome, Store, ToolIntent, ToolResult,
 };

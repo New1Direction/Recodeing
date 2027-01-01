@@ -125,10 +125,13 @@ impl Agent {
     }
 }
 
+/// Said when a reply starts over, below what was shown of it.
+pub const STARTS_OVER: &str = "The answer broke off and starts over.";
+
 /// Read a reply's stream to its end. With `stream_deltas`, its text and thinking are passed on
-/// as they arrive, redacted, and the first event of the reply reports
-/// [`TurnProgress::ResponseStarted`] for `step`. `Err(LlmError::Incomplete)` when the stream
-/// ends without its last event.
+/// as they arrive, redacted, and taken back when the reply starts over. The first event of the
+/// reply reports [`TurnProgress::ResponseStarted`] for `step`. `Err(LlmError::Incomplete)` when
+/// the stream ends without its last event.
 pub(super) async fn drain_reply(
     mut stream: recode_core::EventStream,
     stream_deltas: bool,
@@ -138,6 +141,7 @@ pub(super) async fn drain_reply(
     on_progress: &mut impl FnMut(TurnProgress),
 ) -> Result<recode_core::Completion, LlmError> {
     let mut reported = false;
+    let mut is_shown = false;
     let mut text_redactor = stream_filter::StreamRedactor::new();
     let mut thinking_redactor = stream_filter::StreamRedactor::new();
     let mut result: Result<recode_core::Completion, LlmError> = Err(LlmError::Incomplete);
@@ -162,6 +166,16 @@ pub(super) async fn drain_reply(
         };
         let mut emitted_delta = false;
         match event {
+            StreamEvent::Start { .. } => {
+                // What is still held back belongs to the earlier try as well.
+                text_redactor = stream_filter::StreamRedactor::new();
+                thinking_redactor = stream_filter::StreamRedactor::new();
+                if std::mem::take(&mut is_shown) {
+                    on_observation(TurnObservation::Withdrawn);
+                    on_update(Update::Withdrawn);
+                    on_update(Update::Notice(STARTS_OVER));
+                }
+            }
             StreamEvent::Text { delta, .. } if !delta.is_empty() => {
                 if !reported {
                     reported = true;
@@ -257,6 +271,7 @@ pub(super) async fn drain_reply(
             _ => {}
         }
         if emitted_delta {
+            is_shown = true;
             tokio::task::yield_now().await;
         }
     }

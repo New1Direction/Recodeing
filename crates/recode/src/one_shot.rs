@@ -158,15 +158,24 @@ struct Answered<'a> {
 }
 
 impl Answered<'_> {
+    /// Every message begins a paragraph of its own.
+    fn say(&mut self, more: &str) {
+        let begins = self.kept > 0 && self.text.len() == self.kept;
+        if begins && !more.is_empty() {
+            self.text.push_str("\n\n");
+        }
+        self.text.push_str(more);
+    }
+
     fn take(&mut self, update: Update<'_>) {
         match update {
             Update::TextDelta(t) => {
                 self.streamed_any = true;
-                self.text.push_str(t);
+                self.say(t);
             }
             Update::Text(t) => {
                 if !self.streamed_any {
-                    self.text.push_str(t);
+                    self.say(t);
                 }
                 self.kept = self.text.len();
             }

@@ -32,7 +32,7 @@ async fn notes_survive_compaction_and_redact_secrets() {
     assert!(agent.notes.lock().unwrap().contains("Goal: fix parser"));
 
     let cancel = CancellationToken::new();
-    agent.auto_compact(50_000, &cancel).await.unwrap();
+    agent.auto_compact(Some(50_000), &cancel).await.unwrap();
     let combined: String = agent
         .messages
         .iter()
@@ -396,8 +396,8 @@ async fn a_compaction_summary_counts_toward_the_spend_ceiling_and_is_refused_at_
 
     agent.turn("First prompt", |_| {}).await.unwrap();
     // 100 spent and a summary of at most 4,096 fit in 4,196; with 200 spent, the next does not.
-    agent.auto_compact(10_000, &cancel).await.unwrap();
-    let refused = agent.auto_compact(10_000, &cancel).await.unwrap_err();
+    agent.auto_compact(Some(10_000), &cancel).await.unwrap();
+    let refused = agent.auto_compact(Some(10_000), &cancel).await.unwrap_err();
 
     assert_eq!(refused.code(), "spend_limit", "{refused}");
     assert_eq!(
@@ -434,7 +434,7 @@ async fn auto_compact_routes_through_fast_delegate_backend_when_configured() {
     agent.turn("First prompt", |_| {}).await.unwrap();
 
     let cancel = CancellationToken::new();
-    agent.auto_compact(10_000, &cancel).await.unwrap();
+    agent.auto_compact(Some(10_000), &cancel).await.unwrap();
 
     assert_eq!(main_provider.requests().len(), 1);
     let compact_reqs = fast_provider.requests();
@@ -462,7 +462,7 @@ async fn auto_compact_deterministic_builds_pointer_chapter_without_llm_call() {
         .unwrap();
 
     let cancel = CancellationToken::new();
-    agent.auto_compact(10_000, &cancel).await.unwrap();
+    agent.auto_compact(Some(10_000), &cancel).await.unwrap();
 
     // Zero extra LLM summarization requests in default deterministic mode:
     assert_eq!(provider.requests().len(), 1);

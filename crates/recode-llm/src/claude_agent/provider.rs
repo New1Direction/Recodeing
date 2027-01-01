@@ -1,10 +1,11 @@
 //! [`ClaudeAgentProvider`]: implements [`recode_core::Provider`] over a local `claude` CLI
 //! session (`--output-format stream-json --input-format stream-json`).
 
+use super::cut::{self, Said};
 use super::probe::resolve_executable;
 use super::process::ClaudeProcess;
 use super::protocol::{
-    SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
+    MsgUsage, SystemPromptMode, encode_user_message, join_system_parts, messages_to_claude_content,
     model_matches_requested, original_tool_name, tool_input_from_cli, tool_result_to_mcp,
 };
 use super::{CONNECTION, ClaudeAgentConfig, ClaudeModelInfo, FAMILY, full_name};
@@ -259,6 +260,7 @@ impl Provider for ClaudeAgentProvider {
             block_kinds: HashMap::new(),
             offered_tool_calls: Vec::new(),
             raw_wire: Vec::new(),
+            kept: 0,
             text_accum: BTreeMap::new(),
             thinking_accum: BTreeMap::new(),
             tool_accum: BTreeMap::new(),
@@ -343,17 +345,6 @@ enum BlockKind {
     IgnoredTool,
 }
 
-#[derive(Default, Clone, Debug)]
-struct MsgUsage(Usage);
-
-impl MsgUsage {
-    fn update_from(&mut self, value: &Value, at_start: bool) {
-        crate::counts::anthropic(&mut self.0, value, at_start);
-        // The plan adapter disables Claude's own tools.
-        self.0.web_searches = None;
-    }
-}
-
 struct TurnPump {
     process: Option<ClaudeProcess>,
     return_slot: Option<Arc<Mutex<Option<LiveSession>>>>,
@@ -372,6 +363,8 @@ struct TurnPump {
     block_kinds: HashMap<u32, BlockKind>,
     offered_tool_calls: Vec<String>,
     raw_wire: Vec<Value>,
+    /// How many of `raw_wire` the model was shown, to go on after them (see `super::cut`).
+    kept: usize,
     text_accum: BTreeMap<u32, String>,
     thinking_accum: BTreeMap<u32, String>,
     tool_accum: BTreeMap<u32, (String, String, String)>,
@@ -469,6 +462,11 @@ impl TurnPump {
             return;
         }
 
+        if msg_type == "user" && is_root {
+            self.kept = self.raw_wire.len();
+            return;
+        }
+
         if msg_type == "result" {
             self.handle_result(&msg).await;
         }
@@ -502,25 +500,21 @@ impl TurnPump {
                 }
                 self.block_kinds.clear();
                 self.offered_tool_calls.clear();
-                self.text_accum.clear();
-                self.thinking_accum.clear();
-                self.tool_accum.clear();
                 self.tool_order.clear();
-                self.raw_wire.clear();
                 self.stop_reason = None;
-                if !self.started {
-                    self.started = true;
-                    let start_model = model.unwrap_or_else(|| self.requested_model.clone());
-                    self.queue
-                        .push_back(Ok(StreamEvent::Start { model: start_model }));
+                self.raw_wire.truncate(self.kept);
+                let kept = Said::of(&self.raw_wire);
+                let had_calls = !std::mem::take(&mut self.tool_accum).is_empty();
+                let is_all = !had_calls && kept.is_all_of(&self.text_accum, &self.thinking_accum);
+                if !(std::mem::replace(&mut self.started, true) && is_all) {
+                    let model = model.unwrap_or_else(|| self.requested_model.clone());
+                    self.queue.push_back(Ok(StreamEvent::Start { model }));
+                    self.queue.extend(kept.events().into_iter().map(Ok));
                 }
+                (self.text_accum, self.thinking_accum) = (kept.text, kept.thinking);
             }
             "content_block_start" => {
-                let index = event
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(0);
+                let index = self.place_of(event);
                 let Some(block) = event.get("content_block") else {
                     return;
                 };
@@ -579,11 +573,7 @@ impl TurnPump {
                 }
             }
             "content_block_delta" => {
-                let index = event
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(0);
+                let index = self.place_of(event);
                 let Some(delta) = event.get("delta") else {
                     return;
                 };
@@ -630,11 +620,7 @@ impl TurnPump {
                 }
             }
             "content_block_stop" => {
-                let index = event
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(0);
+                let index = self.place_of(event);
                 if matches!(
                     self.block_kinds.get(&index),
                     Some(BlockKind::Text | BlockKind::Thinking | BlockKind::ToolUse)
@@ -662,7 +648,15 @@ impl TurnPump {
                     self.refusal = Some(refusal);
                 }
             }
-            "message_stop" if !self.offered_tool_calls.is_empty() => {
+            "message_stop" => {
+                // Without a reason it was cut off. A call that Claude Code has not told whole is none: it asks for it again.
+                if self.stop_reason.is_none() {
+                    let is_told = |id: &String| self.tool_order.iter().any(|(told, ..)| told == id);
+                    self.offered_tool_calls.retain(is_told);
+                }
+                if self.offered_tool_calls.is_empty() {
+                    return;
+                }
                 let completion = self.build_completion(StopReason::ToolUse);
                 let usage = completion.usage;
                 let waiting = self.offered_tool_calls.clone();
@@ -677,6 +671,12 @@ impl TurnPump {
         }
     }
 
+    /// The place in the reply of the block that `event` is about.
+    fn place_of(&self, event: &Value) -> u32 {
+        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+        u32::try_from(self.kept as u64 + index).unwrap_or(u32::MAX)
+    }
+
     fn handle_assistant_message(&mut self, msg: &Value) {
         if let Some(refusal) = super::refusal::from_message(msg.get("message")) {
             self.refusal = Some(refusal);
@@ -688,11 +688,8 @@ impl TurnPump {
         let Some(inner) = msg.get("message") else {
             return;
         };
-        let msg_id = inner
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let msg_id = inner.get("id").and_then(Value::as_str).unwrap_or("");
+        let msg_id = cut::reply_of(msg_id).to_string();
         if let Some(m) = inner.get("model").and_then(Value::as_str) {
             self.current_model = Some(m.to_string());
         }
@@ -704,10 +701,13 @@ impl TurnPump {
                 .or_default()
                 .update_from(usage, false);
         }
-        let already_streamed = !msg_id.is_empty() && self.streamed_ids.contains(&msg_id);
         let Some(content) = inner.get("content").and_then(Value::as_array) else {
             return;
         };
+        let first = u32::try_from(self.kept).unwrap_or(u32::MAX);
+        let streamed = self.text_accum.range(first..).map(|(_, text)| text);
+        let already_streamed =
+            self.streamed_ids.contains(&msg_id) || cut::is_repeated(content, streamed);
 
         if !self.started {
             self.started = true;
@@ -844,17 +844,9 @@ impl TurnPump {
                 self.assistant_error.as_deref(),
                 self.rejected_rate_limit.as_ref(),
             );
-            // Claude Code reports a failed request after whatever it streamed. Once the reply had
-            // begun the provider may have done work it bills for, so the failure is a broken
-            // stream of unknown cost, whatever caused it.
-            let err = if self.started {
-                LlmError::Stream {
-                    message: format!(
-                        "Claude Code reported an error part-way through the reply: {err}"
-                    ),
-                }
-            } else {
-                err
+            let err = match self.started {
+                true => super::result_error::part_way(err),
+                false => err,
             };
             self.queue.push_back(Err(err));
             return;

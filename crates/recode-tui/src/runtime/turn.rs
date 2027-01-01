@@ -120,10 +120,14 @@ pub(super) async fn submit(
         ui.state.modal = None;
         turn.answer(Answer::Unavailable);
     }
+    let is_cancelled = turn.cancel.is_cancelled();
+    let has_failed = done.is_err() && !is_cancelled;
     if let Err(error) = done {
-        if turn.cancel.is_cancelled() && agent.recover_cancelled_turn() {
+        if is_cancelled {
             ui.state.push_notice("Turn cancelled.", false);
-        } else {
+        }
+        // What a command did that was running then is not known, and the error says so.
+        if !(is_cancelled && error.is_only_a_stop()) {
             ui.state.push_notice(&error.to_string(), true);
         }
     }
@@ -134,7 +138,11 @@ pub(super) async fn submit(
         .map(|mut queue| queue.drain(..).collect())
         .unwrap_or_default();
     ui.state.return_steering(undelivered);
-    let queued = ui.state.finish_turn();
+    let queued = if has_failed {
+        ui.state.finish_failed_turn()
+    } else {
+        ui.state.finish_turn()
+    };
     ui.draw()?;
     Ok(queued)
 }

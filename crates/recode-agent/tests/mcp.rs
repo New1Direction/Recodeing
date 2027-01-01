@@ -349,6 +349,7 @@ async fn a_stopped_external_call_is_answered_with_an_unknown_outcome() {
     let sent = format!("{:?}", provider.requests()[1].messages);
     assert!(sent.contains("Its outcome is unknown"), "{sent}");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    store.compaction_snapshot(&take).unwrap();
     hub.shutdown().await;
 }
 
@@ -373,6 +374,19 @@ async fn uncertain_external_outcome_stops_the_turn_without_retrying() {
     assert_eq!(provider.request_count(), 1);
     assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Failed);
     assert_eq!(store.open_tool_calls(Some(&take)).unwrap().len(), 1);
+
+    // The person writes on. The model learns that nobody knows, and the call is not made again for it.
+    agent.turn("Go on", |_| {}).await.unwrap();
+    let sent = &provider.requests()[1].messages;
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert!(
+        format!("{:?}", sent[2]).contains("Its outcome is unknown"),
+        "{sent:?}"
+    );
+    assert_eq!(sent[3].text(), "Go on");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    // That nobody knows holds nothing up from then on.
+    store.compaction_snapshot(&take).unwrap();
     hub.shutdown().await;
 }
 

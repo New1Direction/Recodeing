@@ -10,6 +10,17 @@ use super::CONNECTION;
 use recode_core::LlmError;
 use serde_json::Value;
 
+/// The error of a reply that had begun. Claude Code reports a failed request after whatever it streamed, and by then the
+/// provider may have done work that it bills for: a broken stream of unknown cost, whatever caused it.
+pub(super) fn part_way(error: LlmError) -> LlmError {
+    let what = match error {
+        LlmError::Stream { message } => message,
+        other => other.to_string(),
+    };
+    let message = format!("Claude Code reported an error part-way through the reply: {what}");
+    LlmError::Stream { message }
+}
+
 /// The error a failed `result` line reports. `assistant_error` is the `error` of the turn's
 /// `assistant` line and `rejected_rate_limit` the turn's rejected rate-limit event, if any.
 pub(super) fn map_result_error(

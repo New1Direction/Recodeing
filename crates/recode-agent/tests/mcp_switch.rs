@@ -200,13 +200,11 @@ async fn a_server_that_is_not_ready_stops_no_turn_once_it_is_off() {
     let root = dir.path().canonicalize().unwrap();
     let (hub, _) = hub(&root).await;
     hub.shutdown().await;
-    let mut left_on = Agent::new(
-        Arc::new(MockProvider::with_steps("mock", vec![])),
+    let later = Arc::new(MockProvider::with_steps(
         "mock",
-        &root,
-        &root,
-    )
-    .unwrap();
+        vec![MockStep::text("Here again.")],
+    ));
+    let mut left_on = Agent::new(later.clone(), "mock", &root, &root).unwrap();
     left_on.attach_mcp(hub.clone()).unwrap();
     let provider = Arc::new(MockProvider::with_steps(
         "mock",
@@ -219,8 +217,14 @@ async fn a_server_that_is_not_ready_stops_no_turn_once_it_is_off() {
     turned_off.mcp_command("off local").await.unwrap();
     turned_off.turn("Hello", |_| {}).await.unwrap();
 
-    assert!(stopped.to_string().contains("not ready"), "{stopped}");
+    let stopped = stopped.to_string();
+    assert!(stopped.contains("`local` is not ready"), "{stopped}");
+    assert!(stopped.contains("`/mcp off local`"), "{stopped}");
     assert_eq!(provider.request_count(), 1);
+    // What it says helps, in the same conversation.
+    left_on.mcp_command("off local").await.unwrap();
+    left_on.turn("Hello again", |_| {}).await.unwrap();
+    assert_eq!(later.request_count(), 1);
 }
 
 #[tokio::test]

@@ -54,6 +54,7 @@
 //!   media type is not compared with the bytes.
 //! - Tool progress (live stdout and stderr) is not written.
 
+mod draft;
 pub mod encode;
 pub mod error;
 pub mod input;

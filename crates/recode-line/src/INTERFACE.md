@@ -49,6 +49,7 @@ How each event is written:
 | `AssistantMessage` | `assistant` |
 | `ToolFinished` | `user` with one `tool_result` block and a `tool` object |
 | `TextDelta`, `ThinkingDelta`, `ToolCallDraft` | `stream_event` lines, only with `partial_messages` (thinking deltas also need `thinking`) |
+| `Withdrawn` | Another `stream_event`/`message_start`, if the reply that starts over had one |
 | `Gate`, `ToolStarted`, `Meter`, `Bounced`, `Notice`, `Titled`, `Pending`, `Asked`, `AskClosed`, `Idle` | `system` with subtype `gate`, `tool_started`, `meter`, `bounce`, `notice`, `title`, `pending`, `ask`, `ask_closed`, `idle` |
 | `OverdubStarted`, `OverdubFinished` | `system`/`overdub_started`, `system`/`overdub_finished`, with `tool_use_id` set when the call that started the overdub is known for sure, else `null` |
 | `OverdubEvent { id, event }` | The inner event's line, with `parent_tool_use_id` set to that call's id, or to the overdub's own id when the call is not known |

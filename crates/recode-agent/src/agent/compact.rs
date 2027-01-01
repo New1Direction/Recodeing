@@ -53,10 +53,10 @@ impl Agent {
         if cancel.is_cancelled() || projected < ceiling {
             return;
         }
-        if let Ok((before, after)) = self.auto_compact(projected, cancel).await {
+        if let Ok(after) = self.auto_compact(Some(projected), cancel).await {
             *last_context = Some((after, window));
             on_observation(TurnObservation::Bounced {
-                before_tokens: Some(before),
+                before_tokens: Some(projected),
                 after_tokens: Some(after),
             });
             on_update(Update::Notice(
@@ -65,11 +65,34 @@ impl Agent {
         }
     }
 
+    /// After a turn that failed because the conversation does not fit the model any more. The next one would fail too.
+    /// Gives what helps the person now.
+    pub(super) async fn shorten_what_did_not_fit(
+        &mut self,
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+        cancel: &CancellationToken,
+    ) -> &'static str {
+        if !self.bounce.enabled && self.unplugged.is_none() {
+            return "Go on in a new conversation.";
+        }
+        // How long it was is not known: the provider counted nothing.
+        let Ok(after) = self.auto_compact(None, cancel).await else {
+            return "The conversation could not be shortened. Go on in a new one.";
+        };
+        on_observation(TurnObservation::Bounced {
+            before_tokens: None,
+            after_tokens: Some(after),
+        });
+        "The conversation was shortened. Send your message again."
+    }
+
+    /// Puts a summary in the place of the conversation, which took `used` tokens where that is known, and gives
+    /// about how many it takes now.
     pub(crate) async fn auto_compact(
         &mut self,
-        used: u64,
+        used: Option<u64>,
         cancel: &CancellationToken,
-    ) -> Result<(u64, u64), AgentError> {
+    ) -> Result<u64, AgentError> {
         let summary = match self.bounce.mode {
             recode_core::config::BounceMode::Deterministic => {
                 let projected_path = self.project_session_to_memory().await;
@@ -145,7 +168,7 @@ impl Agent {
                 .sum::<usize>(),
         );
         let est = (total_bytes as u64).div_ceil(4).max(1);
-        let after = if used > 1 { est.min(used - 1) } else { 0 };
+        let after = used.map_or(est, |used| est.min(used.saturating_sub(1)));
         if let Some(session) = &self.session {
             let take = session.take.clone();
             let msg_clone = summary_msg.clone();
@@ -155,7 +178,7 @@ impl Agent {
                     &take,
                     &snapshot.revision,
                     &msg_clone,
-                    Some(used),
+                    used,
                     Some(after),
                 )?;
                 let context = db
@@ -183,8 +206,8 @@ impl Agent {
         if let Ok(mut dedup) = self.read_dedup.lock() {
             dedup.clear();
         }
-        self.record(|recorder| recorder.cut("compacted", Some(used), Some(after)));
-        Ok((used, after))
+        self.record(|recorder| recorder.cut("compacted", used, Some(after)));
+        Ok(after)
     }
 
     /// Summarize the active conversation into a fresh thread (creating a `TakeKind::Splice` child
@@ -195,9 +218,7 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> Result<HandoffOutcome, AgentError> {
         if self.failed {
-            return Err(AgentError::Stop(
-                "the previous turn failed; start a new conversation".into(),
-            ));
+            return Err(AgentError::Stop(super::stopped::NOT_WHOLE.into()));
         }
         if !compaction::has_substantive_messages(&self.messages) {
             return Err(AgentError::Session(

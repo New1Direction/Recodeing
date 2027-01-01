@@ -3,7 +3,7 @@
 use crate::reopen::{self, ReopenError};
 use crate::{Agent, AgentError};
 use recode_core::{Block, Gain, Message, ModelRef, Role, TakeId};
-use recode_store::{NewTake, RunState, Store};
+use recode_store::{NewTake, Store};
 use recode_tape::redact::redact_string;
 use std::collections::HashMap;
 use std::path::Path;
@@ -56,7 +56,7 @@ pub(crate) struct Attached {
     pub session: Session,
     pub messages: Vec<Message>,
     pub ends: CallEnds,
-    /// What to tell the person when the last turn was cut off by a crash.
+    /// What to tell the person when the last turn broke off.
     pub notice: Option<String>,
 }
 
@@ -164,14 +164,12 @@ impl Agent {
 }
 
 /// The saved conversation whose ID starts with `id`, if it can go on in the project at `root`,
-/// and what to tell the person when a crash cut its last turn off.
+/// and what to tell the person when its last turn broke off.
 fn reopen_take(db: &Store, id: &str, root: &str) -> Result<(TakeId, Option<String>), AgentError> {
     let take = db.resolve_take(id)?;
     let runs = reopen::check(db, &take, root)?;
-    let cut_off = runs.last();
-    let cut_off = cut_off.filter(|run| run.state == RunState::Interrupted);
-    let notice = cut_off.map(|run| reopen::close(db, &take.id, run));
-    Ok((take.id, notice.transpose()?))
+    let notice = reopen::close(db, &take.id, &runs)?;
+    Ok((take.id, notice))
 }
 
 pub(crate) async fn list_project_takes(

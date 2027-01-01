@@ -268,6 +268,9 @@ function renderStoredOrLiveMessage(event, isSaved = catchingUp) {
   }
 }
 
+/** Failures after which the same message can go well: nothing has to be changed first. */
+const MAY_PASS = /^(network_error|timeout|stream_error|outcome_unknown|overloaded|rate_limited|provider_error)$/;
+
 function onEvent(event) {
   if (!event || typeof event !== "object") return;
   renderReceipt(receiptTracker.observe(event));
@@ -312,6 +315,7 @@ function onEvent(event) {
   if (event.type === "stream_event") {
     if (event.parent_tool_use_id) return;
     const inner = event.event;
+    if (inner?.type === "message_start") takeBackStreaming();
     if (inner && inner.type === "content_block_delta" && inner.delta) {
       if (inner.delta.type === "thinking_delta" && typeof inner.delta.thinking === "string" && inner.delta.thinking) {
         updateLiveStreamingEntry("thinking", inner.delta.thinking);
@@ -393,7 +397,8 @@ function onEvent(event) {
         resetStreaming();
         finalizeActiveToolRows();
         stopping = false;
-        entry("warning", "Turn failed", event.error_code || "error", event.error || "The turn ended with an error.");
+        if (ralphState.active) stopRalphLoop("A turn failed.");
+        entry("warning", "Turn failed", event.error_code || "error", (event.error || "The turn ended with an error.") + (MAY_PASS.test(event.error_code) ? "\nSend another message to go on." : ""));
         setStatus("Turn failed");
         postNativeAttention("failed", "Turn failed", safe(event.error || "The turn ended with an error."));
         break;
@@ -452,7 +457,8 @@ function onEvent(event) {
         "cancelled",
         "Actions already started may still have had effects. Inspect the project before retrying.",
       );
-    else if (event.is_error)
+    // Said already when the turn failed, and the chat goes on.
+    else if (event.is_error && statusWords[0] !== "Turn failed")
       entry(
         "warning",
         "Session ended with an error",

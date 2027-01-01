@@ -31,6 +31,24 @@ fn the_summary_names_the_model_that_was_used() {
     assert_eq!(unnamed["model"], "deepseek-flash", "{unnamed}");
 }
 
+/// An agent often says what it found, uses a tool, and then says what it did.
+#[test]
+fn what_the_agent_said_before_and_after_a_tool_stands_apart() {
+    let project = Project::new();
+    project.write("note.txt", "hello\n");
+    let read = json!([{"name": "read_file", "input": {"path": "note.txt"}}]);
+    let steps = json!([
+        {"text": "The note is the right place.", "tool_calls": read},
+        {"tool_calls": read},
+        {"text": "It says hello."}
+    ]);
+    let summary = summary(&project, steps, &[]);
+    assert_eq!(
+        summary["text"],
+        "The note is the right place.\n\nIt says hello."
+    );
+}
+
 #[test]
 fn the_summary_of_a_failed_run_names_the_model_too() {
     let project = Project::new();

@@ -149,7 +149,6 @@ async fn under_a_ceiling_a_request_to_a_model_with_no_price_is_refused_before_it
         .unwrap();
 
     assert_eq!(refused.code(), "spend_unpriced");
-    assert!(BudgetError::stopped_before_sending(refused.code()));
     assert_eq!(store.ceiling_spend(&take).unwrap().claimed_micro_usd, 0);
     assert_eq!(budget.usage().unwrap().admitted_requests, 0);
 }

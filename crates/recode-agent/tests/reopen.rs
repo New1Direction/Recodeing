@@ -361,31 +361,122 @@ async fn a_conversation_at_work_in_another_process_is_left_alone() {
     assert_eq!(busy.runs(&take).unwrap()[0].state, RunState::Running);
 }
 
-/// A turn that failed while the program was watching stopped for a reason a person has to look at
-/// (AGENTS.md, rule 5). A crash in a later process does not excuse it.
+/// A turn that failed told the person why when it did. What they write next goes on, and the model learns what is
+/// known of each call: the journal of the turn that made it says so, also when a later turn came to nothing.
 #[tokio::test]
-async fn an_unknown_outcome_that_stopped_a_turn_still_needs_a_new_conversation() {
-    let place = place();
-    let take = {
-        let store = Store::open(&place.db).unwrap();
-        let (take, run) = start(&store, &place.project);
-        asked(&store, &run, &[("c1", "execute_command")]);
-        intent(
-            &store,
-            &run,
-            "c1",
-            "execute_command",
-            Effect::NonIdempotentEffect,
-        );
-        let failed = RunOutcome::Failed {
-            code: "tool_outcome_unknown".into(),
-            message: "x".into(),
+async fn a_turn_that_failed_opens_again_and_every_call_says_what_is_known_of_it() {
+    for comes_later in [false, true] {
+        let place = place();
+        let take = {
+            let store = Store::open(&place.db).unwrap();
+            let (take, run) = start(&store, &place.project);
+            let calls = [
+                ("done", "write_file"),
+                ("bad", "execute_command"),
+                ("read", "read_file"),
+                ("cut", "mcp__local__send"),
+                ("never", "write_file"),
+            ];
+            asked(&store, &run, &calls);
+            let ended = [
+                ("done", "write_file", false),
+                ("bad", "execute_command", true),
+            ];
+            for (id, tool, is_error) in ended {
+                intent(&store, &run, id, tool, Effect::NonIdempotentEffect);
+                let result = ToolResult {
+                    is_error,
+                    ..ToolResult::default()
+                };
+                store.tool_result(&run, id, &result).unwrap();
+            }
+            intent(&store, &run, "read", "read_file", Effect::ReadOnly);
+            let effect = Effect::NonIdempotentEffect;
+            intent(&store, &run, "cut", "mcp__local__send", effect);
+            let failed = RunOutcome::Failed {
+                code: "session_error".into(),
+                message: "x".into(),
+            };
+            store.end_run(&run, &failed).unwrap();
+            if comes_later {
+                store.start_run(&take, &RunId::new()).unwrap();
+            }
+            take
         };
-        store.end_run(&run, &failed).unwrap();
-        store.start_run(&take, &RunId::new()).unwrap();
-        take
-    };
+        let store = Arc::new(Store::open(&place.db).unwrap());
+        let root = place.project.clone();
+        recode_agent::check_reopen(&store, &root, take.as_str()).unwrap();
+        let (mut resumed, provider) = agent(&place.project, "Going on.");
+        resumed
+            .attach_store(store.clone(), Some(take.to_string()))
+            .await
+            .unwrap();
+        // The person is told what may have happened, by the names of the tools.
+        let notice = resumed.take_reopened_notice().unwrap();
+        assert!(notice.contains("mcp__local__send"), "{notice}");
+        assert!(
+            !notice.contains("read_file") && !notice.contains("write_file"),
+            "{notice}"
+        );
+        if !comes_later {
+            assert!(!notice.contains("Recodeing stopped"), "{notice}");
+        }
+        resumed.turn("Go on", |_| {}).await.unwrap();
+        let request = &provider.requests()[0].messages;
+        assert_eq!(request.len(), 4, "{request:?}");
+        assert_eq!(request[3].text(), "Go on");
+        let results = results(&request[2]);
+        assert!(results.iter().all(|(_, is_error, _)| *is_error));
+        for ((id, _, text), (wanted, says)) in results.iter().zip([
+            ("done", "Its effect has happened"),
+            ("bad", "finished with an error"),
+            ("read", "It only reads"),
+            ("cut", "Its outcome is unknown"),
+            ("never", "changed nothing"),
+        ]) {
+            assert_eq!(id, wanted);
+            assert!(text.contains(says), "{id}: {text}");
+            if !comes_later {
+                assert!(!text.contains("Recodeing stopped"), "{id}: {text}");
+            }
+        }
+        // The journal still says that nobody knows, and that holds nothing up any more.
+        assert_eq!(store.open_tool_calls(Some(&take)).unwrap().len(), 2);
+        store.compaction_snapshot(&take).unwrap();
+        drop(resumed);
+        let (mut again, _) = agent(&place.project, "unused");
+        again
+            .attach_store(store.clone(), Some(take.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(again.take_reopened_notice(), None);
+    }
+}
+
+/// A provider refuses a conversation with a call whose answer does not follow at once, and nothing can be put in
+/// between what is saved. Up to 1.37.0 a helper's note could come after such a call.
+#[tokio::test]
+async fn a_conversation_that_cannot_be_made_whole_says_what_helps() {
+    let place = place();
     let store = Arc::new(Store::open(&place.db).unwrap());
+    let (take, run) = start(&store, &place.project);
+    asked(&store, &run, &[("c1", "execute_command")]);
+    let note = Message::user("Background helper bg1 (explorer) was stopped.")
+        .with_kind(MessageKind::HelperReport);
+    store.append_message(&take, &note).unwrap();
+    let failed = RunOutcome::Failed {
+        code: "session_error".into(),
+        message: "x".into(),
+    };
+    store.end_run(&run, &failed).unwrap();
+
+    let refused = recode_agent::check_reopen(&store, &place.project, take.as_str()).unwrap_err();
+    assert_eq!(
+        recode_core::Coded::code(&refused),
+        "session_unfinished",
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("earlier point"), "{refused}");
     let (mut resumed, _) = agent(&place.project, "unused");
     let refused = resumed
         .attach_store(store.clone(), Some(take.to_string()))
@@ -394,5 +485,5 @@ async fn an_unknown_outcome_that_stopped_a_turn_still_needs_a_new_conversation()
         matches!(refused, Err(AgentError::Session(_))),
         "{refused:?}"
     );
-    assert_eq!(store.messages(&take).unwrap().len(), 2);
+    assert_eq!(store.messages(&take).unwrap().len(), 3);
 }

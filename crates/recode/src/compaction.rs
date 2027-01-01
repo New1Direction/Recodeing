@@ -292,9 +292,9 @@ pub(super) fn summary_message(summary: &str) -> Result<Message> {
 
 pub(super) fn safe_store_error(error: StoreError) -> anyhow::Error {
     match error {
-        StoreError::ContextNotIdle => anyhow::anyhow!(
-            "cannot compact while work is active, failed or unresolved (context_not_idle)"
-        ),
+        StoreError::ContextNotIdle => {
+            anyhow::anyhow!("cannot compact while work is active or unresolved (context_not_idle)")
+        }
         StoreError::ContextChanged => {
             anyhow::anyhow!("the conversation changed; inspect the review again (context_changed)")
         }

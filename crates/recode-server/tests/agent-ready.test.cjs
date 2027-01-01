@@ -74,6 +74,10 @@ test("raw errors in the chat are matched to a friendly card", () => {
     classify("permission mode is ask, the default, and this run cannot ask").title,
     "Permission needed to make changes",
   );
+  const stopped = classify("The agent stopped: cannot read the settings: expected a comma at line 3");
+  assert.equal(stopped.title, "The agent stopped");
+  assert.match(stopped.body, /^cannot read the settings: expected a comma at line 3\. .*next message starts it again/);
+  assert.equal(stopped.primary, undefined, "the chat goes on, so a new one is not what it asks for");
   assert.equal(classify("Hello world, tests passed!"), null);
 });
 

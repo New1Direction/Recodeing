@@ -11,9 +11,6 @@
 
 use crate::*;
 
-/// The codes of a turn that a limit here ended.
-const CODES: [&str; 2] = ["turn_limit", "identical_failures"];
-
 /// The tools that start other agents.
 const HELPER_TOOLS: [&str; 7] = [
     "delegate_investigation",
@@ -45,11 +42,6 @@ struct Failures {
     last: Option<(String, u32)>,
     /// The tool whose call failed as often as the limit says.
     stuck: Option<String>,
-}
-
-/// Whether the turn that ended with this code was stopped by one of these limits.
-pub(crate) fn ended_by_a_limit(code: &str) -> bool {
-    CODES.contains(&code)
 }
 
 impl Agent {

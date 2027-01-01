@@ -4,7 +4,7 @@ use super::Result;
 use super::write::{CALL_OF_TURN, New, Writer};
 use crate::event::{Kind, State};
 use crate::label;
-use recode_core::{Block, Message, MessageId, RunId, StopReason};
+use recode_core::{Block, Message, MessageId, Role, RunId, StopReason};
 use recode_store::{
     MessageMark, ModelCallRecord, ModelCallState, RunRecord, RunState, StoreError, ToolCallRecord,
     ToolOutcome,
@@ -180,6 +180,15 @@ impl Writer<'_> {
             new.lane = Kind::Helper.lane();
         }
         self.add(new, Some(new.start), State::Done).map(Some)
+    }
+
+    /// Whether the agent said the saved message `id`.
+    pub fn is_of_the_agent(&self, id: &str) -> Result<bool> {
+        let Ok(id) = MessageId::parse(id) else {
+            return Ok(false);
+        };
+        let message = self.stored(&id)?;
+        Ok(message.is_some_and(|message| message.role == Role::Assistant))
     }
 
     fn stored(&self, id: &MessageId) -> Result<Option<Message>> {
@@ -371,7 +380,10 @@ impl Writer<'_> {
         let state = match call.state {
             ModelCallState::Sent => State::Open,
             ModelCallState::Completed => State::Done,
-            ModelCallState::Failed => State::Failed,
+            ModelCallState::Failed => {
+                let code = call.error.as_ref().map_or("", |error| &error.code);
+                super::lines::state_of_failed(code)
+            }
             ModelCallState::Lost => State::Unknown,
         };
         // When a request was lost was only seen at the next start.

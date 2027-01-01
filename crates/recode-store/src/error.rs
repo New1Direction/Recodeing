@@ -93,8 +93,8 @@ pub enum StoreError {
     /// The saved context changed after the caller inspected it.
     #[error("the conversation changed after inspection; inspect it again")]
     ContextChanged,
-    /// A run or tool outcome is active or unresolved, or the latest run did not finish safely.
-    #[error("the conversation has active, failed or unresolved work and cannot be compacted")]
+    /// A turn is running, its process died and the conversation was not opened since, or a call has no answer.
+    #[error("the conversation has active or unresolved work and cannot be compacted")]
     ContextNotIdle,
 
     /// The text cannot be a tag.

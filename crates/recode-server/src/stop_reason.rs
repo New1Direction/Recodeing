@@ -89,13 +89,13 @@ mod tests {
     async fn shows_the_agents_last_error_line() {
         let message = reason_from(
             "echo 'starting' >&2; echo 'Error: first' >&2; \
-             echo 'Error: the last turn did not finish safely; start a new conversation' >&2; \
+             echo 'Error: this conversation is at work in another process' >&2; \
              echo 'Caused by: detail' >&2",
         )
         .await;
         assert_eq!(
             message,
-            "The agent stopped: the last turn did not finish safely; start a new conversation"
+            "The agent stopped: this conversation is at work in another process"
         );
     }
 

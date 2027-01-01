@@ -48,6 +48,13 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 - MCP: `/mcp` lists this conversation's MCP servers, and `/mcp off <server>` or `/mcp on <server>` turns one off or on for it (see [turning a server off for one conversation](MCP_GUIDE.md#turn-a-server-off-for-one-conversation)).
 - Riffs: `/name` or `/name arguments` runs the riff (skill) with that name for the turn (see [running a riff by name](REFERENCE.md#running-a-riff-by-name)). `Tab` completes riff names after the built-in commands, and `/help` lists them, marking a project's.
 
+### When an answer fails
+
+The conversation goes on with your next message. What the agent had written stays, and it is told which of its last
+calls have an unknown outcome. Nothing is sent or run again by itself: what you typed while it was working and it had
+not taken is in the input box again, before what you typed since. When an MCP server has ended, the next message is
+refused with its name, and `/mcp off <server>` goes on without it ([more](MCP_GUIDE.md#limits)).
+
 ### Going back with `/rewind`
 
 `/rewind` lists your messages, the newest first, with how many files changed since each. Choose one, and you are back
@@ -60,8 +67,7 @@ at the moment before you sent it:
 | Your message | It is in the input box, to change and send again |
 
 `Enter` takes the files back too, and `C` leaves them as they are. `/rewind 2` goes back to before the second
-message from the end without asking, and `/rewind 2 chat` does so for the conversation only. A conversation whose last
-turn failed cannot go on; going back to before that turn is a way out.
+message from the end without asking, and `/rewind 2 chat` does so for the conversation only.
 
 **Your own work stays.** Files that no turn changed are not touched. If you changed a file after one of the
 agent's turns that would be taken back, going back would lose that work, so nothing is written and you are told which file it is.

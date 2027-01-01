@@ -187,7 +187,8 @@ function giveUp(isLost, why = "The agent stopped before it took your message.") 
     waiting = waiting.filter((other) => other !== message);
     if (!message.row) continue;
     message.row.classList.remove("is-waiting");
-    message.row.querySelector(".entry-tag").textContent = "not used";
+    message.row.classList.add("is-unused");
+    message.row.querySelector(".entry-tag").textContent = "The agent did not get this.";
   }
   giveBack(mine, "Not run", `${why} It is back in the box.`);
 }

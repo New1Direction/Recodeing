@@ -316,7 +316,7 @@ It has the same gate-path and authentication limits as history search.
 
 Manual compaction reads a bounded, redacted person-supplied summary and effective guidance for
 offline review. A revision of message, bounce and run counters is checked again inside the write
-transaction, which refuses active, failed or unresolved work. The transaction appends the summary,
+transaction, which refuses active work and a call without an answer. The transaction appends the summary,
 the bounce point and fresh copies of effective guidance; original history remains intact. Token
 counts remain unknown. The review ID binds the redacted review and project path, not all historical
 content, raw file bytes or filesystem identity. It is not an authentication mechanism. The store

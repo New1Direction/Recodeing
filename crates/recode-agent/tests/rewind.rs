@@ -162,9 +162,8 @@ async fn when_the_files_cannot_go_back_nothing_changes_and_the_conversation_can_
     assert_eq!(place.a(), "1\nand a line of mine\n");
 }
 
-/// A turn that fails closes its conversation for good. Going back before it is the way out.
 #[tokio::test]
-async fn a_conversation_whose_last_turn_failed_goes_on_from_before_it() {
+async fn a_conversation_whose_last_turn_failed_can_go_back_to_before_it() {
     let place = Place::new();
     let mut steps: Vec<MockStep> = writes("1").into();
     steps.extend(writes("2").into_iter().take(1));
@@ -174,7 +173,6 @@ async fn a_conversation_whose_last_turn_failed_goes_on_from_before_it() {
     agent.turn("one", |_| {}).await.unwrap();
     agent.turn("two", |_| {}).await.unwrap_err();
     assert_eq!(place.a(), "2\n");
-    agent.turn("go on", |_| {}).await.unwrap_err();
 
     let points = agent.rewind_points().await.unwrap();
     let two = points.iter().find(|point| point.text == "two").unwrap();
