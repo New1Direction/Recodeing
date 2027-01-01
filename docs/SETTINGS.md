@@ -243,6 +243,8 @@ Commands that the agent runs do not get these variables. The keys and addresses 
 | `RECODE_NO_MODEL_CHECK` | `1` stops the dashboard and the terminal from asking your connected accounts for their models by themselves. **Refresh** in the Models panel still asks. See [which models are offered](DASHBOARD.md#which-models-are-offered) |
 | `RECODE_PRESS_AUTOSTART` | `0` keeps the Pressings server from being started when it is needed |
 | `RECODE_BOTS` | `0` turns bots off in the dashboard. They are on in a real session and off in a demo, where `1` turns them on |
+| `RECODE_BOTS_FASTDB` | `1` turns on the fail-open `fastDB` shadow mirror (`<data>/bots/bots.fastdb`) for `bot_runs` and `bot_events`. Off by default; SQLite `bots.db` stays primary |
+| `RECODE_BOTS_FASTDB_SYNC` | Sync mode for the `fastDB` shadow mirror: `normal` (default; flushes at checkpoints) or `full` (`F_FULLFSYNC` / `fdatasync` on every commit) |
 | `RECODE_LABS` | `1` or `0` turns the features on the Labs page on or off for this run. The page cannot change it then |
 | `RECODE_COMPUTER_USE` | `1` turns on capability-gated background macOS window capture without changing `<data>/computer-use.json` |
 | `RECODE_MAX_CONCURRENT_AGENTS` | How many agents the dashboard runs at once, from 1 to 32. Not set: 4 |

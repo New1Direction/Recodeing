@@ -278,6 +278,11 @@ pub fn list_live(conn: &Connection) -> Result<Vec<Run>> {
     )
 }
 
+/// Every run in the database, oldest first (used by the opt-in fastDB shadow mirror).
+pub(crate) fn list_all(conn: &Connection) -> Result<Vec<Run>> {
+    query(conn, "1 = 1 ORDER BY started_at_ms, id", [])
+}
+
 /// Live runs of one kind for one bot.
 pub fn count_live(conn: &Connection, bot_id: &str, kind: &str) -> Result<u32> {
     Ok(conn.query_row(

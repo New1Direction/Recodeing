@@ -8,6 +8,8 @@
 #[cfg(unix)]
 mod clone;
 mod engine;
+#[cfg(unix)]
+pub mod fastdb;
 pub mod groups;
 #[cfg(unix)]
 mod jailed;
