@@ -297,6 +297,7 @@ function renderProvidersModal(data) {
   helperInUse = { provider: data.subagent_provider, model: data.subagent_model };
   if (isAway()) return;
   providersState = data;
+  renderOnboarding(workspacesState);
   formatModelMixSummary(data);
 
   populateRoutingSelect(

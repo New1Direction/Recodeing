@@ -30,6 +30,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Fixed
 
+- **The first screen connects the plan that you have.** "Use Claude Code" and "Use Codex" only saved a setting for helpers, so the first message still asked for a model. Now the first connects your Claude plan with one press, and the second begins the sign-in to your ChatGPT plan. What is missing for that stands in **Models**, and the card goes as soon as an account is connected.
 - **Gemini with an API key can use tools more than once in a turn.** A saved conversation ended at the second round of calls with "tool call `gem_call_1` is already recorded". The same happened with services that speak like OpenAI and number their calls from one again in every reply.
 - **What Gemini thinks counts as output**, as Google bills it: in the cost of a turn, and for `--max-cost`. Before, only what it wrote was counted.
 - **Undo of a file that got another spelling.** When a turn wrote `readme.md` where `README.md` was, on a disk that does not tell the two apart, **Undo** refused with a message about a later change. Now the file gets its content and its name back. The same goes for the two ways to write an accent.

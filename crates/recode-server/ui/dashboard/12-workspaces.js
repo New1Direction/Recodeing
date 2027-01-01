@@ -56,6 +56,18 @@ function showChange(path) {
 }
 
 const cliName = (cli) => ({ claude: "Claude Code", codex: "Codex", pi: "Pi" })[cli] ?? cli;
+/** The plan that someone has who uses this program. */
+const PLAN_OF = { claude: "claude-agent", codex: "chatgpt" };
+const hasAccount = () => window.RecodeAgentReady?.connectedAccounts?.(providersState).length > 0;
+
+/** Connects the plan that `cli` uses. What is still to be done for that, or what went wrong, stands in the panel. */
+async function connectPlanOf(cli) {
+  openModelsModal();
+  await globalThis.RecodeModelsPanel?.connect(PLAN_OF[cli]);
+  if (!hasAccount()) return;
+  closeModelsModal();
+  ui.prompt.focus();
+}
 
 function renderOnboarding(data) {
   const card = ui["onboarding-card"];
@@ -67,7 +79,7 @@ function renderOnboarding(data) {
   }
   const ob = data.onboarding;
   const hasCli = Array.isArray(ob.installed_clis) && ob.installed_clis.length > 0;
-  if (ob.has_provider_key) {
+  if (ob.has_provider_key || hasAccount()) {
     card.hidden = true;
     return;
   }
@@ -84,11 +96,7 @@ function renderOnboarding(data) {
       btn.type = "button";
       btn.className = "button primary btn-xs";
       btn.textContent = `Use ${cliName(cli)}`;
-      btn.addEventListener("click", () => {
-        if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;
-        pendingAction = saveOrchestratorConfig();
-        card.hidden = true;
-      });
+      btn.addEventListener("click", () => void connectPlanOf(cli));
       actions.append(btn);
     }
   }
