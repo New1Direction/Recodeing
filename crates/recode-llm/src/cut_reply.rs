@@ -77,6 +77,27 @@ mod tests {
         assert_eq!(back, items[..1]);
     }
 
+    /// What OpenAI tells the model about the time is part of its reply. What came after reasoning that is left out
+    /// has nothing to stand behind any more.
+    #[test]
+    fn a_time_goes_with_the_reasoning_that_it_came_after() {
+        let messages = [
+            Message::user("go"),
+            Message::assistant(Vec::new()),
+            Message::user("x"),
+        ];
+        let deadline = json!({"type": "reasoning_deadline", "id": "rd_1"});
+        let time = json!({"type": "current_time_reminder", "id": "ctr_1"});
+        let thought = json!({"type": "reasoning", "id": "rs_1"});
+        let call = json!({"type": "function_call", "call_id": "1"});
+        let back = |items: &[Value]| finished_part(items.to_vec(), &messages[1], &messages);
+
+        let cut = [deadline.clone(), time.clone(), thought.clone(), time.clone()];
+        assert_eq!(back(&cut), cut[..2]);
+        let whole = [deadline, thought, time, call];
+        assert_eq!(back(&whole), whole);
+    }
+
     #[test]
     fn only_a_reply_without_an_answer_is_left_out() {
         for (reply, wanted) in [

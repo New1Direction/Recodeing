@@ -51,6 +51,9 @@ fn at_most(tools: &[ServerTool], most: u32) -> Vec<ServerTool> {
             ServerTool::WebFetch { max_uses } => ServerTool::WebFetch {
                 max_uses: least(max_uses),
             },
+            ServerTool::Clock { max_uses } => ServerTool::Clock {
+                max_uses: least(max_uses),
+            },
         })
         .collect()
 }

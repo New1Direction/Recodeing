@@ -2,6 +2,16 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **A long task does not run into the model's limit any more.** When a saved chat gets too long in the middle of a turn, its older steps are now summarized and the turn goes on, as the settings have always said. Before, that only happened after a turn. What you wrote in the turn stays word for word, with its pictures, and so do the last steps, the project's guidance and the helpers that still run. [What stays](docs/MEMORY_AND_VAULT.md#compaction).
+- A second summary of the same chat takes over what the first one said: your earlier messages, the files that were changed and the checks that ran. Before, all of that was gone.
+- **A saved chat that you open again shows a note where it was summarized.** Before, the summary stood there as if you had written it.
+- After a turn that made a chat too long, the agent's last answer stays as it is. Before, only 400 characters of it were left for the next turn.
+- A chat without saving (`--no-save`) does not crash any more when it was summarized in the middle of a turn whose changes are then looked at.
+
 ## [1.38.0] - 2027-01-01
 
 ### Changed

@@ -114,6 +114,19 @@ impl Background {
         self.running.is_empty()
     }
 
+    /// Names the helpers that still run, for a conversation that has lost the answers that did.
+    pub(crate) fn still_running(&self) -> Option<String> {
+        let name = |running: &Running| {
+            let (kind, task) = (&running.started.kind, &running.started.task);
+            let task: String = task.chars().take(200).collect();
+            let task = task.replace('\n', " ");
+            format!("\n{STARTED}{} ({kind}): {task}", running.id)
+        };
+        let lines: String = self.running.iter().map(name).collect();
+        let note = format!("{STILL_RUNNING} These still run. Their reports come by themselves.");
+        (!lines.is_empty()).then(|| note + &lines)
+    }
+
     /// The ids of helpers not yet delivered, oldest first, joined for a notice.
     pub(crate) fn waiting_on(&self) -> String {
         let ids: Vec<&str> = self.running.iter().map(|r| r.id.as_str()).collect();
@@ -238,6 +251,9 @@ fn report_message(id: &str, started: &Started, output: &ToolOutput) -> Result<Me
 /// How the answer to a call that started a background helper begins. The helper's id follows.
 const STARTED: &str = "Started background helper ";
 
+/// What begins the note that [`Background::still_running`] gives.
+pub(crate) const STILL_RUNNING: &str = "[Recodeing background helpers]";
+
 /// A note for each helper whose start is in the last turn of `messages` and whose report is not:
 /// the process they ran in died, so the report it promised will not arrive.
 pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
@@ -251,6 +267,16 @@ pub(crate) fn notes_for_lost_helpers(messages: &[Message]) -> Vec<Message> {
         .unwrap_or(0);
     let mut lost: Vec<String> = Vec::new();
     for message in &messages[turn..] {
+        // A turn that was made shorter names them in a note.
+        if message.meta.kind == MessageKind::Harness && message.text().starts_with(STILL_RUNNING) {
+            let text = message.text();
+            let named = text.lines().filter_map(|line| line.strip_prefix(STARTED));
+            for id in named.filter_map(|rest| Some(rest.split_once(' ')?.0)) {
+                if !lost.iter().any(|known| known == id) {
+                    lost.push(id.to_owned());
+                }
+            }
+        }
         for block in &message.blocks {
             if let Block::ToolResult {
                 parts,
@@ -571,6 +597,27 @@ mod tests {
             task: task.into(),
             call_id: "call_1".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_only_a_note_names_is_told_as_lost_too() {
+        let mut background = Background::default();
+        for task in ["first", "second\nline"] {
+            let waits = std::future::pending::<Result<ToolOutput, AgentError>>();
+            background.start(started(task), waits, CancellationToken::new());
+        }
+        let note = background.still_running().unwrap();
+        assert!(note.ends_with("bg2 (code): second line"), "{note}");
+        let report = report_message("bg1", &started("first"), &ToolOutput::ok("found")).unwrap();
+        let messages = [
+            Message::user("in short").with_kind(MessageKind::BounceSummary),
+            Message::user(note).with_kind(MessageKind::Harness),
+            report,
+        ];
+        let lost = notes_for_lost_helpers(&messages);
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert!(lost[0].text().starts_with("Background helper bg2 ended"));
+        assert!(Background::default().still_running().is_none());
     }
 
     #[tokio::test]

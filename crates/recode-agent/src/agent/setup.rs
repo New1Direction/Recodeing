@@ -46,6 +46,7 @@ impl Agent {
             room: None,
             recorder: None,
             reopened_notice: None,
+            turn: super::TurnSoFar::default(),
             call_notes: std::sync::Mutex::default(),
             limits: super::TurnLimits::default(),
             tool_choice: super::ToolChoice::default(),

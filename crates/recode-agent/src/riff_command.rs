@@ -119,7 +119,8 @@ impl Agent {
         allow(dead_code, reason = "for the tools of riffs")
     )]
     pub(crate) fn person_ran(&self, name: &str) -> bool {
-        self.messages.iter().any(|message| {
+        let mut messages = self.turn.said.iter().chain(&self.messages);
+        messages.any(|message| {
             message.role == recode_core::Role::User
                 && message.meta.kind.is_written_by_person()
                 && parse_invocation(&message.text()).is_some_and(|(typed, _)| typed == name)

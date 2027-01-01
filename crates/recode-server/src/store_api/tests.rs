@@ -64,6 +64,25 @@ fn a_saved_message_of_the_person_has_its_id() {
     assert_eq!(lines[0]["message"]["id"], id.as_str());
 }
 
+/// A conversation that was made shorter goes on behind a summary, which the person did not write.
+#[test]
+fn a_summary_is_a_note_and_not_a_message_of_the_person() {
+    let message = recode_core::Message::user("[Recodeing compacted context]\n### Files Modified")
+        .with_kind(recode_core::MessageKind::BounceSummary);
+    let stored = recode_store::StoredMessage { seq: 9, message };
+    let mut names = std::collections::HashMap::new();
+    let (view, lines) = super::message_to_replay_lines_and_view(&stored, "tk_1", &mut names);
+    let view = view.expect("the place of the cut is shown");
+    assert_eq!(view["type"], "system");
+    assert_eq!(view["subtype"], "notice");
+    let text = view["text"].as_str().unwrap();
+    assert!(
+        text.contains("summar") && !text.contains("Files Modified"),
+        "{text}"
+    );
+    assert_eq!(lines, [view]);
+}
+
 #[test]
 fn the_conversation_preview_skips_a_helper_report() {
     let prompt = recode_store::StoredMessage {

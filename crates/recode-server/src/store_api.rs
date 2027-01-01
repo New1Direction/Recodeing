@@ -162,6 +162,17 @@ fn saved_message(
         return (None, Vec::new());
     }
     let mut replay_events = Vec::new();
+    if msg.meta.kind == MessageKind::BounceSummary {
+        let event = json!({
+            "type": "system",
+            "subtype": "notice",
+            "level": "info",
+            "text": "What came before was summarized here. The agent goes on with the summary.",
+            "parent_tool_use_id": null,
+            "session_id": take_id,
+        });
+        return (Some(event.clone()), vec![event]);
+    }
     if msg.meta.kind == MessageKind::HelperReport {
         let event = helper_report_event(stored, take_id);
         replay_events.push(event.clone());
@@ -279,30 +290,7 @@ fn saved_message(
             replay_events.push(event.clone());
             (Some(event), replay_events)
         }
-        Role::System => {
-            if msg.meta.kind == MessageKind::BounceSummary {
-                let text = msg
-                    .blocks
-                    .iter()
-                    .filter_map(|b| b.as_text())
-                    .map(|t| redact_string(t).0)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if !text.is_empty() {
-                    let event = json!({
-                        "type": "system",
-                        "subtype": "notice",
-                        "level": "info",
-                        "text": format!("Conversation summary: {text}"),
-                        "parent_tool_use_id": null,
-                        "session_id": take_id,
-                    });
-                    replay_events.push(event.clone());
-                    return (Some(event), replay_events);
-                }
-            }
-            (None, replay_events)
-        }
+        Role::System => (None, replay_events),
     }
 }
 

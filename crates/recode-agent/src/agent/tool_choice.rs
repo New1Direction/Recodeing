@@ -119,6 +119,7 @@ fn hosted_name(tool: &ServerTool) -> &'static str {
     match tool {
         ServerTool::WebSearch { .. } => "web_search",
         ServerTool::WebFetch { .. } => "web_fetch",
+        ServerTool::Clock { .. } => "clock",
     }
 }
 

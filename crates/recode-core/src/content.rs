@@ -131,7 +131,8 @@ pub struct Origin {
     pub wire: Value,
 }
 
-/// Why a message exists. Front ends use this to render; adapters ignore it.
+/// Why a message exists. Front ends use this to render. What a model is sent does not depend on it, except that
+/// OpenAI's persistent mode begins a new time limit with a message that the person wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {

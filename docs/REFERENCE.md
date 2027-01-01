@@ -1062,8 +1062,9 @@ that changes after review. It does not recover or retry interrupted work automat
 summary is untrusted background and may be incomplete or wrong; the review does not inspect the
 whole conversation or establish the summary's quality. Export also omits tool inputs and results,
 reasoning, guidance and attachments, so check those separately when needed. No token savings are
-measured, and a later model request can still exceed its context window. Neither drafting nor
-compaction triggers automatically as context grows.
+measured, and a later model request can still exceed its context window. These commands never run
+by themselves. What Recodeing does by itself when a conversation gets long is under
+[Compaction](MEMORY_AND_VAULT.md#compaction).
 
 **Review and file limits:** These commands are available on Unix. The summary must be a nonempty,
 project-relative regular UTF-8 file, at most 64 KiB both as read and after encoding. Parent
@@ -2554,13 +2555,13 @@ still stop the run at the chosen number, and swarm roles retain their separate e
 The tasks of `--worktree-task` share one budget too: each of these limits, and the cost reservation
 below, is for all tasks together. A task that reaches one ends with an error, and what it had changed is on its branch.
 Budgets are not persisted across a resumed conversation or a new invocation; the
-[spend ceiling](#spend-ceiling) is the one exception. Long conversations can
-still exceed a provider's context limit; automatic compaction is not yet implemented. When the
-build knows the model's context window and observed input counts total at least 90% of it, the
-agent warns once per turn. Missing counts remain unknown, so no warning does not prove the next
-request will fit. Model limits in the build may be outdated. You can review and apply your own
-summary as described under [manual compaction](#manually-compact-a-saved-conversation), or use
-one to start a fresh take; export does not summarize automatically.
+[spend ceiling](#spend-ceiling) is the one exception. A long conversation is made shorter before it
+fills the model's context: see [Compaction](MEMORY_AND_VAULT.md#compaction). That needs the size of
+the model's context, which this build has to know, and the number of tokens, which the provider has
+to report. Without one of them, or when the size in this build is out of date, a request can still be
+too long for the model. You can review and apply your own summary as described under
+[manual compaction](#manually-compact-a-saved-conversation), or use one to start a fresh take; export
+does not summarize automatically.
 
 For an optional, shared estimate-based guard, pass both `--max-reserved-micro-usd N` and
 `--reserve-micro-usd-per-request N`. The second amount is the estimate you choose to reserve for

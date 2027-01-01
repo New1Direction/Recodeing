@@ -17,6 +17,7 @@ pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod bench;
 pub mod budget;
+mod chapter;
 mod check_run;
 mod checked_history;
 mod checklist;
@@ -380,6 +381,7 @@ pub struct Agent {
     recorder: Option<recorder::Recorder>,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
+    turn: agent::TurnSoFar,
     /// What hooks said about calls that have no result yet, by call id.
     call_notes: std::sync::Mutex<HashMap<String, agent::CallNotes>>,
     /// The person's limits for a turn.

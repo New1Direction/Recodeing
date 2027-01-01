@@ -29,6 +29,8 @@ pub(crate) use stopped::NOT_RUN;
 mod tool_call;
 mod tool_choice;
 mod tool_finish;
+mod turn_so_far;
+pub(crate) use turn_so_far::TurnSoFar;
 mod turns;
 mod withheld;
 pub(crate) use tool_choice::ToolChoice;

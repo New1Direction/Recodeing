@@ -2,6 +2,7 @@
 
 mod broke_off;
 mod commands;
+mod long_turns;
 
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, AgentError};
