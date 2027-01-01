@@ -59,7 +59,8 @@ Errors arrive in two places and callers must handle both:
 
 - `stream()` returns `Err` for everything known before the reply starts: `NoCredentials`,
   `Auth`, `InvalidRequest`, `ContextOverflow`, `UnknownModel`, `RateLimited` / `Overloaded` /
-  `Server` (after the allowed retries), `Network`, `Timeout`, `Cancelled`.
+  `Server` and `NotConnected` (after the allowed retries), `Network`, `Timeout`, `Cancelled`.
+  `NotConnected` says that nothing was sent; after `Network` nobody knows.
 - The stream's last item is `Err` for everything after: `Incomplete` (ended before the final
   event; outcome unknown; never re-send automatically), `Timeout` (idle too long), `Stream`
   (malformed frame, provider protocol error, or an error event after the reply began),
@@ -201,7 +202,7 @@ working directory. A full example is `tests/fixtures/mock-script.json`. Unknown 
 | `tool_calls[]` | step | `name`, optional `id` (default `mock_call_<request number>_<position>`), optional `input` (default `{}`). A string in `input` that is exactly `"$review_id"` is replaced by a review ID, as described below |
 | `usage` | step | Any of `input`, `output`, `cache_read`, `cache_write`, `reasoning` |
 | `stop` | step | A name (`end_turn`, `tool_use`, `max_tokens`, `pause_turn`, `refusal`, `cancelled`, or any other name, which becomes `Other`) or the full `StopReason` object. Default: `tool_use` if there are tool calls, else `end_turn` |
-| `error` | step | `code` (one of `LlmError`'s stable codes, listed in `mock::ERROR_CODES`), optional `message`, `status`, `retry_after_ms`, and `mid_stream` (`true`: the stream starts, sends about half the reply, then fails) |
+| `error` | step | `code` (one of `LlmError`'s stable codes, listed in `mock::ERROR_CODES`), optional `message`, `status`, `retry_after_ms`, `unsent` (for `network_error`: there was no connection, so nothing was sent), and `mid_stream` (`true`: the stream starts, sends about half the reply, then fails) |
 | `delay_ms`, `chunk_delay_ms`, `chunks` | step | Wait before the reply; wait before each delta; how many deltas per text |
 
 #### Applying a previewed patch: `"$review_id"`
@@ -271,6 +272,15 @@ Replies are buffered, not streamed live; images, documents, server-side tools, r
 summaries and non-default request tempos are not supported.
 The adapter has local HTTP round-trip tests but has not been verified against the live service.
 
+`Effort::Persistent` is the persistent mode of GPT-6.3 Astra. `caps` lists it only for that model at
+OpenAI itself with an API key (the connection `openai`): with a ChatGPT plan OpenAI refuses it. A request in it has
+`reasoning.experimental.persistent` with the deadline "24h" and no `reasoning.effort`. The caller
+offers `ServerTool::Clock`, which OpenAI runs; its items come back in `Origin::wire` and are sent again
+with the rest. When the person writes again after a finished answer, OpenAI begins a new day by
+itself. After a turn that did not finish (stopped, cut off or out of time) the adapter puts a
+`configuration_update` item before the message, which sets the time anew. It reads that from the
+conversation alone, so a saved chat gives the same request again. A reply that ends because the day is over has `StopReason::OUT_OF_TIME`.
+
 ## ChatGPT plan (`chatgpt/`)
 
 "Continue with ChatGPT": the `chatgpt` connection sends Responses requests with a ChatGPT plan's
@@ -294,7 +304,7 @@ let provider = ChatGptProvider::new(auth.clone(), &http)?;   // connection "chat
 | `ChatGptAuth::models()` | `.models[]` entries with `visibility == "list"`, in order |
 | `ChatGptAuth::disconnect()` | Revokes when it can, removes the tokens either way, keeps the host id and issued client id. Returns `Revocation` |
 | `ChatGptAuth::account()` | The stored account's email, without a request |
-| `ChatGptProvider` | Family `openai-responses`, connection `chatgpt`. Price is unknown |
+| `ChatGptProvider` | Family `openai-responses`, connection `chatgpt`. Price is unknown. The tools go as one `namespace` named `recodeing`, as OpenAI's pages ask; calls come back with their plain names |
 | `ChatGptError` | `Coded`. `into_llm_error()` turns a missing or ended sign-in into `NoCredentials` for `chatgpt` |
 | `chatgpt::testkit::FakeOpenAi` | Feature `testkit`: a local fake of the sign-in and API hosts |
 
@@ -309,7 +319,7 @@ The router does not build this connection: it has no sign-in file to read. Hand 
 ordinary connection with its own key; it never receives the plan's token. The `recode` binary
 builds the provider itself for `--provider chatgpt`.
 
-**Limits:** Nothing here has been run against OpenAI's real service. The plan route rejects
+**Limits:** Against OpenAI's real service only signing in and two short chats were tried (2027-01-01). The plan route rejects
 `max_output_tokens`, so the caller's output limit is not sent. There is no fallback to an API
 key and none to another connection. Extra headers from settings are not sent. The tokens are
 plain text in a `0600` file. The ID token is not kept, so `id_token_hint` is never sent.

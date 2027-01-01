@@ -108,7 +108,7 @@ To use a ChatGPT plan instead of an API key, sign in once from the Models panel
 (**Continue with ChatGPT**) and then use `--provider chatgpt --model MODEL_FROM_YOUR_PLAN`. This
 is a separate provider from `openai`: it never uses `OPENAI_API_KEY`, and it stops instead of
 falling back when the plan refuses a request. See [Use a ChatGPT plan](CHATGPT_PLAN.md) for what
-is sent where and for its limits; it has not been run against OpenAI's real service.
+is sent where and for its limits; only two short chats were tried against OpenAI's real service.
 
 **Provider limits:** The chat adapter uses buffered text and function calls, not live token
 streaming, images, or reasoning controls. It has been tested with a scripted local server, not a

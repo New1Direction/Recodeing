@@ -15,10 +15,11 @@
 //!   whether a kept tail starts with tool results whose calls were summarized away. Choosing
 //!   `keep_from_seq` well is the caller's job.
 
+use crate::compaction::context_ids;
 use crate::error::{LARGEST_STORED, StoreError, shown};
 use crate::reel::index_put;
 use crate::store::{Result, Store};
-use crate::takes::{is_message_id, parse_message_id, require_take_exists};
+use crate::takes::{is_message_id, require_take_exists};
 use recode_core::{Message, MessageId, MessageKind, TakeId};
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -569,45 +570,7 @@ impl Store {
     /// Return only the ordered message IDs that would appear in [`Store::context`], avoiding
     /// JSON body decoding when the caller only needs IDs or existence/count verification.
     pub fn context_message_ids(&self, take: &TakeId) -> Result<Vec<MessageId>> {
-        fn query_ids(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<MessageId>> {
-            let mut statement = conn.prepare(sql)?;
-            let raw_ids = statement
-                .query_map(params, |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            raw_ids.iter().map(|raw| parse_message_id(raw)).collect()
-        }
-
-        self.read(|conn| {
-            require_take_exists(conn, take)?;
-            let latest: Option<(u64, u64)> = conn
-                .query_row(
-                    "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 \
-                     ORDER BY n DESC LIMIT 1",
-                    [take.as_str()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((from_seq, summary_seq)) = latest else {
-                return query_ids(
-                    conn,
-                    "SELECT id FROM messages WHERE take_id = ?1 ORDER BY seq",
-                    [take.as_str()],
-                );
-            };
-            let mut ids = query_ids(
-                conn,
-                "SELECT id FROM messages WHERE take_id = ?1 AND seq = ?2",
-                params![take.as_str(), summary_seq],
-            )?;
-            ids.extend(query_ids(
-                conn,
-                "SELECT id FROM messages WHERE take_id = ?1 AND seq >= ?2 \
-                   AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1) \
-                 ORDER BY seq",
-                params![take.as_str(), from_seq],
-            )?);
-            Ok(ids)
-        })
+        self.read(|conn| context_ids(conn, take))
     }
 
     /// Bounce: store `summary` and record that the model's context now starts with it.

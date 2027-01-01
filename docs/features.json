@@ -1747,12 +1747,16 @@
       "files": [
         "crates/recode-agent/src/agent/compact.rs",
         "crates/recode-agent/src/compaction.rs",
-        "crates/recode-store/src/compaction.rs"
+        "crates/recode-store/src/compaction.rs",
+        "crates/recode-agent/src/agent/turn_so_far.rs",
+        "crates/recode-agent/src/chapter.rs"
       ],
       "tests": [
         "crates/recode-store/tests/suite/compaction.rs",
         "crates/recode-agent/src/tests/turns.rs",
-        "crates/recode/tests/cli.rs"
+        "crates/recode/tests/cli.rs",
+        "crates/recode-agent/tests/long_turns.rs",
+        "crates/recode-store/tests/suite/keeping.rs"
       ],
       "depends_on": [
         "conversation-store"
@@ -3107,7 +3111,8 @@
       "default_state": "on",
       "files": [
         "crates/recode-llm/src/openai_responses.rs",
-        "crates/recode-llm/src/openai_responses_impl.rs"
+        "crates/recode-llm/src/openai_responses_impl.rs",
+        "crates/recode-llm/src/openai_tools.rs"
       ],
       "tests": [
         "crates/recode-llm/tests/it/openai_responses.rs"
@@ -3246,6 +3251,42 @@
           "/effort"
         ]
       }
+    },
+    {
+      "id": "persistent-mode",
+      "name": "Persistent mode of GPT-6.3 Astra: one task for up to a day",
+      "group": "models",
+      "tier": "optional",
+      "part": "always",
+      "surfaces": [
+        "cli",
+        "tui",
+        "dashboard",
+        "mac_app"
+      ],
+      "default_state": "opt_in",
+      "files": [
+        "crates/recode-agent/src/agent/persistent.rs",
+        "crates/recode-llm/src/openai_persistent.rs"
+      ],
+      "tests": [
+        "crates/recode-agent/src/tests/persistent.rs",
+        "crates/recode-agent/tests/keep_awake.rs",
+        "crates/recode-llm/tests/it/persistent.rs",
+        "crates/recode-server/src/session/persistent_tests.rs",
+        "crates/recode-server/tests/persistent.test.cjs",
+        "crates/recode/tests/persistent_cli.rs"
+      ],
+      "depends_on": [
+        "reasoning-effort",
+        "provider-openai",
+        "compaction-auto"
+      ],
+      "in_solo": "no",
+      "duplicated_in": [],
+      "maintenance": "high",
+      "claims": {},
+      "limits": "Only GPT-6.3 Astra with an OpenAI API key has it, and it is a beta there. OpenAI refuses it with a ChatGPT plan. A dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
     },
     {
       "id": "engine-text-search",

@@ -62,20 +62,38 @@ first, except shelved, on-hold and overdub takes.
 
 ## Compaction
 
-When a conversation fills the model's context, Recodeing compacts it. By default
-(`bounce.mode: "deterministic"`) no model is called. Recodeing writes the take to memory, then
-replaces the older messages with a **Chapter Card** of up to 56 KiB:
+When a conversation is about to fill the model's context, Recodeing compacts it: between two steps
+of a turn that is still running, or after the turn. That is at 90% of the model's context, or of the
+length from which its provider charges more, whichever comes first (`bounce.threshold_percent`). A
+summary takes the place of the older part. Nothing is deleted: the saved chat keeps every message,
+and shows a note where it was summarized.
+
+These stay as they are:
+
+- the last steps, each a reply and the results of its calls: the newest one always, and others while
+  they fit in a quarter of the room that is left, at most 64 KiB;
+- what you wrote in this turn, word for word. Of more than 32 KiB the first 24 and the last 8 stay.
+  The newest 6 pictures and 6 documents that came with it stay too, up to 4 MiB of each;
+- the project's guidance, and the newest other notes of Recodeing;
+- your session `/notes`, the project's lessons, and the names of the helpers that still run.
+
+By default (`bounce.mode: "deterministic"`) no model is called. Recodeing writes the take to memory,
+and the summary is a **Chapter Card** of up to 56 KiB:
 
 - the pointer span of what was compacted, and the Markdown file's path when memory is on;
 - your last 20 prompts, redacted and cut to 220 characters each;
-- up to 40 files changed by the edit tools;
+- up to 100 files changed by the edit tools;
 - the last 12 check or failed commands, with exit codes;
 - up to 400 characters of the model's latest state;
 - instructions to use `recall_search` and `recall_read` rather than guess.
 
-Your session `/notes` follow the card as a separate message. To have a model write the summary
-instead, pass `--compact-mode llm` or set `bounce.mode` to `"llm"` in `settings.json`; it uses the
-helper model when one is set.
+The next card takes over what this one says. An earlier summary that a model or a handoff wrote is
+kept as it is, up to 16 KiB. To have a model write the summaries, pass `--compact-mode llm` or set
+`bounce.mode` to `"llm"` in `settings.json`; it uses the helper model when one is set.
+
+When what stays is long by itself, Recodeing waits until the conversation has grown by an eighth of
+the limit, or to 95% of the model's context, before it compacts again. When it cannot write a
+summary, the chat says so and goes on with all of its messages.
 
 In the dashboard, a project shows a **Continue Project Main Chat** card for its latest take, with
 an **Auto-resume** switch. `/recall <query>` in the dashboard searches memory and opens a matching
@@ -167,8 +185,9 @@ personal-data scrubbing are switches, on by default.
   over: it then lists only the takes that ended since, until you click **Sync Memory Index**. The
   same project at a different path gets a different folder, and `recall_read` reads only this
   machine's `recode.db`. `recall_read` can read any take in the database, whatever the project.
-- **The Chapter Card counts what is in context.** After an earlier compaction, its pointer span
-  is wrong, and the earlier card's prompts, files and commands are not carried forward.
+- **A Chapter Card is not the conversation.** Files that commands changed are not on it, and what it
+  leaves out the model has to look up. With `--no-save` there is nothing to look it up in. When your
+  message fills the model's context by itself, no summary helps.
 - **`rl_grade` does not prove a change was checked.** The match is on text, so `cat
   tsconfig.json` (it contains `tsc`) or `echo cargo test` counts as a check. Commands run without
   `pipefail`, so `cargo test | tail` and `cargo test || true` pass. It does not ask whether the

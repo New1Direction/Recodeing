@@ -1,8 +1,9 @@
 //! Read-only monitor snapshots for active takes, recent tool calls, failure hotspots, and
 //! failed runs in `recode.db`.
 
-use crate::store::Result;
-use recode_core::Message;
+use crate::messages::StoredMessage;
+use crate::store::{Result, Store};
+use recode_core::{Message, TakeId};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -443,21 +444,37 @@ pub fn first_messages<'a>(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(MONITOR_BUSY_TIMEOUT)?;
-    let mut stmt = conn.prepare(
-        "SELECT body FROM messages WHERE take_id = ?1 AND role = 'user' ORDER BY seq LIMIT 8",
-    )?;
     for take in takes {
-        let bodies = stmt.query_map([take], |r| r.get::<_, String>(0))?;
-        for body in bodies {
-            // What Recodeing itself told the model is a message of this role too.
-            let message = serde_json::from_str::<Message>(&body?).ok();
-            if let Some(message) = message.filter(|m| m.meta.kind.is_written_by_person()) {
-                found.insert(take.to_owned(), message.text());
-                break;
-            }
+        if let Some(first) = first_message(&conn, take)? {
+            found.insert(take.to_owned(), first.message.text());
         }
     }
     Ok(found)
+}
+
+/// The first message that the person wrote in `take`. It is looked for among the first ones only, which begin with
+/// what Recodeing itself tells the model.
+fn first_message(conn: &Connection, take: &str) -> Result<Option<StoredMessage>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT seq, body FROM messages WHERE take_id = ?1 AND role = 'user' ORDER BY seq LIMIT 8",
+    )?;
+    let rows = stmt.query_map([take], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (seq, body) = row?;
+        let message = serde_json::from_str::<Message>(&body).ok();
+        if let Some(message) = message.filter(|m| m.meta.kind.is_written_by_person()) {
+            return Ok(Some(StoredMessage { seq, message }));
+        }
+    }
+    Ok(None)
+}
+
+impl Store {
+    /// How `take` began: its first message by the person, for a list of conversations. `None` when there is none
+    /// among the first ones, or when it cannot be read.
+    pub fn first_message(&self, take: &TakeId) -> Result<Option<StoredMessage>> {
+        self.read(|conn| first_message(conn, take.as_str()))
+    }
 }
 
 #[cfg(test)]

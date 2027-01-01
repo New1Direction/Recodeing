@@ -49,13 +49,14 @@ impl HttpFailure {
     }
 
     /// The best human-readable message in the body: `error.message`, a string `error`, a
-    /// top-level `message`, or else the start of the raw body.
+    /// top-level `message` or `detail`, or else the start of the raw body.
     pub fn message(&self) -> String {
         let from_json = self.json().and_then(|json| {
             json.pointer("/error/message")
                 .and_then(Value::as_str)
                 .or_else(|| json.get("error").and_then(Value::as_str))
                 .or_else(|| json.get("message").and_then(Value::as_str))
+                .or_else(|| json.get("detail").and_then(Value::as_str))
                 .map(str::to_string)
         });
         let text = from_json.unwrap_or_else(|| self.body.clone());
@@ -213,6 +214,11 @@ mod tests {
         assert_eq!(
             failure(400, &[], r#"{"message":"top level"}"#).message(),
             "top level"
+        );
+        // OpenAI answers a ChatGPT plan like this before a request begins (seen on 2027-01-01).
+        assert_eq!(
+            failure(400, &[], r#"{"detail":"Unsupported tool type: clock"}"#).message(),
+            "Unsupported tool type: clock"
         );
         assert_eq!(
             failure(413, &[], "<html>too big</html>").message(),

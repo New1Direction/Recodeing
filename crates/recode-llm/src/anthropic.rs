@@ -244,7 +244,7 @@ fn wire_effort(wanted: Effort, info: Option<&'static caps::ModelInfo>) -> Option
         Effort::Medium => "medium",
         Effort::High => "high",
         Effort::Xhigh => "xhigh",
-        Effort::Max => "max",
+        Effort::Max | Effort::Persistent => "max",
     })
 }
 
@@ -298,15 +298,14 @@ fn wire_tools(request: &ModelRequest) -> Vec<Value> {
         let (kind, name, max_uses) = match tool {
             ServerTool::WebSearch { max_uses } => ("web_search_20260209", "web_search", max_uses),
             ServerTool::WebFetch { max_uses } => ("web_fetch_20260209", "web_fetch", max_uses),
+            // Persistent mode's, which no model of Anthropic's has.
+            ServerTool::Clock { .. } => continue,
         };
-        let mut entry = Map::new();
-        entry.insert("type".into(), json!(kind));
-        entry.insert("name".into(), json!(name));
-        entry.insert("allowed_callers".into(), json!(["direct"]));
+        let mut entry = json!({"type": kind, "name": name, "allowed_callers": ["direct"]});
         if let Some(max_uses) = max_uses {
-            entry.insert("max_uses".into(), json!(max_uses));
+            entry["max_uses"] = json!(max_uses);
         }
-        tools.push(Value::Object(entry));
+        tools.push(entry);
     }
     tools
 }

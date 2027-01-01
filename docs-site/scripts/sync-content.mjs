@@ -110,7 +110,7 @@ for (const [file, slug, title, description] of pages) {
     body = body
       .replace(
         /```mermaid\nflowchart LR\n[\s\S]*?```/,
-        '![1-click Opus 5.5 + Gemini 4 Neon orchestration, sandbox gate execution, and automatic Second Ear diff audit.](/assets/sota-orchestration.svg)',
+        '![1-click Opus 5.6 + Gemini 4 Neon orchestration, sandbox gate execution, and automatic Second Ear diff audit.](/assets/sota-orchestration.svg)',
       )
       .replace(
         /```mermaid\nflowchart TD\n\s+task\["Your coding task"\][\s\S]*?```/,

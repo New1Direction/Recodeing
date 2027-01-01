@@ -23,12 +23,12 @@
 958 crates/recode-line/src/message.rs
 871 crates/recode-line/tests/common/mod.rs
 1373 crates/recode-line/tests/review.rs
-2477 crates/recode-llm/src/anthropic.rs
+2476 crates/recode-llm/src/anthropic.rs
 897 crates/recode-llm/src/chatgpt/oauth.rs
 979 crates/recode-llm/src/claude_agent/provider.rs
-1630 crates/recode-llm/src/mock.rs
+1547 crates/recode-llm/src/mock.rs
 944 crates/recode-llm/src/openai_chat_impl.rs
-1182 crates/recode-llm/src/openai_responses_impl.rs
+1140 crates/recode-llm/src/openai_responses_impl.rs
 1613 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs
 807 crates/recode-llm/tests/it/anthropic_stream.rs
@@ -37,8 +37,8 @@
 927 crates/recode-mcp/tests/http.rs
 2141 crates/recode-mcp/tests/stdio.rs
 825 crates/recode-server/src/live_ui_css.rs
-933 crates/recode-server/src/providers_api.rs
-855 crates/recode-server/src/store_api.rs
+907 crates/recode-server/src/providers_api.rs
+828 crates/recode-server/src/store_api.rs
 1385 crates/recode-server/src/toolbox_api.rs
 1583 crates/recode-server/src/trace_vault_api.rs
 815 crates/recode-server/ui/bots.js
@@ -50,7 +50,7 @@
 1041 crates/recode-server/ui/swarms.css
 2298 crates/recode-server/ui/swarms.js
 1130 crates/recode-store/src/journal.rs
-896 crates/recode-store/src/messages.rs
+859 crates/recode-store/src/messages.rs
 823 crates/recode-store/src/query.rs
 1063 crates/recode-store/src/takes.rs
 1085 crates/recode-store/tests/suite/journal.rs
@@ -103,7 +103,7 @@
 1153 tests/e2e/lib/mock_providers.mjs
 912 tests/e2e/tier1_f14_f15.test.mjs
 1269 tests/e2e/tier1_f1_f5.test.mjs
-1948 tests/e2e/tier1_f6_f13.test.mjs
+1940 tests/e2e/tier1_f6_f13.test.mjs
 1266 tests/e2e/tier2_f14_f15.test.mjs
 1474 tests/e2e/tier2_f1_f5.test.mjs
 2103 tests/e2e/tier2_f6_f13.test.mjs

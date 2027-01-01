@@ -87,7 +87,7 @@
   <rect x="538" y="164" width="352" height="152" rx="12" fill="#111114" stroke="#27272a"/>
   <text x="560" y="193" class="mono" fill="#71717a" font-size="10.5" font-weight="600" letter-spacing="1.2">0600 LOCKBOX SECRETS</text>
   <text x="560" y="220" class="sans" fill="#f4f4f5" font-size="18" font-weight="600">Cloud API Providers</text>
-  <text x="560" y="250" class="sans" fill="#a1a1aa" font-size="13.5">· Anthropic (Opus 5.5 · Sonnet 5.5)</text>
+  <text x="560" y="250" class="sans" fill="#a1a1aa" font-size="13.5">· Anthropic (Opus 5.6 · Sonnet 5.6)</text>
   <text x="560" y="274" class="sans" fill="#a1a1aa" font-size="13.5">· Gemini (4 Neon · 4 Hydrogen)</text>
   <text x="560" y="298" class="sans" fill="#a1a1aa" font-size="13.5">· OpenAI &amp; OpenRouter</text>
 

@@ -282,7 +282,7 @@ async fn turn(
 /// Notices have no ACP counterpart in slice 1. They go to stderr, which editors keep in their
 /// agent logs, rather than being dropped.
 fn report_notice(update: Update<'_>) {
-    if let Update::Notice(text) = update {
+    if let Update::Notice(text) | Update::Warning(text) = update {
         let flat: String = text.chars().filter(|ch| !ch.is_control()).collect();
         eprintln!("[acp notice] {flat}");
     }

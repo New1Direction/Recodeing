@@ -11,7 +11,7 @@ use crate::state::{AppState, UiAction};
 use crate::{ModelSwitchHook, TuiTakeOption, TuiUntilSpec, WebTeleportHook};
 use recode_agent::programs::{self, RunError};
 use recode_agent::{Agent, KeepRolling};
-use recode_core::CancellationToken;
+use recode_core::{CancellationToken, Effort};
 use std::time::Duration;
 
 pub(super) fn apply_model_switch(
@@ -30,16 +30,27 @@ pub(super) fn apply_model_switch(
     };
     match outcome {
         Ok(new) => {
-            agent.switch_model(new.provider, &new.connection, &new.model);
+            let told = agent.switch_model(new.provider, &new.connection, &new.model);
             state.apply_switched_model(&new.connection, &new.model);
-            if let Some(why) = new.not_saved {
-                state.push_notice(&why, true);
+            state.current_effort = agent.current_effort();
+            for note in [new.not_saved, told].into_iter().flatten() {
+                state.push_notice(&redact_and_sanitize(&note), true);
             }
         }
         Err(reason) => {
             state.push_notice(&format!("Could not switch model: {reason}"), true);
         }
     }
+}
+
+pub(super) fn apply_effort(agent: &mut Agent, state: &mut AppState, effort: Option<Effort>) {
+    if effort == Some(Effort::Persistent) && !agent.has_persistent_mode() {
+        let why = redact_and_sanitize(&agent.lacks_persistent_mode());
+        state.push_notice(&why, true);
+        return;
+    }
+    agent.set_effort(effort);
+    state.apply_effort(effort);
 }
 
 pub(super) async fn open_resume_picker(agent: &Agent, state: &mut AppState) {

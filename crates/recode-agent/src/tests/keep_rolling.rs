@@ -1,7 +1,7 @@
 //! Unit tests of keep rolling: a turn that goes on until the person's check passes.
 
 use crate::*;
-use recode_llm::{MockProvider, MockStep};
+use recode_llm::{MockProvider, MockScript, MockStep};
 use std::time::Duration;
 
 struct Run {
@@ -12,12 +12,21 @@ struct Run {
 
 /// Runs one turn with keep rolling on, the model replying with `steps`, in a fresh project.
 async fn roll(command: &str, limit: Duration, steps: Vec<MockStep>) -> (Run, tempfile::TempDir) {
+    roll_with(command, limit, MockProvider::with_steps("mock", steps)).await
+}
+
+async fn roll_with(
+    command: &str,
+    limit: Duration,
+    provider: MockProvider,
+) -> (Run, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let provider = Arc::new(provider);
     let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+    agent.set_bounce(recode_core::config::BounceSettings::default());
     agent.set_gate_mode(GateMode::Workspace).unwrap();
     agent.set_execution_options(recode_tools::ExecutionOptions {
         booth: recode_tools::Booth::Off,
@@ -183,6 +192,47 @@ async fn a_round_that_changes_a_file_is_not_a_stalled_round() {
     // Round 2 changed a file, so the stall count starts over and needs rounds 3 and 4.
     assert!(matches!(run.result, Err(AgentError::Rolling(_))));
     assert_eq!(run.requests.len(), 5);
+}
+
+#[tokio::test]
+async fn a_round_that_was_made_shorter_keeps_the_rule_and_its_changes() {
+    let used = |tokens, step: MockStep| {
+        step.with_usage(recode_core::Usage {
+            input: Some(tokens),
+            output: Some(10),
+            ..Default::default()
+        })
+    };
+    let write = serde_json::json!({"path": "a.txt", "content": "a\n"});
+    let steps = [
+        used(1_000, MockStep::text("Trying.")),
+        used(1_000, MockStep::tool("write_file", write)),
+        used(
+            9_500,
+            MockStep::tool("list_files", serde_json::json!({"path": "."})),
+        ),
+        used(1_000, MockStep::text("Changed a file.")),
+        used(1_000, MockStep::text("NEEDS YOU")),
+    ];
+    let caps = recode_core::ModelCaps {
+        context_window: Some(10_000),
+        tools: true,
+        ..Default::default()
+    };
+    let script = MockScript::new().with_caps(caps);
+    let script = steps.into_iter().fold(script, MockScript::step);
+    let provider = MockProvider::new("mock", script);
+    let (run, _temp) = roll_with("echo same; exit 1", TEN_MINUTES, provider).await;
+    let shorter = run
+        .notices
+        .iter()
+        .filter(|n| n.contains("The turn goes on with the summary."));
+    assert_eq!(shorter.count(), 1, "{:#?}", run.notices);
+    // The file was written before the cut, and the check failed the same way after it.
+    let last = &run.requests[4];
+    assert!(sent(last, "Round 2: the check"));
+    assert!(!sent(last, "Your last round changed no files"));
+    assert!(sent(last, "This turn goes on until the check"));
 }
 
 #[test]

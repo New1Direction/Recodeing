@@ -135,8 +135,10 @@ what it depends on, its tests and, outside the core, its limits. If it can be le
 7. Steps 2 to 6 repeat until the model stops asking for tools, a limit is reached, or the person
    cuts the turn. A punch-in already waiting after a final reply can start another request in the
    same turn if a request slot remains.
-8. Model and tool calls can be written to the tape where it is wired. If observed input usage is
-   at least 90% of a known context window, a normal turn warns; automatic bounce is not wired.
+8. Model and tool calls can be written to the tape where it is wired. When the next request would
+   come near the model's context window, a summary takes the place of the older part of the
+   conversation: between two of these steps, or after the turn
+   ([Compaction](MEMORY_AND_VAULT.md#compaction)).
 
 ## Where things live on disk
 

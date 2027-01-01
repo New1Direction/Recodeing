@@ -296,6 +296,7 @@ impl Agent {
         if self.failed {
             return Err(AgentError::Stop(super::stopped::NOT_WHOLE.into()));
         }
+        self.check_persistent()?;
         self.withheld_replies = 0;
         // Before anything is recorded, so that a message a hook objects to leaves no trace.
         self.begin_hooks();
@@ -444,22 +445,21 @@ impl Agent {
             }
         };
         if let Some((used, window)) = last_context
-            && let Some(ceiling) = self.effective_compact_ceiling(window)
             && !cancel.is_cancelled()
-            && used >= ceiling
+            && let Some(kept) = self.kept_when_due(used, used, window)
         {
-            match self.auto_compact(Some(used), &cancel).await {
+            match self.shorten(Some(used), (kept, None), &cancel).await {
                 Ok(after) => {
                     on_observation(TurnObservation::Bounced {
                         before_tokens: Some(used),
                         after_tokens: Some(after),
                     });
-                    on_update(Update::Notice("Automatic context compaction completed."));
-                }
-                Err(_) => {
                     on_update(Update::Notice(
-                        "Automatic context compaction failed; continuing with existing context.",
+                        "The conversation got long, so its older part was summarized. The next turn goes on with the summary.",
                     ));
+                }
+                Err(error) => {
+                    on_update(Update::Notice(&super::compact::not_shortened(&error)));
                 }
             }
         }

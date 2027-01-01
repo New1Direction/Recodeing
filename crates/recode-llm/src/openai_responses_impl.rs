@@ -8,14 +8,15 @@ use crate::http::{
 };
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
+use crate::{openai_persistent, openai_tools};
 use bytes::Bytes;
 use futures_util::stream;
 use recode_core::{
     Block, CancellationToken, Completion, EventStream, ImageSource, LlmError, Message,
-    ModelRequest, Origin, Part, Role, ServerTool, StopReason, StreamEvent, Tempo, Usage,
+    ModelRequest, Origin, Part, Role, StopReason, StreamEvent, Tempo, Usage,
 };
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
@@ -91,9 +92,10 @@ fn tool_result_output(parts: &[Part], is_error: bool) -> Value {
     Value::Array(out)
 }
 
-fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
+fn input_messages(request: &ModelRequest, shape: Shape) -> Result<Vec<Value>, LlmError> {
+    let messages = &request.messages;
     let mut input = Vec::new();
-    for message in messages {
+    for (at, message) in messages.iter().enumerate() {
         if message.role == Role::Assistant {
             if let Some(origin) = &message.origin
                 && origin.family == FAMILY
@@ -113,18 +115,7 @@ fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
                         id,
                         name,
                         input: arguments,
-                    } => {
-                        let args = arguments
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| arguments.to_string());
-                        input.push(json!({
-                            "type": "function_call",
-                            "call_id": id,
-                            "name": name,
-                            "arguments": args,
-                        }));
-                    }
+                    } => input.push(openai_tools::call(id, name, arguments, shape)),
                     // Foreign thinking / opaque blocks and empty text blocks are omitted cleanly
                     // during cross-provider replay.
                     Block::Text { .. } | Block::Thinking { .. } | Block::Opaque { .. } => {}
@@ -141,6 +132,7 @@ fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
             }
             continue;
         }
+        openai_persistent::renew(&mut input, request, &messages[..at], message);
         let mut user_content: Vec<Value> = Vec::new();
         let flush_user = |input: &mut Vec<Value>, content: &mut Vec<Value>| {
             if content.is_empty() {
@@ -242,27 +234,6 @@ fn web_search_calls(output: &[Value]) -> u64 {
 }
 
 pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value, LlmError> {
-    let mut tools: Vec<Value> = request
-        .tools
-        .iter()
-        .filter(|tool| !tool.deferred)
-        .map(|tool| {
-            json!({
-                "type":"function", "name":tool.name, "description":tool.description,
-                "parameters":tool.input_schema, "strict":false
-            })
-        })
-        .collect();
-    for tool in &request.server_tools {
-        match tool {
-            ServerTool::WebSearch { .. } => {
-                tools.push(json!({"type": "web_search"}));
-            }
-            ServerTool::WebFetch { .. } => {
-                tools.push(json!({"type": "web_search"}));
-            }
-        }
-    }
     let instructions = request
         .system
         .iter()
@@ -277,25 +248,14 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     let mut body = json!({
         "model": request.model,
         "instructions": instructions,
-        "input": input_messages(&request.messages)?,
-        "tools": tools,
+        "input": input_messages(request, shape)?,
+        "tools": openai_tools::tools(request, shape),
         "max_output_tokens": max_output_tokens.max(1),
         "stream": true,
         "store": false,
         "include": ["reasoning.encrypted_content"]
     });
-    let mut reasoning = Map::new();
-    if let Some(effort) = request.effort {
-        let chosen = if model_caps.efforts.is_empty() {
-            effort
-        } else {
-            crate::caps::clamp_effort(effort, &model_caps.efforts).unwrap_or(effort)
-        };
-        reasoning.insert("effort".into(), json!(chosen.as_str()));
-    }
-    if request.show_thinking {
-        reasoning.insert("summary".into(), json!("auto"));
-    }
+    let reasoning = openai_persistent::reasoning(request, &model_caps);
     if !reasoning.is_empty() {
         body["reasoning"] = Value::Object(reasoning);
     }
@@ -524,16 +484,14 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
             StopReason::ToolUse
         }
         "completed" => StopReason::EndTurn,
-        "incomplete"
-            if value
-                .pointer("/incomplete_details/reason")
-                .and_then(Value::as_str)
-                == Some("max_output_tokens") =>
-        {
-            StopReason::MaxTokens
-        }
-        "incomplete" => StopReason::Other {
-            name: "incomplete".into(),
+        "incomplete" => match value.pointer("/incomplete_details/reason") {
+            Some(reason) if reason == "max_output_tokens" => StopReason::MaxTokens,
+            Some(reason) if reason == StopReason::OUT_OF_TIME => StopReason::Other {
+                name: StopReason::OUT_OF_TIME.into(),
+            },
+            _ => StopReason::Other {
+                name: "incomplete".into(),
+            },
         },
         "failed" | "cancelled" => {
             return Err(LlmError::Stream {
@@ -1043,7 +1001,7 @@ async fn send(
         Shape::Api => &classify_generic,
         Shape::ChatGptPlan => &classify_plan,
     };
-    let response_body = transport
+    let response_body = crate::openai_persistent::line(&request, transport)?
         .post_json(&url, &headers, Bytes::from(body), classify, &cancel)
         .await?;
     let content_type = response_body

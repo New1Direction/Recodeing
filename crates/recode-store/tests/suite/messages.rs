@@ -68,6 +68,23 @@ fn messages_get_consecutive_sequence_numbers_from_one() {
 }
 
 #[test]
+fn a_conversation_says_how_it_began_however_long_it_is() {
+    let store = memory();
+    let take = new_take(&store);
+    assert_eq!(store.first_message(&take.id).unwrap(), None);
+    let note = user("Rules of the project").with_kind(MessageKind::Harness);
+    store.append_message(&take.id, &note).unwrap();
+    assert_eq!(store.first_message(&take.id).unwrap(), None, "a note");
+    let first = store.append_message(&take.id, &user("Fix it")).unwrap();
+    for at in 0..40 {
+        let step = assistant(&format!("step {at}"));
+        store.append_message(&take.id, &step).unwrap();
+    }
+    store.append_message(&take.id, &user("thanks")).unwrap();
+    assert_eq!(store.first_message(&take.id).unwrap(), Some(first));
+}
+
+#[test]
 fn recent_bounded_messages_keep_chronological_order_and_report_omissions() {
     let store = memory();
     let take = new_take(&store);

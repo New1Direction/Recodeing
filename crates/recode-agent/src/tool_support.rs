@@ -412,7 +412,7 @@ pub(crate) fn context_warning(
         "This conversation is not saved; consider starting a new one with a summary."
     };
     Some(format!(
-        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Automatic compaction is not yet available. {next}"
+        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Nothing shortens the conversation by itself, since `bounce.enabled` is turned off. {next}"
     ))
 }
 

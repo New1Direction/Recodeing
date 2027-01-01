@@ -4,7 +4,7 @@
 // dashboard.js owns the page state these read and set (ui, activeEffort, activeOrchestrator,
 // sessionMode, active, pendingAction) and the helpers they call (switchOrchestrator,
 // apiHeaders, setStatus, entry). It calls initRunChoices once at start and loadRunChoices when
-// a session is ready. This file loads just before dashboard.js, so the functions exist by then.
+// a session is ready or has another model. This file loads just before dashboard.js, so the functions exist by then.
 
 const EFFORT_LABELS = {
   default: "Auto",
@@ -13,10 +13,19 @@ const EFFORT_LABELS = {
   high: "High",
   xhigh: "XHigh",
   max: "Max",
+  persistent: "Persistent",
 };
 const KEEP_ROLLING_MINUTES = 120;
 /** `{ command, minutes }` while keep rolling is on, as the server last reported it. */
 let keepRolling = null;
+/** Whether the chat's model can decide itself how long it works on a message, as the server last reported it. */
+let hasPersistentMode = false;
+
+function effortTitle(effort) {
+  if (effort === "default") return "Effort: the connection's default. Click to choose.";
+  if (effort !== "persistent") return `Effort: ${effort}. Click to choose.`;
+  return "Persistent: the model decides itself how long it works on a message, for up to 24 hours. Click to choose.";
+}
 
 function renderEffortUi() {
   if (globalThis.isAway?.()) return;
@@ -24,15 +33,13 @@ function renderEffortUi() {
   if (ui["effort-label"]) ui["effort-label"].textContent = EFFORT_LABELS[effort];
   if (ui["effort-btn"]) {
     ui["effort-btn"].dataset.effort = effort;
-    ui["effort-btn"].title =
-      effort === "default"
-        ? "Effort: the connection's default. Click to choose."
-        : `Effort: ${effort}. Click to choose.`;
+    ui["effort-btn"].title = effortTitle(effort);
   }
   for (const choice of document.querySelectorAll("#effort-menu [data-effort]")) {
     const on = choice.dataset.effort === effort;
     choice.classList.toggle("active", on);
     choice.setAttribute("aria-checked", on ? "true" : "false");
+    if (choice.dataset.effort === "persistent") choice.hidden = !hasPersistentMode && !on;
   }
   globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort };
 }
@@ -145,6 +152,7 @@ async function loadRunChoices() {
     here(() => {
       if (typeof data.effort === "string" && EFFORT_LABELS[data.effort]) activeEffort = data.effort;
       keepRolling = data.until || null;
+      hasPersistentMode = data.persistent === true;
     });
   } catch {
     // The controls keep what they show; the next change reports any failure.

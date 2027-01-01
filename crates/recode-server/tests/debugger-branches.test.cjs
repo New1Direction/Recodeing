@@ -141,6 +141,13 @@ test("all of them can be stopped, or one", async () => {
   assert.deepEqual(page.made.sent.at(-1), ["POST /stop", "br_1", { branch: 1 }]);
 });
 
+test("the effort of a branch is named, also one that few models have", async () => {
+  const page = await opened([group([branch(1, { effort: "persistent" })])]);
+  await page.rows()[0].querySelector("button").click();
+  await page.pass(200);
+  assert.match(page.said(), /Effort ?Persistent/);
+});
+
 test("a branch opens to what it was told, its check, its own words and its files", async () => {
   const page = await opened([group([branch(1, { model: "gemini/gemini-4-neon", effort: "low", without: ["patch"], verdict: verdict("failed", { text: "1 of 4 fails: the total is 11.89" }) }), branch(2)])]);
   await page.rows()[1].querySelector("button").click();

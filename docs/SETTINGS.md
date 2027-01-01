@@ -31,7 +31,7 @@ The names under `routing.connections` that are read are `anthropic`, `openai`, `
 | `routing.connections.<name>.price.cache_read` | not set | The same for tokens read from the provider's cache. Not set: as `input` |
 | `routing.connections.<name>.price.cache_write` | not set | The same for tokens written to the provider's cache. Not set: as `input` |
 | `routing.channels.<name>.model` | required | The model for one use, as `connection/model`. The name is `needle`, for helpers that search code, or `ear`, which has no effect |
-| `routing.channels.<name>.effort` | not set | How hard that model thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
+| `routing.channels.<name>.effort` | not set | How hard that model thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `persistent`, which only [GPT-6.3 Astra](PERSISTENT_MODE.md) has, with an OpenAI API key |
 | `routing.channels.<name>.max_output_tokens` | not set | The longest reply of that model, in tokens. At least 1 |
 | `routing.needle` | `false` | Helpers use a small fast model of the same provider when `routing.channels` names none. Also `--needle` |
 | `routing.on_refusal` | not set | The model that answers when yours declines: a connection or `connection/model` ([on refusal](REFERENCE.md#on-refusal-another-model-answers)). Not set: the turn ends |
@@ -40,7 +40,7 @@ The names under `routing.connections` that are read are `anthropic`, `openai`, `
 | `anthropic.thinking.budget_tokens` | not set | How many tokens the mode `budget_tokens` may think. At least 1024, and less than the longest reply |
 | `gain.default` | `"warm"` | No effect. How much model a new conversation gets: `clean`, `warm`, `hot` or `overdrive` |
 | `gain.modes.<name>.model` | required | No effect. The model of one of those four |
-| `gain.modes.<name>.effort` | not set | No effect. Its effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
+| `gain.modes.<name>.effort` | not set | No effect. Its effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `persistent` |
 | `gain.modes.<name>.max_output_tokens` | not set | No effect. Its longest reply |
 
 ## Permissions
@@ -166,7 +166,7 @@ A project's own settings file has no say in these.
 | `ui.decider_threshold` | not set | How sure it has to be, from 0.50 to 0.99. Not set, or out of range: 0.75 |
 | `players.<name>.description` | `""` | No effect. One line about a named agent |
 | `players.<name>.model` | not set | No effect. Its model, as `connection/model` |
-| `players.<name>.effort` | not set | No effect. Its effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
+| `players.<name>.effort` | not set | No effect. Its effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `persistent` |
 | `players.<name>.instructions` | `""` | No effect. What it is told |
 | `players.<name>.replace_prompt` | `false` | No effect. Whether that replaces the usual instructions |
 | `players.<name>.tools` | not set | No effect. The tools it may use |

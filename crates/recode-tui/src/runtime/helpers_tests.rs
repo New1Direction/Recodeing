@@ -1,4 +1,10 @@
 use super::*;
+use crate::SwitchedModel;
+use crate::state::StatusInfo;
+use recode_core::{EventStream, LlmError, ModelCaps, ModelRequest, Provider};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn a_long_output_is_cut_between_two_letters() {
@@ -44,4 +50,85 @@ fn of_a_home_folder_only_the_files_directly_in_it_are_offered() {
         ["Desktop/list.txt", "Desktop/work/plan.md", "notes.md"]
     );
     assert_eq!(collect_workspace_files(dir.path(), 200, true), ["notes.md"]);
+}
+
+/// A model that is never asked. It can work with these efforts.
+struct Model(Vec<Effort>);
+
+impl Provider for Model {
+    fn family(&self) -> &'static str {
+        "test"
+    }
+
+    fn connection(&self) -> &str {
+        "test"
+    }
+
+    fn caps(&self, _: &str) -> ModelCaps {
+        ModelCaps {
+            efforts: self.0.clone(),
+            ..ModelCaps::default()
+        }
+    }
+
+    fn stream<'a, 'b>(
+        &'a self,
+        _: ModelRequest,
+        _: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<EventStream, LlmError>> + Send + 'b>>
+    where
+        'a: 'b,
+        Self: 'b,
+    {
+        Box::pin(async { Err(LlmError::Cancelled) })
+    }
+}
+
+/// A chat with the model `name`, and its screen.
+fn chat(name: &str, efforts: &[Effort], folder: &std::path::Path) -> (Agent, AppState) {
+    let model = Arc::new(Model(efforts.to_vec()));
+    let status = StatusInfo {
+        model: name.into(),
+        ..crate::state::tests::test_status()
+    };
+    let agent = Agent::new(model, name, folder, folder).unwrap();
+    (agent, AppState::new(status, Vec::new()))
+}
+
+fn said_last(state: &AppState) -> &str {
+    &state.entries.last().unwrap().text
+}
+
+#[test]
+fn the_persistent_mode_is_only_for_a_model_that_has_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let mode = Some(Effort::Persistent);
+    let (mut agent, mut state) = chat("plain", &[Effort::High], folder.path());
+    apply_effort(&mut agent, &mut state, Some(Effort::High));
+    apply_effort(&mut agent, &mut state, mode);
+    assert_eq!(agent.current_effort(), Some(Effort::High));
+    assert_eq!(state.current_effort, Some(Effort::High));
+    let said = said_last(&state);
+    let words = "plain has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+    assert!(said.contains(words), "{said}");
+
+    let (mut agent, mut state) = chat("able", &[Effort::High, Effort::Persistent], folder.path());
+    apply_effort(&mut agent, &mut state, mode);
+    assert_eq!((agent.current_effort(), state.current_effort), (mode, mode));
+
+    let plain = ModelSwitchHook::new(|_, _, _| {
+        Ok(SwitchedModel {
+            provider: Arc::new(Model(vec![Effort::High])),
+            connection: "test".into(),
+            model: "plain".into(),
+            not_saved: None,
+        })
+    });
+    apply_model_switch(&mut agent, &mut state, &plain, "plain");
+    assert_eq!((agent.current_effort(), state.current_effort), (None, None));
+    let said = said_last(&state);
+    assert!(
+        said.contains("plain has no persistent mode here."),
+        "{said}"
+    );
 }

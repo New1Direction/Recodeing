@@ -5,12 +5,12 @@ use super::*;
 use crate::chatgpt_api::ChatGptManager;
 use crate::claude_agent_api::ClaudeAgentManager;
 use crate::session_socket::ready_now;
-use crate::tests::{serve_test_state, temp_dirs, test_state};
+use crate::tests::{serve_test_state, sign_in_to_chatgpt, temp_dirs, test_state};
 use axum::Router;
 use axum::routing::{MethodRouter, get};
 use recode_core::paths::Dirs;
+use recode_llm::chatgpt::Endpoints;
 use recode_llm::chatgpt::testkit::{FakeOpenAi, follow_authorize};
-use recode_llm::chatgpt::{AuthRecord, AuthStore, Endpoints, TokenSet};
 use recode_llm::claude_agent::testkit::{FakeClaude, FakeScenario};
 use recode_llm::claude_agent::{ClaudeAgentConfig, ClaudeAgentState, StateStore, probe};
 use serde_json::{Value, json};
@@ -215,28 +215,6 @@ impl Held {
 }
 
 /// Stores a ChatGPT sign-in that is good for another hour.
-fn sign_in_to_chatgpt(dirs: &Dirs) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let tokens = TokenSet {
-        access_token: "access-for-tests".into(),
-        refresh_token: "refresh-for-tests".into(),
-        scope: "openid offline_access chatgpt.tokens.use.direct".into(),
-        subject: "user-1".into(),
-        email: None,
-        expires_at: now.as_secs() + 3600,
-        earliest_refresh_at: None,
-        saved_at: now.as_secs(),
-    };
-    let record = AuthRecord {
-        format: String::new(),
-        host_id: Some("urn:uuid:00000000-0000-4000-8000-000000000000".into()),
-        client_id: Some("oaiapp_test".into()),
-        tokens: Some(tokens),
-    };
-    let store = AuthStore::new(dirs.chatgpt_auth_file());
-    store.save(&record).unwrap();
-}
-
 #[tokio::test]
 async fn a_plan_that_was_connected_long_ago_lists_the_models_of_now() {
     let (bench, claude) = Bench::with_the_plan_of_december().await;

@@ -14,6 +14,12 @@ function titleOf(chat) {
   return safe((its.startMissing && saved && nameOf(saved)) || its.activeThreadTitle || (saved ? nameOf(saved) : "New chat"));
 }
 
+/** What stands at the top of the page for the chat on the screen. */
+function nameAtTop() {
+  const name = titleOf(shown);
+  return name === "New chat" ? "Chat" : name;
+}
+
 /** What the agent of a chat does, as far as somebody has to know who looks at another one. */
 function doingOf(chat) {
   const { question: asks, active: works, stopping: stops, statusWords: [label] } = stateOf(chat);
@@ -88,6 +94,7 @@ function drawOpenChats() {
     listed.delete(key);
   }
   list.hidden = buttons.length === 0;
+  if (currentView === "session") say(ui["breadcrumb-view"], nameAtTop());
   drawChatLabel();
   keepChatsSoon();
   globalThis.RecodeDebugger?.changeChat();

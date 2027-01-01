@@ -300,6 +300,23 @@ fn the_hint_line_lists_the_keys() {
 }
 
 #[test]
+fn a_hint_that_does_not_fit_is_left_out_whole() {
+    let state = AppState::new(default_status(), Vec::new());
+    let words = [
+        "model", "copy", "mode", "commands", "file", "shell", "cancel",
+    ];
+    let hints = |width| row(&render(&state, width, 30), 29).trim_end().to_owned();
+    for width in 40..=100 {
+        let bottom = hints(width);
+        assert!(
+            words.iter().any(|word| bottom.ends_with(word)),
+            "{width}: {bottom}"
+        );
+    }
+    assert!(hints(100).ends_with("Ctrl-C cancel"));
+}
+
+#[test]
 fn a_narrow_terminal_keeps_the_prompt_and_drops_the_hints() {
     let state = AppState::new(default_status(), Vec::new());
     let text = buffer_text(&render(&state, 30, 10));

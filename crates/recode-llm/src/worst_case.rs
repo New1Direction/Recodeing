@@ -20,6 +20,9 @@
 //!   how long the results can be. So each use also counts as the model's whole context window, which
 //!   is far above what most searches read. A model that goes on asking after its last use reads once
 //!   more for every refusal, and that is not counted.
+//! - A look at the provider's clock, which persistent mode needs, counts as reading the conversation and the
+//!   whole reply once more. That a reminder of the time makes the model read anything again is not documented,
+//!   and not counted.
 //! - A server tool offered with no most uses, or to a model whose window is not known, gives the
 //!   request no worst case. Neither does one on a connection that does not send the most uses
 //!   ([`ModelCaps::ignores_search_cap`]).
@@ -45,6 +48,9 @@ pub const TOOL_PROMPT_TOKENS: u64 = 1_000;
 
 /// The cap on a reply of a run that has a limit and was given no other.
 pub const USUAL_OUTPUT: u32 = 8_192;
+
+/// The same in the persistent mode, where one reply can hold the thinking of hours: as much as its model can give.
+pub const LONGEST_OUTPUT: u32 = 128_000;
 
 /// The most input tokens `request` can count as: every byte of text a token, every image
 /// [`IMAGE_TOKEN_BOUND`], [`FRAMING_TOKENS`] for each system part and message, and
@@ -76,7 +82,9 @@ pub fn frame_token_bound(request: &ModelRequest) -> u64 {
 /// counted as a billed search. `None` when a tool has no limit.
 pub fn server_tool_uses_bound(tools: &[ServerTool]) -> Option<u64> {
     tools.iter().try_fold(0u64, |sum, tool| {
-        let (ServerTool::WebSearch { max_uses } | ServerTool::WebFetch { max_uses }) = tool;
+        let (ServerTool::WebSearch { max_uses }
+        | ServerTool::WebFetch { max_uses }
+        | ServerTool::Clock { max_uses }) = tool;
         Some(sum.saturating_add(u64::from((*max_uses)?)))
     })
 }
@@ -85,22 +93,31 @@ pub fn server_tool_uses_bound(tools: &[ServerTool]) -> Option<u64> {
 /// [`input_token_bound`] tokens priced as fresh input or as a cache write, whichever costs more,
 /// plus the longest reply at the output price: `request.max_output_tokens`, or the model's own
 /// maximum when the connection does not send that cap, plus the search fee and a whole context
-/// window of input for each use its server tools can make ([`server_tool_uses_bound`]). `None` when
-/// any of these is not known.
+/// window of input for each use its server tools can make ([`server_tool_uses_bound`]). When the
+/// clock is the only one, each look adds the request and its longest reply as input. `None` when any
+/// of these is not known.
 pub fn worst_case_cost_micro_usd(
     model: &str,
     caps: &ModelCaps,
     request: &ModelRequest,
 ) -> Option<u64> {
     let uses = server_tool_uses_bound(&request.server_tools)?;
-    let results = match uses {
+    let is_clock = |tool: &ServerTool| matches!(tool, ServerTool::Clock { .. });
+    // One limit holds for all of them together, so with a search among them each use may be one.
+    let searches = match request.server_tools.iter().all(is_clock) {
+        true => 0,
+        false => uses,
+    };
+    let once = input_token_bound(request);
+    let again = match uses {
         0 => 0,
         _ if caps.ignores_search_cap => return None,
-        uses => uses.saturating_mul(caps.context_window?),
+        _ if searches > 0 => caps.context_window?,
+        _ => once.saturating_add(u64::from(request.max_output_tokens)),
     };
-    let input = input_token_bound(request).saturating_add(results);
+    let input = once.saturating_add(uses.saturating_mul(again));
     let tokens = (input, request.max_output_tokens);
-    dearest(model, caps, tokens, uses, request.tempo)
+    dearest(model, caps, tokens, searches, request.tempo)
 }
 
 /// [`worst_case_cost_micro_usd`] of a request that nobody has put together yet: at most `input` tokens, a reply that is
@@ -324,6 +341,49 @@ mod tests {
         // With no most uses, the fees have no bound and neither has the request.
         assert_eq!(worst(vec![search(None)]), None);
         assert_eq!(worst(vec![search(Some(3)), fetch(None)]), None);
+    }
+
+    #[test]
+    fn a_look_at_the_clock_counts_as_reading_everything_once_more() {
+        use recode_core::ServerTool;
+
+        let caps = priced(PRICE);
+        let mut request = request(1_000, 3_000, 500);
+        let worst = |request: &ModelRequest, caps: &ModelCaps| {
+            worst_case_cost_micro_usd("no-such-model", caps, request)
+        };
+        let planned = |tokens| worst_case_of("no-such-model", &caps, tokens, 500, Tempo::Steady);
+        let clock = |uses| ServerTool::Clock { max_uses: uses };
+        request.server_tools = vec![clock(Some(2))];
+        let once = input_token_bound(&request);
+        assert_eq!(worst(&request, &caps), planned(once + 2 * (once + 500)));
+        request.server_tools = vec![clock(None)];
+        assert_eq!(
+            worst(&request, &caps),
+            None,
+            "it may look as often as it likes"
+        );
+
+        // One limit holds for both, so the look may be a search as well.
+        let window = ModelCaps {
+            context_window: Some(100_000),
+            ..priced(PRICE)
+        };
+        let search = |uses| ServerTool::WebSearch { max_uses: uses };
+        request.server_tools = vec![search(Some(3))];
+        let three_searches = worst(&request, &window);
+        request.server_tools = vec![search(Some(2)), clock(Some(1))];
+        assert_eq!(worst(&request, &window), three_searches);
+        let uncapped = ModelCaps {
+            ignores_search_cap: true,
+            ..window
+        };
+        request.server_tools = vec![clock(Some(1))];
+        assert_eq!(
+            worst(&request, &uncapped),
+            None,
+            "nobody tells it the limit"
+        );
     }
 
     #[test]

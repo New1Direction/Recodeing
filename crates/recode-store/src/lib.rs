@@ -108,7 +108,7 @@ pub use claims::{
     CeilingSpend, ClaimRefused, SettledClaim, SettledSpend, SpendClaim, SpendClaimId,
 };
 pub use compaction::{
-    CompactionSnapshot, CompactionSource, CompactionSourcePage, ContextRevision,
+    CompactionSnapshot, CompactionSource, CompactionSourcePage, ContextRevision, Keeping,
     MAX_COMPACTION_GUIDANCE_BYTES, MAX_COMPACTION_GUIDANCE_MESSAGES, MAX_COMPACTION_SUMMARY_BYTES,
 };
 pub use error::StoreError;

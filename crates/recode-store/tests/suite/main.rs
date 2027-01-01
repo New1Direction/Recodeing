@@ -11,6 +11,7 @@ mod compaction;
 mod durability;
 mod export;
 mod journal;
+mod keeping;
 mod markdown;
 mod messages;
 mod open;

@@ -15,6 +15,7 @@
 //! weaken the check or its tests; nothing enforces that. The time limit is checked between replies,
 //! so a turn can run past it by one reply and one check.
 
+use super::turn_so_far::Mark;
 use crate::check_run::{self, CheckRun};
 use crate::*;
 use std::time::Duration;
@@ -39,8 +40,6 @@ pub(crate) struct Rolling {
     undo_guard: Option<crate::turn_undo::TurnUndoGuard>,
     lock_violations: u8,
     started: Instant,
-    /// Where the current round's messages start.
-    round_start: usize,
     rounds: u32,
     /// The exit code and output of the last failed check.
     last_failure: Option<(Option<i32>, String)>,
@@ -114,11 +113,10 @@ fn undo_guard(rolling: &mut Option<Rolling>) -> Option<&mut crate::turn_undo::Tu
 }
 
 impl Agent {
-    /// Asks the second ear about what the turn changed since message `from`. `true` when it wants something changed:
+    /// Asks the second ear about what the turn changed. `true` when it wants something changed:
     /// the model was told, and the turn goes on. `reviewed` is set once it was asked, and it is asked once a turn.
     pub(super) async fn second_ear_objects(
         &mut self,
-        from: usize,
         reviewed: &mut bool,
         on_update: &mut impl FnMut(Update<'_>),
         cancel: &CancellationToken,
@@ -129,12 +127,13 @@ impl Agent {
         {
             return Ok(false);
         }
-        let receipt = recode_tape::receipt::extract_receipt(&self.messages[from..]);
+        let receipt = self.turn.began.receipt(&self.messages);
         if receipt.files_modified.is_empty() {
             return Ok(false);
         }
         *reviewed = true;
-        let turn_goal = crate::second_ear::turn_goal(&self.messages);
+        let said = self.turn.said.iter().chain(&self.messages);
+        let turn_goal = crate::second_ear::turn_goal(said);
         let Some((ear_model, changes_required, report)) = self
             .run_second_ear_review(&receipt.files_modified, &turn_goal, cancel)
             .await?
@@ -164,13 +163,12 @@ impl Agent {
     /// model once to run one. Returns whether it asked.
     pub(crate) async fn nudge_to_verify(
         &mut self,
-        turn_start_idx: usize,
         on_update: &mut impl FnMut(Update<'_>),
     ) -> Result<bool, AgentError> {
         if !self.verify_before_done || !matches!(self.profile, AgentProfile::Normal) {
             return Ok(false);
         }
-        let receipt = recode_tape::receipt::extract_receipt(&self.messages[turn_start_idx..]);
+        let receipt = self.turn.began.receipt(&self.messages);
         if receipt.files_modified.is_empty() || receipt.verified_pass {
             return Ok(false);
         }
@@ -272,7 +270,6 @@ impl Agent {
             undo_guard,
             lock_violations: 0,
             started: Instant::now(),
-            round_start: self.messages.len(),
             rounds: 0,
             last_failure: None,
             stalled: 0,
@@ -346,7 +343,7 @@ impl Agent {
             .with_kind(recode_core::MessageKind::Harness);
             self.append_message(&msg).await?;
             self.messages.push(msg);
-            run.round_start = self.messages.len();
+            self.turn.round = Mark::here(&self.messages);
             return Ok(true);
         }
         let Some(config) = run.config.clone() else {
@@ -393,10 +390,8 @@ impl Agent {
             )));
         }
         let output = clean_text(&output_tail(&check.output))?;
-        let from = run.round_start.min(self.messages.len());
-        let changed = !recode_tape::receipt::extract_receipt(&self.messages[from..])
-            .files_modified
-            .is_empty();
+        let done = self.turn.round.receipt(&self.messages);
+        let changed = !done.files_modified.is_empty();
         let failure = (check.exit_code, output);
         let same = run.last_failure.as_ref() == Some(&failure);
         run.stalled = if !changed && same {
@@ -428,7 +423,7 @@ impl Agent {
         let message = Message::user(text).with_kind(recode_core::MessageKind::Harness);
         self.append_message(&message).await?;
         self.messages.push(message);
-        run.round_start = self.messages.len();
+        self.turn.round = Mark::here(&self.messages);
         Ok(true)
     }
 }

@@ -6,7 +6,7 @@
 
 Open-source Rust coding agent for macOS and Linux. Its commands run in your operating system's sandbox with the network off, it can't push to your remote, and a spend ceiling you set holds back any request that would pass it. Use the Claude, ChatGPT or Gemini plan you already pay for, an API key, or a local model.
 
-[![Release v1.38.0](https://img.shields.io/badge/Release-v1.38.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.38.0)
+[![Release v1.39.0](https://img.shields.io/badge/Release-v1.39.0-10b981?style=flat-square)](https://github.com/New1Direction/Recodeing/releases/tag/v1.39.0)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue?style=flat-square)](LICENSE-MIT)
 
@@ -18,9 +18,9 @@ curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/instal
 brew install New1Direction/tap/recode
 ```
 
-<img src="docs/assets/terminal-ui.png" alt="Recodeing's terminal UI in the Studio Black theme: the request to fix an off-by-one, the model's reasoning, a file read, a one-line patch shown as a diff, cargo test passing inside the sandbox, and the reply." width="100%">
+<img src="docs/assets/readme-hero.webp" alt="A pier at night in the rain. Recodeing-chan, a small figure in a hood with cat ears, sits under a clear umbrella on top of a big screen. Behind them stands a lit phone booth with the name recodeing. The screen shows Recodeing's terminal: the request to add a retry limit to an upload queue, the files the agent read and edited, and its answer that all 5 tests pass." width="100%">
 
-<sub>The terminal UI (<code>recode</code>) fixing an off-by-one, with <code>cargo test</code> run inside the sandbox.</sub>
+<sub>Recodeing-chan keeps watch while you're away. The terminal is a real recording: the edits and the sandboxed <code>cargo test</code> ran, the model's words were scripted.</sub>
 
 [Leave it running](#leave-it-running) · [Install](#install) · [Models](#models-and-plans) · [Swarms](#swarms) · [Benchmarks](#benchmarks) · [Docs](#documentation) · [Website](https://new1direction.github.io/Recodeing/)
 
@@ -111,7 +111,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 
 | Setting | What it does |
 | --- | --- |
-| `RECODE_VERSION=v1.38.0` | Install an exact release tag instead of latest. |
+| `RECODE_VERSION=v1.39.0` | Install an exact release tag instead of latest. |
 | `RECODE_INSTALL_DIR=~/bin` | Install `recode` into a custom directory. |
 | `RECODE_NO_MODIFY_PATH=1` | Do not edit shell startup files. |
 | `RECODE_NO_APP=1` | On macOS, install only the `recode` CLI binary. |
@@ -121,7 +121,7 @@ Pass environment variables before `sh` (for example `curl -fsSL … | RECODE_NO_
 Build the extension from a checkout and install it:
 
 ```sh
-python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.38.0.vsix
+python3 scripts/package_vscode.py && code --install-extension integrations/vscode/dist/recodeing-1.39.0.vsix
 ```
 
 ### Local models (Ollama / LM Studio)
@@ -161,15 +161,26 @@ Build the macOS app bundle with `scripts/build-macos-app.sh` ([guide](docs/DASHB
 | **Cloud API Keys** | `anthropic`, `gemini`, `openai`, `openrouter`, `deepseek` | `recode setup` or **Models** (`0600` local lockbox / env vars) | [TRY_IT.md](docs/TRY_IT.md) |
 | **Local Servers** | `local` | Ollama (`:11434`), LM Studio (`:1234`), or `RECODE_LOCAL_CHAT_URL` (`>=32k` context) | [TRY_IT.md](docs/TRY_IT.md#a-local-model) |
 
-## Two models at once (Opus 5.5 + Gemini 4 Neon)
+### One task for up to a day (GPT-6.3 Astra)
 
-![Diagram showing Opus 5.5 + Gemini 4 Neon picked in the composer, Lead and Partner working through the Recodeing sandbox and gate, the Plan-to-Execute handoff, and the Second Ear diff review.](docs/assets/sota-orchestration.svg)
+```sh
+recode --full-auto --provider openai --model gpt-6.3-astra --effort persistent --max-cost 20 \
+  -p "Move the billing code to the new API and make every test pass."
+```
+
+In its persistent mode, GPT-6.3 Astra decides itself how long it works on your task, up to 24 hours. It needs an OpenAI API key; in the app it is **Persistent** in the effort menu.
+
+**Limits:** OpenAI refuses this mode with a ChatGPT plan, so choose another effort there. It can cost much more than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
+
+## Two models at once (Opus 5.6 + Gemini 4 Neon)
+
+![Diagram showing Opus 5.6 + Gemini 4 Neon picked in the composer, Lead and Partner working through the Recodeing sandbox and gate, the Plan-to-Execute handoff, and the Second Ear diff review.](docs/assets/sota-orchestration.svg)
 
 Pair two frontier providers so one leads, the partner assists or takes over on failure, and **`Second Ear`** audits the git diff before the turn completes:
 
 ```sh
-recode --pair opus+neon          # Claude Opus 5.5 leads + Gemini 4 Neon Second Ear
-recode open --pair neon+opus     # Desktop app with Gemini 4 Neon leading + Opus 5.5 Second Ear
+recode --pair opus+neon          # Claude Opus 5.6 leads + Gemini 4 Neon Second Ear
+recode open --pair neon+opus     # Desktop app with Gemini 4 Neon leading + Opus 5.6 Second Ear
 ```
 
 ## Swarms
@@ -225,7 +236,7 @@ See the [workspace guide](docs/IMORB.md), [skills reference](docs/REFERENCE.md#s
 
 | Command | What it does |
 | --- | --- |
-| `/pair [opus+neon\|neon+opus]` · `/sota` | Activate **Opus 5.5 + Gemini 4 Neon** (or reverse) with Helpers, Escalation & `Second Ear` (`/pair` also works in TUI) |
+| `/pair [opus+neon\|neon+opus]` · `/sota` | Activate **Opus 5.6 + Gemini 4 Neon** (or reverse) with Helpers, Escalation & `Second Ear` (`/pair` also works in TUI) |
 | `/catch-up` | Recover the project's verified state (git, tests, swarms) and the next move |
 | `/swarm [goal]` | Open **Swarms** side-by-side or launch a cross-provider multi-agent Swarm |
 | `/split [target\|off\|swap]` | Split the window side-by-side (`files`, `field`, `rl`, `cli`, `sandbox`, `swarms` or `sessions`) |
@@ -268,7 +279,7 @@ recode bench --provider anthropic --model claude-sonnet-5-5 --suite all --unplug
 
 ## Also in this repository
 
-Recodeing **`v1.38.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
+Recodeing **`v1.39.0`** also carries newer features built on the same agent: an app builder with a live preview (App Studio), remote agents (an agent on another machine for each task), Walk Away runs, phone pairing and shared rooms. The guide is [STUDIO_AND_CLOUD.md](docs/STUDIO_AND_CLOUD.md).
 
 [**Recodeing Solo**](docs/SOLO.md) (`solo/`) is a second agent in one small native C++20 program, built from source. It is new and has been tested only against a scripted model.
 
@@ -294,9 +305,9 @@ Browse the [documentation site](https://new1direction.github.io/Recodeing/docs/)
 
 | Category | Guides |
 | --- | --- |
-| **Start here** | [Quickstart](docs/TRY_IT.md) · [Live Walk-Away proof](docs/WALKAWAY_PROOF.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.38.0)](CHANGELOG.md) |
+| **Start here** | [Quickstart](docs/TRY_IT.md) · [Live Walk-Away proof](docs/WALKAWAY_PROOF.md) · [Use a Claude plan](docs/CLAUDE_AGENT.md) · [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) · [Use a Gemini plan](docs/GEMINI_AGENT.md) · [Recodeing, explained](docs/EXPLAINED.md) · [FAQ](docs/FAQ.md) · [Changelog (v1.39.0)](CHANGELOG.md) |
 | **Safety and reference** | [Safety and boundaries](docs/SAFETY.md) · [What a taken-over model can do](docs/SAFETY_SUITE.md) · [Decision kernel](docs/KERNEL.md) · [CLI reference](docs/REFERENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Tool contracts](docs/TOOLS.md) · [Unplugged mode](docs/UNPLUGGED.md) · [Memory and Trace Vault](docs/MEMORY_AND_VAULT.md) |
-| **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Thread Debugger](docs/DEBUGGER.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
+| **Working with it** | [Built-in skills](docs/RIFFS.md) · [Swarm guide](docs/SWARM_GUIDE.md) · [Team limits and proof PRs](docs/TEAM_AND_PROOF.md) · [Background Bots](docs/BOTS.md) · [MCP guide](docs/MCP_GUIDE.md) · [ACP editors (Zed and T3 Code)](docs/ACP.md) · [Mac app and dashboard](docs/DASHBOARD.md) · [Thread Debugger](docs/DEBUGGER.md) · [Persistent mode](docs/PERSISTENT_MODE.md) · [Themes and mods](docs/THEMES_AND_MODS.md) |
 | **Benchmarks** | [`recode bench` method and limits](docs/BENCHMARKS.md) · [20 December comparison with Claude Code](RESULTS_2026-12-20.md) · [Built-in skills, with and without](RESULTS_RIFFS_2026-12-24.md) |
 | **Newer features** | [App Studio, remote agents and phone](docs/STUDIO_AND_CLOUD.md) · [Self-hosted cloud server](docs/CLOUD.md) · [Instant sandbox (Wasm Linux)](docs/SANDBOX.md) · [Offline demo and build from source](docs/GETTING_STARTED.md) · [Docs hub](docs/README.md) |
 

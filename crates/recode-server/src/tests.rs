@@ -136,6 +136,31 @@ pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
     }
 }
 
+/// As if the person had signed in with ChatGPT in this dashboard, for an hour.
+pub(crate) fn sign_in_to_chatgpt(dirs: &recode_core::paths::Dirs) {
+    use recode_llm::chatgpt::{AuthRecord, AuthStore, TokenSet};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let tokens = TokenSet {
+        access_token: "access-for-tests".into(),
+        refresh_token: "refresh-for-tests".into(),
+        scope: "openid offline_access chatgpt.tokens.use.direct".into(),
+        subject: "user-1".into(),
+        email: None,
+        expires_at: now.as_secs() + 3600,
+        earliest_refresh_at: None,
+        saved_at: now.as_secs(),
+    };
+    let record = AuthRecord {
+        format: String::new(),
+        host_id: Some("urn:uuid:00000000-0000-4000-8000-000000000000".into()),
+        client_id: Some("oaiapp_test".into()),
+        tokens: Some(tokens),
+    };
+    let store = AuthStore::new(dirs.chatgpt_auth_file());
+    store.save(&record).unwrap();
+}
+
 pub(crate) async fn spawn_test_server(
     state: Shared,
 ) -> (String, String, tokio::task::JoinHandle<()>) {

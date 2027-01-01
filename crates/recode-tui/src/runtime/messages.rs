@@ -26,7 +26,7 @@ pub(super) enum AgentMsg {
 impl AgentMsg {
     pub(super) fn of_update(update: Update<'_>) -> Option<AgentMsg> {
         match update {
-            Update::Notice(text) => Some(AgentMsg::Notice(text.to_owned())),
+            Update::Notice(text) | Update::Warning(text) => Some(AgentMsg::Notice(text.to_owned())),
             Update::Meter(line) => Some(AgentMsg::Meter(line.to_owned())),
             Update::HelperReport { id, tool, output } => Some(AgentMsg::HelperReport(
                 id.to_owned(),

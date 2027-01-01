@@ -25,6 +25,7 @@ impl Agent {
         cancel: &CancellationToken,
     ) -> Result<Option<(u64, u64)>, AgentError> {
         let (on_update, on_observation, on_progress, channels, mut steering) = callbacks;
+        let began = self.messages.len();
         self.begin_turn(prompt, on_update, on_observation).await?;
         let mut tools = self.offered_tools_for_turn(cancel).await?;
         let effects = run.cloned().unwrap_or_default();
@@ -36,18 +37,20 @@ impl Agent {
             cancel,
         };
         let max_requests = self.turn_request_limit();
+        let _awake = self.begin_persistent(on_update)?;
         self.turn_requests_started = 0;
         let mut warned_about_context = false;
         let mut last_context: Option<(u64, u64)> = None;
-        let mut turn_start_idx = self.messages.len();
         let mut verify_nudged = false;
         let mut second_ear_reviewed = false;
         let mut rolling = self.start_rolling(on_update).await?;
+        self.turn = super::TurnSoFar::begun(&self.messages, began);
         for index in 0..max_requests {
             if cancel.is_cancelled() {
                 return Err(interrupted());
             }
             self.wait_if_paused(cancel, on_update).await?;
+            self.check_time(index)?;
             let unplugged_prompt = self.unplugged_prompt();
             let mut request = self.step_request(index, unplugged_prompt.as_deref(), &tools)?;
             // Admitted once the request is whole, so its worst case counts everything it sends,
@@ -60,7 +63,7 @@ impl Agent {
                     let permit = self
                         .admit_request(&budget, &mut request, server_tools, journaled, on_update)
                         .await?;
-                    request.max_output_tokens = self.capped_output(permit.output());
+                    request.max_output_tokens = request.max_output_tokens.min(permit.output());
                     Some(permit)
                 }
                 None => {
@@ -109,11 +112,16 @@ impl Agent {
                 state.restore = None;
             }
             let mut completion = match reply {
-                Ok(completion) => completion,
+                Ok(completion) => {
+                    self.note_answer(on_update);
+                    completion
+                }
                 Err(error) => {
                     self.note_failed(call_id, &error, claim, cost).await?;
                     self.record(|recorder| recorder.request_failed(error.code(), cost));
-                    if self.edit_was_refused(&error, on_update).await? {
+                    if self.edit_was_refused(&error, on_update).await?
+                        || self.waited(&error, cost, on_update, cancel).await?
+                    {
                         continue;
                     }
                     return Err(error.into());
@@ -219,17 +227,12 @@ impl Agent {
                     {
                         continue;
                     }
-                    if !verify_nudged && self.nudge_to_verify(turn_start_idx, on_update).await? {
+                    if !verify_nudged && self.nudge_to_verify(on_update).await? {
                         verify_nudged = true;
                         continue;
                     }
                     if self
-                        .second_ear_objects(
-                            turn_start_idx,
-                            &mut second_ear_reviewed,
-                            on_update,
-                            cancel,
-                        )
+                        .second_ear_objects(&mut second_ear_reviewed, on_update, cancel)
                         .await?
                     {
                         continue;
@@ -266,7 +269,6 @@ impl Agent {
                         .take_results(results, index + 1, question_closed, on_update)
                         .await?
                     {
-                        turn_start_idx = turn_start_idx.min(self.messages.len());
                         // The last observed size is from before the edit; the next reply
                         // measures the edited context.
                         last_context = None;
@@ -293,7 +295,7 @@ impl Agent {
                     }
                     self.compact_if_due(
                         &mut last_context,
-                        result_bytes,
+                        (result_bytes, run),
                         on_update,
                         on_observation,
                         cancel,

@@ -17,6 +17,7 @@ pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod bench;
 pub mod budget;
+mod chapter;
 mod check_run;
 mod checked_history;
 mod checklist;
@@ -197,6 +198,8 @@ pub enum Update<'a> {
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
+    /// A notice that the person has to see: the agent stands still until something changes.
+    Warning(&'a str),
     /// The text streamed since the last finished message is not part of the reply: the provider
     /// declined it and another model answers (`agent::refusal`), or the reply starts over.
     /// Collected text drops it.
@@ -380,6 +383,8 @@ pub struct Agent {
     recorder: Option<recorder::Recorder>,
     /// What to tell the person about a conversation whose last turn a crash cut off.
     reopened_notice: Option<String>,
+    turn: agent::TurnSoFar,
+    persistent: agent::Persistent,
     /// What hooks said about calls that have no result yet, by call id.
     call_notes: std::sync::Mutex<HashMap<String, agent::CallNotes>>,
     /// The person's limits for a turn.

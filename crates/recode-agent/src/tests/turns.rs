@@ -720,7 +720,7 @@ async fn cliff_aware_mid_turn_compaction_triggers_before_long_prompt_surcharge()
     let mut mid_turn_bounced = false;
     agent
         .turn("inspect", |u| {
-            if matches!(u, Update::Notice(msg) if msg.contains("Mid-turn automatic context compaction"))
+            if matches!(u, Update::Notice(msg) if msg.contains("The turn goes on with the summary."))
             {
                 mid_turn_bounced = true;
             }

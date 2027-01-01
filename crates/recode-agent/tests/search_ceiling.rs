@@ -92,7 +92,9 @@ async fn turn(place: &mut Place) -> (Result<(), String>, Vec<String>) {
 fn searches(provider: &MockProvider, request: usize) -> Option<Option<u32>> {
     let request = &provider.requests()[request];
     request.server_tools.first().map(|tool| match tool {
-        ServerTool::WebSearch { max_uses } | ServerTool::WebFetch { max_uses } => *max_uses,
+        ServerTool::WebSearch { max_uses }
+        | ServerTool::WebFetch { max_uses }
+        | ServerTool::Clock { max_uses } => *max_uses,
     })
 }
 

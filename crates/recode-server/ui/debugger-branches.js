@@ -99,7 +99,7 @@
     const of = (say) => (totals ? say(totals) : none);
     return [
       ["Model", ...asInChat(model && Words.modelOf(model))],
-      ["Effort", ...asInChat(effort && (Words.EFFORTS[effort] ?? effort))],
+      ["Effort", ...asInChat(effort && Words.effortOf(effort))],
       ["Tools", ...asInChat(without.length ? `Without ${without.join(", ")}` : null)],
       ["Changed", ...(files ? [`${Words.many(files.changed, "file")}${files.changed ? `, +${files.added} −${files.removed}` : ""}`, false] : none)],
       ["Time", ...(time === null ? none : [`${Time.duration(time)}${branch.ended_ms === null ? " so far" : ""}`, false])],

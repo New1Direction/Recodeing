@@ -28,7 +28,7 @@ mod sandbox;
 mod start;
 mod turn;
 use helpers::{
-    apply_model_switch, apply_until_spec, apply_web_teleport, handle_bridge_envelope,
+    apply_effort, apply_model_switch, apply_until_spec, apply_web_teleport, handle_bridge_envelope,
     open_resume_picker, resume_saved_take, run_inline_shell,
 };
 use input::Input;
@@ -204,8 +204,7 @@ async fn act(
             refresh_riffs(agent, state).await;
         }
         UiAction::SetEffort(effort) => {
-            agent.set_effort(effort);
-            state.apply_effort(effort);
+            apply_effort(agent, state, effort);
         }
         UiAction::SetAccess(level) => config.access.apply(agent, state, &level),
         UiAction::SetUntil(spec) => apply_until_spec(agent, state, spec),

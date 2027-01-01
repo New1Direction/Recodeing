@@ -196,7 +196,7 @@ async fn warns_once_when_observed_input_is_near_a_known_context_limit() {
     assert_eq!(notices.len(), 1);
     assert!(notices[0].contains("at least 95"));
     assert!(notices[0].contains("100"));
-    assert!(notices[0].contains("compaction"));
+    assert!(notices[0].contains("bounce.enabled"));
     assert!(notices[0].contains("not saved"));
 }
 

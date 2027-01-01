@@ -29,7 +29,10 @@ pub(crate) const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
         "Copy latest code block or reply (/copy [code|reply], Ctrl-Y)",
     ),
     ("/resume", "Pick or resume a saved project conversation"),
-    ("/effort", "Pick or set reasoning effort (auto|low..max)"),
+    (
+        "/effort",
+        "Pick or set reasoning effort (auto|low..max|persistent)",
+    ),
     (
         "/access",
         "What the agent may do without asking (ask | project | full | network on|off)",
@@ -86,6 +89,10 @@ const EFFORT_CHOICES: &[(Option<Effort>, &str)] = &[
         "xhigh — thorough architectural reasoning",
     ),
     (Some(Effort::Max), "max — maximum reasoning budget"),
+    (
+        Some(Effort::Persistent),
+        "persistent — works for up to 24 hours (GPT-6.3 Astra)",
+    ),
 ];
 
 pub(crate) fn effort_label(effort: Option<Effort>) -> &'static str {
@@ -98,6 +105,7 @@ pub(crate) fn effort_label(effort: Option<Effort>) -> &'static str {
         Some(Effort::High) => "high",
         Some(Effort::Xhigh) => "xhigh",
         Some(Effort::Max) => "max",
+        Some(Effort::Persistent) => "persistent",
     }
 }
 
@@ -111,8 +119,9 @@ fn parse_effort_arg(raw: &str) -> Result<Option<Effort>, String> {
         "high" => Ok(Some(Effort::High)),
         "xhigh" | "extra-high" | "extra_high" => Ok(Some(Effort::Xhigh)),
         "max" => Ok(Some(Effort::Max)),
+        "persistent" => Ok(Some(Effort::Persistent)),
         other => Err(format!(
-            "Unknown effort `{other}` — choose auto, none, minimal, low, medium, high, xhigh, or max."
+            "Unknown effort `{other}` — choose auto, none, minimal, low, medium, high, xhigh, max, or persistent."
         )),
     }
 }
@@ -680,9 +689,10 @@ impl AppState {
                     "Reasoning effort (active: {})",
                     effort_label(self.current_effort)
                 ),
-                detail: Some(
-                    "Use Up/Down (or 1-6) and Enter to apply, or Esc to cancel.".to_owned(),
-                ),
+                detail: Some(format!(
+                    "Use Up/Down (or 1-{}) and Enter to apply, or Esc to cancel.",
+                    EFFORT_CHOICES.len()
+                )),
                 options,
                 allow_other: false,
             },

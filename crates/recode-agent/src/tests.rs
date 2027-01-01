@@ -2,5 +2,6 @@
 
 mod keep_rolling;
 mod on_refusal;
+mod persistent;
 mod tools;
 mod turns;

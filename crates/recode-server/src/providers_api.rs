@@ -17,6 +17,7 @@
 
 use crate::model_lists_api::{self, ListStatus};
 use crate::project_switch::RoutingSelectionState;
+use crate::session::choices::bad_request;
 use crate::state_reply::not_kept;
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{
@@ -400,7 +401,7 @@ pub(crate) async fn get_providers(
 pub(crate) async fn providers_response(
     state: &Arc<Shared>,
     headers: &HeaderMap,
-    notice: Option<(&str, String)>,
+    notices: impl IntoIterator<Item = (&'static str, String)>,
 ) -> Response {
     let asks = state.model_lists.now();
     let project = state.current_project();
@@ -476,7 +477,7 @@ pub(crate) async fn providers_response(
     if let Some(message) = chatgpt_models_error {
         body["chatgpt_models_error"] = json!(message);
     }
-    if let Some((name, message)) = notice {
+    for (name, message) in notices {
         body[name] = json!(message);
     }
     json_response(state, StatusCode::OK, body)
@@ -807,43 +808,23 @@ pub(crate) async fn set_orchestrator_models(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     if body.len() > MAX_BODY_BYTES {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body too large." }),
-        );
+        return bad_request(&state, "Request body too large.");
     }
     let Ok(text) = std::str::from_utf8(&body) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
-        );
+        return bad_request(&state, "Request body must be UTF-8 JSON.");
     };
     let Ok(val) = recode_line::parse_unique_json(text) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
-        );
+        return bad_request(&state, "Malformed JSON request.");
     };
     let Ok(req) = serde_json::from_value::<OrchestratorModelsRequest>(val) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Invalid model routing payload." }),
-        );
+        return bad_request(&state, "Invalid model routing payload.");
     };
 
     let lead_provider = match req.provider.as_deref() {
         Some(raw) => match valid_provider(raw) {
             Some(p) => Some(p.to_string()),
             None => {
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "bad_request", "message": "Unsupported lead provider." }),
-                );
+                return bad_request(&state, "Unsupported lead provider.");
             }
         },
         None => None,
@@ -852,11 +833,7 @@ pub(crate) async fn set_orchestrator_models(
         Some(raw) => match valid_model_id(raw) {
             Some(m) => Some(m),
             None => {
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "bad_request", "message": "Invalid lead model identifier." }),
-                );
+                return bad_request(&state, "Invalid lead model identifier.");
             }
         },
         None => None,
@@ -874,18 +851,10 @@ pub(crate) async fn set_orchestrator_models(
     ) {
         (Some(sp), Some(sm)) => {
             let Some(valid_sp) = valid_provider(sp) else {
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "bad_request", "message": "Unsupported sub-agent provider." }),
-                );
+                return bad_request(&state, "Unsupported sub-agent provider.");
             };
             let Some(valid_sm) = valid_model_id(sm) else {
-                return json_response(
-                    &state,
-                    StatusCode::BAD_REQUEST,
-                    json!({ "error": "bad_request", "message": "Invalid sub-agent model identifier." }),
-                );
+                return bad_request(&state, "Invalid sub-agent model identifier.");
             };
             (Some(valid_sp.to_string()), Some(valid_sm))
         }
@@ -921,13 +890,18 @@ pub(crate) async fn set_orchestrator_models(
         guard.choose_helper((sub_provider.clone(), sub_model.clone()));
     }
 
-    if let Some(chat) = chat
-        && let Err(msg) = chat
-            .switch_orchestrator_models(&state, lead_provider, lead_model, sub_provider, sub_model)
-            .await
-    {
-        return crate::session::chats::chat_failed(&state, "routing_failed", msg);
+    let mut effort_changed = None;
+    if let Some(chat) = chat {
+        let helper = Some((sub_provider, sub_model));
+        let switching = chat.switch_models(&state, lead_provider, lead_model, helper);
+        match switching.await {
+            Ok(switched) => effort_changed = switched.effort_changed,
+            Err(msg) => {
+                return crate::session::chats::chat_failed(&state, "routing_failed", msg);
+            }
+        }
     }
-
-    providers_response(&state, &headers, not_saved).await
+    let effort_changed = effort_changed.map(|words| ("effort_changed", words));
+    let notices = not_saved.into_iter().chain(effort_changed);
+    providers_response(&state, &headers, notices).await
 }

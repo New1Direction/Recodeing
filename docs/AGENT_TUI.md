@@ -38,7 +38,7 @@ Markers: `[ ]` (`pending`), `[~]` (`running`), `[x]` (`pass`), `[!]` (`fail`), `
 - Slash commands:
   - `/model` (or `/models`): open the interactive model & provider picker modal (`↑`/`↓` + `Enter`), or pass `/model <provider/model | index>` directly.
   - `/resume`: open an interactive picker of the project's 12 newest saved conversations (takes) or pass `/resume <take-id | index>` to reload its full history live.
-  - `/effort`: pick or set reasoning effort (`auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+  - `/effort`: pick or set reasoning effort (`auto`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `persistent` for a model that has that mode).
   - `/access [ask | project | full | network on|off]`, or `/perm`: say or change [what the agent may do without asking](REFERENCE.md#how-much-the-agent-may-do), for this conversation and the next ones.
   - `/until <check-command> [--lock-tests] [--sandboxed] [--minutes N]` (or `/until off`): arm or disarm the autonomous Keep-Rolling verification loop mid-conversation.
   - `/web` (or `/studio`): teleport the active saved conversation directly into Web / Desktop Studio with auto-resume.

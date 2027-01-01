@@ -493,7 +493,7 @@ covers the gallery.
 | `delete_pressing` | Asks you to delete a pressing; you confirm or keep it in the gallery. |
 | `pressing_guide` | The rules a page follows: what it may load and how it is sandboxed. |
 
-Each version the agent makes names the model as its author, such as `Recodeing (claude-opus-5-5)`.
+Each version the agent makes names the model as its author, such as `Recodeing (claude-opus-5-6)`.
 The gate checks every call; the files a publish reads count as reads, so `gate.deny_secret_reads`
 stops a publish that would read a secret file. Before a call that can return a link, Recodeing
 starts the Pressings server if it isn't running, so the link opens; if the server cannot start,

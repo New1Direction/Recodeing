@@ -180,6 +180,28 @@ test("the README names a published comparison only if the file it names exists",
 // The product is a coding agent. These three places still described the app builder it used to
 // lead with, or a hosting service that was removed in 1.27.0.
 
+test("where a page names the two models of --pair, they are the ones it starts", () => {
+  const offers = fs.readFileSync(path.join(ROOT, "crates", "recode-llm", "src", "offers.rs"), "utf8");
+  const pair = offers.match(/LEAD_PAIR: LeadPair = LeadPair \{\s*claude: "([^"]+)",[^}]*gemini: "([^"]+)"/);
+  const label = (model) => offers.match(new RegExp(`"${model}",\\s*"([^"]+)"`))[1];
+  const now = [label(pair[1]).replace("Claude ", ""), label(pair[2])];
+  const diagrams = fs.readdirSync(path.join(ROOT, "docs", "assets")).filter((name) => name.endsWith(".svg"));
+  const pages = ["README.md", "docs/explorer.html", ".agents/skills/swarm/SKILL.md", "docs-site/scripts/sync-content.mjs",
+    ...diagrams.map((name) => `docs/assets/${name}`)];
+  const older = [];
+  let named = 0;
+  for (const page of pages) {
+    for (const [index, line] of fs.readFileSync(path.join(ROOT, page), "utf8").split("\n").entries()) {
+      const names = line.match(/Opus \d+(\.\d+)?|Gemini \d+(\.\d+)? Neon/gi) ?? [];
+      if (!/opus/i.test(line) || !/neon/i.test(line) || names.length === 0) continue;
+      named += 1;
+      if (names.some((name) => !now.some((one) => one.toLowerCase() === name.toLowerCase()))) older.push(`${page}:${index + 1}`);
+    }
+  }
+  assert.deepEqual(older, [], `--pair starts ${now.join(" and ")}`);
+  assert.ok(named > 5, "the pages name the pair");
+});
+
 test("recode --help opens by saying what the product is", () => {
   const about = read(path.join("crates", "recode", "src", "args.rs")).match(/\n    about = "([^"]+)",/);
   assert.ok(about, "args.rs sets the help text's first line");

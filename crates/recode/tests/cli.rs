@@ -1380,7 +1380,7 @@ fn terminal_shows_a_known_near_limit_context_warning() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("at least 95 input tokens"));
-    assert!(stderr.contains("compaction is not yet available"));
+    assert!(stderr.contains("Nothing shortens the conversation by itself"));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "Done.");
 }
 

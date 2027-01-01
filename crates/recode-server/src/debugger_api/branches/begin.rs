@@ -367,7 +367,7 @@ impl WantedBranch {
         let effort = self.effort.as_deref().map(Effort::parse);
         if effort.is_some_and(|effort| effort.is_none()) {
             return Err(Refusal::bad(
-                "`effort` is none, minimal, low, medium, high, xhigh or max.",
+                "`effort` is none, minimal, low, medium, high, xhigh, max or persistent.",
             ));
         }
         let is_plain = |name: &String| {

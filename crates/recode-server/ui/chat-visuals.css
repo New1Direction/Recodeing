@@ -363,6 +363,12 @@
   display: none;
 }
 
+/* A warning has its sign beside it, and starts where a reply does. */
+:root:not([data-mat-compact="on"]) #timeline > .entry.warning {
+  display: grid;
+  padding: 8px 16px;
+}
+
 /* Which chat gets what is typed below. */
 .composer-chat {
   margin: 0 2px 6px;

@@ -493,15 +493,23 @@ pub(crate) fn draw_prompt(
     }
 }
 
-/// The keys worth knowing, under the prompt.
+/// The keys worth knowing, under the prompt: as many as fit whole.
 pub(crate) fn draw_hints(frame: &mut Frame<'_>, area: Rect, p: &Palette) {
     if area.width == 0 || area.height == 0 {
         return;
     }
+    const BETWEEN: &str = " │ ";
     let mut spans = vec![Span::raw(" ")];
+    let mut room = usize::from(area.width).saturating_sub(1);
     for (idx, (key, word)) in HINTS.iter().enumerate() {
+        let before = if idx > 0 { BETWEEN.width() } else { 0 };
+        let needed = before + key.width() + 1 + word.width();
+        if needed > room {
+            break;
+        }
+        room -= needed;
         if idx > 0 {
-            spans.push(Span::styled(" │ ", Style::default().fg(p.border)));
+            spans.push(Span::styled(BETWEEN, Style::default().fg(p.border)));
         }
         spans.push(Span::styled(
             *key,

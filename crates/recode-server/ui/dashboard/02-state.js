@@ -245,6 +245,8 @@ function showNotice(level, text) {
   }
   if (level === "warn" || level === "error") {
     entry("warning", "Session", level === "error" ? "error" : "warning", text);
+    if (/\bThe agent waits\b/.test(text)) streaming.waits = true;
+    syncTypingIndicator();
     return;
   }
   const row = entry("tool", "Session", level || "info", text);
@@ -403,7 +405,7 @@ let timelineFollowing = true;
 
 /* Typing indicator: one row kept at the end of the thread while the agent works. Its label
    says what the agent is doing (thinking, then writing) so a busy turn never looks idle. */
-const TYPING_LABELS = { thinking: "Thinking", writing: "Writing" };
+const TYPING_LABELS = { thinking: "Thinking", writing: "Writing", waiting: "Waiting" };
 let typingIndicator = null;
 
 /** @returns {HTMLElement | null} the indicator row when it is in the thread */
@@ -441,7 +443,7 @@ function syncTypingIndicator() {
     ? "Connecting again"
     : stopping
       ? "Stopping"
-      : writing ? TYPING_LABELS.writing : TYPING_LABELS.thinking;
+      : TYPING_LABELS[streaming.waits ? "waiting" : writing ? "writing" : "thinking"];
   const labelEl = typingIndicator.querySelector(".typing-label");
   if (labelEl.textContent !== label) labelEl.textContent = label;
   typingIndicator.classList.toggle("is-writing", writing && connected && !stopping);
@@ -503,8 +505,9 @@ function followThread(thread) {
   };
 }
 
+/** `waits`: the agent said that it waits for the model, which has not answered since. */
 const nothingStreaming = () => ({
-  thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
+  waits: false, thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
   textEl: null, textBody: null, textContent: "", dirtyText: false, rafId: 0,
 });
 let streaming = nothingStreaming();
@@ -675,7 +678,7 @@ function resetStreaming() {
   }
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
   streaming = {
-    thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
+    waits: false, thinkingEl: null, thinkingBody: null, thinkingText: "", dirtyThinking: false,
     textEl: null, textBody: null, textContent: "", dirtyText: false, rafId: 0,
   };
 }

@@ -5,9 +5,10 @@ use crate::flags::OutputFormatArg;
 use anyhow::Result;
 use recode_agent::Agent;
 use recode_agent::budget::{BudgetError, CostReservation, RunBudget, RunLimits, RunUsage};
+use recode_core::Effort;
 use recode_core::config::Settings;
 use recode_core::dollars::{Digits, dollars};
-use recode_llm::worst_case::USUAL_OUTPUT;
+use recode_llm::worst_case::{LONGEST_OUTPUT, USUAL_OUTPUT};
 use std::sync::Arc;
 
 /// The budget of a conversation.
@@ -53,13 +54,21 @@ pub(crate) fn budget(
     if !is_measured && !is_limited(args) && spend_limit.is_none() {
         return Ok(None);
     }
+    let unchosen = match args.effort {
+        Some(Effort::Persistent) => LONGEST_OUTPUT,
+        _ => USUAL_OUTPUT,
+    };
     let limits = RunLimits {
         max_requests: args.max_requests.unwrap_or(u32::MAX),
-        output_per_request: args.output_per_request.unwrap_or(USUAL_OUTPUT),
+        output_per_request: args.output_per_request.unwrap_or(unchosen),
         max_requested_output: args.max_requested_output,
     };
     let budget = RunBudget::with_cost_reservation(limits, cost_reservation(args))?
         .with_spend_limit(spend_limit)?;
+    let budget = match args.output_per_request {
+        Some(_) => budget,
+        None => budget.with_usual_output(USUAL_OUTPUT),
+    };
     Ok(Some(Arc::new(budget)))
 }
 

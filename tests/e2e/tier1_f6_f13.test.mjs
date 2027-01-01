@@ -1209,28 +1209,17 @@ describe('F10: Automatic Context Compaction', () => {
     assert.equal(server.requests.length, 1, 'Compaction asks no model');
   });
 
-  test('F10.3: turn after auto-compaction receives compacted summary instead of compacted old messages', async (t) => {
-    let turnCount = 0;
-    const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
-      t,
-      'f10-3',
-      () => {
-        turnCount += 1;
-        if (turnCount === 1) {
-          return {
-            text: 'OLD_REPLY_103',
-            usage: { input_tokens: 650_000, output_tokens: 40 },
-            finalUsage: { output_tokens: 40 },
-          };
-        }
-        return { text: 'POST_COMPACT_REPLY_103', usage: { input_tokens: 150, output_tokens: 10 } };
-      },
-    );
-
-    writeSettings(sandbox, {
-      user: { bounce: { enabled: true, threshold_percent: 50 } },
-    });
-
+  test('F10.3: turn after auto-compaction receives the summary and the last answer word for word, and no older message', async (t) => {
+    // Longer than what the card quotes of an answer, so that only the whole one can match.
+    const lastAnswer = `LAST_REPLY_103 ${'The third point is the one to go on with. '.repeat(20)}END_OF_LAST_REPLY_103`;
+    const replies = [
+      { text: 'OLDER_REPLY_103', usage: { input_tokens: 150, output_tokens: 10 } },
+      { text: lastAnswer, usage: { input_tokens: 650_000, output_tokens: 40 }, finalUsage: { output_tokens: 40 } },
+      { text: 'POST_COMPACT_REPLY_103', usage: { input_tokens: 150, output_tokens: 10 } },
+    ];
+    const made = await createAnthropicSandbox(t, 'f10-3', () => replies[made.server.requests.length - 1]);
+    const { recodeBin, sandbox, server, addCleanup } = made;
+    writeSettings(sandbox, { user: { bounce: { enabled: true, threshold_percent: 50 } } });
     const client = spawnLineClient(
       recodeBin,
       ['--no-save', '--stream-json', '--live-input', '--provider', 'anthropic'],
@@ -1239,28 +1228,31 @@ describe('F10: Automatic Context Compaction', () => {
     addCleanup(() => client.close());
 
     client.sendUser('UNIQUE_OLD_USER_TURN_103');
-    await client.waitForInit(10_000);
+    const firstIdle = await client.waitForIdle(20_000);
+    client.sendUser('SECOND_OLD_USER_TURN_103');
     await client.waitForSubtype('bounce', 15_000);
-    await client.waitForIdle(10_000);
-
-    client.sendUser('FRESH_TURN_2_103');
+    await client.waitForIdle({ timeoutMs: 10_000, fromIndex: firstIdle.index + 1 });
+    client.sendUser('FRESH_TURN_3_103');
     client.sendShutdownAfterTurn();
     const result = await client.waitForResult(15_000);
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
-    assert.equal(server.requests.length, 2, 'Compaction asks no model');
-    const lastMessages = server.requests[1].body.messages;
-    const lastReqText = JSON.stringify(lastMessages);
+    assert.equal(server.requests.length, 3, 'Compaction asks no model');
+    const textsOf = (m) => (typeof m.content === 'string' ? [m.content] : m.content.map((b) => b.text || ''));
+    const answersIn = (request) => request.body.messages.filter((m) => m.role === 'assistant').flatMap(textsOf);
+    assert.deepEqual(answersIn(server.requests[1]), ['OLDER_REPLY_103'], 'It was there before the compaction');
+    const lastReqText = JSON.stringify(server.requests[2].body.messages);
     assert.match(lastReqText, COMPACTED_CONTEXT);
-    assert.match(lastReqText, /FRESH_TURN_2_103/);
-    // The card quotes the old prompt; the old messages themselves are gone.
-    assert.match(lastReqText, /Verbatim User Prompts[^"]*UNIQUE_OLD_USER_TURN_103/);
-    assert.equal(lastMessages.some((m) => m.role === 'assistant'), false);
-    const plainTexts = lastMessages.flatMap((m) =>
-      typeof m.content === 'string' ? [m.content] : m.content.map((b) => b.text || ''),
-    );
-    assert.equal(plainTexts.includes('UNIQUE_OLD_USER_TURN_103'), false);
+    assert.match(lastReqText, /FRESH_TURN_3_103/);
+    // The card quotes the old prompts; the old messages themselves are gone.
+    assert.match(lastReqText, /Verbatim User Prompts[^"]*UNIQUE_OLD_USER_TURN_103[^"]*SECOND_OLD_USER_TURN_103/);
+    const plainTexts = server.requests[2].body.messages.flatMap(textsOf);
+    for (const old of ['UNIQUE_OLD_USER_TURN_103', 'SECOND_OLD_USER_TURN_103', 'OLDER_REPLY_103']) {
+      assert.equal(plainTexts.includes(old), false, old);
+    }
+    // What the next message may be about stays as it was written: the last answer, and nothing else of the agent.
+    assert.deepEqual(answersIn(server.requests[2]), [lastAnswer]);
   });
 
   test('F10.4: recode.db retains append-only history, BouncePoint, and BounceSummary across auto-compaction', async (t) => {

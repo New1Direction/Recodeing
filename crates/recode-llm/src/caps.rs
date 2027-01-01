@@ -348,6 +348,11 @@ pub fn lookup_vendor(vendor: Vendor, model: &str) -> Option<&'static ModelInfo> 
     lookup(model).filter(|info| info.vendor == vendor)
 }
 
+/// For a person who asks for the persistent mode where it is not. A ChatGPT plan refuses OpenAI's clock ("Unsupported
+/// tool type: clock"), and the mode does not go without it ("Include a hosted clock"): tried on 2027-01-01.
+pub const PERSISTENT_IS_AT: &str =
+    "GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+
 /// Caps for `model` as of now. Empty caps for a model that is not in the table.
 pub fn caps(model: &str) -> ModelCaps {
     lookup(model)

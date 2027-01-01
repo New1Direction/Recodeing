@@ -119,16 +119,20 @@ fn hosted_name(tool: &ServerTool) -> &'static str {
     match tool {
         ServerTool::WebSearch { .. } => "web_search",
         ServerTool::WebFetch { .. } => "web_fetch",
+        ServerTool::Clock { .. } => "clock",
     }
 }
 
 impl Agent {
-    /// The provider's own tools for a request, without those that are switched off.
+    /// The provider's own tools for a request, without those that are switched off. The persistent mode cannot do
+    /// without the clock, so that is no choice.
     pub(crate) fn offered_server_tools(&self) -> Vec<ServerTool> {
+        let clock = ServerTool::Clock { max_uses: None };
         let tools = self.server_tools.iter();
         tools
             .filter(|tool| self.tool_choice.keeps(hosted_name(tool)))
             .cloned()
+            .chain(self.is_persistent().then_some(clock))
             .collect()
     }
 

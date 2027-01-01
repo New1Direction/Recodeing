@@ -73,6 +73,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
 | `append_if_unchanged(&take, last_seq, &[Message])` | `bool`: appends all of them only if the newest message is still `last_seq` and no run of the take is running. For adding to a take whose run died |
 | `messages(&take)` | The whole history |
+| `first_message(&take)` | How a conversation began: its first message by the person, or `None`. |
 | `recent_messages_bounded(&take, max_messages, max_bytes)` | A contiguous recent suffix, oldest first, plus an omission flag. Stored JSON byte lengths are checked before bodies are loaded; caller chooses practical bounds. |
 | `project_messages_after_bounded(&take, root, after_seq, max_messages, max_bytes)` | A forward page from an exactly matching visible project take, with a continuation flag. Visibility and message reads share one transaction; callers redact and filter message kinds. |
 | `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |
@@ -82,6 +83,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `compaction_source(&take, max_messages, max_bytes)` | `CompactionSource { snapshot, messages }`, the entire effective context and revision in one read transaction. Refuses to truncate; stored JSON size and message count are checked before loading. Messages and guidance are unredacted and can contain sensitive provider and tool data. |
 | `compaction_source_page(&take, expected, offset, max_messages, max_bytes)` | `CompactionSourcePage { snapshot, messages, offset, next_offset }`, a bounded effective-context page. A supplied revision must still match; one oversized next message fails rather than being skipped. The offset is in context order, not sequence order. Messages and guidance are unredacted. |
 | `bounce_if_unchanged(&take, &revision, &summary)` | Atomically rechecks the revision and idle state, then appends the text-only summary, bounce point and fresh copies of effective guidance. Summary and guidance are not indexed. Original messages remain intact and token counts are unknown. Caller must redact first. |
+| `bounce_keeping(&take, &summary, &Keeping { run, context, keep_from, copies, before_tokens, after_tokens })` | `BouncePoint`. For whoever works in the take: the summary stands for everything before the message `keep_from`, what comes from there on stays as it is, and `copies` (guidance, in new messages) stand after it, all in one transaction. `context` has to be what `context_message_ids` still gives (`context_changed`). With `run`, that run has to be the only one at work and every call answered; without it, the take has to be idle (`context_not_idle`). Pictures and documents may stand beside the summary's text. Nothing of it is indexed. Caller must redact first. |
 | `bounces(&take)` | `Vec<BouncePoint>` |
 
 Bounce notes for the agent:

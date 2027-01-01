@@ -234,9 +234,11 @@ async fn read_second_ear_reply(
 
 /// What the person asked for: the last prompt they wrote. Tool results, harness guidance and
 /// helper reports are user-role, but the person did not write them.
-pub(crate) fn turn_goal(messages: &[Message]) -> String {
+pub(crate) fn turn_goal<'a>(
+    messages: impl IntoIterator<Item = &'a Message, IntoIter: DoubleEndedIterator>,
+) -> String {
     messages
-        .iter()
+        .into_iter()
         .rfind(|m| m.role == recode_core::Role::User && m.meta.kind.is_written_by_person())
         .map(Message::text)
         .unwrap_or_default()

@@ -68,8 +68,10 @@
     return globalThis.friendlyModelName?.(id) ?? id;
   }
 
-  /** How much a model thinks, as the page names it. */
+  /** How much a model thinks, as the page names it: what a branch can be given. */
   const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  /** The name of any effort, also of one that only some models have. */
+  const effortOf = (id) => EFFORTS[id] ?? sentence(id);
 
   /** What a call did, or does: the same verbs as in the chat. */
   function verbOf(tool, isOpen) {
@@ -142,5 +144,5 @@
   /** `3 steps`, `1 step`. */
   const many = (count, one, more = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : more}`;
 
-  return { KINDS, STATES, EFFORTS, plain, modelOf, verbOf, named, whose, isCheckpoint, stateOf, money, tokens, bytes, many };
+  return { KINDS, STATES, EFFORTS, effortOf, plain, modelOf, verbOf, named, whose, isCheckpoint, stateOf, money, tokens, bytes, many };
 });
