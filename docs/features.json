@@ -15785,6 +15785,7 @@
         ".github/workflows/install-clean.yml",
         ".github/workflows/release.yml",
         ".github/workflows/solo.yml",
+        "bench/release_profiles.py",
         "scripts/check.sh",
         "scripts/lint.sh",
         "scripts/eval_signatures.py",
@@ -15801,11 +15802,13 @@
         "scripts/record-hero-demo.mjs"
       ],
       "tests": [
+        "scripts/test_ci_checks.py",
         "scripts/test_error_codes.py",
         "scripts/test_eval_signatures.py",
         "scripts/test_file_lines.py",
         "scripts/test_macos_native_needed.py",
-        "scripts/test_release_and_action.py"
+        "scripts/test_release_and_action.py",
+        "scripts/test_release_profiles.py"
       ],
       "depends_on": [],
       "in_solo": "no",
@@ -15943,6 +15946,7 @@
       "default_state": "on",
       "files": [
         ".github/workflows/release.yml",
+        "scripts/release_source.py",
         "scripts/macos-signing.sh",
         "scripts/build-macos-app.sh",
         "scripts/package-macos-app.sh",
@@ -15953,6 +15957,8 @@
       "tests": [
         "tests/macos-signing.test.cjs",
         "scripts/test_release_and_action.py",
+        "scripts/test_release_source.py",
+        "scripts/test_release_tap.py",
         "scripts/test_macos_windows.py"
       ],
       "depends_on": [],

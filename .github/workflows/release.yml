@@ -6,9 +6,10 @@ name: Release
 #
 #   plan     every place agrees on the version (scripts/version.cjs). On a tag, also: the tag is
 #            v<version>, its commit is on main, and CHANGELOG.md has notes for it.
-#   build-*  `recode` for two Macs and two Linux machines, and the Mac app, each with a .sha256,
+#            A tag can reuse one checked main build at exactly this commit.
+#   build-*  otherwise build `recode` for two Macs and two Linux machines, and the Mac app, each with a .sha256,
 #            kept as workflow artifacts. These jobs cannot write to the repository.
-#   check-files  checks all 12 files against their .sha256, and writes SHA256SUMS and the notes.
+#   check-files  checks all 18 files, including promoted ones, and writes SHA256SUMS and the notes.
 #   release  on a tag only, and the one job that can write: signs build provenance for those
 #            files (Sigstore) and publishes the release with every file at once, so install.sh
 #            never finds a release with files missing.
@@ -34,6 +35,7 @@ on:
       - scripts/package-macos-app.sh
       - scripts/package-macos-cli.sh
       - scripts/package-macos-dmg.sh
+      - scripts/release_source.py
       - scripts/version.cjs
   pull_request:
     paths:
@@ -45,6 +47,7 @@ on:
       - scripts/package-macos-app.sh
       - scripts/package-macos-cli.sh
       - scripts/package-macos-dmg.sh
+      - scripts/release_source.py
       - scripts/version.cjs
   workflow_dispatch:
 
@@ -61,18 +64,24 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Only tags can wait for an in-flight main build. Version checks still get five minutes.
+    timeout-minutes: ${{ github.ref_type == 'tag' && 65 || 5 }}
     permissions:
       contents: read
+      actions: read
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       version: ${{ steps.plan.outputs.version }}
+      source: ${{ steps.source.outputs.source }}
+      run_id: ${{ steps.source.outputs.run_id }}
+      artifact_id: ${{ steps.source.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The version agrees everywhere, and a tag releases a commit of main
         id: plan
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -100,9 +109,24 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Release plan: version $version, publish $publish"
+      - name: Find a verified main build for this exact commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ steps.plan.outputs.publish }}
+          # Only a boolean leaves the expression. The Apple values stay on Mac signing steps.
+          SIGNING_CONFIGURED: >-
+            ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 != '' ||
+                secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD != '' ||
+                secrets.APPLE_TEAM_ID != '' ||
+                secrets.APPLE_NOTARY_KEY_P8_BASE64 != '' ||
+                secrets.APPLE_NOTARY_KEY_ID != '' ||
+                secrets.APPLE_NOTARY_ISSUER_ID != '' }}
+        run: python3 -IB scripts/release_source.py
 
   build-macos:
     needs: plan
+    if: needs.plan.outputs.source == 'build'
     strategy:
       fail-fast: false
       matrix:
@@ -176,7 +200,7 @@ jobs:
         run: scripts/macos-ci-keychain.sh delete
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-macos-${{ matrix.target }}
+          name: dist-macos-${{ matrix.target }}-${{ steps.signing.outputs.mode }}
           path: |
             dist/*.tar.gz
             dist/*.dmg
@@ -186,6 +210,7 @@ jobs:
 
   build-linux:
     needs: plan
+    if: needs.plan.outputs.source == 'build'
     strategy:
       fail-fast: false
       matrix:
@@ -253,20 +278,45 @@ jobs:
   # Read-only: everything a release needs, checked, without the right to publish it.
   check-files:
     needs: [plan, build-macos, build-linux]
+    # Only an explicitly selected main artifact can take the skipped-build route.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.source == 'build' &&
+        needs.build-macos.result == 'success' && needs.build-linux.result == 'success') ||
+       (needs.plan.outputs.source == 'verified' && needs.plan.outputs.publish == 'true' &&
+        needs.plan.outputs.run_id != '' && needs.plan.outputs.artifact_id != '' &&
+        needs.build-macos.result == 'skipped' && needs.build-linux.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.source == 'build'
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.source == 'verified'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          artifact-ids: ${{ needs.plan.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: dist
+      - name: Keep the input manifest and notes for comparison
+        if: needs.plan.outputs.source == 'verified'
+        run: |
+          mv dist/SHA256SUMS "$RUNNER_TEMP/main.SHA256SUMS"
+          mv dist/notes.md "$RUNNER_TEMP/main.notes.md"
       - name: Package VS Code, Cursor & Windsurf VSIX
+        if: needs.plan.outputs.source == 'build'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
@@ -300,7 +350,7 @@ jobs:
             exit 1
           fi
           sha256sum --check --strict "recodeing-${VERSION}.vsix.sha256"
-          count=$(find . -maxdepth 1 -type f | wc -l)
+          count=$(find . -mindepth 1 -maxdepth 1 | wc -l)
           if [ "$count" -ne 18 ]; then
             echo "::error::expected 18 files, found $count"
             ls -l
@@ -344,6 +394,11 @@ jobs:
           FOOTER
           } > dist/notes.md
           cat dist/notes.md
+      - name: Require exactly the files verified on main
+        if: needs.plan.outputs.source == 'verified'
+        run: |
+          cmp "$RUNNER_TEMP/main.SHA256SUMS" dist/SHA256SUMS
+          cmp "$RUNNER_TEMP/main.notes.md" dist/notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
@@ -354,7 +409,7 @@ jobs:
   # Tags only. It runs no code from the repository: it signs and publishes what check-files made.
   release:
     needs: [plan, check-files]
-    if: needs.plan.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' && needs.check-files.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -402,6 +457,7 @@ jobs:
   # event that token may start, so this job asks for the run by name. It runs no repository code.
   install-clean:
     needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -414,7 +470,7 @@ jobs:
 
   publish-channels:
     needs: [plan, check-files, release]
-    if: needs.plan.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.check-files.result == 'success' && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -457,20 +513,18 @@ jobs:
             --version "$VERSION" \
             --formula packaging/homebrew/recode.rb \
             --out "$STAMPED"
-          CONTENT_B64=$(base64 -w 0 "$STAMPED")
           EXISTING_SHA=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/$TAP_REPO/contents/Formula/recode.rb" --jq .sha 2>/dev/null || true)
           PAYLOAD="$RUNNER_TEMP/tap-payload.json"
-          python3 -I -B -c '
-          import json, os, sys
-          body = {
-            "message": f"recode {os.environ[\"VERSION\"]}",
-            "content": os.environ["CONTENT_B64"],
-          }
-          if os.environ.get("EXISTING_SHA"):
-            body["sha"] = os.environ["EXISTING_SHA"]
-          with open(sys.argv[1], "w", encoding="utf-8") as fh:
-            json.dump(body, fh)
-          ' "$PAYLOAD"
+          python3 -IB - "$STAMPED" "$VERSION" "$EXISTING_SHA" > "$PAYLOAD" <<'PY'
+          import base64, json, sys
+          from pathlib import Path
+          stamped, version, previous = sys.argv[1:]
+          content = base64.b64encode(Path(stamped).read_bytes()).decode("ascii")
+          body = {"message": f"recode {version}", "content": content}
+          if previous:
+              body["sha"] = previous
+          json.dump(body, sys.stdout)
+          PY
           GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api --method PUT "repos/$TAP_REPO/contents/Formula/recode.rb" --input "$PAYLOAD" >/dev/null
           echo "Updated Formula/recode.rb in $TAP_REPO to v$VERSION"
       - name: Publish VSIX to VS Code Marketplace & OpenVSX (when VSCE_PAT / OVSX_PAT are configured)

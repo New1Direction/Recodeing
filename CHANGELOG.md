@@ -2,6 +2,12 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- On Linux with glibc and GCC, release builds use less memory by linking the C++ library statically when `libstdc++.a` is installed. You can keep dynamic linking with `CXXSTDLIB_STATIC=0`.
+
 ## [1.38.0] - 2027-01-01
 
 ### Changed
