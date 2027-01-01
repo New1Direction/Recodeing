@@ -112,11 +112,16 @@ impl Agent {
                 state.restore = None;
             }
             let mut completion = match reply {
-                Ok(completion) => completion,
+                Ok(completion) => {
+                    self.note_answer(on_update);
+                    completion
+                }
                 Err(error) => {
                     self.note_failed(call_id, &error, claim, cost).await?;
                     self.record(|recorder| recorder.request_failed(error.code(), cost));
-                    if self.edit_was_refused(&error, on_update).await? {
+                    if self.edit_was_refused(&error, on_update).await?
+                        || self.waited(&error, cost, on_update, cancel).await?
+                    {
                         continue;
                     }
                     return Err(error.into());

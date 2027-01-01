@@ -5,7 +5,7 @@ use crate::*;
 use recode_core::model::Price;
 use recode_core::{Effort, ModelCaps, ServerTool, Usage};
 use recode_llm::worst_case::worst_case_cost_micro_usd;
-use recode_llm::{MockProvider, MockScript, MockStep};
+use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use serde_json::json;
 use std::time::Duration;
 
@@ -32,6 +32,7 @@ struct Place {
     agent: Agent,
     provider: Arc<MockProvider>,
     notices: Vec<String>,
+    warnings: Vec<String>,
     _temp: tempfile::TempDir,
 }
 
@@ -56,20 +57,22 @@ impl Place {
         let mut agent = Agent::new(provider.clone(), "astra", &root, temp.path()).unwrap();
         agent.set_gate_mode(GateMode::Workspace).unwrap();
         agent.set_effort(Some(Effort::Persistent));
+        agent.persistent.pause = Duration::from_millis(1);
         Self {
             agent,
             provider,
             notices: Vec::new(),
+            warnings: Vec::new(),
             _temp: temp,
         }
     }
 
     async fn turn(&mut self, prompt: &str) -> Result<(), AgentError> {
-        let notices = &mut self.notices;
-        let note = |update: Update<'_>| {
-            if let Update::Notice(text) = update {
-                notices.push(text.to_string());
-            }
+        let (notices, warnings) = (&mut self.notices, &mut self.warnings);
+        let note = |update: Update<'_>| match update {
+            Update::Notice(text) => notices.push(text.to_string()),
+            Update::Warning(text) => warnings.push(text.to_string()),
+            _ => {}
         };
         self.agent.turn(prompt, note).await
     }
@@ -328,4 +331,187 @@ async fn replies_that_have_to_stay_short_are_told_once() {
     place.limited(8_192, Some(8_192), None);
     place.turn("go").await.unwrap();
     assert!(place.notices.is_empty(), "{:?}", place.notices);
+}
+
+/// A request that found no connection.
+fn gone() -> MockStep {
+    MockStep::fail(MockError {
+        unsent: true,
+        message: Some("no route to host".into()),
+        ..MockError::code("network_error")
+    })
+}
+
+/// Nothing was sent, so it can be sent when there is a connection again. The person is away and cannot do it.
+#[tokio::test]
+async fn a_long_run_waits_for_the_connection_and_goes_on() {
+    let steps = vec![
+        read(),
+        gone(),
+        gone(),
+        gone(),
+        read(),
+        gone(),
+        MockStep::text("Done."),
+    ];
+    let mut place = Place::new(caps(), steps);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let take = place.agent.attach_store(store.clone(), None).await;
+    let take = take.unwrap();
+    place.turn("go").await.unwrap();
+    let requests = place.provider.requests();
+    assert_eq!(requests.len(), 7);
+    for again in &requests[2..5] {
+        assert_eq!(again.messages, requests[1].messages);
+    }
+    // It is said once in each wait, and once more when it is over.
+    let gone = "No connection to mock: no route to host. The agent waits and goes on by itself when it is back.";
+    let back = "The model answers again after 1 second.";
+    assert_eq!(
+        (place.warnings, place.notices),
+        (vec![gone.into(); 2], vec![back.into(); 2])
+    );
+    // Each try is in the journal, and the turn ended well.
+    let calls = store.model_calls(&take).unwrap();
+    let failed = |call: &&recode_store::ModelCallRecord| call.error.is_some();
+    assert_eq!((calls.len(), calls.iter().filter(failed).count()), (7, 4));
+    assert_eq!(store.runs(&take).unwrap()[0].error_code, None);
+}
+
+#[tokio::test]
+async fn a_long_run_waits_only_when_it_is_certain_that_nothing_was_done() {
+    let status = |status, code: &str| MockError {
+        status: Some(status),
+        ..MockError::code(code)
+    };
+    let soon = MockError {
+        retry_after_ms: Some(1),
+        ..MockError::code("rate_limited")
+    };
+    for passes in [
+        status(503, "overloaded"),
+        status(502, "provider_error"),
+        soon,
+    ] {
+        let steps = vec![
+            read(),
+            MockStep::fail(passes.clone()),
+            MockStep::text("Done."),
+        ];
+        let mut place = Place::new(caps(), steps);
+        place.turn("go").await.unwrap();
+        assert_eq!(place.provider.request_count(), 3, "{passes:?}");
+        let [warning] = &place.warnings[..] else {
+            panic!("{:?}", place.warnings);
+        };
+        assert!(warning.contains("cannot answer now: "), "{warning}");
+    }
+    let broke_off = |code: &str| MockError {
+        mid_stream: true,
+        ..MockError::code(code)
+    };
+    for ends in [
+        // It may have arrived, and then the model works on it.
+        MockError::code("network_error"),
+        MockError::code("timeout"),
+        broke_off("outcome_unknown"),
+        broke_off("stream_error"),
+        // The answer is the same the next time.
+        MockError::code("plan_refused"),
+        MockError::code("auth_failed"),
+        MockError::code("rate_limited"),
+        status(302, "provider_error"),
+    ] {
+        let steps = vec![
+            read(),
+            MockStep::fail(ends.clone()),
+            MockStep::text("Done."),
+        ];
+        let mut place = Place::new(caps(), steps);
+        place.turn("go").await.unwrap_err();
+        assert_eq!(place.provider.request_count(), 2, "{ends:?}");
+        assert!(place.warnings.is_empty(), "{:?}", place.warnings);
+    }
+}
+
+/// A wrong address fails like a lost connection. Whoever just sent a message sees that at once.
+#[tokio::test]
+async fn before_the_first_answer_and_in_other_efforts_nothing_waits() {
+    let mut place = Place::new(caps(), vec![gone(), read(), gone(), MockStep::text("Hi.")]);
+    let error = place.turn("go").await.unwrap_err();
+    assert_eq!(error.code(), "network_error");
+    assert_eq!(place.provider.request_count(), 1);
+    place.agent.set_effort(Some(Effort::High));
+    let error = place.turn("go").await.unwrap_err();
+    assert_eq!(error.code(), "network_error");
+    assert_eq!(place.provider.request_count(), 3);
+    // The answer of an earlier turn is not one of this turn.
+    let mut place = Place::new(caps(), vec![MockStep::text("Hi."), gone()]);
+    place.turn("go").await.unwrap();
+    place.turn("go on").await.unwrap_err();
+    assert!(place.warnings.is_empty(), "{:?}", place.warnings);
+}
+
+#[tokio::test]
+async fn stop_ends_the_wait_at_once() {
+    let mut place = Place::new(caps(), vec![read(), gone(), MockStep::text("Hi.")]);
+    place.agent.persistent.pause = Duration::from_secs(50);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let press = move |update: Update<'_>| {
+        if matches!(update, Update::Warning(_)) {
+            stop.cancel();
+        }
+    };
+    let turn =
+        place
+            .agent
+            .turn_asking_with_cancel("go", press, false, |_| Answer::Unavailable, cancel);
+    let ended = tokio::time::timeout(Duration::from_secs(5), turn).await;
+    ended.expect("the wait went on").unwrap_err();
+    assert_eq!(place.provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn a_wait_ends_with_the_day() {
+    let steps = std::iter::once(read()).chain(std::iter::repeat_with(gone).take(99));
+    let mut place = Place::new(caps(), steps.collect());
+    place.agent.persistent.day = Duration::from_millis(80);
+    place.agent.persistent.pause = Duration::from_millis(10);
+    let error = place.turn("go").await.unwrap_err().to_string();
+    assert!(error.contains("24 hours"), "{error}");
+    assert!(place.provider.request_count() < 50);
+
+    // The provider says when to come back, and that is tomorrow.
+    let later = MockError {
+        retry_after_ms: Some(60_000),
+        ..MockError::code("rate_limited")
+    };
+    let steps = vec![read(), MockStep::fail(later), MockStep::text("Hi.")];
+    let mut place = Place::new(caps(), steps);
+    place.agent.persistent.day = Duration::from_secs(30);
+    let error = place.turn("go").await.unwrap_err();
+    assert_eq!(error.code(), "rate_limited");
+    assert_eq!(place.provider.request_count(), 2);
+}
+
+/// What was not sent cost nothing. What a failure of the server cost is not known, and then nothing more is sent.
+#[tokio::test]
+async fn under_a_spending_limit_a_wait_follows_only_what_cost_nothing() {
+    let steps = vec![read(), gone(), MockStep::text("Hi.")];
+    let mut place = Place::new(caps(), steps);
+    place.limited(8_192, None, Some(900_000));
+    place.turn("go").await.unwrap();
+    assert_eq!(place.provider.request_count(), 3);
+
+    let steps = vec![
+        read(),
+        MockStep::fail(MockError::code("provider_error")),
+        MockStep::text("Hi."),
+    ];
+    let mut place = Place::new(caps(), steps);
+    place.limited(8_192, None, Some(900_000));
+    let error = place.turn("go").await.unwrap_err();
+    assert_eq!(error.code(), "provider_error");
+    assert_eq!(place.provider.request_count(), 2);
 }

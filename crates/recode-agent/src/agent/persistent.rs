@@ -5,10 +5,15 @@
 //! offers the provider's clock and has room for as long a reply as the model can give, a turn has room for many
 //! requests, and while it runs the Mac does not go to sleep by itself.
 //!
+//! The person is away, so the turn waits when the provider cannot be reached or takes no requests, and then goes on. It
+//! does that only when it is certain that the provider did nothing with the request ([`may_pass`]).
+//!
 //! # Limits
 //!
 //! - A reply whose connection breaks off ends the turn, as ever: nobody knows how far it came, so it is not asked for
 //!   again. The next message goes on from there.
+//! - Nothing waits before the first answer in a turn. A wrong address fails like a lost connection, and the person is
+//!   still there to see it.
 //! - The Mac sleeps all the same when its lid is closed or its battery is empty. On Linux nothing keeps the computer
 //!   awake.
 //! - A helper has an effort of its own and does not take over this one.
@@ -21,6 +26,9 @@ use recode_llm::worst_case::{USUAL_OUTPUT, worst_case_cost_micro_usd};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
+/// The longest pause before a request is sent again, when the provider names no time.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
 /// How long a reply may be when there is no room for the longest, longest first.
 const SHORTER: [u32; 4] = [64_000, 32_000, 16_000, USUAL_OUTPUT];
 
@@ -29,20 +37,79 @@ pub(super) const TIME_IS_OVER: &str = "the 24 hours that one message may take ar
 pub(crate) struct Persistent {
     /// How long a turn may go on.
     pub(crate) day: Duration,
+    /// How long the first pause of a wait for the provider is.
+    pub(crate) pause: Duration,
     /// When that is over for this turn. `None` in every other mode.
     until: Option<SystemTime>,
     /// The person was told that replies have to stay short.
     is_told: bool,
+    /// Whether the model has answered in this turn.
+    is_answered: bool,
+    /// Since when the turn waits for the provider, and how often it has asked again.
+    wait: Option<(SystemTime, u32)>,
 }
 
 impl Default for Persistent {
     fn default() -> Self {
         Self {
             day: Duration::from_secs(24 * 60 * 60),
+            pause: Duration::from_secs(2),
             until: None,
             is_told: false,
+            is_answered: false,
+            wait: None,
         }
     }
+}
+
+/// Whether the provider certainly did nothing with the request that failed with `error`, for a reason that may pass by
+/// itself. Returns the time that has to go by first. A server's error arrives as one of these only when it came in
+/// place of a reply.
+fn may_pass(error: &LlmError) -> Option<Duration> {
+    match error {
+        LlmError::NotConnected { .. } | LlmError::Overloaded { .. } => Some(Duration::ZERO),
+        LlmError::Server { status, .. } if *status >= 500 => Some(Duration::ZERO),
+        // Without a time it can be a balance that is used up, which stays so.
+        LlmError::RateLimited { retry_after_ms, .. } => retry_after_ms.map(Duration::from_millis),
+        _ => None,
+    }
+}
+
+fn waits_because_of(error: &LlmError) -> String {
+    let clean = |text: &str| {
+        let text = clean_text(&clipped_first_line(text, 300));
+        text.unwrap_or_else(|_| "details withheld".into())
+    };
+    match error {
+        LlmError::NotConnected {
+            connection,
+            message,
+        } => {
+            // The last part is what the system said. For a name, as without any network, that helps nobody.
+            let reason = if message.contains("dns error") {
+                "its address cannot be looked up".into()
+            } else {
+                clean(message.rsplit(": ").next().unwrap_or(message))
+            };
+            format!(
+                "No connection to {connection}: {reason}. The agent waits and goes on by itself when it is back."
+            )
+        }
+        _ => format!(
+            "The model cannot answer now: {}. The agent waits and asks again.",
+            clean(&error.to_string())
+        ),
+    }
+}
+
+fn answers_after(wait: Duration) -> String {
+    let (count, unit) = match wait.as_secs() {
+        seconds @ 0..120 => (seconds.max(1), "second"),
+        seconds @ 120..7200 => (seconds / 60, "minute"),
+        seconds => (seconds / 3600, "hour"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("The model answers again after {count} {unit}{plural}.")
 }
 
 pub(super) fn is_clock(tool: &ServerTool) -> bool {
@@ -78,6 +145,8 @@ impl Agent {
         on_update: &mut impl FnMut(Update<'_>),
     ) -> Result<Option<Awake>, AgentError> {
         self.persistent.until = None;
+        self.persistent.is_answered = false;
+        self.persistent.wait = None;
         if !self.is_persistent() {
             return Ok(None);
         }
@@ -103,6 +172,54 @@ impl Agent {
             Some(until) if SystemTime::now() >= until => Err(AgentError::Stop(TIME_IS_OVER.into())),
             _ => Ok(()),
         }
+    }
+
+    /// After a reply. It says so when the turn had to wait for it.
+    pub(super) fn note_answer(&mut self, on_update: &mut impl FnMut(Update<'_>)) {
+        self.persistent.is_answered = true;
+        if let Some((since, _)) = self.persistent.wait.take() {
+            let wait = since.elapsed().unwrap_or_default();
+            on_update(Update::Notice(&answers_after(wait)));
+        }
+    }
+
+    /// After a request that failed with `error` and cost `cost`: waits when that may pass by itself. Returns whether
+    /// the turn goes on, which it does too when it was stopped or its time is over, and then ends for that reason.
+    pub(super) async fn waited(
+        &mut self,
+        error: &LlmError,
+        cost: Option<u64>,
+        on_update: &mut impl FnMut(Update<'_>),
+        cancel: &CancellationToken,
+    ) -> Result<bool, AgentError> {
+        let until = self.persistent.until;
+        let (Some(until), Some(least)) = (until, may_pass(error)) else {
+            return Ok(false);
+        };
+        // Under a spending limit no request may follow one whose cost is unknown.
+        let has_ceiling = match &self.budget {
+            Some(budget) => budget.spend_ceiling()?.is_some(),
+            None => false,
+        };
+        let left = until.duration_since(SystemTime::now());
+        let left = left.unwrap_or_default();
+        if !self.persistent.is_answered || least > left || (has_ceiling && cost.is_none()) {
+            return Ok(false);
+        }
+        if self.persistent.wait.is_none() {
+            on_update(Update::Warning(&waits_because_of(error)));
+        }
+        let (_, tries) = self
+            .persistent
+            .wait
+            .get_or_insert_with(|| (SystemTime::now(), 0));
+        let pause = self.persistent.pause * 2u32.pow(*tries);
+        *tries = tries.saturating_add(1).min(5);
+        tokio::select! {
+            () = cancel.cancelled() => {}
+            () = tokio::time::sleep(pause.min(LONGEST_PAUSE).max(least).min(left)) => {}
+        }
+        Ok(true)
     }
 
     /// The longest reply that a request asks for.
@@ -179,5 +296,50 @@ impl Drop for Awake {
         // It fails only when the program has ended already.
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_network_the_reason_is_in_plain_words() {
+        let told = |message: &str| {
+            waits_because_of(&LlmError::NotConnected {
+                connection: "chatgpt".into(),
+                message: message.into(),
+            })
+        };
+        let begins = "error sending request for url (the provider): client error (Connect): ";
+        for (message, reason) in [
+            (
+                "dns error: error resolving DNS: failed to lookup address information: nodename nor servname provided, or not known",
+                "its address cannot be looked up",
+            ),
+            (
+                "tcp connect error: No route to host (os error 65)",
+                "No route to host (os error 65)",
+            ),
+        ] {
+            let words = format!(
+                "No connection to chatgpt: {reason}. The agent waits and goes on by itself when it is back."
+            );
+            assert_eq!(told(&format!("{begins}{message}")), words);
+        }
+    }
+
+    #[test]
+    fn a_wait_is_told_in_the_unit_that_fits() {
+        let told = |seconds| answers_after(Duration::from_secs(seconds));
+        for (seconds, words) in [
+            (0, "1 second."),
+            (119, "119 seconds."),
+            (120, "2 minutes."),
+            (7199, "119 minutes."),
+            (7200, "2 hours."),
+        ] {
+            assert!(told(seconds).ends_with(words), "{}", told(seconds));
+        }
     }
 }

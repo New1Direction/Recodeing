@@ -30,6 +30,10 @@ impl Reports<'_> {
                 level: NoticeLevel::Info,
                 text: text.to_owned(),
             },
+            Update::Warning(text) => AgentEvent::Notice {
+                level: NoticeLevel::Warn,
+                text: text.to_owned(),
+            },
             Update::HelperReport { id, tool, output } => {
                 let Some(output) = redacted_output(output) else {
                     return self.emitter.borrow_mut().give_up();

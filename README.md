@@ -170,7 +170,7 @@ recode --full-auto --provider chatgpt --model gpt-6.3-astra --effort persistent 
 
 In its persistent mode, GPT-6.3 Astra decides itself how long it works on your task, up to 24 hours. Use it with an OpenAI key or a ChatGPT plan; in the app it is **Persistent** in the effort menu.
 
-**Limits:** It can use much more of a plan or a key than the other efforts, and it is a beta at OpenAI. A dropped connection ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
+**Limits:** It can use much more of a plan or a key than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
 
 ## Two models at once (Opus 5.6 + Gemini 4 Neon)
 

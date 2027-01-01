@@ -6,7 +6,7 @@ All notable changes to **Recodeing** are documented in this file.
 
 ### Added
 
-- **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI key or a ChatGPT plan. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. It uses much more of a plan or a key than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
+- **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI key or a ChatGPT plan. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. When OpenAI cannot be reached for the next request, the agent waits and goes on by itself. The mode can use much more of a plan or a key than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
 
 ### Changed
 
@@ -15,7 +15,9 @@ All notable changes to **Recodeing** are documented in this file.
 ### Fixed
 
 - **With a ChatGPT plan, the tools go to the model as one group.** That is how OpenAI's pages ask other programs to send them. Requests with the tools one by one may be refused.
+- **Under a spending limit, a request that found no connection costs nothing.** It was never sent. Before, its cost counted as unknown, and `--max-cost` refused every later request in that chat. The message now says "could not connect to …, so nothing was sent".
 - **A chat keeps its name after a long turn.** In the list and at the top of the page it is called by how it began. Before, it could become "Saved session" or "Chat", or be called by a later message.
+- In a chat of the app, the sign of a warning is beside its text. Before, it had a line of its own.
 - The key hints at the foot of the terminal are there whole or not at all. In a narrow window the last one was cut in the middle.
 - With `bounce.enabled` turned off, the warning about a nearly full context says so. Before, it said that shortening a chat by itself was not possible yet.
 - **A long task does not run into the model's limit any more.** When a saved chat gets too long in the middle of a turn, its older steps are now summarized and the turn goes on, as the settings have always said. Before, that only happened after a turn. What you wrote in the turn stays word for word, with its pictures, and so do the last steps, the project's guidance and the helpers that still run. [What stays](docs/MEMORY_AND_VAULT.md#compaction).

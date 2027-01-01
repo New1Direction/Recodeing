@@ -35,6 +35,11 @@ change to such a model later, the effort goes back to the usual one, and a notic
   runs at OpenAI.
 - **A reply can be as long as the model can make it**: 128,000 tokens with what it thinks. Under a
   spending limit it is as long as there is room for.
+- **It waits when OpenAI cannot be reached.** When there is no connection for the next request, or
+  OpenAI is too busy to take it, nothing was done with that request. The agent says so, asks again after
+  two seconds and then less often, at least once a minute, and goes on when it gets an answer. The app
+  says **Waiting** until then, and **Stop** ends it. It waits only after the first answer to your
+  message: before that, you see the failure at once.
 - **The Mac does not go to sleep by itself** while such a turn runs.
 
 A chat that gets too long for the model is made shorter while the agent works, as in every other mode.
@@ -55,8 +60,13 @@ OpenAI says that the mode uses more tokens than the other efforts. How many is u
 ## Limits
 
 - **A beta.** OpenAI writes that the API may change.
-- **A connection that drops ends the turn.** A request to a model is sent once: nobody knows how far a
-  reply had come, or what it cost. What was done stays, and your next message goes on from there.
+- **A connection that drops in the middle of a reply ends the turn.** A request to a model is sent once:
+  nobody knows how far the reply had come, or what it cost. What was done stays, and your next message
+  goes on from there.
+- **Under a spending limit, an error of OpenAI's servers (HTTP 500 and above, except 503 and 529) ends
+  the turn too**, because what that request cost is not known.
+- **A saved chat that you open again is on Auto**, as with every other effort. Choose **Persistent**
+  again before you go on.
 - **The computer has to stay on.** A Mac still sleeps when its lid is closed or its battery is empty.
   On Linux nothing keeps the computer awake.
 - **Helpers have an effort of their own** and do not take over this one.

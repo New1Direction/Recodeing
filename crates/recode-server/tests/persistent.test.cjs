@@ -3,7 +3,7 @@
 // is told when the chat's model does not have it, or not any more.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { dashboard, reply, system, user } = require("./whole_page.cjs");
+const { dashboard, piece, reply, system, user } = require("./whole_page.cjs");
 const { openWith, refused, words } = require("./at_the_page.cjs");
 
 const USUAL = { orchestrator: "smart", effort: "default", persistent: false, until: null };
@@ -102,4 +102,25 @@ test("after a long run the page has only the end of the chat, and calls it as be
   page.page.switchView("files");
   page.page.switchView("session");
   assert.deepEqual(names(), ["Make the tests pass", "Make the tests pass"]);
+});
+
+test("while the agent waits for the model the page says so, until the model is there again", async () => {
+  const page = await openWith([]);
+  const label = () => page.$("timeline").querySelector(".typing-label")?.textContent;
+  const comes = async (...events) => {
+    page.line().keep(...events);
+    await page.pass(50);
+    return label();
+  };
+  const gone = "No connection to openai: Connection refused (os error 61). The agent waits and goes on by itself when it is back.";
+  const arrives = system("notice", { level: "info", text: "Model response for step 3 is arriving." });
+  await comes(system("init", { session_id: "take_a" }), user("Make the tests pass"), piece("I look "), reply("I look at the first test."));
+  assert.equal(await comes(system("notice", { level: "warn", text: "This chat is not saved." })), "Thinking");
+  assert.equal(await comes(system("notice", { level: "warn", text: gone })), "Waiting");
+  assert.ok(words(page.$("timeline")).includes(gone), words(page.$("timeline")));
+  assert.equal(await comes(system("pending", { count: 1 })), "Waiting", "a message in the meantime changes nothing");
+  assert.equal(await comes(arrives), "Thinking");
+  assert.equal(await comes(system("notice", { level: "warn", text: gone })), "Waiting");
+  assert.equal(await comes(system("turn_finished"), system("idle")), undefined);
+  assert.equal(await comes(system("init", { session_id: "take_a" }), user("And the docs")), "Thinking");
 });

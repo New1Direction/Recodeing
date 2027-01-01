@@ -52,7 +52,7 @@ impl Shown<'_> {
             Update::ToolResult(output) => self.show_result(output),
             // Text already shown stays; the notice that follows says it was declined.
             Update::Withdrawn => self.streamed_text = false,
-            Update::Notice(text) => {
+            Update::Notice(text) | Update::Warning(text) => {
                 // A notice starts on its own line, even after text that did not end one.
                 if std::mem::take(&mut self.mid_line) {
                     println!();

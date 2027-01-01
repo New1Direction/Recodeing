@@ -198,6 +198,8 @@ pub enum Update<'a> {
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
+    /// A notice that the person has to see: the agent stands still until something changes.
+    Warning(&'a str),
     /// The text streamed since the last finished message is not part of the reply: the provider
     /// declined it and another model answers (`agent::refusal`), or the reply starts over.
     /// Collected text drops it.

@@ -388,6 +388,8 @@ function onEvent(event) {
         if (typeof event.text === "string") {
           if (/^Model response for step \d+ is arriving\.?$/.test(event.text.trim())) {
             setStatus("Working", event.text.trim());
+            streaming.waits = false;
+            syncTypingIndicator();
           } else {
             showNotice(event.level, event.text);
           }
