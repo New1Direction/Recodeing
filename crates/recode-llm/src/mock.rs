@@ -25,6 +25,10 @@
 //! - A tool call input can name only one earlier value, the patch review ID, through
 //!   [`REVIEW_ID_PLACEHOLDER`]. It is read from the text of the last user message's tool results.
 
+mod error;
+
+pub use error::MockError;
+
 use crate::json::{ToolInput, split_text};
 use async_trait::async_trait;
 use futures_util::stream;
@@ -234,95 +238,6 @@ fn empty_object() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
-/// A scripted failure.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct MockError {
-    /// One of [`ERROR_CODES`].
-    pub code: String,
-    /// The error text, for the codes that carry one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    /// HTTP status for the codes that carry one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<u16>,
-    /// For `rate_limited`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_after_ms: Option<u64>,
-    /// `false`: `stream()` itself fails. `true`: the stream starts, sends about half the reply,
-    /// then ends with the error.
-    pub mid_stream: bool,
-}
-
-impl MockError {
-    /// A failure with this code, returned by `stream()` itself.
-    pub fn code(code: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            ..Self::default()
-        }
-    }
-
-    fn to_llm_error(&self, connection: &str, model: &str) -> LlmError {
-        let connection = connection.to_string();
-        let message = self
-            .message
-            .clone()
-            .unwrap_or_else(|| "scripted by the mock provider".to_string());
-        match self.code.as_str() {
-            "no_credentials" => LlmError::NoCredentials {
-                connection,
-                hint: message,
-            },
-            "auth_failed" => LlmError::Auth {
-                connection,
-                status: self.status.unwrap_or(401),
-            },
-            "rate_limited" => LlmError::RateLimited {
-                connection,
-                retry_after_ms: self.retry_after_ms,
-            },
-            "overloaded" => LlmError::Overloaded {
-                connection,
-                status: self.status.unwrap_or(529),
-            },
-            "invalid_request" => LlmError::InvalidRequest {
-                status: self.status.unwrap_or(400),
-                message,
-            },
-            "context_overflow" => LlmError::ContextOverflow { message },
-            "provider_error" => LlmError::Server {
-                status: self.status.unwrap_or(500),
-                message,
-            },
-            "network_error" => LlmError::Network {
-                connection,
-                message,
-            },
-            "timeout" => LlmError::Timeout {
-                connection,
-                idle_ms: 0,
-            },
-            "outcome_unknown" => LlmError::Incomplete,
-            "cancelled" => LlmError::Cancelled,
-            "unknown_model" => LlmError::UnknownModel {
-                connection,
-                model: model.to_string(),
-            },
-            "routing_error" => LlmError::Routing(message),
-            "plan_refused" => LlmError::Plan {
-                connection,
-                code: "scripted".to_string(),
-                message,
-            },
-            "stream_error" => LlmError::Stream { message },
-            other => LlmError::Stream {
-                message: format!("the mock script names an unknown error code `{other}`"),
-            },
-        }
-    }
-}
-
 /// One scripted reply. Every field is optional; an empty step is an empty reply that ends the
 /// turn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -432,6 +347,7 @@ impl MockStep {
             }
             LlmError::NoCredentials { hint, .. } => (None, None, Some(hint.clone())),
             LlmError::ContextOverflow { message }
+            | LlmError::NotConnected { message, .. }
             | LlmError::Network { message, .. }
             | LlmError::Stream { message } => (None, None, Some(message.clone())),
             LlmError::Routing(message) | LlmError::Plan { message, .. } => {
@@ -448,6 +364,7 @@ impl MockStep {
             status,
             retry_after_ms,
             mid_stream: false,
+            unsent: matches!(error, LlmError::NotConnected { .. }),
         })
     }
 

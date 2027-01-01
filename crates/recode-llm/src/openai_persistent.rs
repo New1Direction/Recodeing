@@ -16,11 +16,27 @@
 //! - When the person turns the mode off, those items are no longer sent, because they would turn it on again. OpenAI then
 //!   reads the conversation anew from the first of them on.
 
-use recode_core::{Effort, Message, MessageKind, ModelCaps, ModelRequest, Role, StopReason};
+use crate::http::Transport;
+use recode_core::{
+    Effort, LlmError, Message, MessageKind, ModelCaps, ModelRequest, Role, StopReason,
+};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 
 fn is_on(request: &ModelRequest) -> bool {
     request.effort == Some(Effort::Persistent)
+}
+
+/// What `request` is sent with. A long run stands still between two requests while its tools work, and the network can go
+/// in that time. With a connection of its own, a request finds that out before anything is sent.
+pub(crate) fn line<'a>(
+    request: &ModelRequest,
+    transport: &'a Transport,
+) -> Result<Cow<'a, Transport>, LlmError> {
+    Ok(match is_on(request) {
+        true => Cow::Owned(transport.anew()?),
+        false => Cow::Borrowed(transport),
+    })
 }
 
 /// The mode, as a request and an item in its conversation ask for it.

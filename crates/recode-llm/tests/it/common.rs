@@ -190,7 +190,7 @@ impl TestServer {
 /// handed it, and then gets the request.
 pub const NOBODY: &str = "http://127.0.0.1:1";
 
-async fn read_request(socket: &mut TcpStream) -> std::io::Result<Option<Recorded>> {
+pub async fn read_request(socket: &mut TcpStream) -> std::io::Result<Option<Recorded>> {
     let mut buffer = Vec::new();
     let head_end = loop {
         if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {

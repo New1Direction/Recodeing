@@ -1001,7 +1001,7 @@ async fn send(
         Shape::Api => &classify_generic,
         Shape::ChatGptPlan => &classify_plan,
     };
-    let response_body = transport
+    let response_body = crate::openai_persistent::line(&request, transport)?
         .post_json(&url, &headers, Bytes::from(body), classify, &cancel)
         .await?;
     let content_type = response_body

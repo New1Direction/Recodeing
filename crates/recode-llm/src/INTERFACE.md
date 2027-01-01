@@ -59,7 +59,8 @@ Errors arrive in two places and callers must handle both:
 
 - `stream()` returns `Err` for everything known before the reply starts: `NoCredentials`,
   `Auth`, `InvalidRequest`, `ContextOverflow`, `UnknownModel`, `RateLimited` / `Overloaded` /
-  `Server` (after the allowed retries), `Network`, `Timeout`, `Cancelled`.
+  `Server` and `NotConnected` (after the allowed retries), `Network`, `Timeout`, `Cancelled`.
+  `NotConnected` says that nothing was sent; after `Network` nobody knows.
 - The stream's last item is `Err` for everything after: `Incomplete` (ended before the final
   event; outcome unknown; never re-send automatically), `Timeout` (idle too long), `Stream`
   (malformed frame, provider protocol error, or an error event after the reply began),
@@ -201,7 +202,7 @@ working directory. A full example is `tests/fixtures/mock-script.json`. Unknown 
 | `tool_calls[]` | step | `name`, optional `id` (default `mock_call_<request number>_<position>`), optional `input` (default `{}`). A string in `input` that is exactly `"$review_id"` is replaced by a review ID, as described below |
 | `usage` | step | Any of `input`, `output`, `cache_read`, `cache_write`, `reasoning` |
 | `stop` | step | A name (`end_turn`, `tool_use`, `max_tokens`, `pause_turn`, `refusal`, `cancelled`, or any other name, which becomes `Other`) or the full `StopReason` object. Default: `tool_use` if there are tool calls, else `end_turn` |
-| `error` | step | `code` (one of `LlmError`'s stable codes, listed in `mock::ERROR_CODES`), optional `message`, `status`, `retry_after_ms`, and `mid_stream` (`true`: the stream starts, sends about half the reply, then fails) |
+| `error` | step | `code` (one of `LlmError`'s stable codes, listed in `mock::ERROR_CODES`), optional `message`, `status`, `retry_after_ms`, `unsent` (for `network_error`: there was no connection, so nothing was sent), and `mid_stream` (`true`: the stream starts, sends about half the reply, then fails) |
 | `delay_ms`, `chunk_delay_ms`, `chunks` | step | Wait before the reply; wait before each delta; how many deltas per text |
 
 #### Applying a previewed patch: `"$review_id"`

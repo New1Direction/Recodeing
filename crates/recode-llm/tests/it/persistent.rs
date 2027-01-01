@@ -1,7 +1,7 @@
 //! Persistent mode of GPT-6.3 Astra, as developers.openai.com/api/docs/guides/persistent-reasoning describes it
 //! (read on 2027-01-01), against a server on this machine. None of it was answered by OpenAI.
 
-use crate::common::{Reply, TestServer};
+use crate::common::{End, Reply, TestServer};
 use recode_core::config::ConnectionKind;
 use recode_core::{
     Block, CancellationToken, Channel, Completion, Effect, Effort, Message, MessageKind,
@@ -11,6 +11,7 @@ use recode_llm::chatgpt::ChatGptProvider;
 use recode_llm::chatgpt::testkit::{FakeOpenAi, sse};
 use recode_llm::{ConnectionSpec, HttpOptions, OpenAiChatProvider, OpenAiResponsesProvider, drain};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const MODEL: &str = "gpt-6.3-astra";
 
@@ -359,4 +360,36 @@ async fn only_openai_itself_has_it_and_only_for_this_model() {
     assert!(!has(&plan, "gpt-6.1-sol"));
     assert!(!has(&chat, MODEL), "a chat server has no such setting");
     assert!(!has(&chat, "openai/gpt-6.3-astra"));
+}
+
+/// OpenAI sends `keepalive` events while nothing else happens (developers.openai.com/api/docs/guides/background, read on
+/// 2027-01-01), for example while the model waits for a long build.
+#[tokio::test]
+async fn a_model_that_waits_is_not_given_up_while_the_line_is_alive() {
+    let event = |value: Value| format!("data: {value}\n\n").into_bytes();
+    let alive = event(json!({"type":"keepalive","sequence_number":3}));
+    let mut chunks = vec![alive; 8];
+    chunks.push(event(
+        json!({"type":"response.completed","response":answer("Built.")}),
+    ));
+    let pause = Duration::from_millis(100);
+    let reply = Reply::Stream {
+        status: 200,
+        headers: vec![("content-type".into(), "text/event-stream".into())],
+        chunks,
+        delay: pause,
+        end: End::Clean,
+    };
+    let server = TestServer::start(vec![reply]).await;
+    let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, server.url())
+        .with_key("OPENAI_API_KEY", Some("test-key"));
+    let options = HttpOptions {
+        idle_timeout: pause * 4,
+        ..HttpOptions::default()
+    };
+    let provider = OpenAiResponsesProvider::new(spec, &options).unwrap();
+    let request = asked(vec![Message::user("build it")]);
+    let events = provider.stream(request, CancellationToken::new()).await;
+    let completion = drain(events.unwrap()).await.unwrap();
+    assert_eq!(completion.message.text(), "Built.");
 }

@@ -18,6 +18,7 @@ mod http_retry;
 mod live_models;
 mod model_programs;
 mod net_properties;
+mod no_connection;
 mod not_text;
 mod offered_models;
 mod openai_chat;

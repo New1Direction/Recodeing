@@ -258,6 +258,18 @@ impl ChatGptError {
     /// The same failure as a model-request error for the `chatgpt` connection.
     pub fn into_llm_error(self) -> LlmError {
         let connection = CONNECTION.to_string();
+        // The sign-in is renewed before the request goes out.
+        let passes = match &self {
+            ChatGptError::Network { .. } => true,
+            ChatGptError::Http { status, .. } => *status >= 500,
+            _ => false,
+        };
+        if passes {
+            return LlmError::NotConnected {
+                connection,
+                message: self.to_string(),
+            };
+        }
         match self {
             ChatGptError::NotSignedIn
             | ChatGptError::SignInEnded { .. }
@@ -266,10 +278,6 @@ impl ChatGptError {
                 hint: format!(
                     "{self}; run `recode setup` and choose ChatGPT plan (Continue with ChatGPT)"
                 ),
-            },
-            ChatGptError::Network { message, .. } => LlmError::Network {
-                connection,
-                message,
             },
             other => LlmError::Routing(format!("the ChatGPT sign-in cannot be used: {other}")),
         }
@@ -363,5 +371,27 @@ mod tests {
         assert!(!hint.contains("ashboard"), "not every build has it: {hint}");
         assert_eq!(ChatGptError::ScopeMissing.code(), "chatgpt_scope_missing");
         assert!(!ChatGptError::ScopeMissing.retryable());
+    }
+
+    /// The sign-in is renewed before a request goes out, so without it nothing was sent to a model.
+    #[test]
+    fn a_sign_in_that_cannot_be_renewed_now_means_that_nothing_was_sent() {
+        let action = || "renew the ChatGPT sign-in".to_string();
+        let gone = ChatGptError::Network {
+            action: action(),
+            message: "no route to host".into(),
+        };
+        let answered = |status| ChatGptError::Http {
+            action: action(),
+            status,
+            code: None,
+        };
+        for passes in [gone, answered(503)] {
+            let error = passes.into_llm_error();
+            assert_eq!(error.code(), "network_error", "{error}");
+            assert_eq!(error.failure_cost_micro_usd(), Some(0), "{error}");
+            assert!(error.to_string().contains("nothing was sent"), "{error}");
+        }
+        assert_eq!(answered(400).into_llm_error().code(), "routing_error");
     }
 }

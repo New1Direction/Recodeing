@@ -4,7 +4,7 @@ use crate::common::{End, NOBODY, Reply, TestServer};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use recode_core::content::Message;
-use recode_core::{CancellationToken, Completion, LlmError, StopReason, StreamEvent, Usage};
+use recode_core::{CancellationToken, Coded, Completion, LlmError, StopReason, StreamEvent, Usage};
 use recode_llm::http::{
     Flow, FrameDecoder, HttpOptions, RetryPolicy, Transport, Verdict, classify_generic, decode_sse,
     set_header,
@@ -510,19 +510,19 @@ async fn refused_connection_is_retried_then_reported() {
     let error = post(&transport, NOBODY, &CancellationToken::new())
         .await
         .unwrap_err();
-    match &error {
-        LlmError::Network {
-            connection,
-            message,
-        } => {
-            assert_eq!(connection, "down");
-            assert!(
-                !message.contains(NOBODY),
-                "the URL is kept out of errors: {message}"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+    // Nothing was written, so the provider did no work and the next request can be sent without a doubt.
+    assert_eq!(error.code(), "network_error");
+    assert!(error.retryable(), "{error:?}");
+    assert_eq!(error.failure_cost_micro_usd(), Some(0), "{error:?}");
+    let told = error.to_string();
+    assert!(
+        told.contains("`down`") && told.contains("nothing was sent"),
+        "{told}"
+    );
+    assert!(
+        !told.contains(NOBODY),
+        "the URL is kept out of errors: {told}"
+    );
     // Two retries, each after at least half the 100 ms delay.
     assert!(
         started.elapsed() >= Duration::from_millis(100),

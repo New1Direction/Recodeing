@@ -8,7 +8,7 @@
 //!
 //! | What happened | Retried? |
 //! | --- | --- |
-//! | The connection could not be made (refused, DNS, TLS, connect timeout), so the request was never written | yes |
+//! | The connection could not be made (refused, DNS, TLS, connect timeout), so the request was never written | yes; then `LlmError::NotConnected` |
 //! | HTTP 429 | yes, after `retry-after` when the provider sends one |
 //! | HTTP 5xx, including 529, as the status of the response | yes |
 //! | HTTP 429 that says the balance is used up (`insufficient_quota`) | no; waiting does not fill it |
@@ -172,6 +172,16 @@ pub fn user_agent() -> String {
 
 /// The one place an HTTP client is built. `direct` leaves out every proxy.
 pub fn build_client(options: &HttpOptions, direct: bool) -> Result<reqwest::Client, LlmError> {
+    finish(client_builder(options, direct))
+}
+
+fn finish(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, LlmError> {
+    builder
+        .build()
+        .map_err(|error| LlmError::Routing(format!("could not build the HTTP client: {error}")))
+}
+
+fn client_builder(options: &HttpOptions, direct: bool) -> reqwest::ClientBuilder {
     let mut builder = reqwest::Client::builder()
         .user_agent(user_agent())
         .connect_timeout(options.connect_timeout)
@@ -181,8 +191,6 @@ pub fn build_client(options: &HttpOptions, direct: bool) -> Result<reqwest::Clie
         builder = builder.no_proxy();
     }
     builder
-        .build()
-        .map_err(|error| LlmError::Routing(format!("could not build the HTTP client: {error}")))
 }
 
 /// Whether `base_url` points at this machine.
@@ -248,19 +256,48 @@ pub fn set_extra_headers(
 pub struct Transport {
     client: reqwest::Client,
     connection: String,
-    idle_timeout: Duration,
-    retry: RetryPolicy,
+    options: HttpOptions,
+    /// Whether every proxy is left out.
+    direct: bool,
 }
 
 impl Transport {
     /// A transport for the connection named `connection` at `base_url`.
     pub fn new(connection: &str, base_url: &str, options: &HttpOptions) -> Result<Self, LlmError> {
+        let direct = is_loopback(base_url);
         Ok(Self {
-            client: build_client(options, is_loopback(base_url))?,
+            client: build_client(options, direct)?,
             connection: connection.to_string(),
-            idle_timeout: options.idle_timeout,
-            retry: options.retry.clone(),
+            options: options.clone(),
+            direct,
         })
+    }
+
+    /// The same transport, with a new connection for every try. One that is left open can be dead without a sign of
+    /// it, after the network was gone or the computer slept, and nobody can say whether what is written into it
+    /// arrives.
+    pub fn anew(&self) -> Result<Self, LlmError> {
+        let client = client_builder(&self.options, self.direct).pool_max_idle_per_host(0);
+        Ok(Self {
+            client: finish(client)?,
+            ..self.clone()
+        })
+    }
+
+    /// What is certain when there is no response.
+    fn no_response(&self, error: &reqwest::Error) -> LlmError {
+        let (connection, message) = (self.connection.clone(), describe(error));
+        if error.is_connect() {
+            return LlmError::NotConnected {
+                connection,
+                message,
+            };
+        }
+        // The request may have reached the provider. Unknown outcome: stop.
+        LlmError::Network {
+            connection,
+            message,
+        }
     }
 
     /// The connection name this transport reports in errors.
@@ -279,20 +316,17 @@ impl Transport {
         let request = self.client.get(url).headers(headers.clone()).send();
         let response = tokio::select! {
             () = cancel.cancelled() => return Err(LlmError::Cancelled),
-            sent = tokio::time::timeout(self.idle_timeout, request) => {
+            sent = tokio::time::timeout(self.options.idle_timeout, request) => {
                 sent.map_err(|_elapsed| self.timeout())?
             }
         }
-        .map_err(|error| LlmError::Network {
-            connection: self.connection.clone(),
-            message: describe(&error),
-        })?;
+        .map_err(|error| self.no_response(&error))?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
             return Ok(ResponseBody {
                 response,
                 connection: self.connection.clone(),
-                idle_timeout: self.idle_timeout,
+                idle_timeout: self.options.idle_timeout,
             });
         }
         let response_headers = response.headers().clone();
@@ -318,6 +352,8 @@ impl Transport {
         cancel: &CancellationToken,
     ) -> Result<ResponseBody, LlmError> {
         let mut attempt: u32 = 0;
+        // The answer to an earlier try, when it may have cost something: then it is not true that nothing was sent.
+        let mut earlier: Option<LlmError> = None;
         loop {
             if cancel.is_cancelled() {
                 return Err(LlmError::Cancelled);
@@ -330,28 +366,23 @@ impl Transport {
                 .body(body.clone());
             let sent = tokio::select! {
                 _ = cancel.cancelled() => return Err(LlmError::Cancelled),
-                sent = tokio::time::timeout(self.idle_timeout, request.send()) => sent,
+                sent = tokio::time::timeout(self.options.idle_timeout, request.send()) => sent,
             };
             let (error, may_retry, retry_after) = match sent {
                 Err(_elapsed) => return Err(self.timeout()),
-                Ok(Err(error)) => {
-                    let network = LlmError::Network {
-                        connection: self.connection.clone(),
-                        message: describe(&error),
-                    };
-                    if !error.is_connect() {
-                        // The request may have reached the provider. Unknown outcome: stop.
-                        return Err(network);
+                Ok(Err(error)) => match self.no_response(&error) {
+                    unsent @ LlmError::NotConnected { .. } => {
+                        (earlier.clone().unwrap_or(unsent), true, None)
                     }
-                    (network, true, None)
-                }
+                    unknown => return Err(unknown),
+                },
                 Ok(Ok(response)) => {
                     let status = response.status().as_u16();
                     if (200..300).contains(&status) {
                         return Ok(ResponseBody {
                             response,
                             connection: self.connection.clone(),
-                            idle_timeout: self.idle_timeout,
+                            idle_timeout: self.options.idle_timeout,
                         });
                     }
                     let response_headers = response.headers().clone();
@@ -369,16 +400,19 @@ impl Transport {
                         && !failure
                             .header("x-should-retry")
                             .is_some_and(|value| value.trim().eq_ignore_ascii_case("false"));
+                    if verdict.error.failure_cost_micro_usd().is_none() {
+                        earlier = Some(verdict.error.clone());
+                    }
                     (verdict.error, allowed, failure.retry_after())
                 }
             };
-            if !may_retry || attempt >= self.retry.max_retries {
+            if !may_retry || attempt >= self.options.retry.max_retries {
                 return Err(error);
             }
             let wait = match retry_after {
-                Some(wait) if wait > self.retry.max_retry_after => return Err(error),
+                Some(wait) if wait > self.options.retry.max_retry_after => return Err(error),
                 Some(wait) => wait,
-                None => self.retry.backoff(attempt),
+                None => self.options.retry.backoff(attempt),
             };
             attempt += 1;
             tokio::select! {
@@ -391,7 +425,7 @@ impl Transport {
     fn timeout(&self) -> LlmError {
         LlmError::Timeout {
             connection: self.connection.clone(),
-            idle_ms: u64::try_from(self.idle_timeout.as_millis()).unwrap_or(u64::MAX),
+            idle_ms: u64::try_from(self.options.idle_timeout.as_millis()).unwrap_or(u64::MAX),
         }
     }
 
@@ -402,7 +436,7 @@ impl Transport {
         mut response: reqwest::Response,
         cancel: &CancellationToken,
     ) -> Result<String, LlmError> {
-        let limit = self.idle_timeout.min(Duration::from_secs(30));
+        let limit = self.options.idle_timeout.min(Duration::from_secs(30));
         let mut bytes: Vec<u8> = Vec::new();
         let read = async {
             while bytes.len() < ERROR_BODY_LIMIT {
@@ -669,113 +703,4 @@ pub fn decode_sse<D: FrameDecoder>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn user_agent_names_the_binary_and_version() {
-        let agent = user_agent();
-        assert!(agent.starts_with("recode/"), "{agent}");
-        assert!(agent.len() > "recode/".len());
-    }
-
-    #[test]
-    fn loopback_hosts_are_recognised() {
-        for url in [
-            "http://localhost:11434/v1",
-            "http://127.0.0.1:8080",
-            "http://127.5.5.5/x",
-            "http://[::1]:9000/v1",
-            "https://api.localhost",
-            "http://user:pw@LOCALHOST:1/",
-        ] {
-            assert!(is_loopback(url), "{url}");
-        }
-        for url in [
-            "https://api.anthropic.com",
-            "http://localhost.example.com",
-            "http://10.0.0.1",
-            "https://notlocalhost:1",
-        ] {
-            assert!(!is_loopback(url), "{url}");
-        }
-    }
-
-    #[test]
-    fn backoff_grows_and_stays_within_bounds() {
-        let policy = RetryPolicy {
-            max_retries: 5,
-            base_delay: Duration::from_millis(100),
-            max_delay: Duration::from_millis(350),
-            max_retry_after: Duration::from_secs(1),
-        };
-        for _ in 0..50 {
-            let first = policy.backoff(0);
-            assert!(first >= Duration::from_millis(50) && first <= Duration::from_millis(100));
-            let second = policy.backoff(1);
-            assert!(second >= Duration::from_millis(100) && second <= Duration::from_millis(200));
-            let capped = policy.backoff(10);
-            assert!(capped >= Duration::from_millis(175) && capped <= Duration::from_millis(350));
-        }
-        assert_eq!(RetryPolicy::none().max_retries, 0);
-    }
-
-    #[test]
-    fn backoff_with_absurd_delays_does_not_panic() {
-        let policy = RetryPolicy {
-            max_retries: u32::MAX,
-            base_delay: Duration::MAX,
-            max_delay: Duration::MAX,
-            max_retry_after: Duration::MAX,
-        };
-        for attempt in [0, 1, 16, 17, u32::MAX] {
-            assert!(policy.backoff(attempt) >= Duration::MAX / 2, "{attempt}");
-        }
-        let zero = RetryPolicy {
-            base_delay: Duration::ZERO,
-            ..RetryPolicy::default()
-        };
-        assert_eq!(zero.backoff(3), Duration::ZERO);
-    }
-
-    #[test]
-    fn credentials_are_scrubbed_from_text_a_server_sent_back() {
-        let mut headers = HeaderMap::new();
-        set_header(&mut headers, "x-api-key", "sk-ant-api03-very-secret", true).unwrap();
-        set_header(&mut headers, "authorization", "Bearer tok-0123456789", true).unwrap();
-        set_header(&mut headers, "x-short", "1", true).unwrap();
-        set_header(&mut headers, "anthropic-version", "2026-10-21", false).unwrap();
-        let echoed = "bad request: x-api-key=sk-ant-api03-very-secret, \
-                      authorization: Bearer tok-0123456789, token tok-0123456789, \
-                      version 2026-10-21, 1 error";
-        let cleaned = scrub(echoed.to_string(), &headers);
-        assert_eq!(
-            cleaned,
-            "bad request: x-api-key=[redacted], authorization: [redacted], token [redacted], \
-             version 2026-10-21, 1 error"
-        );
-        // Values that are not marked sensitive, and values too short to be a secret, stay.
-        assert_eq!(scrub("nothing here".to_string(), &headers), "nothing here");
-        assert_eq!(scrub(String::new(), &HeaderMap::new()), "");
-    }
-
-    #[test]
-    fn bad_header_values_fail_without_echoing_the_value() {
-        let mut map = HeaderMap::new();
-        let error = set_header(&mut map, "x-api-key", "secret\nvalue", true).unwrap_err();
-        assert!(!error.to_string().contains("secret"), "{error}");
-        assert!(set_header(&mut map, "bad name", "v", false).is_err());
-        set_header(&mut map, "x-api-key", "secret-value", true).unwrap();
-        assert!(!format!("{map:?}").contains("secret-value"));
-    }
-
-    #[test]
-    fn options_take_the_idle_timeout_from_settings() {
-        let mut settings = Settings::default();
-        settings.limits.idle_timeout_ms = 1234;
-        assert_eq!(
-            HttpOptions::from_settings(&settings).idle_timeout,
-            Duration::from_millis(1234)
-        );
-    }
-}
+mod tests;
