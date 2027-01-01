@@ -149,6 +149,9 @@ fn main() {
                 .flag("-fno-omit-frame-pointer")
                 .flag("-g");
         }
+        if release && sanitize.is_none() && cpp_library_goes_in(&fdb) {
+            fdb.cpp_link_stdlib_static(true);
+        }
         fdb.compile("recode_fastdb");
     }
 
