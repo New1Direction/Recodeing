@@ -149,7 +149,11 @@ fn main() {
                 .flag("-fno-omit-frame-pointer")
                 .flag("-g");
         }
-        if release && sanitize.is_none() && cpp_library_goes_in(&fdb) {
+        // `recode_engine` already emits the C++ stdlib link directive; emitting it twice causes
+        // rustc to reject duplicate linking modifiers on Linux static-libstdc++ release builds.
+        if !cpp_sources.is_empty() {
+            fdb.cpp_link_stdlib(None);
+        } else if release && sanitize.is_none() && cpp_library_goes_in(&fdb) {
             fdb.cpp_link_stdlib_static(true);
         }
         fdb.compile("recode_fastdb");
