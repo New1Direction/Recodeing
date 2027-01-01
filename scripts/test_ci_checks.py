@@ -9,6 +9,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import quick_feedback
+
 ROOT = Path(__file__).resolve().parents[1]
 CI = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
@@ -107,11 +109,17 @@ class TestCheck(unittest.TestCase):
                 self.assertEqual(result.returncode, expected)
 
     def test_quick_result_is_independent_of_the_long_tests(self):
-        quick = job("quick-feedback")
-        self.assertIn("needs: [changes, light, minimum-rust, lint, e2e, release-scripts]", quick)
+        quick = job(quick_feedback.SUMMARY)
+        self.assertIn(f"needs: [{', '.join(quick_feedback.INPUTS)}]", quick)
         self.assertNotIn("cargo ", quick)
         for name in ["light", "changes", "minimum-rust", "lint", "e2e", "release-scripts"]:
             self.assertIn(f"needs.{name}.result", quick)
+
+    def test_quick_summary_only_needs_a_lightweight_shell(self):
+        quick = job("quick-feedback")
+        self.assertIn("runs-on: ubuntu-slim\n", quick)
+        self.assertIn("permissions: {}", quick)
+        self.assertNotIn("uses:", quick)
 
     def test_quick_result_rejects_missing_or_failed_jobs(self):
         script = textwrap.dedent(job("quick-feedback").split("run: |\n", 1)[1])

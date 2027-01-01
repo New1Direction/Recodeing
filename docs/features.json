@@ -15796,6 +15796,7 @@
         "scripts/macos_native_needed.py",
         "scripts/macos-ci-keychain.sh",
         "scripts/package_vscode.py",
+        "scripts/quick_feedback.py",
         "scripts/stamp_homebrew.py",
         "scripts/version.cjs",
         "scripts/capture-docs-screenshots.mjs",
@@ -15807,6 +15808,7 @@
         "scripts/test_eval_signatures.py",
         "scripts/test_file_lines.py",
         "scripts/test_macos_native_needed.py",
+        "scripts/test_quick_feedback.py",
         "scripts/test_release_and_action.py",
         "scripts/test_release_profiles.py"
       ],

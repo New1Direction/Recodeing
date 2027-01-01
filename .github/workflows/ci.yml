@@ -110,7 +110,8 @@ jobs:
   quick-feedback:
     needs: [changes, light, minimum-rust, lint, e2e, release-scripts]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    # Only shell builtins. Keep this off the build runners.
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions: {}
     steps:

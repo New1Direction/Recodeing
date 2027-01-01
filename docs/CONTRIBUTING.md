@@ -48,8 +48,25 @@ For an early result on a pull request, look at `quick-feedback`. It collects the
 and, when their paths apply, the minimum Rust check, lint, end-to-end tests and release script
 checks. These run alongside the longer jobs. The aim is feedback in five minutes.
 
-**Limits.** This is an early result. Wait for the full checks before merging. Runner queues,
-cold caches and the size of a change can put the early result over five minutes.
+With an authenticated GitHub CLI (`gh`), you can read the jobs directly while the summary
+waits for a runner. From the repository root, run:
+
+```sh
+scripts/quick_feedback.py --watch
+```
+
+This follows the run for the current commit for up to five minutes. It reports a failed job
+as soon as it sees one, or `early_success` when all six inputs pass and the summary is pending.
+If a pull request skips a conditional job, only GitHub can confirm the path filters allowed it.
+The command waits for that confirmation. It never starts a workflow.
+
+Omit `--watch` for one read. Use `--run ID` to pick a specific run, `--timeout SECONDS` to
+change the time limit or `--json` for one machine-readable result. Exit codes are 0 for
+passed quick checks, 1 for failure or cancellation, 2 for an error and 3 for pending or timeout.
+
+**Limits.** Wait for the full checks before merging. A quick result covers only the six inputs.
+Runner queues, cold caches and the size of a change can put it over five minutes. Local edits
+are not included. For a local check before pushing, run `scripts/check-light.sh`.
 
 `scripts/check.sh` runs the whole fast suite locally. In CI, `rust-tests` runs
 `scripts/check.sh --rust-only`, `orbd-tests` runs `orbd/scripts/check.sh`, and `light` runs
