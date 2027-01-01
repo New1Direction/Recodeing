@@ -2,6 +2,13 @@
 
 All notable changes to **Recodeing** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **A saved chat that you open again says how its last answer ended**: finished, stopped or failed. Before, it always said that this was unknown.
+- The summary of `--output-format json` puts a blank line between what the agent said before and after it used a tool. Before, the two ran together.
+
 ## [1.37.0] - 2027-01-01
 
 ### Added

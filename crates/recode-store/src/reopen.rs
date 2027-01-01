@@ -1,6 +1,7 @@
 //! Adding to a take whose run died, without racing another process that does the same, and asking
-//! whether an agent is at work in a project.
+//! how the last turn of a take ended and whether an agent is at work in a project.
 
+use crate::journal::{RUN_COLUMNS, RunRecord, query_runs};
 use crate::messages::{IndexText, append_in};
 use crate::store::{Result, Store};
 use crate::takes::require_take_exists;
@@ -37,6 +38,13 @@ impl Store {
             }
             Ok(unchanged)
         })
+    }
+
+    /// The newest turn of the take, running or over. `None` before its first one.
+    pub fn last_run(&self, take: &TakeId) -> Result<Option<RunRecord>> {
+        let sql =
+            format!("SELECT {RUN_COLUMNS} FROM runs WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1");
+        self.read(|conn| Ok(query_runs(conn, &sql, [take.as_str()])?.pop()))
     }
 
     /// Whether a turn is running in the project at `root`, in any of its takes. Call
@@ -82,6 +90,25 @@ mod tests {
         store.end_run(&run, &RunOutcome::Finished { stop }).unwrap();
         assert!(store.append_if_unchanged(&take, 2, &next).unwrap());
     }
+    #[test]
+    fn the_newest_turn_says_how_it_ended_and_no_other_take_answers_for_it() {
+        let store = Store::open_in_memory().unwrap();
+        let new = || NewTake::new("/w", "/w", Gain::Hot, ModelRef::new("mock", "m"));
+        let take = store.create_take(&new()).unwrap().id;
+        let other = store.create_take(&new()).unwrap().id;
+        let (first, second) = (RunId::new(), RunId::new());
+        assert_eq!(store.last_run(&take).unwrap(), None);
+
+        store.start_run(&take, &first).unwrap();
+        let stop = StopReason::EndTurn;
+        let ended = store.end_run(&first, &RunOutcome::Finished { stop });
+        assert_eq!(store.last_run(&take).unwrap(), Some(ended.unwrap()));
+
+        let started = store.start_run(&take, &second).unwrap();
+        assert_eq!(store.last_run(&take).unwrap(), Some(started));
+        assert_eq!(store.last_run(&other).unwrap(), None);
+    }
+
     #[test]
     fn a_running_turn_is_seen_in_its_own_project_only() {
         let store = Store::open_in_memory().unwrap();

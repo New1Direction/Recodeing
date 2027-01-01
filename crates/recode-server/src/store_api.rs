@@ -26,6 +26,9 @@ use std::{path::Path, sync::Arc};
 mod fork_api;
 pub(crate) use fork_api::fork_take;
 
+mod told;
+use told::{ending_of, helper_report_event};
+
 const MAX_MODEL_BODY_BYTES: usize = 4096;
 const MAX_REPLAY_MESSAGES: u32 = 400;
 
@@ -130,23 +133,6 @@ fn redact_part(part: &Part) -> Value {
         Part::Text { text } => json!({ "type": "text", "text": redact_string(text).0 }),
         Part::Image { .. } => json!({ "type": "text", "text": "[image omitted]" }),
     }
-}
-
-/// A helper report, shown as a finished tool row rather than as something the person typed.
-fn helper_report_event(stored: &recode_store::StoredMessage, take_id: &str) -> Value {
-    let text = redact_string(&stored.message.text()).0;
-    json!({
-        "type": "user",
-        "message": { "role": "user", "content": [{
-            "type": "tool_result",
-            "tool_use_id": format!("helper-report-{}", stored.seq),
-            "is_error": false,
-            "content": [{ "type": "text", "text": text }],
-        }]},
-        "parent_tool_use_id": null,
-        "session_id": take_id,
-        "tool": { "name": "background helper" },
-    })
 }
 
 /// A saved message as the page shows it, and as a chat that is opened again reads it. Both say when it was written,
@@ -377,6 +363,8 @@ fn load_take_sync(
         }
         replay_lines.extend(lines.iter().map(Value::to_string));
     }
+    let last = store.last_run(&take.id).map_err(map_lookup_error)?;
+    replay_lines.extend(ending_of(last.as_ref(), &take_id).map(|line| line.to_string()));
     Ok(LoadedTake {
         summary,
         take_id,
