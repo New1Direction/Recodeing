@@ -52,10 +52,11 @@ fn context_warning_uses_only_observed_nonoverflowing_lower_bounds() {
         cache_write: None,
         ..recode_core::Usage::default()
     };
+    let saved = context_warning(&usage, Some(100), true).unwrap();
+    assert!(saved.contains("recode compact"));
     assert!(
-        context_warning(&usage, Some(100), true)
-            .unwrap()
-            .contains("recode compact")
+        saved.contains("bounce.enabled"),
+        "it is turned off: {saved}"
     );
     assert!(
         context_warning(&usage, Some(100), false)
