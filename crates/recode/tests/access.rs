@@ -13,9 +13,47 @@ use std::process::{Command, Output};
 /// answer unless the agent has full access.
 struct Home(tempfile::TempDir);
 
-/// A folder that commands in the sandbox may not write. They may write in `/tmp`.
+/// Commands may write in the system temp folder. The fixture must be outside it, and
+/// the dashboard's mock `please touch` command needs a single shell-safe path.
+fn fixture_parent<'a>(target: &'a Path, temp: &Path) -> &'a Path {
+    let plain = target
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(b));
+    if plain
+        && !target.starts_with(temp)
+        && !target.starts_with("/tmp")
+        && !target.starts_with("/private/tmp")
+    {
+        target
+    } else {
+        Path::new("/var/tmp")
+    }
+}
+
+#[test]
+fn outside_fixture_uses_cargo_but_never_a_command_temp_folder_or_a_shell_fragment() {
+    let temp = Path::new("/build/scratch");
+    let cargo = Path::new("/build/target/tmp");
+    assert_eq!(fixture_parent(cargo, temp), cargo);
+    for folder in [
+        "/tmp/test",
+        "/private/tmp/test",
+        "/build/scratch/target",
+        "/a b",
+        "/a$var",
+    ] {
+        assert_eq!(
+            fixture_parent(Path::new(folder), temp),
+            Path::new("/var/tmp")
+        );
+    }
+}
+
 fn outside_the_sandbox() -> tempfile::TempDir {
-    tempfile::tempdir_in("/var/tmp").unwrap()
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    tempfile::tempdir_in(fixture_parent(target, &std::env::temp_dir())).unwrap()
 }
 
 impl Home {
