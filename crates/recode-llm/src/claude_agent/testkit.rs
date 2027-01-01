@@ -66,6 +66,12 @@ pub struct FakeScenario {
     /// reply has streamed, `"invalid_after_text"` (HTTP 400), `"overloaded_after_text"` (529) and
     /// `"plan_limit_after_text"` (a plan limit, 429), and `"refusal_after_text"` (the model's
     /// safeguards declined, reported as Claude Code reports it).
+    ///
+    /// The rest is what `claude` 2.1.358 said on 2027-01-01 when its connection dropped in the middle of a reply:
+    /// `"cut_for_good"`, where it gives up after asking again, and `"cut_once"`, where asking again gets `reply_text`.
+    /// With `"cut_after_text"`, `"cut_in_text"` and `"cut_in_a_call"` it had told one block whole (a text, a thought, a
+    /// text), and asks the model to go on after it, which gets `reply_text`. With `"cut_again"` the connection drops once
+    /// more before that.
     pub error_mode: Option<String>,
     /// A file removed before `initialize` is answered: what a person does who disconnects the plan
     /// while its program is being asked.
@@ -314,6 +320,45 @@ def main():
                 else:
                     emit({{"type": "assistant", "parent_tool_use_id": None, "error": "rate_limit", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
                     emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429, "result": "You've hit your limit"}})
+                continue
+            stream = lambda event: emit({{"type": "stream_event", "parent_tool_use_id": None, "event": event}})
+            if err_mode and err_mode.startswith("cut_"):
+                stream({{"type": "message_start", "message": {{"id": "msg_p", "model": cfg["reported_model"], "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}})
+            if err_mode in ("cut_after_text", "cut_in_text", "cut_in_a_call", "cut_again"):
+                kind = "thinking" if err_mode == "cut_in_text" else "text"
+                stream({{"type": "content_block_start", "index": 0, "content_block": {{"type": kind, kind: ""}}}})
+                stream({{"type": "content_block_delta", "index": 0, "delta": {{"type": kind + "_delta", kind: "Looking."}}}})
+                emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": "msg_p", "model": cfg["reported_model"], "role": "assistant", "stop_reason": None, "content": [{{"type": kind, kind: "Looking."}}], "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}})
+                stream({{"type": "content_block_stop", "index": 0}})
+                if err_mode == "cut_in_text":
+                    stream({{"type": "content_block_start", "index": 1, "content_block": {{"type": "text", "text": ""}}}})
+                    stream({{"type": "content_block_delta", "index": 1, "delta": {{"type": "text_delta", "text": "PARTIAL"}}}})
+                if err_mode == "cut_in_a_call":
+                    stream({{"type": "content_block_start", "index": 1, "content_block": {{"type": "tool_use", "id": "toolu_cut", "name": "mcp__recode__lookup", "input": {{}}}}}})
+                    stream({{"type": "content_block_delta", "index": 1, "delta": {{"type": "input_json_delta", "partial_json": "{{}}"}}}})
+                stream({{"type": "message_stop"}})
+                emit({{"type": "user", "isSynthetic": True, "parent_tool_use_id": None, "message": {{"role": "user", "content": [{{"type": "text", "text": "Your response above was cut off mid-stream. Resume directly from where it stops."}}]}}}})
+                if err_mode == "cut_again":
+                    stream({{"type": "message_start", "message": {{"id": "msg_q", "model": cfg["reported_model"]}}}})
+                    stream({{"type": "content_block_start", "index": 0, "content_block": {{"type": "text", "text": ""}}}})
+                    stream({{"type": "content_block_delta", "index": 0, "delta": {{"type": "text_delta", "text": "PARTIAL"}}}})
+                    stream({{"type": "message_stop"}})
+                send_text_turn(cfg["reply_text"], cfg.get("thinking_text"), cfg["reported_model"])
+                continue
+            if err_mode in ("cut_for_good", "cut_once"):
+                stream({{"type": "content_block_start", "index": 0, "content_block": {{"type": "text", "text": ""}}}})
+                for piece in ("PARTIAL-", "REPLY"):
+                    stream({{"type": "content_block_delta", "index": 0, "delta": {{"type": "text_delta", "text": piece}}}})
+                stream({{"type": "content_block_stop", "index": 0}})
+                stream({{"type": "message_stop"}})
+                emit({{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10, "retry_delay_ms": 1, "error_status": None, "error": "unknown"}})
+                if err_mode == "cut_once":
+                    send_text_turn(cfg["reply_text"], cfg.get("thinking_text"), cfg["reported_model"])
+                    continue
+                emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": "msg_cut_msg_p", "model": cfg["reported_model"], "role": "assistant", "stop_reason": None, "content": [{{"type": "text", "text": "PARTIAL-REPLY", "citations": None}}], "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}})
+                lost = "API Error: Connection dropped (ECONNRESET). Check your network, then try again."
+                emit({{"type": "assistant", "parent_tool_use_id": None, "error": "server_error", "message": {{"id": "msg_lost", "model": "<synthetic>", "role": "assistant", "content": [{{"type": "text", "text": lost}}]}}}})
+                emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": None, "api_error": "connection_failed", "num_turns": 1, "result": lost, "usage": {{"input_tokens": 12, "output_tokens": 1}}}})
                 continue
             if err_mode == "server_500":
                 emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 500, "result": "Internal server error"}})

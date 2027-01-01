@@ -654,6 +654,19 @@ function flushStreamingNow() {
   }
 }
 
+/** The answer starts over: what is shown of it so far is not part of it. */
+function takeBackStreaming() {
+  for (const row of [streaming.thinkingEl, streaming.textEl].filter((one) => one?.isConnected)) {
+    const group = row.closest(".activity-group");
+    row.remove();
+    entries -= 1;
+    if (group?.querySelector(".activity-group-steps > .entry")) chatActivity.render(group);
+    else group?.remove();
+  }
+  streaming = nothingStreaming();
+  syncTypingIndicator();
+}
+
 function resetStreaming() {
   flushStreamingNow();
   if (streaming.thinkingEl) {

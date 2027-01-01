@@ -205,6 +205,7 @@ async fn read_second_ear_reply(
     let mut raw_text = String::new();
     while let Some(item) = stream.next().await {
         match item {
+            Ok(StreamEvent::Start { .. }) => raw_text.clear(),
             Ok(StreamEvent::Text { delta, .. }) => raw_text.push_str(&delta),
             Ok(StreamEvent::Done { completion }) => {
                 let cost = match completion.served_by {
@@ -324,7 +325,54 @@ fn collect_recent_visual_captures(root: &Path, guarded: &GuardedSet) -> Vec<Bloc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recode_core::MessageKind;
+    use recode_core::{EventStream, MessageKind, ModelCaps};
+    use recode_llm::{MockProvider, MockStep};
+
+    /// Its connection drops for a moment: the reply of `model` begins with "Verdict: CHANGES", and starts over.
+    struct BeginsTwice(MockProvider);
+
+    #[async_trait::async_trait]
+    impl Provider for BeginsTwice {
+        fn family(&self) -> &'static str {
+            self.0.family()
+        }
+
+        fn connection(&self) -> &str {
+            self.0.connection()
+        }
+
+        fn caps(&self, model: &str) -> ModelCaps {
+            self.0.caps(model)
+        }
+
+        async fn stream(
+            &self,
+            request: ModelRequest,
+            cancel: CancellationToken,
+        ) -> Result<EventStream, LlmError> {
+            let (model, delta) = ("model".to_owned(), "Verdict: CHANGES".to_owned());
+            let first = [
+                StreamEvent::Start { model },
+                StreamEvent::Text { index: 0, delta },
+            ];
+            let rest = self.0.stream(request, cancel).await?;
+            Ok(Box::pin(
+                futures_util::stream::iter(first).map(Ok).chain(rest),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verdict_that_starts_over_is_read_once() {
+        let steps = vec![MockStep::text("Verdict: READY")];
+        let provider: Arc<dyn Provider> =
+            Arc::new(BeginsTwice(MockProvider::with_steps("mock", steps)));
+        let messages = vec![Message::user("Review")];
+        let request = ModelRequest::simple("model", Channel::Ear, "", messages);
+        let never = CancellationToken::new();
+        let (text, _) = read_second_ear_reply(&provider, "model", None, request, &never).await;
+        assert_eq!(text.as_deref(), Some("Verdict: READY"));
+    }
 
     #[test]
     fn the_turn_goal_is_the_persons_prompt_not_a_result_or_report() {

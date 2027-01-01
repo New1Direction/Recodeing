@@ -315,6 +315,7 @@ function onEvent(event) {
   if (event.type === "stream_event") {
     if (event.parent_tool_use_id) return;
     const inner = event.event;
+    if (inner?.type === "message_start") takeBackStreaming();
     if (inner && inner.type === "content_block_delta" && inner.delta) {
       if (inner.delta.type === "thinking_delta" && typeof inner.delta.thinking === "string" && inner.delta.thinking) {
         updateLiveStreamingEntry("thinking", inner.delta.thinking);

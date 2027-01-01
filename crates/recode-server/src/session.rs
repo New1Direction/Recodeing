@@ -710,21 +710,22 @@ impl LiveChildState {
             return self.tell_pages(&line).await;
         }
         if kind == "stream_event" {
-            if parent_is_null
-                && let Some(event) = parsed.get("event")
-                && event.get("type").and_then(Value::as_str) == Some("content_block_delta")
-                && let Some(delta) = event.get("delta")
-            {
-                let dtype = delta.get("type").and_then(Value::as_str).unwrap_or("");
-                if dtype == "thinking_delta"
-                    && let Some(chunk) = delta.get("thinking").and_then(Value::as_str)
-                {
-                    self.stream_thinking.push_str(chunk);
-                } else if dtype == "text_delta"
-                    && let Some(chunk) = delta.get("text").and_then(Value::as_str)
-                {
-                    self.stream_text.push_str(chunk);
+            let event = &parsed["event"];
+            let delta = &event["delta"];
+            match (event["type"].as_str(), delta["type"].as_str()) {
+                _ if !parent_is_null => {}
+                // It begins, or it starts over.
+                (Some("message_start"), _) => {
+                    self.stream_thinking.clear();
+                    self.stream_text.clear();
                 }
+                (Some("content_block_delta"), Some("thinking_delta")) => self
+                    .stream_thinking
+                    .push_str(delta["thinking"].as_str().unwrap_or("")),
+                (Some("content_block_delta"), Some("text_delta")) => self
+                    .stream_text
+                    .push_str(delta["text"].as_str().unwrap_or("")),
+                _ => {}
             }
             return self.tell_pages(&line).await;
         }

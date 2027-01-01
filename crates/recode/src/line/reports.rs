@@ -75,6 +75,7 @@ impl Reports<'_> {
                 run,
                 delta: delta.to_owned(),
             },
+            TurnObservation::Withdrawn => AgentEvent::Withdrawn { run },
             TurnObservation::ToolCallDraft { call_id, name } => AgentEvent::ToolCallDraft {
                 run,
                 call_id: call_id.to_owned(),

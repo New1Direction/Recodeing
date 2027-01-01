@@ -2,7 +2,7 @@
 //! spawn arguments, SDK MCP tool manifests, message/checkpoint conversion, and model alias checks.
 
 use super::{ClaudeModelInfo, MCP_SERVER_NAME, TOOL_PREFIX};
-use recode_core::{Block, Effort, ImageSource, Message, Part, Role, SystemPart, ToolSpec};
+use recode_core::{Block, Effort, ImageSource, Message, Part, Role, SystemPart, ToolSpec, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
@@ -45,6 +45,18 @@ pub fn apply_isolation_env(cmd: &mut Command) {
         .env_remove("CLAUDE_CODE_SIMPLE")
         .env_remove("CLAUDE_CODE_EFFORT_LEVEL")
         .env_remove("MCP_TOOL_TIMEOUT");
+}
+
+/// The tokens of one message, as Claude Code reports them.
+#[derive(Default, Clone, Debug)]
+pub(super) struct MsgUsage(pub(super) Usage);
+
+impl MsgUsage {
+    pub(super) fn update_from(&mut self, value: &Value, at_start: bool) {
+        crate::counts::anthropic(&mut self.0, value, at_start);
+        // The plan adapter disables Claude's own tools.
+        self.0.web_searches = None;
+    }
 }
 
 /// Effort label understood by Claude Code's `--effort` flag.

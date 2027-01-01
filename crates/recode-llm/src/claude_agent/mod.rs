@@ -14,6 +14,7 @@
 //! - Costs use model list prices when the counts are complete. Plan charges are unknown.
 //! - `temperature`, `top_p`, `top_k`, and stop sequences are not forwarded.
 
+mod cut;
 pub mod probe;
 pub mod process;
 pub mod protocol;

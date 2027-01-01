@@ -65,6 +65,8 @@ impl AgentMsg {
             // Shown from Update::HelperReport.
             | TurnObservation::HelperReport(_)
             | TurnObservation::RequestStarted { .. }
+            // A notice follows, and the new text begins below it.
+            | TurnObservation::Withdrawn
             | TurnObservation::ToolCallDraft { .. } => return None,
         })
     }

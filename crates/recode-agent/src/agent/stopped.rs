@@ -48,10 +48,10 @@ impl Unsaid {
         match observation {
             TurnObservation::RequestStarted { .. } => *self = Self::default(),
             TurnObservation::TextDelta(text) => self.text.push_str(text),
-            // The reply is whole. It is in the conversation, or it was left out for a reason.
-            TurnObservation::AssistantMessage(_) | TurnObservation::ModelCompleted { .. } => {
-                self.text.clear();
-            }
+            // The reply starts over, or it is whole: then it is in the conversation, or it was left out for a reason.
+            TurnObservation::Withdrawn
+            | TurnObservation::AssistantMessage(_)
+            | TurnObservation::ModelCompleted { .. } => self.text.clear(),
             TurnObservation::ToolStarted { call, effect } => {
                 self.begun.push((call.id.clone(), *effect));
             }

@@ -2,7 +2,7 @@
 //! had said is kept, every call has an answer, and the next message goes to the same agent.
 
 use futures_util::StreamExt;
-use recode_agent::{Agent, AgentError, TurnObservation, check_reopen};
+use recode_agent::{Agent, AgentError, TurnObservation, Update, check_reopen};
 use recode_core::config::{BounceSettings, GateMode};
 use recode_core::{
     Block, CancellationToken, Coded, EventStream, LlmError, Message, MessageKind, ModelCaps,
@@ -385,6 +385,119 @@ async fn an_answer_that_broke_off_is_kept_and_the_conversation_goes_on() {
             assert_eq!(runs[1].stop, Some(StopReason::EndTurn));
         }
     }
+}
+
+/// A connection that drops for a moment: every reply begins with `first`, breaks off, and starts over.
+struct BeginsTwice {
+    model: MockProvider,
+    first: Vec<StreamEvent>,
+}
+
+impl BeginsTwice {
+    fn new(steps: Vec<MockStep>, is_ended: bool) -> Arc<Self> {
+        let model = || "model".to_owned();
+        let delta = "Half of the first".to_owned();
+        let mut first = vec![
+            StreamEvent::Start { model: model() },
+            StreamEvent::Text { index: 0, delta },
+        ];
+        if is_ended {
+            first.push(StreamEvent::BlockEnd { index: 0 });
+        }
+        let model = MockProvider::with_steps("mock", steps);
+        Arc::new(Self { model, first })
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for BeginsTwice {
+    fn family(&self) -> &'static str {
+        self.model.family()
+    }
+
+    fn connection(&self) -> &str {
+        self.model.connection()
+    }
+
+    fn caps(&self, model: &str) -> ModelCaps {
+        self.model.caps(model)
+    }
+
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        let first = futures_util::stream::iter(self.first.clone()).map(Ok);
+        let rest = self.model.stream(request, cancel).await?;
+        Ok(Box::pin(first.chain(rest)))
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_starts_over_takes_back_what_it_had_shown() {
+    for is_ended in [false, true] {
+        let place = Place::new();
+        let provider = BeginsTwice::new(vec![MockStep::text("All of it.")], is_ended);
+        let session = CancellationToken::new();
+        let mut agent = agent(provider.clone(), &place.project, &session);
+        let shown = std::cell::RefCell::new(String::new());
+        let updates = std::cell::RefCell::new(Vec::new());
+        let observe = |observation: TurnObservation<'_>| match observation {
+            TurnObservation::TextDelta(text) => shown.borrow_mut().push_str(text),
+            TurnObservation::Withdrawn => shown.borrow_mut().push('|'),
+            TurnObservation::AssistantMessage(message) => {
+                shown.borrow_mut().push_str(&format!("={}", message.text()));
+            }
+            _ => {}
+        };
+        let update = |update: Update<'_>| match update {
+            Update::Withdrawn => updates.borrow_mut().push("withdrawn".to_owned()),
+            Update::Notice(text) => updates.borrow_mut().push(text.to_owned()),
+            _ => {}
+        };
+        let cancel = session.child_token();
+        let turn = agent.turn_asking_observed_with_cancel(
+            "Go",
+            update,
+            observe,
+            false,
+            |_| recode_core::Answer::Unavailable,
+            cancel,
+        );
+        turn.await.unwrap();
+        let shown = shown.into_inner();
+        let (before, after) = shown.split_once('|').unwrap();
+        assert!("Half of the first".starts_with(before), "{shown}");
+        assert_eq!(after, "All of it.=All of it.");
+        assert_eq!(
+            updates.into_inner(),
+            ["withdrawn", recode_agent::STARTS_OVER]
+        );
+    }
+}
+
+#[tokio::test]
+async fn of_a_reply_that_started_over_and_broke_off_only_the_last_try_is_kept() {
+    let place = Place::new();
+    let cut = MockStep {
+        error: Some(MockError {
+            mid_stream: true,
+            ..MockError::code("network_error")
+        }),
+        ..MockStep::text("The second try. And here are many more words.").in_chunks(6)
+    };
+    let provider = BeginsTwice::new(vec![cut, MockStep::text("Next.")], true);
+    let session = CancellationToken::new();
+    let mut agent = agent(provider.clone(), &place.project, &session);
+    let (done, replies) = say(&mut agent, "Go", &session.child_token(), never).await;
+    assert_eq!(done.unwrap_err().code(), "network_error");
+    assert!(replies[0].starts_with("The second"), "{replies:?}");
+
+    let (done, _) = say(&mut agent, "Go on", &session.child_token(), never).await;
+    done.unwrap();
+    let sent = said(&provider.model, 1);
+    assert_eq!(sent[1], (Role::Assistant, replies[0].clone()));
 }
 
 /// Nothing is sent again by itself: the second request goes out because the person wrote something.

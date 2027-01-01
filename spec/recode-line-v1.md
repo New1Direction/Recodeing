@@ -217,6 +217,9 @@ Rules:
 - A reply that is never completed (the request failed, or the turn was cut) has no
   `message_stop` and no `assistant` line. The line that ends the turn carries what was written so
   far as `unfinished_text`.
+- A reply can start over, for example after its connection dropped. Then another `message_start`
+  follows without a `message_stop` before it. The pieces before it are not part of the reply, and
+  `index` counts from 0 again.
 - A reply that arrives in one piece has no `stream_event` lines at all.
 
 ### `result`

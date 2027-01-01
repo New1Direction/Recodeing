@@ -94,6 +94,10 @@ pub enum AgentEvent {
         run: RunId,
         delta: String,
     },
+    /// The reply starts over: the deltas of this step so far are not part of it.
+    Withdrawn {
+        run: RunId,
+    },
     /// The model started writing a tool call. Input is still streaming.
     ToolCallDraft {
         run: RunId,

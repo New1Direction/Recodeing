@@ -360,6 +360,43 @@ async fn what_an_agent_says_until_it_is_started_again_is_kept() {
     assert!(!says("\"result\""), "the session goes on: {told:?}");
 }
 
+/// The connection to the model dropped, and the answer starts over.
+#[tokio::test]
+async fn a_page_that_opens_while_an_answer_is_written_gets_only_what_counts_of_it() {
+    let dash = dashboard();
+    let chat = dash.open(&dash.chats.current(), None).await;
+    let agent_says = async |event: Value, parent: Value| {
+        let line = json!({"type": "stream_event", "parent_tool_use_id": parent, "event": event});
+        let mut guard = chat.inner.lock().await;
+        guard.take_line(line.to_string(), &line).await;
+    };
+    let begins = json!({"type": "message_start"});
+    let writes = |kind: &str, text: &str| {
+        let delta = json!({"type": format!("{kind}_delta"), kind: text});
+        json!({"type": "content_block_delta", "delta": delta})
+    };
+    for event in [
+        begins.clone(),
+        writes("thinking", "Hm."),
+        writes("text", "Half of"),
+        begins.clone(),
+        writes("text", "All "),
+        writes("text", "of it"),
+    ] {
+        agent_says(event, Value::Null).await;
+    }
+    agent_says(begins, json!("the call of a helper")).await;
+
+    let first = dash.join(&chat, None).await.0.first;
+    let lines = first.iter();
+    let lines = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let written = lines.filter(|line| line["type"] == "stream_event");
+    let written: Vec<Value> = written.map(|line| line["event"].clone()).collect();
+    let mut wanted = writes("text", "All of it");
+    wanted["index"] = json!(0);
+    assert_eq!(written, [wanted]);
+}
+
 #[tokio::test]
 async fn a_chat_that_was_closed_gets_no_agent_again() {
     let dash = dashboard();

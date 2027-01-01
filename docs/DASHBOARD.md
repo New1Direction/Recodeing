@@ -265,6 +265,10 @@ not taken are back in the message box, and a `/ralph` loop ends. When the conver
 model, it is shortened, and you send your message again. **Limits:** of a reply that broke off only the text is kept,
 and not its thinking. What it cost is not known.
 
+With a Claude plan, the `claude` program first asks again by itself when the connection drops, which can take some
+minutes. The page says **Working** until then. The answer then goes on behind the part that `claude` had whole, or it
+starts over: the chat says so, and what it had shown of the answer is gone.
+
 **End session** discards undelivered queued messages and allows the active turn to finish; it may
 still issue further model calls or run tools. A question may still need an answer.
 
