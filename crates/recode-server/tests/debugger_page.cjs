@@ -160,7 +160,17 @@ function recorded(events = STEPS, more = {}) {
     "/events/": (query, id) => {
       const event = byId(id);
       const led = [];
-      for (let above = byId(event.parent); above; above = byId(above.parent)) led.push(above);
+      const seen = new Set([event.id]);
+      for (let above = byId(event.parent); above; above = byId(above.parent)) {
+        if (seen.has(above.id)) {
+          // The page handles failed requests. Fail the test too, even if it catches this one.
+          const problem = `parent cycle at debugger step ${above.id}`;
+          madeUp.add(problem);
+          assert.fail(problem);
+        }
+        seen.add(above.id);
+        led.push(above);
+      }
       return { event, led, parts: it.events.filter((one) => one.parent === event.id), has_more_parts: false, files: [], files_count: 0, reason: event.state === "failed" ? "exit_1" : null };
     },
     "/trail/": () => ({ led: [], inside: [], first: null, later: [], later_count: 0, again: [], suspects: null }),

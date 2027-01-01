@@ -122,9 +122,11 @@ const MINUTE = 60_000;
 /** A chat with a turn of three minutes and one of ten, seven minutes later. All of it is told roughly, and a part of it as it is. */
 function twoTurns() {
   const chat = recorded([
-    step(1, "message", "you", [0, 0], { label: "First", turn: 2 }), step(2, "turn", "agent", [0, 3 * MINUTE], { label: "First" }),
+    step(1, "message", "you", [0, 0], { label: "First", turn: 2, parent: null }),
+    step(2, "turn", "agent", [0, 3 * MINUTE], { label: "First", parent: 1 }),
     step(3, "tool", "tools", [2 * MINUTE, 3 * MINUTE], { name: "execute_command", label: "node --test", parent: 2, turn: 2, of: "call_2", state: "failed" }),
-    step(4, "message", "you", [10 * MINUTE, 10 * MINUTE], { label: "Again", turn: 5 }), step(5, "turn", "agent", [10 * MINUTE, 20 * MINUTE], { label: "Again" }),
+    step(4, "message", "you", [10 * MINUTE, 10 * MINUTE], { label: "Again", turn: 5, parent: null }),
+    step(5, "turn", "agent", [10 * MINUTE, 20 * MINUTE], { label: "Again", parent: 4 }),
     step(6, "request", "models", [10 * MINUTE + 5_000, 20 * MINUTE], { name: MODEL, parent: 5, turn: 5 }),
   ]);
   const window = chat.answers["/window"];
@@ -135,6 +137,15 @@ function twoTurns() {
   };
   return chat;
 }
+
+test("each step of the long chat leads back to its own message", () => {
+  const chat = twoTurns();
+  // Check the links before asking the server to walk them.
+  assert.deepEqual(chat.events.map((event) => event.parent), [null, 1, 2, null, 4, 5]);
+  const parents = (id) => chat.answers["/events/"]({}, id).led.map((event) => event.id);
+  assert.deepEqual(parents(3), [2, 1]);
+  assert.deepEqual(parents(6), [5, 4]);
+});
 
 test("a place before the last turn is that of the step before it, also when that is not in the part that is looked at", async () => {
   const page = await withChat({ threads: { tk_a: twoTurns() } });
@@ -164,7 +175,7 @@ test("when a key goes out of sight, what is there is asked for together with the
 
 test("of a long chat its last turn is in sight first, also when it has too many turns to tell them one by one", async () => {
   // After its end the chat was shortened, which is in no turn.
-  const shortened = step(7, "cut", "agent", [20 * MINUTE + 1_000, 20 * MINUTE + 1_000], { turn: null });
+  const shortened = step(7, "cut", "agent", [20 * MINUTE + 1_000, 20 * MINUTE + 1_000], { turn: null, parent: null });
   for (const [isTold, more] of [[true, []], [false, []], [true, [shortened]]]) {
     const chat = twoTurns();
     chat.events.push(...more);
