@@ -93,6 +93,33 @@ fn the_conversation_preview_skips_a_helper_report() {
     assert!(preview.starts_with("the real prompt"), "{preview}");
 }
 
+/// A turn can have thousands of steps. The newest messages are all the agent's then.
+#[test]
+fn a_chat_is_called_by_how_it_began_after_a_long_turn_too() {
+    let store = recode_store::Store::open_in_memory().unwrap();
+    let model = recode_core::ModelRef::new("openai", "gpt-6.3-astra");
+    let new = recode_store::NewTake::new("/w", "/w", recode_core::Gain::Hot, model);
+    let take = store.create_take(&new).unwrap();
+    let name = || {
+        let take = store.take(&take.id).unwrap();
+        let summary = super::take_to_summary(&store, &take);
+        assert_eq!(summary.title, summary.preview);
+        summary.title
+    };
+    assert_eq!(name(), "Saved session");
+    let prompt = recode_core::Message::user("Make the tests pass");
+    store.append_message(&take.id, &prompt).unwrap();
+    for at in 0..40 {
+        let text = recode_core::Block::text(format!("step {at}"));
+        let step = recode_core::Message::assistant(vec![text]);
+        store.append_message(&take.id, &step).unwrap();
+    }
+    assert_eq!(name(), "Make the tests pass");
+    let next = recode_core::Message::user("And now the docs");
+    store.append_message(&take.id, &next).unwrap();
+    assert_eq!(name(), "Make the tests pass", "and it keeps its name");
+}
+
 /// The list of chats stands open on a screen that others can see. What was said is only in the chat itself.
 #[test]
 fn a_password_beside_its_name_is_not_in_the_list_of_chats() {

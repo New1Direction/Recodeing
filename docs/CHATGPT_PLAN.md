@@ -43,6 +43,9 @@ recode --provider chatgpt --model gpt-6.1-sol --gate ask --booth required
 `--model` is required. Use a model id from the Models panel; which ones exist depends on your
 plan. The desktop app's settings file accepts `provider=chatgpt` in the same way.
 
+With GPT-6.3 Astra, `--effort persistent` lets the model work on one task for up to a day: see
+[the persistent mode](PERSISTENT_MODE.md).
+
 If you are not signed in, the command stops and says so. It does not use `OPENAI_API_KEY`, even
 when that is set.
 
@@ -65,7 +68,9 @@ The sign-in uses PKCE and no client secret. Recodeing sends a random id for this
 or your computer.
 
 Every request to `/v1/responses` has `store: false` and `stream: true`. The system prompt goes in
-`instructions`. These fields are never sent, because the plan route rejects them: `background`,
+`instructions`. Recodeing's tools go as one group with the name `recodeing` (a `namespace`), since
+OpenAI's pages ask other programs to send them that way; web search stands beside the group. These
+fields are never sent, because the plan route rejects them: `background`,
 `conversation`, `max_output_tokens`, `max_tool_calls`, `metadata`, `moderation`, `multi_agent`,
 `previous_response_id`, `prompt`, `prompt_cache_retention`, `safety_identifier`, `service_tier`,
 `temperature`, `top_logprobs`, `top_p`, `truncation`, `user`.
@@ -165,4 +170,5 @@ above. No HTTP 429 is ever retried on this connection.
 - **Switching between `openai` and `chatgpt`** in one conversation may fail: reasoning that one
   wrote is sent back encrypted, and the other may refuse it.
 - **Images and web search** are sent the same way as for `openai`. Whether your plan and model
-  accept them is OpenAI's decision.
+  accept them is OpenAI's decision. The same goes for the [persistent mode](PERSISTENT_MODE.md):
+  OpenAI's pages do not say whether a plan accepts it from another program.

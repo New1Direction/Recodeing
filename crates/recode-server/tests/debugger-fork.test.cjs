@@ -98,6 +98,11 @@ test("one branch gets what was written, with the model, the effort and the tools
   assert.equal(page.sheet(), null, "the sheet is gone when they have started");
 });
 
+test("an effort that few models have is named, and is not among the choices", async () => {
+  const page = await opened({ effort: "persistent" });
+  assert.deepEqual(page.names(page.field("Effort")), ["Persistent, as in this chat", "Low", "Medium", "High", "Extra high", "Max"]);
+});
+
 test("a branch is called by the first words that it was told", async () => {
   const nameOf = async (told) => {
     const page = await opened();

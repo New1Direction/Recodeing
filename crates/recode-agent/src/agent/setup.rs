@@ -570,7 +570,7 @@ impl Agent {
             limit = limit.max(super::finish::KEEP_ROLLING_REQUEST_LIMIT);
         }
         if self.is_persistent() && matches!(self.profile, AgentProfile::Normal) {
-            limit = limit.max(super::persistent::MOST_REQUESTS);
+            limit = limit.max(recode_core::Effort::PERSISTENT_REQUESTS as usize);
         }
         // What the person set stands, whatever raised or lowered the built-in limit.
         if let (AgentProfile::Normal, Some(max)) = (self.profile, self.limits.max_requests) {

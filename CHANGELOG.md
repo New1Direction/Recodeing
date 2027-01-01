@@ -4,8 +4,20 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **The persistent mode of GPT-6.3 Astra.** You give the agent one task, and the model decides itself how long it works on it, up to 24 hours. Choose **Persistent** in the effort menu of the app, `/effort persistent` in the terminal or `--effort persistent`, with an OpenAI key or a ChatGPT plan. A message then has room for 10,000 requests in place of 100, a reply can be as long as the model can make it, and the Mac does not go to sleep by itself while the agent works. It uses much more of a plan or a key than the other efforts. [What is different, what it costs and its limits](docs/PERSISTENT_MODE.md).
+
+### Changed
+
+- **An agent that says very much is heard to the end.** The app ended a chat when its agent had written 50,000 lines since it started, with "The agent returned an invalid or oversized event". Now 50,000 lines pass at once and as many again every minute, and an agent that writes more than that has to wait.
+
 ### Fixed
 
+- **With a ChatGPT plan, the tools go to the model as one group.** That is how OpenAI's pages ask other programs to send them. Requests with the tools one by one may be refused.
+- **A chat keeps its name after a long turn.** In the list and at the top of the page it is called by how it began. Before, it could become "Saved session" or "Chat", or be called by a later message.
+- The key hints at the foot of the terminal are there whole or not at all. In a narrow window the last one was cut in the middle.
+- With `bounce.enabled` turned off, the warning about a nearly full context says so. Before, it said that shortening a chat by itself was not possible yet.
 - **A long task does not run into the model's limit any more.** When a saved chat gets too long in the middle of a turn, its older steps are now summarized and the turn goes on, as the settings have always said. Before, that only happened after a turn. What you wrote in the turn stays word for word, with its pictures, and so do the last steps, the project's guidance and the helpers that still run. [What stays](docs/MEMORY_AND_VAULT.md#compaction).
 - A second summary of the same chat takes over what the first one said: your earlier messages, the files that were changed and the checks that ran. Before, all of that was gone.
 - **A saved chat that you open again shows a note where it was summarized.** Before, the summary stood there as if you had written it.

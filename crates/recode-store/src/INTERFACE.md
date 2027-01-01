@@ -73,6 +73,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
 | `append_if_unchanged(&take, last_seq, &[Message])` | `bool`: appends all of them only if the newest message is still `last_seq` and no run of the take is running. For adding to a take whose run died |
 | `messages(&take)` | The whole history |
+| `first_message(&take)` | How a conversation began: its first message by the person, or `None`. |
 | `recent_messages_bounded(&take, max_messages, max_bytes)` | A contiguous recent suffix, oldest first, plus an omission flag. Stored JSON byte lengths are checked before bodies are loaded; caller chooses practical bounds. |
 | `project_messages_after_bounded(&take, root, after_seq, max_messages, max_bytes)` | A forward page from an exactly matching visible project take, with a continuation flag. Visibility and message reads share one transaction; callers redact and filter message kinds. |
 | `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |

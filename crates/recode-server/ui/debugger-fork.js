@@ -162,7 +162,7 @@
     const not = plan.has_price === false ? plan.model : null;
     const noPrice = (name) => `Nobody knows what ${(name && Words.modelOf(name)) || "the model of this chat"} costs, so a branch with it cannot be held to a limit.`;
     const model = modelField(not ? "Choose a model" : chat(own), not);
-    const effort = effortField(chat(Words.EFFORTS[plan.effort]));
+    const effort = effortField(chat(plan.effort && Words.effortOf(plan.effort)));
     const tools = toolsField(plan.tools);
 
     // ---- how they differ ----

@@ -456,10 +456,9 @@ async function manageCustomModel(action, provider, model) {
   }
 }
 
-/** What is used now, and why the next start will not know it, if so. */
-function sayModelsApplied(now, { not_saved: why }) {
-  if (why) setModelsFeedback(`${now} ${why}`, "error");
-  else setModelsFeedback(now, "ok");
+/** What is used now, what became of the effort, and why the next start will not know it, if so. */
+function sayModelsApplied(now, { not_saved: why, effort_changed: effort }) {
+  setModelsFeedback([now, effort, why].filter(Boolean).join(" "), why ? "error" : "ok");
 }
 
 async function applyOrchestratorModels() {
@@ -504,6 +503,7 @@ async function applyOrchestratorModels() {
         setStatus(active ? "Working" : "Ready", `Using ${nextModel || body.model}`);
         controls();
       }
+      void loadRunChoices();
     });
     sayModelsApplied(
       subagent_model
@@ -598,6 +598,7 @@ async function applyFrontierPairing(direction, opts = {}) {
         setStatus(active ? "Working" : "Ready", `Using ${pairTitle}`);
         controls();
       }
+      void loadRunChoices();
     });
     sayModelsApplied(
       `${lead.name} leads now. ${partner.name} helps and steps in when it is stuck.`,

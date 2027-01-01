@@ -198,6 +198,12 @@ function showNotSaved({ not_saved: why }) {
   if (why) entry("warning", "Not saved for the next start", "MODEL", safe(why));
 }
 
+/** Says it when the chat's new model does not have the effort that was chosen, and shows what holds now. */
+function showNewEffort({ effort_changed: why }) {
+  if (why) entry("warning", "The effort changed", "EFFORT", safe(why));
+  void loadRunChoices();
+}
+
 async function switchModel(provider, model) {
   if (sessionMode !== "live") return;
   // Whichever chat is on the screen when the answer comes, it is about this one.
@@ -234,6 +240,7 @@ async function switchModel(provider, model) {
       setStatus(active ? "Working" : "Ready", `Using ${source}`);
       controls();
       showNotSaved(data);
+      showNewEffort(data);
     });
     postMacShellMessage({ action: "syncModel", provider: data.provider, model: data.model });
   } finally {
@@ -261,6 +268,7 @@ async function switchOrchestrator(mode, effortOverride) {
       headers: apiHeaders(true),
       body: JSON.stringify({ orchestrator: targetMode, effort: nextEffort }),
     });
+    const { message: why } = res.ok ? {} : await res.json().catch(() => ({}));
     here(() => {
       if (!res.ok) {
         activeEffort = prevEffort;
@@ -270,7 +278,7 @@ async function switchOrchestrator(mode, effortOverride) {
           "warning",
           "Mode switch rejected",
           `HTTP ${res.status}`,
-          "Could not update agent mode.",
+          safe(why || "Could not update agent mode."),
         );
         setStatus(active ? "Working" : "Ready", "Waiting for your next instruction");
         return;

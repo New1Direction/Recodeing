@@ -4,6 +4,7 @@
 mod tests;
 
 use crate::session::chats;
+use crate::session::choices::bad_request;
 use crate::session::history::History;
 use crate::{
     Shared, api_authenticated, default_model, display_field, json_response, status_response,
@@ -101,7 +102,10 @@ pub(crate) fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         .recent_messages_bounded(&take.id, 32, 64 * 1024)
         .map(|(msgs, _)| msgs)
         .unwrap_or_default();
-    let fallback_preview = first_user_preview(&recent).unwrap_or_else(|| "Saved session".into());
+    let first = store.first_message(&take.id).ok().flatten();
+    let fallback_preview = first_user_preview(first.as_slice())
+        .or_else(|| first_user_preview(&recent))
+        .unwrap_or_else(|| "Saved session".into());
     let title = take
         .title
         .as_deref()
@@ -491,32 +495,16 @@ pub(crate) async fn switch_model(
         );
     };
     if body.len() > MAX_MODEL_BODY_BYTES {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body too large." }),
-        );
+        return bad_request(&state, "Request body too large.");
     }
     let Ok(text) = std::str::from_utf8(&body) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
-        );
+        return bad_request(&state, "Request body must be UTF-8 JSON.");
     };
     let Ok(parsed) = recode_line::parse_unique_json(text) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
-        );
+        return bad_request(&state, "Malformed JSON request.");
     };
     let Ok(req) = serde_json::from_value::<ModelSwitchRequest>(parsed) else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Missing provider or model." }),
-        );
+        return bad_request(&state, "Missing provider or model.");
     };
     let provider = req.provider.trim().to_string();
     let model = req.model.trim().to_string();
@@ -526,11 +514,7 @@ pub(crate) async fn switch_model(
         || model.starts_with('-')
         || model.chars().any(char::is_control)
     {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "bad_request", "message": "Unsupported provider or invalid model identifier." }),
-        );
+        return bad_request(&state, "Unsupported provider or invalid model identifier.");
     }
 
     let Some(chat) = manager.asked_for(&headers) else {
@@ -540,7 +524,7 @@ pub(crate) async fn switch_model(
         .switch_model(&state, provider.clone(), model.clone())
         .await
     {
-        Ok(take_id) => {
+        Ok(switched) => {
             let dirs = state.resolve_dirs();
             let (kept_provider, kept_model) = (provider.clone(), model.clone());
             let saving = tokio::task::spawn_blocking(move || {
@@ -555,7 +539,8 @@ pub(crate) async fn switch_model(
                 json!({
                     "provider": provider,
                     "model": safe_model,
-                    "take_id": take_id,
+                    "take_id": switched.take_id,
+                    "effort_changed": switched.effort_changed,
                     "not_saved": not_saved,
                 }),
             )

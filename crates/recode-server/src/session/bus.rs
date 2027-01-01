@@ -14,18 +14,41 @@ use recode_gate::programs::Program;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, LinesCodec};
 
 const SUBSCRIBER_QUEUE: usize = 256;
 const MAX_SUBSCRIBERS: usize = 32;
+/// So many lines of an agent are passed on at once, and then as many in a minute. One that says more has to wait and is
+/// not ended: each piece of an answer is a line, and a swarm on fast models says many. There is no limit for the whole
+/// run, which may take a day. Nothing that is kept grows with them.
 pub(super) const MAX_EVENTS: usize = 50_000;
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// Lets the lines of an agent through no faster than that.
+struct Pace {
+    /// When the lines so far would be through, each in its share of a minute.
+    through: Instant,
+}
+
+impl Pace {
+    fn new(now: Instant) -> Self {
+        Self { through: now }
+    }
+
+    /// How long the next line has to wait.
+    fn wait(&mut self, now: Instant) -> Duration {
+        self.through = self.through.max(now) + MINUTE / MAX_EVENTS as u32;
+        self.through.saturating_duration_since(now + MINUTE)
+    }
+}
 
 pub(super) struct StreamCheck {
     started: bool,
     session_id: Value,
     pub(super) result: bool,
-    events: usize,
+    pace: Pace,
 }
 
 impl StreamCheck {
@@ -34,13 +57,20 @@ impl StreamCheck {
             started: false,
             session_id: Value::Null,
             result: false,
-            events: 0,
+            pace: Pace::new(Instant::now()),
+        }
+    }
+
+    /// After each line. An agent that says much is slowed down by it: what it writes is not taken sooner.
+    pub(super) async fn keep_pace(&mut self) {
+        let wait = self.pace.wait(Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
         }
     }
 
     pub(super) fn accept(&mut self, line: &str) -> bool {
-        self.events += 1;
-        if self.events > MAX_EVENTS || self.result {
+        if self.result {
             return false;
         }
         let Ok(value) = serde_json::from_str::<Value>(line) else {
@@ -292,6 +322,7 @@ pub(super) async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>
             },
             line = output.next() => match line {
                 Some(Ok(line)) if check.accept(&line) => {
+                    check.keep_pace().await;
                     if !matches!(tokio::time::timeout(SOCKET_TIMEOUT, socket.send(Message::Text(line.into()))).await, Ok(Ok(()))) { disconnected = true; break; }
                 }
                 Some(_) => {
@@ -363,6 +394,27 @@ mod tests {
         assert!(bus.is_refused(guest) && !bus.is_refused(owner));
         assert_eq!(to_owner.recv().await.as_deref(), Some("before"));
         assert_eq!(to_owner.recv().await.as_deref(), Some("after"));
+    }
+
+    /// Each piece of an answer is a line, a run can take a day, and a swarm on fast models says more than one agent.
+    #[test]
+    fn an_agent_that_says_much_has_to_wait() {
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        let mut now = start;
+        let mut say = |lines: usize, now: &mut Instant| {
+            for _ in 0..lines {
+                *now += pace.wait(*now);
+            }
+        };
+        say(MAX_EVENTS, &mut now);
+        assert_eq!(now, start, "so many at once");
+        say(2 * MAX_EVENTS, &mut now);
+        assert_eq!(now, start + 2 * MINUTE, "then as many in each minute");
+        now += MINUTE;
+        let quiet = now;
+        say(MAX_EVENTS, &mut now);
+        assert_eq!(now, quiet, "and at once again after a quiet minute");
     }
 
     #[test]

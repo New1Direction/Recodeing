@@ -94,6 +94,9 @@ pub enum Effort {
 }
 
 impl Effort {
+    /// The most model requests of a turn in the persistent mode. Its day is over long before.
+    pub const PERSISTENT_REQUESTS: u32 = 10_000;
+
     pub fn as_str(self) -> &'static str {
         match self {
             Effort::None => "none",

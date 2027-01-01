@@ -98,6 +98,8 @@ test("changed settings, tools and instructions are named", async () => {
   assert.match(page.said(), /Model: Claude Sonnet 5\.5 before, Claude Opus 5\.6 now\./);
   assert.match(page.said(), /Tools, new: patch; no longer there: glob\./);
   assert.match(page.said(), /Instructions, changed: Memory\./);
+  const persistent = await openAt(second.id, { say: (one) => request(one, { against: first, difference: difference({ settings: [["effort", "max", "persistent"]] }) }) });
+  assert.match(persistent.said(), /Effort: Max before, Persistent now\./);
 });
 
 test("a message opens to its words, and to all of them when only the beginning came", async () => {

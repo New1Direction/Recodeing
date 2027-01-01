@@ -527,8 +527,7 @@ function switchView(view) {
   if (appShell) appShell.classList.remove("mobile-rail-open");
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[view]) {
-    ui["breadcrumb-view"].textContent =
-      view === "session" && activeThreadTitle ? activeThreadTitle : map[view].label;
+    ui["breadcrumb-view"].textContent = view === "session" ? nameAtTop() : map[view].label;
   }
   syncInspectorVisibility();
   syncSplitLayout();

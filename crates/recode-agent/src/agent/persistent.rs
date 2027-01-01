@@ -21,9 +21,6 @@ use recode_llm::worst_case::{USUAL_OUTPUT, worst_case_cost_micro_usd};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-/// The most model requests in a turn. Its time is over long before.
-pub(super) const MOST_REQUESTS: usize = 10_000;
-
 /// How long a reply may be when there is no room for the longest, longest first.
 const SHORTER: [u32; 4] = [64_000, 32_000, 16_000, USUAL_OUTPUT];
 

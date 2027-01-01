@@ -444,36 +444,6 @@ impl Chat {
         .await
     }
 
-    pub(crate) async fn switch_model(
-        self: &Arc<Self>,
-        shared: &Arc<Shared>,
-        provider: String,
-        model: String,
-    ) -> Result<Option<String>, &'static str> {
-        let change = |guard: &mut LiveChildState| {
-            guard.provider = Some(provider);
-            guard.model = Some(model);
-        };
-        self.restart_with(shared, change).await
-    }
-
-    pub(crate) async fn switch_orchestrator_models(
-        self: &Arc<Self>,
-        shared: &Arc<Shared>,
-        provider: Option<String>,
-        model: Option<String>,
-        sub_provider: Option<String>,
-        sub_model: Option<String>,
-    ) -> Result<Option<String>, &'static str> {
-        let change = |guard: &mut LiveChildState| {
-            guard.provider = provider.or(guard.provider.take());
-            guard.model = model.or(guard.model.take());
-            guard.subagent_provider = sub_provider;
-            guard.subagent_model = sub_model;
-        };
-        self.restart_with(shared, change).await
-    }
-
     async fn update_orchestrator_config(
         self: &Arc<Self>,
         shared: &Arc<Shared>,
@@ -489,8 +459,8 @@ impl Chat {
         }
     }
 
-    /// Whether its agent has nothing to do, and could be cut off in its next turn for what it was sent or has said. Those
-    /// limits are for one run of the program: another one goes on with the saved conversation.
+    /// Whether its agent has nothing to do, and could be cut off in its next turn for what it was sent, or has said very
+    /// much. Another run of the program begins with neither, and goes on with the saved conversation.
     async fn is_spent(&self, next: usize) -> bool {
         let guard = self.inner.lock().await;
         let is_near =
@@ -637,6 +607,7 @@ async fn live_reader_loop(
         let next = output.next().await;
         match next {
             Some(Ok(line)) if check.accept(&line) => {
+                check.keep_pace().await;
                 let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };

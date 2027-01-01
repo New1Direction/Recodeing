@@ -2555,8 +2555,13 @@ still stop the run at the chosen number, and swarm roles retain their separate e
 The tasks of `--worktree-task` share one budget too: each of these limits, and the cost reservation
 below, is for all tasks together. A task that reaches one ends with an error, and what it had changed is on its branch.
 Budgets are not persisted across a resumed conversation or a new invocation; the
-[spend ceiling](#spend-ceiling) is the one exception. A long conversation is made shorter before it
-fills the model's context: see [Compaction](MEMORY_AND_VAULT.md#compaction). That needs the size of
+[spend ceiling](#spend-ceiling) is the one exception. In the
+[persistent mode](PERSISTENT_MODE.md) a turn has room for 10,000 requests, and a request asks for as long a
+reply as the model can give unless `--output-per-request` says less.
+
+A long conversation is made shorter before it
+fills the model's context: see [Compaction](MEMORY_AND_VAULT.md#compaction). With `bounce.enabled` turned
+off it is not; then a warning comes once in a turn, when 90% of the context is full. Both need the size of
 the model's context, which this build has to know, and the number of tokens, which the provider has
 to report. Without one of them, or when the size in this build is out of date, a request can still be
 too long for the model. You can review and apply your own summary as described under

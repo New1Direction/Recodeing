@@ -752,3 +752,6 @@ async fn a_request_that_names_a_chat_reaches_that_one_or_none() {
 
 #[path = "long_chats_tests.rs"]
 mod long_chats;
+
+#[path = "persistent_tests.rs"]
+mod persistent;

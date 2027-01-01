@@ -42,7 +42,7 @@
 
   function settingOf(value, name = "") {
     if (value === null || value === undefined) return "Not set";
-    if (name === "effort") return Words.EFFORTS[value] ?? value;
+    if (name === "effort") return Words.effortOf(value);
     if (name === "model") return Words.modelOf(value);
     if (typeof value === "boolean") return value ? "Yes" : "No";
     if (Array.isArray(value)) return value.length ? value.map((one) => (typeof one === "string" ? one : one?.tool ?? JSON.stringify(one)).replaceAll("_", " ")).join(", ") : "None";
