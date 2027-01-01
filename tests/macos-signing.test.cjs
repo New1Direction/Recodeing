@@ -178,7 +178,13 @@ test("the app asks for the microphone entitlement only", () => {
 
 test("the release workflow only hands Apple secrets to steps by name, in env", () => {
   const yml = fs.readFileSync(RELEASE_YML, "utf8");
-  const uses = yml.split("\n").filter((line) => line.includes("secrets.APPLE_"));
+  // The plan can see only whether any signing setting is present. No credential values.
+  const [beforeMac, fromMac] = yml.split("\n  build-macos:\n");
+  const presence = "SIGNING_CONFIGURED: >- ${{ " + NAMES.map((name) => `secrets.${name} != ''`).join(" || ") + " }}";
+  const plan = beforeMac.replace(/\s+/g, " ");
+  assert.ok(plan.includes(presence), "any one of the Apple settings must force a fresh signing check");
+  assert.doesNotMatch(plan.replace(presence, ""), /secrets\./);
+  const uses = fromMac.split("\n").filter((line) => line.includes("secrets.APPLE_"));
   assert.ok(uses.length > 0, "the workflow should pass the Apple secrets to the signing steps");
   for (const line of uses) {
     const m = line.match(/^\s+(APPLE_[A-Z0-9_]+): \$\{\{ secrets\.(APPLE_[A-Z0-9_]+) \}\}$/);

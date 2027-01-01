@@ -1812,11 +1812,16 @@ Without `labs` the Labs switch stays off and says why, the routes of all six ans
 dashboard does not start with `RECODE_LABS=1`. `recode update` replaces a smaller build with the released one, which has
 every part.
 
-**Limits:** what a program has is decided when it is compiled; it cannot load a part later. On Linux
-(x86-64), a release build of `minimal` has 30.7 MB, `standard` 51.7 MB and `full` 54.3 MB: `cloud`, `labs` and
-`vm-room` are small, so `standard` is for leaving them out, not for saving space. The Mac app needs the
-dashboard. The pages of the labs features are in every dashboard: without `labs` nothing starts them. What the program
-lists as its database tables, and the data that a labs feature saved, stay as they are in every build.
+**Limits.** The parts in a build are fixed when it is compiled. On Linux (x86-64), release builds
+are about 27.6 MB for `minimal`, 51.0 MB for `standard` and 53.2 MB for `full`. Leaving out
+`cloud`, `labs` and `vm-room` saves little space. The Mac app needs the dashboard. Every dashboard
+includes the pages for the labs features. The build lists its database tables and preserves data
+that a labs feature saved.
+
+On Linux with glibc and GCC, release builds link the C++ library statically when `libstdc++.a`
+is installed. In a short scripted turn the standard build used about 1.7 MiB less peak memory.
+Set `CXXSTDLIB_STATIC=0` to keep dynamic linking. Clang, sanitizer builds and builds with an
+explicit C++ library setting retain their own link settings.
 
 ## Offline demo
 
