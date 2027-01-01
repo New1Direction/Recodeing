@@ -471,6 +471,8 @@ async fn a_server_that_read_the_whole_request_passes_the_check() {
         json!({"prompt_tokens":4800,"completion_tokens":5}),
         // Most of the prompt came from the server's cache: still read in full.
         json!({"prompt_tokens":5100,"prompt_tokens_details":{"cached_tokens":5000},"completion_tokens":5}),
+        // Most of it was written to the cache, which is counted apart too.
+        json!({"prompt_tokens":5100,"prompt_tokens_details":{"cache_write_tokens":5000},"completion_tokens":5}),
         // No count, or a zero, is not evidence of a cut.
         json!({"completion_tokens":5}),
         json!({"prompt_tokens":0,"completion_tokens":5}),

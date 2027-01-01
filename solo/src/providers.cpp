@@ -29,12 +29,13 @@ std::string checked_args(sv args) {
 void grow(std::optional<u64> &into, std::optional<u64> count) {
   if (count && (!into || *count > *into)) into = count;
 }
-// The same where the provider counts what it read from its cache as part of the prompt.
-void grow_prompt(Usage &usage, std::optional<u64> all, std::optional<u64> cached) {
-  std::optional<u64> most = usage.input ? std::optional<u64>(plus(*usage.input, usage.cache_read.value_or(0))) : std::nullopt;
+// The same where the provider counts what it read from its cache and what it wrote to it as parts of the prompt.
+void grow_prompt(Usage &usage, std::optional<u64> all, Json details) {
+  std::optional<u64> most = usage.prompt();
   grow(most, all);
-  grow(usage.cache_read, cached);
-  if (most) usage.input = *most - std::min(*most, usage.cache_read.value_or(0));
+  grow(usage.cache_read, details["cached_tokens"].count());
+  grow(usage.cache_write, details["cache_write_tokens"].count());
+  if (most) usage.input = *most - std::min(*most, plus(usage.cache_read.value_or(0), usage.cache_write.value_or(0)));
 }
 
 void stream_error(Json error, ModelReply &reply) {
@@ -227,7 +228,7 @@ class ResponsesDecoder final : public Decoder {
       if (call) reply.calls.push_back({item["call_id"].str(), item["name"].str(), checked_args(item["arguments"].str())});
     } else if (type.is("response.completed") || type.is("response.incomplete")) {
       Json response = data["response"], counts = response["usage"];
-      grow_prompt(reply.usage, counts["input_tokens"].count(), counts["input_tokens_details"]["cached_tokens"].count());
+      grow_prompt(reply.usage, counts["input_tokens"].count(), counts["input_tokens_details"]);
       grow(reply.usage.output, counts["output_tokens"].count());
       reply.complete = reply.over = true;
       reply.stop = type.is("response.incomplete") ? Stop::length : reply.calls.empty() ? Stop::end : Stop::tools;
@@ -310,7 +311,7 @@ class ChatDecoder final : public Decoder {
   void event(Json data, ModelReply &reply, const std::function<void(sv)> &on_text) override {
     if (Json error = data["error"]; !error.is_null()) return stream_error(error, reply);
     if (Json counts = data["usage"]; !counts.is_null()) {
-      grow_prompt(reply.usage, counts["prompt_tokens"].count(), counts["prompt_tokens_details"]["cached_tokens"].count());
+      grow_prompt(reply.usage, counts["prompt_tokens"].count(), counts["prompt_tokens_details"]);
       grow(reply.usage.output, counts["completion_tokens"].count());
     }
     data["choices"].each([&](Json choice) {

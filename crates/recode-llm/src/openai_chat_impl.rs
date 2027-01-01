@@ -46,10 +46,7 @@ fn check_whole_request_read(sent: Option<u64>, usage: &Usage) -> Result<(), LlmE
     let Some(sent) = sent else {
         return Ok(());
     };
-    let Some(read) = usage
-        .input
-        .map(|fresh| fresh.saturating_add(usage.cache_read.unwrap_or(0)))
-    else {
+    let Some(read) = usage.context_tokens() else {
         return Ok(());
     };
     // A zero is a server that does not count, not a server that read nothing.

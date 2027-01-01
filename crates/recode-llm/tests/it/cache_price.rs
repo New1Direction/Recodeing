@@ -1,12 +1,17 @@
-//! What a reply of the Messages API costs when it does not say how long its cache is kept, as the API allows and a gateway
-//! may do. Recodeing asks for five minutes only, so that much is known.
+//! What a reply costs that wrote something to its provider's cache.
+//!
+//! Of the Messages API: when it does not say how long its cache is kept, as the API allows and a gateway may do. Recodeing
+//! asks for five minutes only, so that much is known. Of OpenAI and OpenRouter: both count what was written as a part of
+//! the prompt, at a price of its own (developers.openai.com/api/docs/guides/prompt-caching, read on 2027-01-01).
 
 use crate::common::{Reply, TestServer};
 use recode_core::config::ConnectionKind;
 use recode_core::{CancellationToken, Channel, Message, ModelRequest, Provider, Tempo};
 use recode_llm::caps::request_cost_micro_usd;
 use recode_llm::http::HttpOptions;
-use recode_llm::{AnthropicProvider, ConnectionSpec, drain};
+use recode_llm::{
+    AnthropicProvider, ConnectionSpec, OpenAiChatProvider, OpenAiResponsesProvider, drain,
+};
 use serde_json::{Value, json};
 
 const MODEL: &str = "claude-sonnet-5-5";
@@ -69,4 +74,69 @@ async fn a_reply_that_does_not_say_how_long_its_cache_is_kept_has_a_price() {
     assert!(hour > known, "{hour:?} {known:?}");
     assert_eq!(cost(wrote(8_000, Some((0, 2_000))), end()).await, None);
     assert_eq!(cost(wrote(2_000, Some((0, 2_000))), more).await, None);
+}
+
+/// In micro-dollars, for a reply of `model` that used `counts`, over OpenAI's Responses API or over chat completions.
+async fn cost_at_openai(kind: ConnectionKind, model: &str, counts: Value) -> Option<u64> {
+    let is_chat = kind == ConnectionKind::OpenaiChat;
+    let reply = match is_chat {
+        true => Reply::sse(
+            format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({"choices": [{"index": 0, "delta": {"content": "Done."}, "finish_reason": "stop"}]}),
+                json!({"choices": [], "usage": counts})
+            )
+            .as_bytes(),
+            64,
+        ),
+        false => Reply::json(
+            200,
+            &json!({"status": "completed", "model": model, "usage": counts, "output": [
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}
+            ]})
+            .to_string(),
+        ),
+    };
+    let server = TestServer::start(vec![reply]).await;
+    let spec = ConnectionSpec::new("openai", kind, server.url()).with_key("KEY", Some("test-key"));
+    let options = HttpOptions::default();
+    let provider: Box<dyn Provider> = match is_chat {
+        true => Box::new(OpenAiChatProvider::new(spec, &options).unwrap()),
+        false => Box::new(OpenAiResponsesProvider::new(spec, &options).unwrap()),
+    };
+    let request = ModelRequest::simple(model, Channel::Main, "be brief", vec![Message::user("go")]);
+    let stream = provider.stream(request, CancellationToken::new()).await;
+    let reply = drain(stream.unwrap()).await.unwrap();
+    request_cost_micro_usd(model, None, &reply.usage, Tempo::Steady)
+}
+
+#[tokio::test]
+async fn what_openai_writes_to_its_cache_costs_more_than_fresh_input() {
+    let details = json!({"cached_tokens": 4_000, "cache_write_tokens": 7_000});
+    let counts =
+        json!({"input_tokens": 12_000, "input_tokens_details": details, "output_tokens": 100});
+    let cost = cost_at_openai(ConnectionKind::OpenaiResponses, "gpt-6.3-astra", counts).await;
+    // 1,000 fresh at $8 a million, 4,000 read at $0.40, 7,000 written at $10, and 100 out at $40.
+    assert_eq!(cost, Some(8_000 + 1_600 + 70_000 + 4_000));
+
+    // No writes, and a model whose writes cost no more than its input.
+    let counts = |details| json!({"input_tokens": 12_000, "input_tokens_details": details, "output_tokens": 100});
+    let none = counts(json!({"cached_tokens": 4_000}));
+    let cost = cost_at_openai(ConnectionKind::OpenaiResponses, "gpt-6.3-astra", none).await;
+    assert_eq!(cost, Some(64_000 + 1_600 + 4_000));
+    let old = counts(json!({"cached_tokens": 4_000, "cache_write_tokens": 7_000}));
+    let cost = cost_at_openai(ConnectionKind::OpenaiResponses, "gpt-5.5", old).await;
+    assert_eq!(cost, Some(40_000 + 2_000 + 3_000));
+}
+
+// OpenRouter does not say how long a write of Claude's is kept. Recodeing asks it for no hour, so it is the short time.
+#[tokio::test]
+async fn what_a_model_writes_through_openrouter_has_its_price() {
+    let details = json!({"cached_tokens": 4_000, "cache_write_tokens": 7_000});
+    let counts = json!({"prompt_tokens": 12_000, "prompt_tokens_details": details, "completion_tokens": 100});
+    let chat = ConnectionKind::OpenaiChat;
+    let cost = cost_at_openai(chat, "openai/gpt-6.3-astra", counts.clone()).await;
+    assert_eq!(cost, Some(8_000 + 1_600 + 70_000 + 4_000));
+    let cost = cost_at_openai(chat, "anthropic/claude-sonnet-5.6", counts).await;
+    assert_eq!(cost, Some(2_000 + 400 + 17_500 + 1_000));
 }

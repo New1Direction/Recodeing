@@ -504,30 +504,11 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
             });
         }
     };
-    let input = value.pointer("/usage/input_tokens").and_then(Value::as_u64);
-    let cached = value
-        .pointer("/usage/input_tokens_details/cached_tokens")
-        .and_then(Value::as_u64);
-    let fresh = match (input, cached) {
-        (Some(total), Some(cached)) => {
-            Some(total.checked_sub(cached).ok_or_else(|| LlmError::Stream {
-                message: "OpenAI usage contains more cached than input tokens".into(),
-            })?)
-        }
-        (Some(total), None) => Some(total),
-        _ => None,
-    };
     let usage = Usage {
-        input: fresh,
-        output: value
-            .pointer("/usage/output_tokens")
-            .and_then(Value::as_u64),
-        cache_read: cached,
-        reasoning: value
-            .pointer("/usage/output_tokens_details/reasoning_tokens")
-            .and_then(Value::as_u64),
         web_searches: Some(web_search_calls(output)),
-        ..Usage::default()
+        ..crate::counts::responses(&value).map_err(|what| LlmError::Stream {
+            message: format!("OpenAI {what}"),
+        })?
     };
     let mut message = Message::assistant(blocks);
     message.origin = Some(Origin {

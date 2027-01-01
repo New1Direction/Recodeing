@@ -372,7 +372,9 @@ pub fn caps_for_vendor(vendor: Vendor, model: &str) -> ModelCaps {
 pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
     let model = lookup(model)?;
     let price = model.price(usage, tempo, now_unix())?;
-    if model.vendor == Vendor::Anthropic && usage.cache_write.is_some_and(|n| n > 0) {
+    // OpenRouter, whose names have a slash, says how much was written and not for how long. Recodeing asks it for no hour.
+    let tells_how_long = model.vendor == Vendor::Anthropic && !model.id.contains('/');
+    if tells_how_long && usage.cache_write.is_some_and(|n| n > 0) {
         // Claude's table lists the five-minute rate. One hour costs twice the input rate,
         // including when a long prompt changes that rate. A missing split is not a short write.
         usage.cache_creation?;
