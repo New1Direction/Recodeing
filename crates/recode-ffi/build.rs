@@ -117,12 +117,62 @@ fn main() {
                 .flag("-fno-omit-frame-pointer")
                 .flag("-g");
         }
+        if release && sanitize.is_none() && cpp_library_goes_in(&cpp) {
+            cpp.cpp_link_stdlib_static(true);
+        }
         cpp.compile("recode_engine");
     }
 
     if let Some(list) = &sanitize {
         link_sanitizer_runtimes(list);
     }
+}
+
+/// Use GCC's static C++ library in Linux glibc release builds when it is installed.
+/// Clang may use libc++ instead. Leave that choice and explicit settings to cc.
+fn cpp_library_goes_in(cpp: &cc::Build) -> bool {
+    let env = |key| std::env::var(key).unwrap_or_default();
+    if env("CARGO_CFG_TARGET_OS") != "linux" || env("CARGO_CFG_TARGET_ENV") != "gnu" {
+        return false;
+    }
+
+    // cc skips its own CXXSTDLIB_STATIC lookup when we request static linking.
+    // Watch all the spellings it accepts so a later opt-out rebuilds the library.
+    let target = env("TARGET");
+    let normalized = target.replace(['-', '.'], "_");
+    let prefix = if env("HOST") == target {
+        "HOST"
+    } else {
+        "TARGET"
+    };
+    for key in ["CXXSTDLIB", "CXXSTDLIB_STATIC"] {
+        for name in [
+            format!("{key}_{target}"),
+            format!("{key}_{normalized}"),
+            format!("{prefix}_{key}"),
+            key.to_owned(),
+        ] {
+            println!("cargo:rerun-if-env-changed={name}");
+            if std::env::var_os(name).is_some() {
+                return false;
+            }
+        }
+    }
+
+    let Ok(compiler) = cpp.try_get_compiler() else {
+        return false;
+    };
+    if !compiler.is_like_gnu() {
+        return false;
+    }
+    // GCC returns the bare name if the archive is missing.
+    let mut ask = compiler.to_command();
+    let Ok(answer) = ask.arg("-print-file-name=libstdc++.a").output() else {
+        return false;
+    };
+    let name = String::from_utf8_lossy(&answer.stdout);
+    let archive = Path::new(name.trim());
+    answer.status.success() && archive.is_absolute() && archive.is_file()
 }
 
 /// rustc drives the linker in a way that makes clang skip the sanitizer runtime, so name it.

@@ -11,6 +11,7 @@ All notable changes to **Recodeing** are documented in this file.
 ### Changed
 
 - **An agent that says very much is heard to the end.** The app ended a chat when its agent had written 50,000 lines since it started, with "The agent returned an invalid or oversized event". Now 50,000 lines pass at once and as many again every minute, and an agent that writes more than that has to wait.
+- On Linux with glibc and GCC, release builds use less memory by linking the C++ library statically when `libstdc++.a` is installed. You can keep dynamic linking with `CXXSTDLIB_STATIC=0`.
 
 ### Fixed
 
