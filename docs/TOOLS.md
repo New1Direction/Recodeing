@@ -277,7 +277,7 @@ How an update finds its text:
 
 What is checked before the first write:
 
-- At most 8 files and 32 replacements in one call. Paths, replacement texts and new file contents
+- At most 8 files and 128 replacements in one call. Paths, replacement texts and new file contents
   together are at most 1 MiB. Each file is at most 8 MiB, before and after the change.
 - Entries for the same file are joined when all of them are updates; two different operations on
   one file are refused. On Unix, two paths that are the same file are refused.

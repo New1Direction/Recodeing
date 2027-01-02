@@ -52,7 +52,7 @@ fn patch_tool_advertises_the_multi_replacement_input_and_correct_effect() {
     let properties = &edits["items"]["properties"];
     assert_eq!(properties["old_text"]["type"], "string");
     assert_eq!(properties["new_text"]["type"], "string");
-    assert_eq!(properties["replacements"]["maxItems"], 32);
+    assert_eq!(properties["replacements"]["maxItems"], 128);
     assert_eq!(
         properties["replacements"]["items"]["required"],
         json!(["old_text", "new_text"])
@@ -170,7 +170,7 @@ fn a_review_id_refuses_reordered_replacements_even_if_the_result_matches() {
 fn replacement_count_is_bounded_across_files() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let markers: Vec<_> = (0..32).map(|n| format!("[{n:02}]")).collect();
+    let markers: Vec<_> = (0..128).map(|n| format!("[{n:03}]")).collect();
     fs::write(root.join("a"), markers.join(" ")).unwrap();
     fs::write(root.join("b"), "before").unwrap();
     let replacements: Vec<_> = markers

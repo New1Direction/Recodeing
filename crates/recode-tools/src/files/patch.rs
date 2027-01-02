@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 // Gate approvals list at most eight write paths, so every requested path remains visible.
 pub const PATCH_MAX_EDITS: usize = 8;
 /// Maximum number of replacements across all files in one patch.
-pub const PATCH_MAX_REPLACEMENTS: usize = 32;
+pub const PATCH_MAX_REPLACEMENTS: usize = 128;
 /// Maximum bytes in any input file or replacement result (8 MiB).
 pub const PATCH_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum combined bytes of paths and replacement text in a call (1 MiB).
@@ -624,7 +624,7 @@ fn parse_edit_kind(
                     || !replacement.contains_key("new_text")
                 {
                     return Err(
-                        "each replacement needs old_text and new_text (and optional replace_all)"
+                        "each replacement needs old_text and new_text (and optional replace_all); to replace an entire file use write_file"
                             .into(),
                     );
                 }

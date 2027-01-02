@@ -93,7 +93,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["file_edits"]["review_id_optional"], false);
     assert_eq!(report["file_edits"]["review_id_authenticates"], false);
     assert_eq!(report["file_edits"]["max_files"], 8);
-    assert_eq!(report["file_edits"]["max_replacements"], 32);
+    assert_eq!(report["file_edits"]["max_replacements"], 128);
     assert_eq!(
         report["file_edits"]["one_exact_replacement_per_file"],
         false

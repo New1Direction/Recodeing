@@ -251,7 +251,7 @@ interrupted, the unfinished lines beside each cut are left out, because a partia
 be recognizable ([TOOLS.md](TOOLS.md#execute_command)). The known exit status is retained, and the
 command is not repeated automatically.
 
-The normal agent and swarm builder can use `patch` to make up to 32 replacements across up to
+The normal agent and swarm builder can use `patch` to make up to 128 replacements across up to
 eight project files in one call; an entry can also create or delete a file. [TOOLS.md](TOOLS.md#patch)
 lists every field. A file can use a single `old_text` and `new_text` pair, or a `replacements`
 array, as in this tool input:

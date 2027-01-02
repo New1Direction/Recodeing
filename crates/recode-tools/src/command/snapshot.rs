@@ -25,11 +25,16 @@ const FILES_PER_THREAD: usize = 128;
 const SKIPPED_SNAPSHOT_DIRS: &[&str] = &[
     ".git",
     "target",
+    "cargo-target",
     "node_modules",
     ".venv",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
+    ".ruff_cache",
+    ".cache",
+    ".tox",
+    ".tmp",
     ".next",
     "dist",
     "build",
@@ -349,5 +354,36 @@ mod tests {
         assert_eq!(report.modified, ["part3/3.txt"]);
         assert_eq!(report.deleted, ["part4/599.txt"]);
         assert_eq!(report.added, ["part0/new.txt"]);
+    }
+
+    #[test]
+    fn build_and_temp_artifact_dirs_are_skipped_by_snapshot() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+
+        let before = snapshot_workspace(root, None, None);
+
+        // Simulate cargo/pytest/ruff/temp build artifacts created during a command.
+        for artifact in [
+            ".tmp/cargo-target/debug/deps/crate-abc.rcgu.o",
+            "cargo-target/debug/deps/crate-def.rmeta",
+            "target/debug/deps/crate-ghi.d",
+            ".ruff_cache/0.5/entry",
+            ".cache/pip/wheel.whl",
+            ".tox/py312/bin/python",
+        ] {
+            let full = root.join(artifact);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, "artifact").unwrap();
+        }
+        std::fs::write(root.join("src/lib.rs"), "pub fn a() -> i32 { 1 }\n").unwrap();
+
+        let after = snapshot_workspace(root, None, Some(&before));
+        let report = diff_snapshots(root, &before, &after);
+        assert_eq!(report.added, Vec::<String>::new());
+        assert_eq!(report.deleted, Vec::<String>::new());
+        assert_eq!(report.modified, ["src/lib.rs"]);
     }
 }
