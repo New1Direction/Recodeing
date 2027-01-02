@@ -437,7 +437,10 @@ mod tests {
             waits("It broke off."),
             Ok(StreamEvent::Done { completion }),
         ];
-        assert_eq!(shown(events).await, ["warning: It broke off."]);
+        let mut wait = None;
+        let shown = shown_in(&mut wait, events).await;
+        assert_eq!(shown, ["warning: It broke off."]);
+        assert_eq!(wait, None, "the reply is whole");
     }
 
     /// Its words come from outside.
