@@ -1,6 +1,6 @@
 {
  "format": "recode-released-names@v1",
- "release": "v1.38.0",
+ "release": "v1.39.1",
  "names": {
   "features": [
    "acp-agent",
@@ -233,6 +233,7 @@
    "performance-benches",
    "permission-modes",
    "permissions-gate",
+   "persistent-mode",
    "phone-pairing",
    "pick-and-set",
    "plan-cards",
@@ -1151,6 +1152,8 @@
    "RECODE_APP_DIR",
    "RECODE_BIND_ADDR",
    "RECODE_BOTS",
+   "RECODE_BOTS_FASTDB",
+   "RECODE_BOTS_FASTDB_SYNC",
    "RECODE_BOTS_WEBHOOK_SECRET",
    "RECODE_BOT_RUN_DIR",
    "RECODE_BOX_NO_SYSTEMD",
