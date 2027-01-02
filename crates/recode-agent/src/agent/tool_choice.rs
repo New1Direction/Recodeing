@@ -125,15 +125,32 @@ fn hosted_name(tool: &ServerTool) -> &'static str {
 
 impl Agent {
     /// The provider's own tools for a request, without those that are switched off. The persistent mode cannot do
-    /// without the clock, so that is no choice.
+    /// without the clock, so that is no choice. A connection that passes none of them on in that mode gets none.
     pub(crate) fn offered_server_tools(&self) -> Vec<ServerTool> {
+        if self.is_persistent() && self.has_no_server_tools_then() {
+            return Vec::new();
+        }
         let clock = ServerTool::Clock { max_uses: None };
-        let tools = self.server_tools.iter();
-        tools
-            .filter(|tool| self.tool_choice.keeps(hosted_name(tool)))
+        self.kept_server_tools()
             .cloned()
             .chain(self.is_persistent().then_some(clock))
             .collect()
+    }
+
+    fn kept_server_tools(&self) -> impl Iterator<Item = &ServerTool> {
+        let tools = self.server_tools.iter();
+        tools.filter(|tool| self.tool_choice.keeps(hosted_name(tool)))
+    }
+
+    fn has_no_server_tools_then(&self) -> bool {
+        let caps = self.provider.caps(&self.model);
+        caps.persistent_without_server_tools
+    }
+
+    /// Whether the persistent mode takes the web search away here.
+    pub(super) fn searches_only_in_other_modes(&self) -> bool {
+        let is_search = |tool: &ServerTool| matches!(tool, ServerTool::WebSearch { .. });
+        self.has_no_server_tools_then() && self.kept_server_tools().any(is_search)
     }
 
     /// Keep what the settings say about any agent, whichever front end started it: the limits of a turn,

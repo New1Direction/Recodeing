@@ -1,6 +1,6 @@
 {
   "policy": "recode-reply-counts@v1",
-  "note": "What a streamed reply says and what it used, as each format reports it. The counts are running totals: within one reply they only grow, a repeated start does not reset them, and nothing that comes after the end is looked at. A count that was not reported is null, never 0: such a request counts as the most it can have used. events: what the provider sends, one JSON document or a string for each; input is without what was read from the cache. Read by crates/recode-llm/tests/it/shared_rules.rs and solo/tests/test_rules.cpp. why: needed wherever the two differ. Gemini's own format is not in here, as Solo speaks chat completions with it.",
+  "note": "What a streamed reply says and what it used, as each format reports it. The counts are running totals: within one reply they only grow, a repeated start does not reset them, and nothing that comes after the end is looked at. A count that was not reported is null, never 0: such a request counts as the most it can have used. events: what the provider sends, one JSON document or a string for each; input is without what was read from the cache and without what was written to it. Read by crates/recode-llm/tests/it/shared_rules.rs and solo/tests/test_rules.cpp. why: needed wherever the two differ. Gemini's own format is not in here, as Solo speaks chat completions with it.",
   "cases": [
     {"name": "Anthropic: the count of the output comes at the end", "format": "anthropic", "events": [
       {"type": "message_start", "message": {"model": "made-up", "usage": {"input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 7}}},
@@ -47,6 +47,12 @@
       {"type": "response.completed", "response": {"usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 30}, "output_tokens": 20}}}],
       "rust": {"text": "hello", "input": 70, "output": 20, "cache_read": 30, "cache_write": null},
       "solo": {"text": "hello", "input": 70, "output": 20, "cache_read": 30, "cache_write": null}},
+    {"name": "Responses: what was written to the cache is part of the input, at a price of its own", "format": "openai-responses", "events": [
+      {"type": "response.output_text.delta", "output_index": 0, "delta": "hello"},
+      {"type": "response.output_item.done", "output_index": 0, "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hello"}]}},
+      {"type": "response.completed", "response": {"usage": {"input_tokens": 12000, "input_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 7000, "cache_write_tokens_details": {"ttl_30m_tokens": 7000, "ttl_12h_tokens": 0}}, "output_tokens": 20}}}],
+      "rust": {"text": "hello", "input": 1000, "output": 20, "cache_read": 4000, "cache_write": 7000},
+      "solo": {"text": "hello", "input": 1000, "output": 20, "cache_read": 4000, "cache_write": 7000}},
     {"name": "Responses: a reply that is repeated after the end", "format": "openai-responses", "events": [
       {"type": "response.output_text.delta", "output_index": 0, "delta": "hello"},
       {"type": "response.output_item.done", "output_index": 0, "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hello"}]}},
@@ -69,6 +75,13 @@
       "[DONE]"],
       "rust": {"text": "hello", "input": 70, "output": 20, "cache_read": 30, "cache_write": null},
       "solo": {"text": "hello", "input": 70, "output": 20, "cache_read": 30, "cache_write": null}},
+    {"name": "Chat: what was written to the cache is part of the prompt, at a price of its own", "format": "openai-chat", "events": [
+      {"choices": [{"index": 0, "delta": {"content": "hello"}}], "usage": {"prompt_tokens": 12000, "completion_tokens": 1}},
+      {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+      {"choices": [], "usage": {"prompt_tokens": 12000, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 4000, "cache_write_tokens": 7000}}},
+      "[DONE]"],
+      "rust": {"text": "hello", "input": 1000, "output": 20, "cache_read": 4000, "cache_write": 7000},
+      "solo": {"text": "hello", "input": 1000, "output": 20, "cache_read": 4000, "cache_write": 7000}},
     {"name": "Chat: a running count with every piece", "format": "openai-chat", "events": [
       {"choices": [{"index": 0, "delta": {"content": "hel"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 5}},
       {"choices": [{"index": 0, "delta": {"content": "lo"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 20}},

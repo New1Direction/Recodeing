@@ -367,6 +367,7 @@ function onEvent(event) {
         if (!isAway()) showMeter(event);
         break;
       case "tool_started": {
+        endWait();
         // The call's id ties this row to its call and result. Keying by name let a second
         // run of the same tool take over the first one's row, hiding that the first failed.
         const startKey = chatActivity.stepKey(event) || event.name || null;
@@ -388,8 +389,7 @@ function onEvent(event) {
         if (typeof event.text === "string") {
           if (/^Model response for step \d+ is arriving\.?$/.test(event.text.trim())) {
             setStatus("Working", event.text.trim());
-            streaming.waits = false;
-            syncTypingIndicator();
+            endWait();
           } else {
             showNotice(event.level, event.text);
           }

@@ -130,6 +130,7 @@ impl Dashboard {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+            codex: recode_llm::chatgpt::codex::find,
             model_lists,
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             agent_run_semaphore: default_agent_run_semaphore(),

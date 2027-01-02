@@ -3267,11 +3267,22 @@
       "default_state": "opt_in",
       "files": [
         "crates/recode-agent/src/agent/persistent.rs",
+        "crates/recode-llm/src/chatgpt/codex/failure.rs",
+        "crates/recode-llm/src/chatgpt/codex/find.rs",
+        "crates/recode-llm/src/chatgpt/codex/items.rs",
+        "crates/recode-llm/src/chatgpt/codex/mod.rs",
+        "crates/recode-llm/src/chatgpt/codex/process.rs",
+        "crates/recode-llm/src/chatgpt/codex/reply.rs",
+        "crates/recode-llm/src/chatgpt/codex/run.rs",
+        "crates/recode-llm/src/chatgpt/codex/testkit.rs",
         "crates/recode-llm/src/openai_persistent.rs"
       ],
       "tests": [
         "crates/recode-agent/src/tests/persistent.rs",
         "crates/recode-agent/tests/keep_awake.rs",
+        "crates/recode-llm/tests/it/codex.rs",
+        "crates/recode-llm/tests/it/codex/goes_wrong.rs",
+        "crates/recode-llm/tests/it/codex/long_task.rs",
         "crates/recode-llm/tests/it/persistent.rs",
         "crates/recode-server/src/session/persistent_tests.rs",
         "crates/recode-server/tests/persistent.test.cjs",
@@ -3285,8 +3296,12 @@
       "in_solo": "no",
       "duplicated_in": [],
       "maintenance": "high",
-      "claims": {},
-      "limits": "Only GPT-6.3 Astra with an OpenAI API key has it, and it is a beta there. OpenAI refuses it with a ChatGPT plan. A dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
+      "claims": {
+        "env_runtime_core": [
+          "RECODE_CODEX_PATH"
+        ]
+      },
+      "limits": "Only GPT-6.3 Astra at OpenAI itself has it, and it is a beta there. With a ChatGPT plan it goes through OpenAI's Codex program, which has to be installed and signed in; a chat with a PDF cannot go that way, and the model cannot search the web in this mode there. With an API key a dropped connection ends the turn, and your next message goes on from there. The Mac sleeps all the same when its lid is closed. Helpers do not take it over."
     },
     {
       "id": "engine-text-search",

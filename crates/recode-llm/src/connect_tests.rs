@@ -13,6 +13,7 @@ fn lookups<'a>(credential: &'a dyn Fn(&str) -> Option<String>) -> Lookups<'a> {
         expand_headers: &no_headers,
         dirs: None,
         cwd: None,
+        codex: || None,
         dashboard: false,
     }
 }

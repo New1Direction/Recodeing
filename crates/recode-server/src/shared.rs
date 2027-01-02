@@ -53,6 +53,8 @@ pub(crate) struct Shared {
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) gemini_agent: Arc<gemini_agent_api::GeminiAgentManager>,
+    /// Finds the Codex program. No test looks for the person's own.
+    pub(crate) codex: fn() -> Option<PathBuf>,
     /// When the models of the connected accounts were asked for.
     pub(crate) model_lists: crate::model_lists_api::ModelLists,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,

@@ -161,6 +161,7 @@ fn conversation(expected: &Value) -> ModelRequest {
         channel: Channel::Main,
         take: None,
         system_is_whole: false,
+        until_ms: None,
     }
 }
 

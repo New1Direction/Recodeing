@@ -142,6 +142,7 @@ pub(crate) async fn run(args: BenchArgs) -> Result<()> {
             expand_headers: &expand_headers,
             dirs: dirs.as_ref(),
             cwd,
+            codex: recode_llm::chatgpt::codex::find,
             dashboard: crate::optional::Feature::Dashboard.is_built(),
         };
         let provider = connect(choice, &loaded, &lookups)

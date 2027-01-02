@@ -252,6 +252,10 @@ pub struct ModelRequest {
     /// Unplugged mode sets this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_is_whole: bool,
+    /// When the person's task has to be over, in milliseconds since 1970. Set in the persistent mode
+    /// alone, where the model decides itself how long it works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
 }
 
 impl ModelRequest {
@@ -275,6 +279,7 @@ impl ModelRequest {
             channel,
             take: None,
             system_is_whole: false,
+            until_ms: None,
         }
     }
 }
@@ -331,6 +336,11 @@ pub enum StreamEvent {
     Repair {
         label: String,
     },
+    /// The reply stands still: the line to the provider broke off, or the provider cannot answer now. The program that
+    /// Recodeing reaches it through asks again by itself, and the reply goes on when it can. `message` is for the person.
+    Waiting {
+        message: String,
+    },
     /// Always the last event of a successful stream.
     Done {
         completion: Box<Completion>,
@@ -362,6 +372,10 @@ pub struct ModelCaps {
     /// search any number of times.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_search_cap: bool,
+    /// In the persistent mode the connection passes none of the provider's own tools on. There is no web search, and
+    /// the model is told the time without a clock.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent_without_server_tools: bool,
     /// Canonical list-price table model ID when a connection accepts a plan alias (e.g. Claude
     /// Code `"opus"` -> `"claude-opus-5-5"`). Lets `--max-cost` price aliased runs at list price
     /// while keeping `price: None` on subscription connections.

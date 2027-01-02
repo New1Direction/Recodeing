@@ -13,7 +13,10 @@
 //! # Limits
 //!
 //! - It is a beta: "The API may change."
-//! - Only with an API key. A ChatGPT plan refuses the clock, and the mode without it: see `caps::PERSISTENT_IS_AT`.
+//! - Only with an API key. A ChatGPT plan refuses the clock, and the mode without it. There the mode goes through the
+//!   Codex program: see [`crate::chatgpt::codex`].
+//! - OpenAI takes no other deadline than 24 hours from the request that asks for it. So [`ModelRequest::until_ms`] is not
+//!   sent, and after a conversation was made shorter the model may be told of a later end than the agent keeps.
 //! - When the person turns the mode off, those items are no longer sent, because they would turn it on again. OpenAI then
 //!   reads the conversation anew from the first of them on.
 

@@ -110,6 +110,7 @@ impl Agent {
             request.effort = Some(effort);
         }
         request.show_thinking = self.show_thinking;
+        request.until_ms = self.persistent.until_ms();
         Ok(request)
     }
 }

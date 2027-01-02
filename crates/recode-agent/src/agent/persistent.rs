@@ -18,6 +18,10 @@
 //!   awake.
 //! - A helper has an effort of its own and does not take over this one.
 //! - Under a spending limit a reply is only as long as there is room for, and each may look at the clock once.
+//! - With a ChatGPT plan the Codex program asks again by itself when a reply breaks off. Such a reply says so, and its
+//!   cost is unknown. The model has no clock there and no web search.
+//! - With an API key OpenAI keeps the time too. When the conversation was made shorter in the middle of a turn, it counts
+//!   its 24 hours anew and tells the model so. The turn still ends after its own.
 
 use crate::budget::RunBudget;
 use crate::*;
@@ -25,7 +29,7 @@ use recode_core::{Effort, ModelCaps, ServerTool};
 use recode_llm::caps::PERSISTENT_IS_AT;
 use recode_llm::worst_case::{USUAL_OUTPUT, worst_case_cost_micro_usd};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The longest pause before a request is sent again, when the provider names no time.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
@@ -44,11 +48,15 @@ pub(crate) struct Persistent {
     until: Option<SystemTime>,
     /// The person was told that replies have to stay short.
     is_told: bool,
+    /// And that the model cannot search the web.
+    is_told_of_search: bool,
     /// Whether the model has answered in this turn.
     is_answered: bool,
-    /// Since when the turn waits for the provider, and how often it has asked again.
-    wait: Option<(SystemTime, u32)>,
+    pub(super) wait: Option<Wait>,
 }
+
+/// Since when a turn waits for the provider, and how often it has asked again.
+pub(super) type Wait = (SystemTime, u32);
 
 impl Default for Persistent {
     fn default() -> Self {
@@ -57,9 +65,18 @@ impl Default for Persistent {
             pause: Duration::from_secs(2),
             until: None,
             is_told: false,
+            is_told_of_search: false,
             is_answered: false,
             wait: None,
         }
+    }
+}
+
+impl Persistent {
+    /// When this turn has to be over, for a provider that keeps the time as well.
+    pub(super) fn until_ms(&self) -> Option<u64> {
+        let until = self.until?.duration_since(UNIX_EPOCH).ok()?;
+        u64::try_from(until.as_millis()).ok()
     }
 }
 
@@ -76,11 +93,13 @@ fn may_pass(error: &LlmError) -> Option<Duration> {
     }
 }
 
+/// Words from outside, for a line that the person sees.
+pub(super) fn clean(text: &str) -> String {
+    let text = clean_text(&clipped_first_line(text, 300));
+    text.unwrap_or_else(|_| "details withheld".into())
+}
+
 fn waits_because_of(error: &LlmError) -> String {
-    let clean = |text: &str| {
-        let text = clean_text(&clipped_first_line(text, 300));
-        text.unwrap_or_else(|_| "details withheld".into())
-    };
     match error {
         LlmError::NotConnected {
             connection,
@@ -101,6 +120,11 @@ fn waits_because_of(error: &LlmError) -> String {
             clean(&error.to_string())
         ),
     }
+}
+
+/// Said when the model answers after the turn stood still since `since`.
+pub(super) fn answers_again(since: SystemTime) -> String {
+    answers_after(since.elapsed().unwrap_or_default())
 }
 
 fn answers_after(wait: Duration) -> String {
@@ -158,6 +182,12 @@ impl Agent {
             return Ok(None);
         }
         self.persistent.until = SystemTime::now().checked_add(self.persistent.day);
+        if !self.persistent.is_told_of_search && self.searches_only_in_other_modes() {
+            self.persistent.is_told_of_search = true;
+            on_update(Update::Notice(
+                "The model cannot search the web in persistent mode here. With any other effort it can.",
+            ));
+        }
         let short = match &self.budget {
             Some(budget) => budget.short_replies()?,
             None => None,
@@ -181,12 +211,11 @@ impl Agent {
         }
     }
 
-    /// After a reply. It says so when the turn had to wait for it.
+    /// After a reply. It says so when the turn had to wait for it, and that was not said when the reply began.
     pub(super) fn note_answer(&mut self, on_update: &mut impl FnMut(Update<'_>)) {
         self.persistent.is_answered = true;
         if let Some((since, _)) = self.persistent.wait.take() {
-            let wait = since.elapsed().unwrap_or_default();
-            on_update(Update::Notice(&answers_after(wait)));
+            on_update(Update::Notice(&answers_again(since)));
         }
     }
 
@@ -212,6 +241,15 @@ impl Agent {
         let left = left.unwrap_or_default();
         if !self.persistent.is_answered || least > left || (has_ceiling && cost.is_none()) {
             return Ok(false);
+        }
+        // A failed request counts too. Do not promise another try, or sleep through a Retry-After,
+        // when the turn or the shared run has no requests left.
+        let limit = self.turn_request_limit();
+        if self.turn_requests_started >= limit {
+            return Err(AgentError::Limit(limit));
+        }
+        if let Some(budget) = &self.budget {
+            budget.check_request_left()?;
         }
         if self.persistent.wait.is_none() {
             on_update(Update::Warning(&waits_because_of(error)));

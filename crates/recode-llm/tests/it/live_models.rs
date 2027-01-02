@@ -65,6 +65,7 @@ impl Person {
             expand_headers: &|headers| Ok(headers.clone()),
             dirs: Some(&dirs),
             cwd: None,
+            codex: || None,
             dashboard: false,
         })
     }

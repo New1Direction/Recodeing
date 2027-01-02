@@ -441,6 +441,14 @@ impl RunBudget {
         })
     }
 
+    /// Before waiting to retry, check whether even a free request would hit a limit. The kernel
+    /// returns a new state which we discard. The real request still needs admission at its full cost.
+    pub(crate) fn check_request_left(&self) -> Result<(), BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        state.admit_estimated(Some(0))?;
+        Ok(())
+    }
+
     /// Whether a request of at most `worst_case` fits now, with everything in flight in this process.
     /// Nothing is held: another request can take the room before this one is admitted.
     pub(crate) fn has_room(&self, worst_case: u64) -> Result<bool, BudgetError> {

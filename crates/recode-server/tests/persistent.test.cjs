@@ -46,7 +46,7 @@ test("the row says what the mode does, and choosing it starts the agent with it"
 });
 
 test("a choice that the dashboard refuses is not shown as chosen, and the page says why", async () => {
-  const why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+  const why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the Codex program is installed.";
   const page = await openWith([], { "GET /api/orchestrator": () => ASTRA, "POST /api/orchestrator": refused(why) });
   rowOf(page).click();
   await page.pass(50);
@@ -104,14 +104,19 @@ test("after a long run the page has only the end of the chat, and calls it as be
   assert.deepEqual(names(), ["Make the tests pass", "Make the tests pass"]);
 });
 
-test("while the agent waits for the model the page says so, until the model is there again", async () => {
+/** A page whose agent says something, and the word that stands there while it works. */
+async function workingPage() {
   const page = await openWith([]);
-  const label = () => page.$("timeline").querySelector(".typing-label")?.textContent;
   const comes = async (...events) => {
     page.line().keep(...events);
     await page.pass(50);
-    return label();
+    return page.$("timeline").querySelector(".typing-label")?.textContent;
   };
+  return { page, comes };
+}
+
+test("while the agent waits for the model the page says so, until the model is there again", async () => {
+  const { page, comes } = await workingPage();
   const gone = "No connection to openai: Connection refused (os error 61). The agent waits and goes on by itself when it is back.";
   const arrives = system("notice", { level: "info", text: "Model response for step 3 is arriving." });
   await comes(system("init", { session_id: "take_a" }), user("Make the tests pass"), piece("I look "), reply("I look at the first test."));
@@ -123,4 +128,21 @@ test("while the agent waits for the model the page says so, until the model is t
   assert.equal(await comes(system("notice", { level: "warn", text: gone })), "Waiting");
   assert.equal(await comes(system("turn_finished"), system("idle")), undefined);
   assert.equal(await comes(system("init", { session_id: "take_a" }), user("And the docs")), "Thinking");
+});
+
+/* With a ChatGPT plan a reply can break off in its middle and go on. */
+test("a wait inside an answer ends when the model goes on, or when a tool runs", async () => {
+  const { comes } = await workingPage();
+  await comes(system("init", { session_id: "take_a" }), user("Make the tests pass"));
+  for (const gone of [
+    "No connection to OpenAI. The agent waits and goes on by itself when it is back.",
+    "The connection to OpenAI broke off. The agent waits while Codex asks again.",
+    "OpenAI did not answer (unexpected status 502 Bad Gateway). The agent waits while Codex asks again.",
+  ]) {
+    assert.equal(await comes(system("notice", { level: "warn", text: gone })), "Waiting", gone);
+    assert.equal(await comes(system("notice", { level: "info", text: "The model answers again after 34 seconds." })), "Thinking", gone);
+  }
+  await comes(system("notice", { level: "warn", text: "The connection to OpenAI broke off. The agent waits while Codex asks again." }));
+  const runs = system("tool_started", { tool_use_id: "call_1", name: "read_file", input: { path: "a.txt" }, effect: "read_only" });
+  assert.equal(await comes(runs), "Thinking", "a call that came before the break runs");
 });

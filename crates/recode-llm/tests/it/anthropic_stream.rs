@@ -83,7 +83,7 @@ fn outline(items: &Items) -> Vec<String> {
             }
             Ok(StreamEvent::ToolCallInput { index, .. }) => format!("input {index}"),
             Ok(StreamEvent::BlockEnd { index }) => format!("end {index}"),
-            Ok(StreamEvent::Usage { .. }) => "usage".to_string(),
+            Ok(StreamEvent::Usage { .. } | StreamEvent::Waiting { .. }) => "usage".to_string(),
             Ok(StreamEvent::Repair { label }) => format!("repair {label}"),
             Ok(StreamEvent::Done { .. }) => "done".to_string(),
             Err(error) => format!("error {}", recode_core::Coded::code(error)),

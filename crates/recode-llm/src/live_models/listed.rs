@@ -279,7 +279,7 @@ fn answer_tokens(item: &Value, pointer: &str) -> Option<u32> {
 
 /// The seconds since 1970 at the start of the day in `2026-12-21T00:00:00Z`: enough to put the
 /// newest first.
-fn seconds_of(date: &str) -> Option<i64> {
+pub(crate) fn seconds_of(date: &str) -> Option<i64> {
     let mut parts = date.get(..10)?.split('-');
     let mut number = || parts.next()?.parse::<i64>().ok();
     let (year, month, day) = (number()?, number()?, number()?);

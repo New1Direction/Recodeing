@@ -348,10 +348,10 @@ pub fn lookup_vendor(vendor: Vendor, model: &str) -> Option<&'static ModelInfo> 
     lookup(model).filter(|info| info.vendor == vendor)
 }
 
-/// For a person who asks for the persistent mode where it is not. A ChatGPT plan refuses OpenAI's clock ("Unsupported
-/// tool type: clock"), and the mode does not go without it ("Include a hosted clock"): tried on 2027-01-01.
-pub const PERSISTENT_IS_AT: &str =
-    "GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+/// For a person who asks for the persistent mode where it is not. With a ChatGPT plan, OpenAI refuses its clock to other
+/// programs ("Unsupported tool type: clock"), and the mode does not go without it ("Include a hosted clock"): tried on
+/// 2027-01-01. Through its own Codex program it goes: [`crate::chatgpt::codex`].
+pub const PERSISTENT_IS_AT: &str = "GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the Codex program is installed.";
 
 /// Caps for `model` as of now. Empty caps for a model that is not in the table.
 pub fn caps(model: &str) -> ModelCaps {
@@ -372,7 +372,9 @@ pub fn caps_for_vendor(vendor: Vendor, model: &str) -> ModelCaps {
 pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
     let model = lookup(model)?;
     let price = model.price(usage, tempo, now_unix())?;
-    if model.vendor == Vendor::Anthropic && usage.cache_write.is_some_and(|n| n > 0) {
+    // OpenRouter, whose names have a slash, says how much was written and not for how long. Recodeing asks it for no hour.
+    let tells_how_long = model.vendor == Vendor::Anthropic && !model.id.contains('/');
+    if tells_how_long && usage.cache_write.is_some_and(|n| n > 0) {
         // Claude's table lists the five-minute rate. One hour costs twice the input rate,
         // including when a long prompt changes that rate. A missing split is not a short write.
         usage.cache_creation?;

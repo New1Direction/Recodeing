@@ -4,28 +4,28 @@
 //! a reply would otherwise set what was used back to a known zero, and a spend ceiling would not
 //! hold. The rule is the one of Solo; `recode-reply-counts-v1.json` has the cases for both.
 
-use recode_core::Usage;
 use recode_core::model::CacheCreation;
+use recode_core::{LlmError, Usage};
 use serde_json::Value;
 
 fn count(object: &Value, pointer: &str) -> Option<u64> {
     object.pointer(pointer).and_then(Value::as_u64)
 }
 
-/// What is known after `report`, for a format that counts what it read from its cache as part of
-/// the prompt. The two then grow as one: `input` alone gets smaller when more of it was cached.
+/// What is known after `report`, for a format that counts what it read from its cache and what it wrote to it
+/// as parts of the prompt. They then grow as one: `input` alone gets smaller when more of it was cached.
 pub(crate) fn grown(known: Usage, report: Usage) -> Usage {
-    let prompt = |usage: &Usage| {
-        let cached = usage.cache_read.unwrap_or(0);
-        usage.input.map(|fresh| fresh.saturating_add(cached))
-    };
     let cache_read = known.cache_read.max(report.cache_read);
-    let prompt = prompt(&known).max(prompt(&report));
+    let cache_write = known.cache_write.max(report.cache_write);
+    let prompt = known.context_tokens().max(report.context_tokens());
+    let kept = cache_read
+        .unwrap_or(0)
+        .saturating_add(cache_write.unwrap_or(0));
     Usage {
-        input: prompt.map(|all| all.saturating_sub(cache_read.unwrap_or(0))),
+        input: prompt.map(|all| all.saturating_sub(kept)),
         output: known.output.max(report.output),
         cache_read,
-        cache_write: known.cache_write.max(report.cache_write),
+        cache_write,
         cache_creation: None,
         reasoning: known.reasoning.max(report.reasoning),
         web_searches: known.web_searches.max(report.web_searches),
@@ -105,27 +105,55 @@ fn is_web_search(block: &Value) -> bool {
         && block.get("name").and_then(Value::as_str) == Some("web_search")
 }
 
+/// What of a prompt of `all` tokens was neither read from the cache nor written to it, in a format that counts both as
+/// parts of the prompt. What was written has a price of its own at OpenAI, from GPT-5.6 on, and through OpenRouter.
+fn fresh(
+    all: Option<u64>,
+    read: Option<u64>,
+    written: Option<u64>,
+) -> Result<Option<u64>, &'static str> {
+    let Some(all) = all else { return Ok(None) };
+    let rest = all
+        .checked_sub(read.unwrap_or(0))
+        .ok_or("reports more cached than prompt tokens")?;
+    Ok(Some(rest.saturating_sub(written.unwrap_or(0))))
+}
+
+/// The counts of a whole reply of OpenAI's Responses API, which came from `whom`.
+///
+/// Writes that are kept for twelve hours cost twice as much as the others. Recodeing asks for none, so they are not told
+/// apart here.
+pub(crate) fn responses(whom: &str, reply: &Value) -> Result<Usage, LlmError> {
+    let cache_read = count(reply, "/usage/input_tokens_details/cached_tokens");
+    let cache_write = count(reply, "/usage/input_tokens_details/cache_write_tokens");
+    let all = count(reply, "/usage/input_tokens");
+    let input = fresh(all, cache_read, cache_write).map_err(|what| LlmError::Stream {
+        message: format!("{whom} {what}"),
+    })?;
+    Ok(Usage {
+        input,
+        output: count(reply, "/usage/output_tokens"),
+        cache_read,
+        cache_write,
+        reasoning: count(reply, "/usage/output_tokens_details/reasoning_tokens"),
+        ..Usage::default()
+    })
+}
+
 /// What is known after one chunk of a chat completion, or after a whole one. `None` when it had no
 /// counts; the error says what is wrong with them.
 pub(crate) fn chat(value: &Value, known: Usage) -> Result<Option<Usage>, &'static str> {
     let Some(usage) = value.get("usage").filter(|usage| !usage.is_null()) else {
         return Ok(None);
     };
-    let total = count(usage, "/prompt_tokens");
-    let cached = count(usage, "/prompt_tokens_details/cached_tokens")
+    let cache_read = count(usage, "/prompt_tokens_details/cached_tokens")
         .or_else(|| count(usage, "/prompt_cache_hit_tokens"));
-    let fresh = match (total, cached) {
-        (Some(total), Some(cached)) => Some(
-            total
-                .checked_sub(cached)
-                .ok_or("reports more cached than prompt tokens")?,
-        ),
-        (total, _) => total,
-    };
+    let cache_write = count(usage, "/prompt_tokens_details/cache_write_tokens");
     let report = Usage {
-        input: fresh,
+        input: fresh(count(usage, "/prompt_tokens"), cache_read, cache_write)?,
         output: count(usage, "/completion_tokens"),
-        cache_read: cached,
+        cache_read,
+        cache_write,
         reasoning: count(usage, "/completion_tokens_details/reasoning_tokens"),
         ..Usage::default()
     };

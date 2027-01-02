@@ -30,7 +30,10 @@ pub(crate) fn finished_part(
         let kind = item["type"].as_str();
         matches!(kind, Some("thinking" | "redacted_thinking" | "reasoning"))
     };
-    let is_answer = |item: &Value| !is_reasoning(item) && item["type"] != "current_time_reminder";
+    // With a ChatGPT plan the time is told in a message of its own.
+    let is_time =
+        |item: &Value| item["type"] == "current_time_reminder" || item["role"] == "developer";
+    let is_answer = |item: &Value| !is_reasoning(item) && !is_time(item);
     let answered = items.iter().rposition(is_answer).map_or(0, |last| last + 1);
     let unanswered = items[answered..].iter().position(is_reasoning);
     if let Some(at) = unanswered.filter(|_| !is_last) {
@@ -99,7 +102,14 @@ mod tests {
             time.clone(),
         ];
         assert_eq!(back(&cut), cut[..2]);
-        let whole = [deadline, thought, time, call];
+        let whole = [deadline, thought.clone(), time, call.clone()];
+        assert_eq!(back(&whole), whole);
+
+        // With a ChatGPT plan both are told in messages.
+        let told = json!({"type": "message", "role": "developer", "content": []});
+        let cut = [told.clone(), thought.clone(), told.clone()];
+        assert_eq!(back(&cut), cut[..1]);
+        let whole = [told.clone(), thought, told, call];
         assert_eq!(back(&whole), whole);
     }
 

@@ -107,6 +107,7 @@ pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         gemini_agent: Arc::new(gemini_agent_api::GeminiAgentManager::default()),
+        codex: || None,
         // Off, also for a live state: no test may reach a provider. One that asks turns it on.
         model_lists: crate::model_lists_api::ModelLists::for_mode("test"),
         trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),

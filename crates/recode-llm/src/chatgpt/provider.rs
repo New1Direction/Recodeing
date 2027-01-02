@@ -11,7 +11,7 @@
 //! | HTTP 429 | retried | never retried |
 //! | Plan refusals | not applicable | `LlmError::Plan`, code `plan_refused`, never retried |
 //! | Price | from the model table | a plan has none: its tokens are counted at list price |
-//! | Persistent mode | with GPT-6.3 Astra | never: OpenAI refuses it with a plan |
+//! | Persistent mode | with GPT-6.3 Astra | the same, through the Codex program: see [`super::codex`] |
 //!
 //! # Limits
 //!
@@ -25,13 +25,15 @@
 //! - Messages written through `openai` are replayed as they are. Encrypted reasoning made under
 //!   an API key may be refused by the plan route, and the other way round.
 
+use super::codex::Codex;
 use super::{CONNECTION, ChatGptAuth, ChatGptError};
 use crate::caps;
 use crate::http::{HttpOptions, Transport};
 use async_trait::async_trait;
 use recode_core::{
-    CancellationToken, Effort, EventStream, LlmError, ModelCaps, ModelRequest, Provider,
+    CancellationToken, Channel, Effort, EventStream, LlmError, ModelCaps, ModelRequest, Provider,
 };
+use std::path::PathBuf;
 
 /// The `chatgpt` connection.
 #[derive(Debug)]
@@ -39,6 +41,8 @@ pub struct ChatGptProvider {
     auth: ChatGptAuth,
     transport: Transport,
     dashboard: bool,
+    /// The way for the persistent mode. Without the program there is none.
+    codex: Option<Codex>,
 }
 
 impl ChatGptProvider {
@@ -49,7 +53,21 @@ impl ChatGptProvider {
             auth,
             transport,
             dashboard: false,
+            codex: None,
         })
+    }
+
+    /// Say where the person's Codex program is, which the persistent mode goes through.
+    pub fn with_codex(self, program: Option<PathBuf>) -> Self {
+        let codex = program.map(Codex::new);
+        Self { codex, ..self }
+    }
+
+    /// How long that program may say nothing after a call. Tests do not wait as long as a person.
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn with_silence(self, silence: std::time::Duration) -> Self {
+        let codex = self.codex.map(|codex| codex.with_silence(silence));
+        Self { codex, ..self }
     }
 
     /// Say whether the program has the dashboard, where an ended sign-in can be renewed as well.
@@ -87,9 +105,13 @@ impl Provider for ChatGptProvider {
 
     fn caps(&self, model: &str) -> ModelCaps {
         let mut known = caps::caps(model);
-        // OpenAI refuses it with a plan: see `caps::PERSISTENT_IS_AT`.
-        known.efforts.retain(|effort| *effort != Effort::Persistent);
+        // OpenAI refuses it to other programs than Codex: see `caps::PERSISTENT_IS_AT`.
+        if self.codex.is_none() {
+            known.efforts.retain(|effort| *effort != Effort::Persistent);
+        }
         ModelCaps {
+            // Codex gets Recodeing's tools and no others, and tells the time itself.
+            persistent_without_server_tools: true,
             // A plan has no price for a token. What is counted for it comes from the list prices.
             price: None,
             // The plan route rejects `max_output_tokens`, so it is never sent.
@@ -105,6 +127,17 @@ impl Provider for ChatGptProvider {
         request: ModelRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
+        if let Some(codex) = &self.codex {
+            if request.effort == Some(Effort::Persistent) {
+                let account = self.auth.account();
+                let account = account.map_err(|error| self.sign_in_error(error))?;
+                return codex.stream(request, account.as_deref(), cancel).await;
+            }
+            if matches!(request.channel, Channel::Main) {
+                // The chat goes on without it.
+                codex.forget(request.take.as_ref());
+            }
+        }
         let token = self
             .auth
             .access_token()

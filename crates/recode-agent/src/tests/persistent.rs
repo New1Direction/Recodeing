@@ -3,11 +3,11 @@
 use crate::budget::{BudgetError, RunBudget, RunLimits};
 use crate::*;
 use recode_core::model::Price;
-use recode_core::{Effort, ModelCaps, ServerTool, Usage};
+use recode_core::{Effort, EventStream, ModelCaps, ServerTool, Usage};
 use recode_llm::worst_case::worst_case_cost_micro_usd;
 use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLOCK: ServerTool = ServerTool::Clock { max_uses: None };
 const ONE_LOOK: ServerTool = ServerTool::Clock { max_uses: Some(1) };
@@ -115,7 +115,8 @@ async fn a_model_without_the_mode_gets_no_request() {
     let take = take.unwrap();
     let error = place.turn("go").await.unwrap_err().to_string();
     let words = "astra has no persistent mode here, so nothing was sent. Choose another effort. \
-                 GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+                 GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the \
+                 Codex program is installed.";
     assert!(error.contains(words), "{error}");
     assert_eq!(place.provider.request_count(), 0);
     assert!(store.messages(&take).unwrap().is_empty());
@@ -220,6 +221,44 @@ async fn a_search_that_does_not_fit_goes_and_the_clock_stays() {
     assert!(offered.contains(&CLOCK));
 }
 
+/// The Codex program passes on Recodeing's tools and no others. With a clock or a search in the request, its cost would
+/// have no limit here.
+#[tokio::test]
+async fn a_connection_without_the_providers_tools_is_asked_for_none() {
+    let alone = || ModelCaps {
+        persistent_without_server_tools: true,
+        ignores_output_cap: true,
+        ignores_search_cap: true,
+        ..caps()
+    };
+    let search = ServerTool::WebSearch { max_uses: None };
+    let steps = vec![read(), MockStep::text("Hi."), MockStep::text("Hi.")];
+    let mut place = Place::new(alone(), steps);
+    place.agent.set_server_tools(vec![search.clone()]);
+    place.limited(128_000, None, Some(900_000));
+    place.turn("go").await.unwrap();
+    place.turn("go on").await.unwrap();
+    let requests = place.provider.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        assert_eq!(request.server_tools, []);
+    }
+    assert_eq!(
+        place.told("cannot search the web"),
+        1,
+        "{:?}",
+        place.notices
+    );
+
+    let mut place = Place::new(alone(), vec![MockStep::text("Hi.")]);
+    place.agent.set_server_tools(vec![search.clone()]);
+    place.agent.set_effort(Some(Effort::High));
+    place.turn("go").await.unwrap();
+    let offered = place.provider.last_request().unwrap().server_tools;
+    assert_eq!(offered, [search]);
+    assert_eq!(place.told("cannot search the web"), 0);
+}
+
 #[tokio::test]
 async fn when_the_day_is_over_the_turn_ends_and_the_next_message_goes_on() {
     let steps = vec![read(), read(), MockStep::text("Done.")];
@@ -237,6 +276,31 @@ async fn when_the_day_is_over_the_turn_ends_and_the_next_message_goes_on() {
     place.agent.persistent.day = Duration::from_secs(60);
     place.turn("go on").await.unwrap();
     assert_eq!(place.provider.request_count(), 3);
+}
+
+/// A provider that keeps the time itself has to know when this turn ends, whatever became of the message that began it.
+#[tokio::test]
+async fn every_request_of_a_turn_names_the_same_end() {
+    let now = || {
+        u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+    };
+    let steps = vec![read(), MockStep::text("Done."), MockStep::text("Hi.")];
+    let mut place = Place::new(caps(), steps);
+    place.agent.persistent.day = Duration::from_secs(1_000);
+    let before = now().unwrap();
+    place.turn("go").await.unwrap();
+    place.agent.set_effort(Some(Effort::High));
+    place.turn("go on").await.unwrap();
+    let requests = place.provider.requests();
+    let until = requests[0].until_ms.unwrap();
+    assert!((before + 1_000_000..=now().unwrap() + 1_000_000).contains(&until));
+    assert_eq!(requests[1].until_ms, Some(until));
+    assert_eq!(requests[2].until_ms, None);
 }
 
 /// The provider has the same limit, and its reply says so.
@@ -344,6 +408,48 @@ fn gone() -> MockStep {
     })
 }
 
+#[tokio::test]
+async fn the_last_request_of_a_turn_never_waits_for_another_try() {
+    let mut place = Place::new(caps(), vec![read(), gone(), MockStep::text("Done.")]);
+    place.agent.set_limits(&recode_core::config::Limits {
+        max_steps: Some(2),
+        ..Default::default()
+    });
+    let error = place.turn("go").await.unwrap_err();
+    assert!(matches!(error, AgentError::Limit(2)), "{error}");
+    assert_eq!(place.provider.request_count(), 2);
+    assert!(place.warnings.is_empty(), "{:?}", place.warnings);
+    place.turn("go on").await.unwrap();
+}
+
+#[tokio::test]
+async fn the_last_request_of_a_run_never_waits_for_another_try() {
+    let reservation = budget::CostReservation {
+        max_micro_usd: 2,
+        per_request_micro_usd: 1,
+    };
+    for (max_requests, max_requested_output, reserve, code) in [
+        (2, None, None, "request_limit"),
+        (3, Some(16_384), None, "output_limit"),
+        (3, None, Some(reservation), "cost_reservation_limit"),
+    ] {
+        let mut place = Place::new(caps(), vec![read(), gone(), MockStep::text("Done.")]);
+        let limits = RunLimits {
+            max_requests,
+            output_per_request: 8_192,
+            max_requested_output,
+        };
+        let budget = RunBudget::with_cost_reservation(limits, reserve).unwrap();
+        let budget = Arc::new(budget.with_spend_limit(Some(900_000)).unwrap());
+        place.agent.set_budget(budget.clone());
+        let error = place.turn("go").await.unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(place.provider.request_count(), 2);
+        assert_eq!(budget.usage().unwrap().admitted_requests, 2);
+        assert!(place.warnings.is_empty(), "{code}: {:?}", place.warnings);
+    }
+}
+
 /// Nothing was sent, so it can be sent when there is a connection again. The person is away and cannot do it.
 #[tokio::test]
 async fn a_long_run_waits_for_the_connection_and_goes_on() {
@@ -378,6 +484,54 @@ async fn a_long_run_waits_for_the_connection_and_goes_on() {
     let failed = |call: &&recode_store::ModelCallRecord| call.error.is_some();
     assert_eq!((calls.len(), calls.iter().filter(failed).count()), (7, 4));
     assert_eq!(store.runs(&take).unwrap()[0].error_code, None);
+}
+
+/// Says in every reply that it waits, as the Codex program does while OpenAI does not answer, and fails inside a reply.
+struct AsksAgain(Arc<MockProvider>);
+
+#[async_trait::async_trait]
+impl Provider for AsksAgain {
+    fn family(&self) -> &'static str {
+        self.0.family()
+    }
+
+    fn connection(&self) -> &str {
+        self.0.connection()
+    }
+
+    fn caps(&self, model: &str) -> ModelCaps {
+        self.0.caps(model)
+    }
+
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        let message = "It did not answer.".into();
+        let waits = futures_util::stream::iter([Ok(StreamEvent::Waiting { message })]);
+        Ok(match self.0.stream(request, cancel).await {
+            Ok(reply) => Box::pin(waits.chain(reply)),
+            Err(error) => Box::pin(waits.chain(futures_util::stream::iter([Err(error)]))),
+        })
+    }
+}
+
+/// An outage of hours is many requests. The chat says once that it waits, and once that it is over.
+#[tokio::test]
+async fn a_long_outage_is_told_once() {
+    let mut steps = vec![read()];
+    steps.extend((0..20).map(|_| gone()));
+    steps.push(MockStep::text("Done."));
+    let mut place = Place::new(caps(), steps);
+    place.agent.provider = Arc::new(AsksAgain(place.provider.clone()));
+    place.agent.persistent.pause = Duration::from_micros(1);
+    place.turn("go").await.unwrap();
+    assert_eq!(place.provider.request_count(), 22);
+    // The first answer was late as well.
+    assert_eq!(place.warnings, ["It did not answer."; 2]);
+    let back = "The model answers again after 1 second.";
+    assert_eq!(place.notices, [back; 2]);
 }
 
 #[tokio::test]
@@ -472,6 +626,9 @@ async fn stop_ends_the_wait_at_once() {
     let ended = tokio::time::timeout(Duration::from_secs(5), turn).await;
     ended.expect("the wait went on").unwrap_err();
     assert_eq!(place.provider.request_count(), 2);
+    // The next message did not wait for anything.
+    place.turn("And now?").await.unwrap();
+    assert!(place.notices.is_empty(), "{:?}", place.notices);
 }
 
 #[tokio::test]
@@ -502,9 +659,19 @@ async fn a_wait_ends_with_the_day() {
 async fn under_a_spending_limit_a_wait_follows_only_what_cost_nothing() {
     let steps = vec![read(), gone(), MockStep::text("Hi.")];
     let mut place = Place::new(caps(), steps);
-    place.limited(8_192, None, Some(900_000));
+    // Only one try is left after the failure. Checking for it must not use it up.
+    let budget = RunBudget::new(RunLimits {
+        max_requests: 3,
+        output_per_request: 8_192,
+        max_requested_output: Some(3 * 8_192),
+    })
+    .unwrap();
+    let budget = Arc::new(budget.with_spend_limit(Some(900_000)).unwrap());
+    place.agent.set_budget(budget.clone());
     place.turn("go").await.unwrap();
     assert_eq!(place.provider.request_count(), 3);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 3);
+    assert_eq!(place.warnings.len(), 1);
 
     let steps = vec![
         read(),
