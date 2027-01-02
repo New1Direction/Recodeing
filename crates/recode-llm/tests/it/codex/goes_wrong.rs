@@ -511,8 +511,21 @@ async fn a_reply_that_runs_when_the_day_is_over_ends_there() {
     let now = u64::try_from(now.unwrap().as_millis()).unwrap();
     let mut message = Message::user("go");
     message.meta.created_ms = now - 24 * 60 * 60 * 1_000 + 2_000;
-    let reply = tokio::time::timeout(Duration::from_secs(20), place.reply(asked(vec![message])));
-    let reply = reply.await.expect("it ends with the day");
+    let reply = tokio::time::timeout(Duration::from_secs(20), place.ask(asked(vec![message])));
+    let (events, reply) = reply.await.expect("it ends with the day");
+    let reply = reply.unwrap();
+    // Half a text is not saved, so it does not stay in the chat either.
+    assert_eq!(
+        events[3..],
+        [
+            "text1 Half",
+            "start gpt-6.3-astra",
+            "text0 Whole.",
+            "end0",
+            "usage",
+            "done"
+        ]
+    );
     let name = StopReason::OUT_OF_TIME.to_string();
     assert_eq!(reply.stop, StopReason::Other { name });
     assert_eq!(reply.usage, Usage::default());
