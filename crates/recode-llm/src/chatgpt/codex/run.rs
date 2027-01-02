@@ -227,12 +227,8 @@ async fn open(
 /// Recodeing's sign-in and Codex's are two. What one person pays for must not come from the other's plan.
 async fn check_account(process: &mut Process, ours: Option<&str>) -> Result<(), CodexError> {
     let asked = json!({"refreshToken": false});
-    let told = match process.ask("account/read", asked).await {
-        Err(CodexError::Refused { message, .. }) => {
-            return Err(CodexError::NotConnected { message });
-        }
-        told => told?,
-    };
+    let told = process.ask("account/read", asked).await;
+    let told = told.map_err(why_unread)?;
     let account = &told["account"];
     match account["type"].as_str() {
         Some("chatgpt") => {}
@@ -244,6 +240,22 @@ async fn check_account(process: &mut Process, ours: Option<&str>) -> Result<(), 
             Err(CodexError::OtherAccount)
         }
         _ => Ok(()),
+    }
+}
+
+/// Codex asks OpenAI about the account, and says in words why that failed (0.180.0). Only a missing answer counts as a line
+/// that is down, as a long task waits for that one to come back.
+fn why_unread(error: CodexError) -> CodexError {
+    let CodexError::Refused { method, message } = error else {
+        return error;
+    };
+    let says = |words: &str| message.contains(words);
+    if says("discovery failed") || says("timed out") {
+        CodexError::NotConnected { message }
+    } else if says("unauthorized") || says("could not be refreshed") {
+        CodexError::SignInOver { message }
+    } else {
+        CodexError::Refused { method, message }
     }
 }
 

@@ -14,6 +14,11 @@ async fn without_the_right_codex_nothing_is_told() {
         thread,
         ..FakeCodex::default()
     };
+    // Its own words for what keeps it from reading the account (0.180.0).
+    let fails = |message: &str| FakeCodex {
+        account: Err(json!({"code":-32603,"message":message})),
+        ..FakeCodex::default()
+    };
     let other = json!({"type":"chatgpt","email":"other@example.com","planType":"pro"});
     for (codex, code, words) in [
         (account(Value::Null), "no_credentials", "`codex login`"),
@@ -24,12 +29,31 @@ async fn without_the_right_codex_nothing_is_told() {
         ),
         (account(other), "no_credentials", "another ChatGPT account"),
         (
-            FakeCodex {
-                account: Err(json!({"code":-32603,"message":"workspace routing discovery failed"})),
-                ..FakeCodex::default()
-            },
+            fails("workspace routing discovery failed"),
             "network_error",
             "workspace routing discovery failed",
+        ),
+        (
+            fails("workspace routing discovery timed out"),
+            "network_error",
+            "timed out",
+        ),
+        (
+            fails("workspace routing discovery unauthorized (401)"),
+            "no_credentials",
+            "`codex login`",
+        ),
+        (
+            fails(
+                "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+            ),
+            "no_credentials",
+            "has expired",
+        ),
+        (
+            fails("selected workspace missing from routing discovery"),
+            "plan_refused",
+            "selected workspace missing",
         ),
         (
             FakeCodex {

@@ -74,6 +74,10 @@ pub enum CodexError {
     )]
     NoPlan,
     #[error(
+        "persistent mode with a ChatGPT plan goes through the Codex program, whose sign-in no longer holds ({message}). Run `codex login`"
+    )]
+    SignInOver { message: String },
+    #[error(
         "the Codex program is signed in to another ChatGPT account than Recodeing. Sign in to the same one in both: run `codex login`, or `recode setup`"
     )]
     OtherAccount,
@@ -97,7 +101,7 @@ impl Coded for CodexError {
             Self::Refused { .. } => "codex_refused",
             Self::Ended { .. } => "codex_ended",
             Self::NotConnected { .. } => "codex_not_connected",
-            Self::NotSignedIn | Self::NoPlan => "codex_not_signed_in",
+            Self::NotSignedIn | Self::NoPlan | Self::SignInOver { .. } => "codex_not_signed_in",
             Self::OtherAccount => "codex_other_account",
             Self::NoMode { .. } => "codex_no_persistent_mode",
             Self::NotAlone { .. } => "codex_not_alone",
@@ -112,10 +116,12 @@ impl CodexError {
         let connection = CONNECTION.to_string();
         let message = format!("{self}. Nothing was sent to the model");
         match self {
-            Self::NotSignedIn | Self::NoPlan | Self::OtherAccount => LlmError::NoCredentials {
-                connection,
-                hint: self.to_string(),
-            },
+            Self::NotSignedIn | Self::NoPlan | Self::SignInOver { .. } | Self::OtherAccount => {
+                LlmError::NoCredentials {
+                    connection,
+                    hint: self.to_string(),
+                }
+            }
             Self::NotConnected { message } => LlmError::NotConnected {
                 connection,
                 message,
