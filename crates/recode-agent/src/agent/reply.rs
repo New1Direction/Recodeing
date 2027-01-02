@@ -135,7 +135,8 @@ pub const STARTS_OVER: &str = "The answer broke off and starts over.";
 /// the stream ends without its last event.
 ///
 /// `wait` is the wait that this request is part of, if the turn waits for the provider. The person
-/// was told of it. So nothing more is said until the model answers, and then it is over.
+/// was told of it. So nothing more is said until the model answers, and then it is over. A wait that
+/// began here and had no answer goes on with the next request.
 pub(super) async fn drain_reply(
     mut stream: recode_core::EventStream,
     stream_deltas: bool,
@@ -297,6 +298,9 @@ pub(super) async fn drain_reply(
             tokio::task::yield_now().await;
         }
     }
+    if result.is_err() && wait.is_none() {
+        *wait = waits_since.map(|since| (since, 0));
+    }
     result
 }
 
@@ -395,6 +399,23 @@ mod tests {
             ]
         );
         assert_eq!(waiting, None, "the wait is over");
+    }
+
+    /// The program in between gives up, and the agent asks again. For the person that is one wait.
+    #[tokio::test]
+    async fn a_wait_without_an_answer_goes_on_with_the_next_request() {
+        let mut wait = None;
+        let events = vec![waits("No connection."), Err(LlmError::Incomplete)];
+        let shown = shown_in(&mut wait, events).await;
+        assert_eq!(shown, ["warning: No connection."]);
+        assert!(wait.is_some_and(|(_, tries)| tries == 0), "{wait:?}");
+
+        let mut wait = None;
+        let mut events = vec![waits("No connection.")];
+        events.extend(says("One."));
+        events.push(Err(LlmError::Incomplete));
+        shown_in(&mut wait, events).await;
+        assert_eq!(wait, None, "it answered, and then broke off");
     }
 
     /// A call that came before the line broke off is run at once. The model says nothing until it has the result.

@@ -453,6 +453,8 @@ impl Reply {
 
     /// Codex asks OpenAI again by itself, for the reason that its `words` name.
     fn waits(&mut self, words: &str) {
+        // Codex adds the address, and a number for OpenAI.
+        let words = words.split(", url: ").next().unwrap_or(words);
         let message = if words.starts_with("Connection failed") {
             "No connection to OpenAI. Codex waits for the network and goes on by itself when it is back.".to_owned()
         } else if words.starts_with("stream disconnected") {

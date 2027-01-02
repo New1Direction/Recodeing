@@ -97,6 +97,27 @@ async fn a_request_that_got_no_answer_has_no_known_cost() {
     }
 }
 
+/// Codex adds the address when it asks without a WebSocket. That is no other reason.
+#[tokio::test]
+async fn a_refusal_is_told_once_with_and_without_its_address() {
+    let refused = || json!({"httpConnectionFailed": {"httpStatusCode": 502}});
+    let words = "unexpected status 502 Bad Gateway: upstream";
+    let more = format!("{words}, url: https://chatgpt.com/backend-api/codex/responses, cf-ray: 9a");
+    let turn = Turn::new()
+        .asks_again("Reconnecting... 1/5", refused(), words)
+        .asks_again("Reconnecting... 2/5", refused(), &more)
+        .says(&["Hi."]);
+    let place = place(with_turn(turn.counts(2_000, 20).ends())).await;
+    let (events, _) = place.ask(asked(vec![written("go")])).await;
+    let told = events.iter().filter(|event| event.starts_with("waiting"));
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [&format!(
+            "waiting OpenAI did not answer ({words}). Codex asks again by itself."
+        )]
+    );
+}
+
 /// The log can be read late, when Codex has begun to say the same again.
 #[tokio::test]
 async fn what_is_shown_in_the_end_is_what_is_saved() {

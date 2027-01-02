@@ -528,13 +528,10 @@ async fn a_long_outage_is_told_once() {
     place.agent.persistent.pause = Duration::from_micros(1);
     place.turn("go").await.unwrap();
     assert_eq!(place.provider.request_count(), 22);
-    let (slow, gone) = (
-        "It did not answer.",
-        "No connection to mock: no route to host. The agent waits and goes on by itself when it is back.",
-    );
+    // The first answer was late as well.
+    assert_eq!(place.warnings, ["It did not answer."; 2]);
     let back = "The model answers again after 1 second.";
-    assert_eq!(place.warnings, [slow, slow, gone]);
-    assert_eq!(place.notices, [back, back]);
+    assert_eq!(place.notices, [back; 2]);
 }
 
 #[tokio::test]
