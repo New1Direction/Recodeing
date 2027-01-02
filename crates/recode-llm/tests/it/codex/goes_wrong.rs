@@ -2,6 +2,7 @@
 //! the time.
 
 use super::*;
+use recode_llm::chatgpt::codex::testkit::CUT;
 
 /// Nothing of the conversation leaves this computer when the program is not what it has to be.
 #[tokio::test]
@@ -408,15 +409,19 @@ async fn failures_have_the_names_they_have_on_the_direct_way() {
     }
 }
 
-/// Once the reply has begun, a refusal came after work that is billed.
+/// Once the reply has begun, a refusal came after work that is billed. So it may have when a line broke off before.
 #[tokio::test]
 async fn a_failure_after_the_reply_began_is_a_broken_reply() {
     for info in ["serverOverloaded", "internalServerError"] {
-        let turn = Turn::new().begins_to_say(&["Half"]).0;
-        let place = place(with_turn(turn.fails("At capacity.", json!(info)))).await;
-        let error = place.error(asked(vec![written("go")])).await;
-        assert_eq!(error.code(), "stream_error", "{info}");
-        assert!(error.to_string().contains("At capacity."), "{error}");
+        for turn in [
+            Turn::new().begins_to_say(&["Half"]).0,
+            Turn::new().logs(CUT),
+        ] {
+            let place = place(with_turn(turn.fails("At capacity.", json!(info)))).await;
+            let error = place.error(asked(vec![written("go")])).await;
+            assert_eq!(error.code(), "stream_error", "{info}");
+            assert!(error.to_string().contains("At capacity."), "{error}");
+        }
     }
 }
 
@@ -536,6 +541,14 @@ async fn a_cost_is_told_only_when_all_of_it_is_known() {
             Turn::new().asks_again("Reconnecting... 1/5", refused(502), "Bad Gateway"),
             Some(20),
             "waiting OpenAI did not answer (Bad Gateway). The agent waits while Codex asks again.",
+        ),
+        // What it had said by then is billed.
+        (
+            Turn::new()
+                .says(&["Whole."])
+                .asks_again("Reconnecting... 1/5", refused(503), ""),
+            None,
+            "start gpt-6.3-astra",
         ),
         // Once an hour it makes the line anew, and may say so.
         (
