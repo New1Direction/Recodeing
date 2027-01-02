@@ -329,7 +329,8 @@ The router does not build this connection: it has no sign-in file to read. Hand 
 ordinary connection with its own key; it never receives the plan's token. The `recode` binary
 builds the provider itself for `--provider chatgpt`.
 
-**Limits:** Against OpenAI's real service only signing in and two short chats were tried (2027-01-01). The plan route rejects
+**Limits:** Against OpenAI's real service only signing in, a few short chats and one small task in the persistent mode were
+tried (2027-01-01). The plan route rejects
 `max_output_tokens`, so the caller's output limit is not sent. There is no fallback to an API
 key and none to another connection. Extra headers from settings are not sent. The tokens are
 plain text in a `0600` file. The ID token is not kept, so `id_token_hint` is never sent.

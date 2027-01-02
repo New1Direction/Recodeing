@@ -9,8 +9,8 @@ never switches between the two on its own.
 What was verified, and how: every step below is covered by tests that run against a local stand-in
 for OpenAI's sign-in and API servers (`cargo test -p recode-llm chatgpt`,
 `cargo test -p recode-server chatgpt`, `cargo test -p recode --test chatgpt_cli`). On 1 January 2027
-a real plan was tried too: signing in, and two short chats in which GPT-6.3 Astra read a file and
-answered. See [Limits](#limits).
+a real plan was tried too: signing in, a few short chats with GPT-6.3 Astra, and one small task in
+its [persistent mode](PERSISTENT_MODE.md). See [Limits](#limits).
 
 ## Connect
 
@@ -35,7 +35,7 @@ connected at a time.
 
 In the dashboard, pick one of the plan's models in the Models panel.
 
-From the command line, after signing in once through the dashboard:
+From the command line, after signing in once through the dashboard or with `recode setup`:
 
 ```sh
 recode --provider chatgpt --model gpt-6.1-sol --gate ask --booth required
@@ -51,8 +51,8 @@ computer, signed in to the same account.
 If you are not signed in, the command stops and says so. It does not use `OPENAI_API_KEY`, even
 when that is set.
 
-**Limits:** There is no way to sign in from the terminal alone. The command line reads the
-sign-in the dashboard stored. Model ids are not checked before the first request.
+**Limits:** `recode setup` needs a browser on the same computer too. Model ids are not checked before
+the first request.
 
 ## What is sent where
 
@@ -155,10 +155,11 @@ above. No HTTP 429 is ever retried on this connection.
 - **Plans.** OpenAI's material names Plus and Pro. Other plans are not known to work.
 - **Eligibility is unverified.** Whether OpenAI accepts this app, your account or your region is
   known only when a real account tries it. If it is refused, the Models panel says so.
-- **Hardly tested against the real service.** Only signing in and two short chats with GPT-6.3 Astra
-  were (on 1 January 2027). For everything else, such as a plan that is used up, a sign-in that has
-  run out, pictures and web search, the tests use a local stand-in that follows OpenAI's published
-  pages. They show that Recodeing does what those pages say. They cannot show that the service does.
+- **Hardly tested against the real service.** Only signing in, a few short chats with GPT-6.3 Astra and
+  one small task in its persistent mode were (on 1 January 2027). For everything else, such as a plan
+  that is used up, a sign-in that has run out, pictures and web search, the tests use a local stand-in
+  that follows OpenAI's published pages. They show that Recodeing does what those pages say. They cannot
+  show that the service does.
 - **ID token signature.** The ID token's RS256 signature is checked against the keys at
   `https://auth.openai.com/.well-known/jwks.json`, along with its issuer, audience, expiry and
   nonce. That address and the algorithm come from OpenAI's general "Sign in with ChatGPT" page;

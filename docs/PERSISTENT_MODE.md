@@ -121,8 +121,12 @@ is not sent.
 - **Codex can change.** Recodeing's part was written for Codex 0.180.0, and the exact counts of a reply
   come from events that OpenAI calls internal. A version that no longer tells them, or brings tools of
   its own, ends the turn with an error that says so.
-- **What was verified, and how:** the tests use a local stand-in that checks each request against
-  OpenAI's published pages (`cargo test -p recode-llm persistent`,
-  `cargo test -p recode-agent persistent`, `cargo test -p recode --test persistent_cli`). They show
-  that Recodeing does what those pages say. With an API key, the mode has not been tried at OpenAI's
-  real service yet.
+- **What was verified, and how:** with a ChatGPT plan the mode was tried for real on 1 January 2027, with
+  Codex 0.180.0. In one small task the agent read a file, changed it, checked it with a command and
+  answered. In a chat of four short messages, the third had another effort and went to OpenAI directly,
+  and each answer needed the one before it. Nothing longer was tried. With an API key, the mode has not
+  been tried at OpenAI's real service yet. For all else the tests use local stand-ins: one checks each
+  request against OpenAI's published pages (`cargo test -p recode-llm persistent`,
+  `cargo test -p recode-agent persistent`, `cargo test -p recode --test persistent_cli`), and one
+  says what the Codex program says (`cargo test -p recode-llm codex`,
+  `cargo test -p recode --test chatgpt_cli`).

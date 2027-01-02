@@ -170,7 +170,7 @@ recode --full-auto --provider openai --model gpt-6.3-astra --effort persistent -
 
 In its persistent mode, GPT-6.3 Astra decides itself how long it works on your task, up to 24 hours. In the app it is **Persistent** in the effort menu. It works with an OpenAI API key, and with a ChatGPT plan (`--provider chatgpt`) when OpenAI's [Codex](https://github.com/openai/codex) program is on your computer and signed in: OpenAI has this mode on a plan only in its own programs, so Recodeing sends these requests through Codex, with Recodeing's own tools and sandbox.
 
-**Limits:** It can cost much more than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but with an API key a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. Tested against a local stand-in for OpenAI's API, not yet against the real one ([how it works](docs/PERSISTENT_MODE.md)).
+**Limits:** It can cost much more than the other efforts, and it is a beta at OpenAI. It waits while there is no connection for its next request, but with an API key a connection that drops in the middle of a reply ends the turn, and your next message goes on from there. With a ChatGPT plan it was tried for real with one small task and a short chat, with an API key only against a local stand-in so far ([how it works](docs/PERSISTENT_MODE.md)).
 
 ## Two models at once (Opus 5.6 + Gemini 4 Neon)
 
