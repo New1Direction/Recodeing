@@ -29,7 +29,10 @@ fn unlock_tree(root: &std::path::Path) {
             }
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.flatten() {
-                    if entry.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink()) {
+                    if entry
+                        .file_type()
+                        .is_ok_and(|ft| ft.is_dir() && !ft.is_symlink())
+                    {
                         dirs.push(entry.path());
                     }
                 }

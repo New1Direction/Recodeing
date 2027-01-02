@@ -114,9 +114,21 @@ fn direct_patch_applies_three_already_read_files_in_one_call() {
         recode_tools::prepare_with_direct_patch(&direct, &root, Some(&read_hashes)).unwrap();
     let out = prepared.run(&root);
     assert!(!out.is_error, "{}", out.text());
-    assert!(fs::read_to_string(root.join("classifier.py")).unwrap().contains("'new'"));
-    assert!(fs::read_to_string(root.join("ledger.py")).unwrap().contains("1"));
-    assert!(fs::read_to_string(root.join("watcher.py")).unwrap().contains("True"));
+    assert!(
+        fs::read_to_string(root.join("classifier.py"))
+            .unwrap()
+            .contains("'new'")
+    );
+    assert!(
+        fs::read_to_string(root.join("ledger.py"))
+            .unwrap()
+            .contains("1")
+    );
+    assert!(
+        fs::read_to_string(root.join("watcher.py"))
+            .unwrap()
+            .contains("True")
+    );
 }
 
 #[test]
@@ -124,7 +136,9 @@ fn tool_schemas_clarify_direct_patch_and_symbol_scoped_code_impact() {
     let specs = recode_tools::specs();
     let impact = specs.iter().find(|s| s.name == "code_impact").unwrap();
     assert!(
-        impact.description.contains("Skip when you have already read"),
+        impact
+            .description
+            .contains("Skip when you have already read"),
         "{}",
         impact.description
     );

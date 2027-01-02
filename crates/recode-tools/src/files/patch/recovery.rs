@@ -23,6 +23,9 @@ pub(super) fn stale_candidate_error(direct: bool, detail: &str) -> String {
     }
 }
 
+/// Failure locating one or more replacement hunks.
+pub(super) struct LocateFailure(pub(super) String);
+
 /// Locate every replacement in `original`, collecting all mismatch diagnostics in one pass and
 /// reporting exact conflicting indices, line ranges, and merged text on overlap.
 pub(super) fn locate_all_replacements(
@@ -30,7 +33,7 @@ pub(super) fn locate_all_replacements(
     replacements: &[Replacement],
     label: &str,
     options: &ExecutionOptions,
-) -> Result<Vec<(usize, usize, String)>, String> {
+) -> Result<Vec<(usize, usize, String)>, LocateFailure> {
     let total = replacements.len();
     let mut tagged: Vec<(usize, usize, String, usize)> = Vec::with_capacity(total);
     let mut errors: Vec<String> = Vec::new();
@@ -38,7 +41,7 @@ pub(super) fn locate_all_replacements(
 
     for (index, replacement) in replacements.iter().enumerate() {
         if cancelled(options) {
-            return Err("patch cancelled before writing".into());
+            return Err(LocateFailure("patch cancelled before writing".into()));
         }
         match locate_replacement(original, replacement, label) {
             Ok(found) => {
@@ -63,7 +66,7 @@ pub(super) fn locate_all_replacements(
     }
 
     if !errors.is_empty() {
-        return Err(errors.join("\n\n"));
+        return Err(LocateFailure(errors.join("\n\n")));
     }
 
     tagged.sort_by_key(|item| (item.0, item.1));
@@ -71,7 +74,9 @@ pub(super) fn locate_all_replacements(
         let left = &pair[0];
         let right = &pair[1];
         if left.1 > right.0 {
-            return Err(format_overlap_error(original, label, left, right));
+            return Err(LocateFailure(format_overlap_error(
+                original, label, left, right,
+            )));
         }
     }
 

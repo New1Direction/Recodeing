@@ -8,7 +8,7 @@ use crate::http::{
 };
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
-use crate::{openai_persistent, openai_tools};
+use crate::{openai_persistent, openai_tools, prefix_meter};
 use bytes::Bytes;
 use futures_util::stream;
 use recode_core::{
@@ -268,7 +268,7 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     {
         body["max_tool_calls"] = json!(most);
     }
-    crate::prefix_meter::apply_responses_cache(request, &instructions, &mut body, shape == Shape::Api);
+    prefix_meter::apply_responses_cache(request, &instructions, &mut body, shape == Shape::Api);
     if shape == Shape::ChatGptPlan
         && let Some(fields) = body.as_object_mut()
     {
@@ -963,7 +963,7 @@ async fn send(
     cancel: CancellationToken,
 ) -> Result<EventStream, LlmError> {
     let body_value = request_body(&request, shape)?;
-    crate::prefix_meter::attach_responses_session_header(&mut headers, &body_value)?;
+    prefix_meter::attach_responses_session_header(&mut headers, &body_value)?;
     let body = serde_json::to_vec(&body_value)
         .map_err(|_| LlmError::Routing("could not encode OpenAI request".into()))?;
     let base = base_url.trim_end_matches('/');

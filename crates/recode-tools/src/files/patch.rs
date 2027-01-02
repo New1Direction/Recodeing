@@ -830,12 +830,9 @@ impl PreparedPatch {
                         #[cfg(unix)]
                         &mut identities,
                     )?;
-                    let spans = recovery::locate_all_replacements(
-                        &original,
-                        replacements,
-                        &label,
-                        options,
-                    )?;
+                    let spans =
+                        recovery::locate_all_replacements(&original, replacements, &label, options)
+                            .map_err(|e| e.0)?;
                     let mut size = original.len();
                     for (start, end, adjusted) in &spans {
                         size = size

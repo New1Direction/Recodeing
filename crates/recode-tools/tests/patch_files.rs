@@ -624,8 +624,8 @@ fn preview_pagination_rejects_unbound_or_invalid_offsets() {
         name: "patch".into(),
         input: json!({"dry_run":false, "review_id":id, "edits":edits, "diff_offset":0, "diff_limit":100}),
     };
-    assert!(!recode_tools::prepare(&apply, &root).unwrap().run(&root).is_error);
-    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "a😀c");
+    let out = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(!out.is_error && fs::read_to_string(root.join("a")).unwrap() == "a😀c");
 }
 
 #[cfg(unix)]
