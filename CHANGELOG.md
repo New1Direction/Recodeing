@@ -11,6 +11,7 @@ All notable changes to **Recodeing** are documented in this file.
 ### Fixed
 
 - **What OpenAI's models write to their cache is counted at its own price.** From GPT-5.6 on it costs a quarter more than other input, and each reply says how much it was. Recodeing counted it as other input, so the cost of a chat was shown too low, and a spending limit let a little more through than it should. The same holds for models through OpenRouter, and for Solo. What a request may cost at most, which is checked before it is sent, always took the higher price.
+- **The persistent mode no longer waits when no request is left.** A failed request counts too. When it was the last one that the message or the run may send, the agent still waited for OpenAI, and only then said that the limit was reached. It says that at once now.
 
 ## [1.39.1] - 2027-01-01
 
