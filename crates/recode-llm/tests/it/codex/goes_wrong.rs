@@ -367,6 +367,30 @@ async fn a_stop_ends_the_program() {
     assert_eq!(place.codex.started().len(), 2);
 }
 
+/// Codex asks OpenAI who is signed in before anything is sent, and that can take a while.
+#[tokio::test]
+async fn a_stop_does_not_wait_for_a_program_that_says_nothing() {
+    let codex = FakeCodex {
+        is_silent: true,
+        ..FakeCodex::default()
+    };
+    let place = place(codex).await;
+    let cancel = CancellationToken::new();
+    let request = asked(vec![written("go")]);
+    let begins = place.provider.stream(request, cancel.clone());
+    let stops = async {
+        while place.codex.started().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+    };
+    let both = async { tokio::join!(begins, stops).0 };
+    let reply = tokio::time::timeout(Duration::from_secs(20), both).await;
+    let error = reply.expect("at once").err();
+    assert_eq!(error, Some(LlmError::Cancelled));
+    assert!(!place.codex.started()[0].is_running());
+}
+
 #[tokio::test]
 async fn a_reply_that_runs_when_the_day_is_over_ends_there() {
     let turn = Turn::new().says(&["Whole."]).begins_to_say(&["Half"]).0;

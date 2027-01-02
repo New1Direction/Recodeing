@@ -19,8 +19,9 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 const MODEL: &str = "gpt-6.3-astra";
-/// 2027-01-01 22:30:00 UTC.
-const WRITTEN: u64 = 1_798_842_600_000;
+/// 2100-01-01 22:30:00 UTC. A task may take a day from when it was written, so this must not go by while the tests are used.
+const WRITTEN: u64 = 4_102_525_800_000;
+const HOUR: u64 = 3_600_000;
 
 struct Place {
     openai: FakeOpenAi,
@@ -60,15 +61,14 @@ impl Place {
     /// Every event of a reply in short words, and how it ended.
     async fn ask(&self, request: ModelRequest) -> (Vec<String>, Result<Completion, LlmError>) {
         let mut events = Vec::new();
-        let stream = match self
-            .provider
-            .stream(request, CancellationToken::new())
-            .await
-        {
-            Ok(stream) => stream,
-            Err(error) => return (events, Err(error)),
+        let asked = async {
+            let cancel = CancellationToken::new();
+            let stream = self.provider.stream(request, cancel).await?;
+            recode_llm::drain_with(stream, |event| events.push(told(event))).await
         };
-        let reply = recode_llm::drain_with(stream, |event| events.push(told(event))).await;
+        // No reply of the stand-in takes that long. One that waits for ever has to fail.
+        let reply = tokio::time::timeout(Duration::from_secs(30), asked).await;
+        let reply = reply.unwrap_or_else(|_| panic!("no end after {events:?}"));
         (events, reply)
     }
 
@@ -108,8 +108,12 @@ fn told(event: &StreamEvent) -> String {
 }
 
 fn written(text: &str) -> Message {
+    written_at(text, WRITTEN)
+}
+
+fn written_at(text: &str, created_ms: u64) -> Message {
     let mut message = Message::user(text);
-    message.meta.created_ms = WRITTEN;
+    message.meta.created_ms = created_ms;
     message
 }
 
@@ -139,11 +143,14 @@ fn said(text: &str) -> Value {
 }
 
 fn deadline() -> Value {
-    message(
-        "developer",
-        "input_text",
-        "The person chose persistent mode for this task. It may take until 2027-01-02 22:30 UTC.",
-    )
+    deadline_at("22:30")
+}
+
+fn deadline_at(time: &str) -> Value {
+    let text = format!(
+        "The person chose persistent mode for this task. It may take until 2100-01-02 {time} UTC."
+    );
+    message("developer", "input_text", &text)
 }
 
 /// One call of `read_file`, and the answer after it.
@@ -346,17 +353,17 @@ async fn a_second_message_goes_to_the_same_program() {
     let place = place(with_runs(vec![vec![answer("One."), answer("Two.")]])).await;
     let mut messages = vec![written("first")];
     messages.push(place.reply(asked(messages.clone())).await.message);
-    messages.push(written("second"));
+    messages.push(written_at("second", WRITTEN + HOUR));
     let mut request = asked(messages);
     request.show_thinking = false;
     let reply = place.reply(request).await;
     assert_eq!(reply.message.blocks, [Block::text("Two.")]);
     let started = place.codex.started();
     assert_eq!(started.len(), 1);
-    assert_eq!(
-        started[0].given(),
-        [&said("first"), &deadline(), &said("second"), &deadline()]
-    );
+    // Each task has a day of its own.
+    let second = [&said("second"), &deadline_at("23:30")];
+    assert_eq!(started[0].given()[..2], [&said("first"), &deadline()]);
+    assert_eq!(started[0].given()[2..], second);
     let turns = started[0].asked("turn/start");
     let summaries: Vec<_> = turns.iter().map(|turn| &turn["summary"]).collect();
     assert_eq!(summaries, ["auto", "none"]);
@@ -374,6 +381,36 @@ async fn a_program_that_ended_between_two_messages_is_started_again() {
     let reply = place.reply(asked(messages)).await;
     assert_eq!(reply.message.blocks, [Block::text("Two.")]);
     assert_eq!(place.codex.started()[1].given()[0], &said("first"));
+}
+
+#[tokio::test]
+async fn a_program_that_ended_while_a_tool_ran_is_started_again() {
+    let calls = Turn::new().calls("c1", "read_file", json!({}));
+    let first = calls.is_counted(1_000, 1).asks_and_ends();
+    let second = Turn::new().says(&["Read."]).counts(2_000, 2).ends();
+    let place = place(with_runs(vec![vec![first], vec![second]])).await;
+    let mut messages = vec![written("go")];
+    let reply = place.reply(asked(messages.clone())).await;
+    assert_eq!(reply.usage.output, Some(1));
+    messages.extend([reply.message, result("c1", "the file")]);
+    while place.codex.started()[0].is_running() {}
+    // The end of the program has to be noticed here too.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let reply = place.reply(asked(messages)).await;
+    assert_eq!(reply.message.blocks, [Block::text("Read.")]);
+    let started = place.codex.started();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[1].given().last().unwrap()["output"], "the file");
+}
+
+/// Codex may begin to tell of a reply before it answers the request for it.
+#[tokio::test]
+async fn nothing_is_lost_that_comes_before_an_answer() {
+    let turn = Turn::new().says(&["One."]).counts(1_000, 1).ends();
+    let place = place(with_turn(turn.is_early())).await;
+    let reply = place.reply(asked(vec![written("go")])).await;
+    assert_eq!(reply.message.blocks, [Block::text("One.")]);
+    assert_eq!(reply.usage.output, Some(1));
 }
 
 /// With another effort the chat goes on without the program, which would only take room.
@@ -591,7 +628,7 @@ async fn a_call_that_codex_answers_itself_is_kept_and_not_run() {
     let turn = Turn::new()
         .writes_a_call("c1", "no_such_tool", "{}")
         .counts(1_000, 10)
-        .raw(refused("c1", "unsupported call: no_such_tool"))
+        .raw(refused("c1", "in Codex's own words"))
         .prints("thread/tokenUsage/updated", json!({}))
         .says(&["Sorry."])
         .counts(2_000, 20)
@@ -614,6 +651,7 @@ async fn a_call_that_codex_answers_itself_is_kept_and_not_run() {
         .map(|item| item["type"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(kinds, ["message", "function_call", "function_call_output"]);
+    assert_eq!(wire[2]["output"], "in Codex's own words");
 
     messages.push(reply.message);
     let (events, reply) = place.ask(asked(messages)).await;
@@ -674,9 +712,7 @@ async fn a_new_program_in_the_middle_of_a_task_does_not_tell_the_time_limit_agai
     messages.push(place.reply(asked(messages.clone())).await.message);
     messages.push(result("c1", "the file"));
     // Typed in the middle, which makes the task no longer.
-    let mut more = Message::user("and b.txt").with_kind(MessageKind::PunchIn);
-    more.meta.created_ms = WRITTEN + 3_600_000;
-    messages.push(more);
+    messages.push(written_at("and b.txt", WRITTEN + HOUR).with_kind(MessageKind::PunchIn));
     let mut request = asked(messages);
     request.tools.push(tool("list_files"));
     place.reply(request).await;

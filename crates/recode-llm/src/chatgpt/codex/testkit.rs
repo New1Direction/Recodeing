@@ -16,6 +16,8 @@ pub struct FakeCodex {
     pub account: Result<Value, Value>,
     /// The efforts that it names for GPT-6.3 Astra.
     pub efforts: Vec<&'static str>,
+    /// It answers nothing at all.
+    pub is_silent: bool,
     /// What its answer to `thread/start` says differently.
     pub thread: Value,
     /// What happens in each turn, for each time that the program is started. The last one is used again.
@@ -30,6 +32,7 @@ impl Default for FakeCodex {
                 "requiresOpenaiAuth": true
             })),
             efforts: vec!["low", "medium", "high", "xhigh", "max", "persistent"],
+            is_silent: false,
             thread: json!({}),
             runs: Vec::new(),
         }
@@ -131,12 +134,17 @@ impl Turn {
             "namespace": "functions", "arguments": arguments}))
     }
 
-    /// The reply is whole. It read `input` tokens, 100 of them from the cache and 50 into it, and wrote `output`.
-    pub fn counts(mut self, input: u64, output: u64) -> Self {
+    /// The reply is whole, and Codex goes on with what was called. See [`Self::is_counted`].
+    pub fn counts(self, input: u64, output: u64) -> Self {
+        self.is_counted(input, output).asks()
+    }
+
+    /// The reply read `input` tokens, 100 of them from the cache and 50 into it, and wrote `output`.
+    pub fn is_counted(mut self, input: u64, output: u64) -> Self {
         let usage = json!({"totalTokens": input + output, "inputTokens": input, "cachedInputTokens": 100,
             "cacheWriteInputTokens": 50, "outputTokens": output, "reasoningOutputTokens": 1});
         let params = json!({"responseId": self.id("resp"), "usage": usage});
-        self.prints("rawResponse/completed", params).asks()
+        self.prints("rawResponse/completed", params)
     }
 
     /// Codex asks for what was called, waits for the answers, and writes them down.
@@ -157,6 +165,13 @@ impl Turn {
         self
     }
 
+    /// Codex asks for what was called, and ends while the tools run.
+    pub fn asks_and_ends(self) -> Self {
+        let mut turn = self.asks_early();
+        turn.steps.pop();
+        turn.stops_working("")
+    }
+
     /// The results become a part of the conversation, and what was said in the meantime comes after them.
     pub fn writes_down(mut self) -> Self {
         self.steps.push(json!({"write": "answers"}));
@@ -168,6 +183,12 @@ impl Turn {
         self.steps
             .push(json!({"method": method, "asks": true, "params": params}));
         self.steps.push(json!({"wait": "answers"}));
+        self
+    }
+
+    /// All that the turn prints from here on comes before the answer to the request that began it.
+    pub fn is_early(mut self) -> Self {
+        self.steps.insert(0, json!({"early": true}));
         self
     }
 
@@ -286,7 +307,7 @@ impl CodexProgram {
             Err(error) => (Value::Null, error.clone()),
         };
         let plan = json!({"account": account, "no_account": no_account, "efforts": codex.efforts,
-            "thread": codex.thread, "thread_id": THREAD, "runs": runs});
+            "is_silent": codex.is_silent, "thread": codex.thread, "thread_id": THREAD, "runs": runs});
         fs::write(folder.path().join("plan.json"), plan.to_string()).expect("the plan");
         fs::create_dir(folder.path().join("started")).expect("a folder for what it was told");
         let program = folder.path().join("codex");
@@ -410,6 +431,8 @@ ended = 0
 while True:
     line = hear()
     method, params = line.get("method"), line.get("params") or {}
+    if plan["is_silent"]:
+        continue
     answer = lambda result: put({"id": line["id"], "result": result})
     if method == "initialize":
         answer({"userAgent": "recodeing/0.180.0", "platformOs": "macos"})
@@ -442,9 +465,15 @@ while True:
         ended += 1
         turn = "turn-%d" % ended
         steps = list(turns.pop(0)) if turns else []
-        answer({"turn": {"id": turn, "status": "inProgress", "items": []}})
-        put({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress"}}})
-        play()
+        begun = {"id": turn, "status": "inProgress"}
+        is_early = bool(steps) and "early" in steps[0]
+        if is_early:
+            steps.pop(0)
+            play()
+        answer({"turn": {**begun, "items": []}})
+        if not is_early:
+            put({"method": "turn/started", "params": {"threadId": thread, "turn": begun}})
+            play()
     elif method is None and line.get("id") in waiting:
         call = waiting.pop(line["id"])
         text = "".join(part.get("text", "") for part in line.get("result", {}).get("contentItems", []))
