@@ -154,7 +154,10 @@ fn tool_schemas_clarify_direct_patch_and_symbol_scoped_code_impact() {
     );
     let write_file = specs.iter().find(|s| s.name == "write_file").unwrap();
     assert!(
-        write_file.description.contains("rewriting most of a file"),
+        write_file.description.contains("rewriting most of a file")
+            && write_file
+                .description
+                .contains("batch independent write_file calls"),
         "{}",
         write_file.description
     );

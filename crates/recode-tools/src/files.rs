@@ -91,7 +91,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "write_file",
-            "Create a new project file or replace an already-read file's entire contents. Prefer write_file over patch when rewriting most of a file.",
+            "Create a new project file or replace an already-read file's entire contents. Prefer write_file over patch when rewriting most of a file, and batch independent write_file calls for distinct files in a single turn.",
             json!({"type":"object", "properties":{"path":{"type":"string"},"content":{"type":"string"}}, "required":["path","content"], "additionalProperties":false}),
             Effect::IdempotentEffect,
         ),
