@@ -6,6 +6,7 @@ mod go_cache;
 mod kept;
 mod npm_cache;
 mod options;
+mod semantics;
 mod snapshot;
 mod tool_cache;
 mod used;
@@ -262,9 +263,14 @@ pub(crate) fn run_command(
     let (gap, dropped) = (result.stderr_gap.as_ref(), result.stderr_dropped);
     let stderr = Kept::new(&result.stderr, gap, dropped, stopped);
     let streams = limit_streams(command, &stdout, &stderr, stopped, options);
-    let mut text = format!(
-        "{notice}{status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
-        streams.stdout, streams.stderr
+    let (sem, mut text) = semantics::analyze_and_format(
+        command,
+        result.exit_code,
+        result.signal,
+        notice,
+        &status,
+        &streams.stdout,
+        &streams.stderr,
     );
     let mut hinted = false;
     if confinement == "requested"
@@ -331,7 +337,8 @@ pub(crate) fn run_command(
             "outcome_unknown":result.cancelled || (result.exit_code.is_none() && result.signal.is_none()),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "output_trimmed_bytes":streams.trimmed_bytes,"output_folded_lines":streams.folded_lines,"output_folded_bytes":streams.folded_bytes,"overflow_log":streams.overflow_log.map(|p| p.display().to_string()),
-            "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json,"process":process}))
+            "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json,"process":process,
+            "exit_semantics":sem.kind.as_str(),"ci_target":sem.ci_target,"ci_watch":sem.ci_watch}))
 }
 
 struct LimitedStreams {

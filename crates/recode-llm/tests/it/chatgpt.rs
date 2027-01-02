@@ -363,6 +363,11 @@ async fn the_plan_request_carries_the_bearer_and_only_supported_fields() {
     assert_eq!(body["stream"], true);
     assert_eq!(body["model"], "gpt-6.1-sol");
     assert_eq!(body["instructions"], "be brief");
+    let cache_key = body["prompt_cache_key"]
+        .as_str()
+        .expect("ChatGPT plan requests should send prompt_cache_key");
+    assert!(cache_key.starts_with("recode:"), "{cache_key}");
+    assert_eq!(sent[0].headers["session_id"], cache_key);
     assert!(body["input"].is_array());
     for field in [
         "background",
@@ -650,4 +655,49 @@ async fn disconnect_revokes_removes_the_tokens_and_keeps_the_registration() {
         Revocation::Unconfirmed(_)
     ));
     assert!(auth.store().load().unwrap().tokens.is_none());
+}
+
+#[tokio::test]
+async fn gpt_6_3_astra_places_instructions_in_developer_input_and_sends_stable_session_id() {
+    let fake = FakeOpenAi::start().await;
+    let dir = TempDir::new().unwrap();
+    let auth = auth_at(&fake, &dir);
+    sign_in(&fake, &auth).await.unwrap();
+    let provider = ChatGptProvider::new(auth, &HttpOptions::default()).unwrap();
+
+    let mut req1 = request("gpt-6.3-astra");
+    req1.take = Some(recode_core::TakeId::new());
+    let mut req2 = req1.clone();
+    req2.messages.push(recode_core::Message::user("follow up"));
+
+    let _ = drain(
+        provider
+            .stream(req1, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    let _ = drain(
+        provider
+            .stream(req2, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let sent = fake.api_requests();
+    assert_eq!(sent.len(), 2);
+    let b1 = sent[0].json();
+    let b2 = sent[1].json();
+    assert!(b1.get("instructions").is_none());
+    assert_eq!(b1["input"][0]["role"], "developer");
+    assert_eq!(b1["input"][0]["content"], "be brief");
+    let key1 = b1["prompt_cache_key"].as_str().unwrap();
+    let key2 = b2["prompt_cache_key"].as_str().unwrap();
+    assert_eq!(key1, key2);
+    assert!(key1.starts_with("recode:"));
+    assert_eq!(sent[0].headers["session_id"], key1);
+    assert_eq!(sent[1].headers["session_id"], key2);
 }

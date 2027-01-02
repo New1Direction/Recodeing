@@ -101,7 +101,7 @@ pub fn specs() -> Vec<ToolSpec> {
             json!({
                 "type":"object",
                 "properties":{
-                    "dry_run":{"type":"boolean", "description":"true returns the diff and review_id without writing; false applies the patch using review_id (edits optional if review_id is cached)."},
+                    "dry_run":{"type":"boolean", "description":"true returns the diff and review_id without writing; false applies edits directly for already-read non-delete files in workspace/free mode, or applies a previewed review_id (omit edits when reusing review_id)."},
                     "edits":patch_edits,
                     "review_id":{"type":"string","minLength":64,"maxLength":64},
                     "diff_offset":{"type":"integer","minimum":0},
@@ -150,7 +150,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "code_impact",
-            "Analyze the blast radius of a symbol or file before refactoring: finds definitions, callers/references, transitive dependent files, and exact targeted test commands across Rust, TypeScript/JavaScript, Python, and Go. Supply `symbol` and/or `path`, plus optional `depth` (1..=3) and `limit` (1..=100).",
+            "Analyze the blast radius of a symbol before refactoring in a multi-file codebase: finds definitions, callers/references, transitive dependent files, and exact targeted test commands across Rust, TypeScript/JavaScript, Python, and Go. Supply `symbol` (required for definitions/callers) and optional `path`, `depth` (1..=3), and `limit` (1..=100). Skip when you have already read all relevant files in a small workspace.",
             json!({"type":"object", "properties":{"symbol":{"type":"string","maxLength":128},"path":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":3},"limit":{"type":"integer","minimum":1,"maximum":100}}, "additionalProperties":false}),
             Effect::ReadOnly,
         ),

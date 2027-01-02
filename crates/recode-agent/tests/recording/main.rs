@@ -757,7 +757,9 @@ async fn what_the_model_was_given_is_named_and_proved() {
     let told: Vec<&str> = sent.system.iter().map(|part| part.text.as_str()).collect();
     assert_eq!(texts, told);
     let names: Vec<&str> = parts.iter().map(|part| part.name.as_str()).collect();
-    assert_eq!(names, ["core", "project_root", "round_trips"]);
+    // Workspace-invariant round-trip guidance stays ahead of `project_root` so the leading
+    // instruction prefix stays cacheable across workspaces.
+    assert_eq!(names, ["core", "round_trips", "project_root"]);
     let tools = given.tools.unwrap();
     assert_eq!(tools.len(), sent.tools.len());
 }

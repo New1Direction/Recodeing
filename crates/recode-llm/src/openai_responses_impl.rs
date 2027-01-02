@@ -8,7 +8,7 @@ use crate::http::{
 };
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
-use crate::{openai_persistent, openai_tools};
+use crate::{openai_persistent, openai_tools, prefix_meter};
 use bytes::Bytes;
 use futures_util::stream;
 use recode_core::{
@@ -268,13 +268,7 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     {
         body["max_tool_calls"] = json!(most);
     }
-    if shape == Shape::Api {
-        body["prompt_cache_key"] = json!(crate::prefix_meter::prompt_cache_key(
-            request,
-            &instructions
-        ));
-        body["prompt_cache_retention"] = json!("24h");
-    }
+    prefix_meter::apply_responses_cache(request, &instructions, &mut body, shape == Shape::Api);
     if shape == Shape::ChatGptPlan
         && let Some(fields) = body.as_object_mut()
     {
@@ -963,12 +957,14 @@ fn plan_json_notice(body: &[u8]) -> String {
 async fn send(
     base_url: &str,
     transport: &Transport,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     request: ModelRequest,
     shape: Shape,
     cancel: CancellationToken,
 ) -> Result<EventStream, LlmError> {
-    let body = serde_json::to_vec(&request_body(&request, shape)?)
+    let body_value = request_body(&request, shape)?;
+    prefix_meter::attach_responses_session_header(&mut headers, &body_value)?;
+    let body = serde_json::to_vec(&body_value)
         .map_err(|_| LlmError::Routing("could not encode OpenAI request".into()))?;
     let base = base_url.trim_end_matches('/');
     let url = if base.ends_with("/v1") {
@@ -1043,15 +1039,15 @@ mod tests {
         for field in PLAN_UNSUPPORTED_FIELDS {
             assert!(body.get(field).is_none(), "{field} was sent");
         }
-        assert!(body.get("prompt_cache_key").is_none());
-        // The API-key shape keeps its output limit and prompt cache fields.
-        let api = request_body(&request(), Shape::Api).unwrap();
-        assert!(api.get("max_output_tokens").is_some());
         assert!(
-            api["prompt_cache_key"]
+            body["prompt_cache_key"]
                 .as_str()
                 .is_some_and(|k| k.starts_with("recode:"))
         );
+        // The API-key shape keeps its output limit and 24h cache retention.
+        let api = request_body(&request(), Shape::Api).unwrap();
+        assert!(api.get("max_output_tokens").is_some());
+        assert_eq!(body["prompt_cache_key"], api["prompt_cache_key"]);
         assert_eq!(api["prompt_cache_retention"], "24h");
     }
 

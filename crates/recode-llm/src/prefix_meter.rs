@@ -186,7 +186,7 @@ fn longest_common_prefix_len(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
-/// Stable session-scoped `prompt_cache_key` for OpenAI Responses API (`Shape::Api`).
+/// Stable session-scoped `prompt_cache_key` for OpenAI Responses (`Shape::Api` and `Shape::ChatGptPlan`).
 pub(crate) fn prompt_cache_key(request: &ModelRequest, instructions: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(request.model.as_bytes());
@@ -209,6 +209,56 @@ pub(crate) fn prompt_cache_key(request: &ModelRequest, instructions: &str) -> St
         let _ = write!(&mut hex, "{byte:02x}");
     }
     format!("recode:{hex}")
+}
+
+/// GPT-6.2+ models (including `gpt-6.3-astra`) append top-level Responses `instructions` after
+/// `input`, outside the cached prefix. Moving stable instructions into a leading `developer`
+/// message in `input` keeps them inside the prompt cache.
+pub(crate) fn responses_developer_instructions(model: &str) -> bool {
+    let bare = model.rsplit('/').next().unwrap_or(model);
+    let Some(rest) = bare.strip_prefix("gpt-") else {
+        return false;
+    };
+    let mut parts = rest.split(|c: char| !c.is_ascii_digit());
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    major > 6 || (major == 6 && minor >= 2)
+}
+
+/// Apply OpenAI Responses prompt-cache placement and keys onto `body`.
+pub(crate) fn apply_responses_cache(
+    request: &ModelRequest,
+    instructions: &str,
+    body: &mut Value,
+    with_retention: bool,
+) {
+    if responses_developer_instructions(&request.model)
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.remove("instructions");
+        if !instructions.is_empty()
+            && let Some(items) = obj.get_mut("input").and_then(Value::as_array_mut)
+        {
+            items.insert(0, json!({"role": "developer", "content": instructions}));
+        }
+    }
+    body["prompt_cache_key"] = json!(prompt_cache_key(request, instructions));
+    if with_retention {
+        body["prompt_cache_retention"] = json!("24h");
+    }
+}
+
+/// Attach `session_id` header matching `body["prompt_cache_key"]` for sticky cache routing.
+pub(crate) fn attach_responses_session_header(
+    headers: &mut reqwest::header::HeaderMap,
+    body: &Value,
+) -> Result<(), recode_core::LlmError> {
+    if !headers.contains_key("session_id")
+        && let Some(key) = body.get("prompt_cache_key").and_then(Value::as_str)
+    {
+        crate::http::set_header(headers, "session_id", key, false)?;
+    }
+    Ok(())
 }
 
 /// Index of the most recent user message containing text or images (not purely tool results).
@@ -338,5 +388,45 @@ mod tests {
         assert!(b2.cache_busted);
         assert_eq!(b2.usage.cache_read, Some(0));
         assert!(b2.cost_micro_usd.unwrap() > s2.cost_micro_usd.unwrap());
+    }
+
+    #[test]
+    fn gpt_6_2_plus_places_instructions_in_leading_developer_input_for_caching() {
+        for model in [
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.3-astra",
+            "openai/gpt-6.3-astra",
+            "gpt-7-sol",
+        ] {
+            assert!(responses_developer_instructions(model), "{model}");
+        }
+        for model in ["gpt-6.1-sol", "gpt-6-astra", "gpt-5.6", "o3"] {
+            assert!(!responses_developer_instructions(model), "{model}");
+        }
+
+        let req = ModelRequest::simple(
+            "gpt-6.3-astra",
+            Channel::Main,
+            "be brief",
+            vec![Message::user("hi")],
+        );
+        let mut body = json!({
+            "instructions": "be brief",
+            "input": [{"role": "user", "content": "hi"}],
+        });
+        apply_responses_cache(&req, "be brief", &mut body, false);
+        assert!(body.get("instructions").is_none());
+        assert_eq!(
+            body["input"][0],
+            json!({"role": "developer", "content": "be brief"})
+        );
+        assert_eq!(body["input"][1], json!({"role": "user", "content": "hi"}));
+        assert!(
+            body["prompt_cache_key"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("recode:"))
+        );
+        assert!(body.get("prompt_cache_retention").is_none());
     }
 }

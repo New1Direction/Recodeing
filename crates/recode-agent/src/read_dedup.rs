@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 
 /// Minimum read output size (bytes) eligible for deduplication; tiny reads stay inline.
 const MIN_DEDUP_BYTES: usize = 1024;
+/// Minimum overlap fraction (percent) with already-loaded lines to compact a subsumed re-read.
+const SUBSUMED_COVERAGE_PERCENT: usize = 80;
+/// Thresholds for nudging against repeated small sequential slices of a large unchanged file.
+const SMALL_SLICE_MAX_LINES: usize = 150;
+const LARGE_FILE_MIN_LINES: usize = 300;
+const SMALL_SLICE_HINT_EVERY: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SliceKey {
@@ -26,15 +32,23 @@ struct SeenSlice {
     bytes: usize,
 }
 
+#[derive(Clone, Debug)]
+struct PathIntervals {
+    sha256: [u8; 32],
+    ranges: Vec<(usize, usize)>,
+    small_slices: u32,
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct ReadSliceCache {
     seen: HashMap<SliceKey, SeenSlice>,
+    intervals: HashMap<PathBuf, PathIntervals>,
 }
 
 impl ReadSliceCache {
-    /// Record a successful `read_file` call or, if the exact same slice with the same on-disk
-    /// SHA-256 is already present in this uncompacted context, compact the new output into a
-    /// cache-safe pointer. Returns `true` when deduplicated.
+    /// Record a successful `read_file` call or, if the exact same slice (or an `>=80%` subsumed
+    /// numbered line range) with the same on-disk SHA-256 is already present in this uncompacted
+    /// context, compact the new output into a cache-safe pointer. Returns `true` when deduplicated.
     pub(crate) fn record_or_dedup(
         &mut self,
         root: &Path,
@@ -42,7 +56,10 @@ impl ReadSliceCache {
         sha256: [u8; 32],
         output: &mut ToolOutput,
     ) -> bool {
-        if call.name != "read_file" || output.is_error {
+        if call.name != "read_file"
+            || output.is_error
+            || call.input.get("line_byte_offset").is_some()
+        {
             return false;
         }
         let Some(raw_path) = call.input.get("path").and_then(|v| v.as_str()) else {
@@ -69,6 +86,62 @@ impl ReadSliceCache {
                 Part::Image { .. } => 0,
             })
             .sum();
+
+        let text = output.text();
+        if let Some((start_line, end_line, total_lines)) = parse_numbered_range(&text) {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let span_len = end_line.saturating_sub(start_line).saturating_add(1);
+            let is_small_of_large = span_len <= SMALL_SLICE_MAX_LINES
+                && total_lines.is_some_and(|t| t >= LARGE_FILE_MIN_LINES);
+
+            if let Some(entry) = self.intervals.get_mut(&path)
+                && entry.sha256 == sha256
+            {
+                let covered = covered_lines(&entry.ranges, start_line, end_line);
+                if byte_len >= MIN_DEDUP_BYTES
+                    && covered.saturating_mul(100)
+                        >= span_len.saturating_mul(SUBSUMED_COVERAGE_PERCENT)
+                {
+                    let digest_hex: String =
+                        sha256[..4].iter().map(|b| format!("{b:02x}")).collect();
+                    output.parts = vec![Part::Text {
+                        text: format!(
+                            "[unchanged: `{}` (lines {start_line}-{end_line} already in context above; sha256={digest_hex}, {byte_len} bytes omitted. Use a non-overlapping offset/limit or edit the file to re-read.]",
+                            rel.display(),
+                        ),
+                    }];
+                    return true;
+                }
+                merge_interval(&mut entry.ranges, start_line, end_line);
+                if is_small_of_large {
+                    entry.small_slices = entry.small_slices.saturating_add(1);
+                    if entry.small_slices >= SMALL_SLICE_HINT_EVERY
+                        && entry.small_slices.is_multiple_of(SMALL_SLICE_HINT_EVERY)
+                        && let Some(total) = total_lines
+                    {
+                        output.parts.push(Part::Text {
+                            text: format!(
+                                "[Recodeing read-hint] Read {} small slices of `{}` ({total} lines); `read_file` supports up to 2000 lines per page, or call `list_symbols` to jump directly to a definition.",
+                                entry.small_slices,
+                                rel.display()
+                            ),
+                        });
+                    }
+                }
+                return false;
+            }
+
+            self.intervals.insert(
+                path.clone(),
+                PathIntervals {
+                    sha256,
+                    ranges: vec![(start_line, end_line)],
+                    small_slices: u32::from(is_small_of_large),
+                },
+            );
+            return false;
+        }
+
         if byte_len < MIN_DEDUP_BYTES {
             return false;
         }
@@ -110,12 +183,73 @@ impl ReadSliceCache {
     /// Forget cached slices for a modified or deleted file so the next read returns fresh text.
     pub(crate) fn invalidate_path(&mut self, lexical: &Path) {
         self.seen.retain(|k, _| k.path != lexical);
+        self.intervals.remove(lexical);
     }
 
     /// Forget all cached slices (for example after context compaction or handoff).
     pub(crate) fn clear(&mut self) {
         self.seen.clear();
+        self.intervals.clear();
     }
+}
+
+fn parse_numbered_range(text: &str) -> Option<(usize, usize, Option<usize>)> {
+    let mut first: Option<usize> = None;
+    let mut last: Option<usize> = None;
+    let mut total: Option<usize> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("[Showing lines ")
+            && let Some((_, tail)) = rest.split_once(" of ")
+            && let Some(num) = tail.split_whitespace().next()
+            && let Ok(parsed) = num.parse::<usize>()
+        {
+            total = Some(parsed);
+            continue;
+        }
+        let Some((prefix, _)) = line.split_once(": ") else {
+            continue;
+        };
+        if !prefix.is_empty()
+            && prefix.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(line_no) = prefix.parse::<usize>()
+            && line_no > 0
+        {
+            if first.is_none() {
+                first = Some(line_no);
+            }
+            last = Some(line_no);
+        }
+    }
+    Some((first?, last?, total))
+}
+
+fn covered_lines(ranges: &[(usize, usize)], start: usize, end: usize) -> usize {
+    let mut total = 0usize;
+    for &(r_start, r_end) in ranges {
+        if r_end < start || r_start > end {
+            continue;
+        }
+        let lo = r_start.max(start);
+        let hi = r_end.min(end);
+        total = total.saturating_add(hi.saturating_sub(lo).saturating_add(1));
+    }
+    total
+}
+
+fn merge_interval(ranges: &mut Vec<(usize, usize)>, start: usize, end: usize) {
+    ranges.push((start, end));
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (s, e) in ranges.drain(..) {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1.saturating_add(1)
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    *ranges = merged;
 }
 
 #[cfg(test)]

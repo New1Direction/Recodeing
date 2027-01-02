@@ -7,6 +7,7 @@
 
 use crate::check_run::interrupted;
 use crate::*;
+use std::collections::HashMap;
 
 /// What every call of a turn is run with.
 #[derive(Clone, Copy)]
@@ -18,6 +19,27 @@ pub(super) struct CallsWith<'a> {
     pub(super) can_ask: bool,
     pub(super) channels: InteractionChannels<'a>,
     pub(super) cancel: &'a CancellationToken,
+}
+
+/// Built-in deterministic file, search, and shell tools whose identical repetition inside a
+/// single assistant reply batch is redundant; delegation/interactive/MCP tools are excluded.
+fn is_batch_dedup_eligible(name: &str) -> bool {
+    matches!(
+        name,
+        "execute_command"
+            | "vm_exec"
+            | "read_file"
+            | "list_files"
+            | "search_code"
+            | "find_files"
+            | "list_symbols"
+            | "code_graph"
+            | "code_impact"
+            | "patch"
+            | "write_file"
+            | "delete_file"
+            | "move_file"
+    )
 }
 
 impl Agent {
@@ -36,6 +58,7 @@ impl Agent {
     ) -> Result<(Vec<Block>, bool), AgentError> {
         let mut results = Vec::with_capacity(calls.len());
         let mut question_closed = false;
+        let mut batch_seen: HashMap<(String, String), String> = HashMap::new();
         let mut idx = 0usize;
         while idx < calls.len() {
             self.wait_if_paused(with.cancel, on_update).await?;
@@ -77,9 +100,27 @@ impl Agent {
                 effect,
             });
             // A helper is a whole agent inside this call. In a box it does not make the turn itself larger.
-            let output = if let Some(blocked) = self.loop_breaker_blocked(&call) {
+            let batch_key = is_batch_dedup_eligible(&call.name)
+                .then(|| {
+                    checked_hash(&call.input)
+                        .ok()
+                        .map(|h| (call.name.clone(), h))
+                })
+                .flatten();
+            let output = if let Some(first_id) =
+                batch_key.as_ref().and_then(|k| batch_seen.get(k)).cloned()
+            {
+                ToolOutput::ok(format!(
+                    "[Recodeing duplicate call] Skipped identical `{}` already executed as `{first_id}` in this same reply batch; use that result above.",
+                    call.name
+                ))
+                .with_data(serde_json::json!({"duplicate_of": first_id}))
+            } else if let Some(blocked) = self.loop_breaker_blocked(&call) {
                 blocked
             } else {
+                if effect != Effect::ReadOnly {
+                    batch_seen.clear();
+                }
                 let output = Box::pin(self.call_tool(
                     &call,
                     ToolAccess {
@@ -100,6 +141,9 @@ impl Agent {
                 // Its answer then says that nobody knows what it did.
                 if output.is_err() && self.is_stopped(with.cancel) {
                     return Err(interrupted());
+                }
+                if let Some(key) = batch_key {
+                    batch_seen.insert(key, call.id.clone());
                 }
                 output?
             };
@@ -141,11 +185,27 @@ impl Agent {
         ask: &mut impl FnMut(&Question) -> Answer,
     ) -> Result<Vec<ParallelItem>, AgentError> {
         let mut prepared_batch = Vec::with_capacity(calls.len());
+        let mut seen_reads: HashMap<(String, String), String> = HashMap::new();
         for call in calls.iter().cloned() {
             if with.cancel.is_cancelled() {
                 return Err(interrupted());
             }
             self.record_tool_intent(with.run, tools, &call).await?;
+            if is_batch_dedup_eligible(&call.name)
+                && let Ok(hash) = checked_hash(&call.input)
+            {
+                let key = (call.name.clone(), hash);
+                if let Some(first_id) = seen_reads.get(&key) {
+                    let output = ToolOutput::ok(format!(
+                        "[Recodeing duplicate call] Skipped identical `{}` already queued as `{first_id}` in this same reply batch; use that result above.",
+                        call.name
+                    ))
+                    .with_data(serde_json::json!({"duplicate_of": first_id}));
+                    prepared_batch.push(ParallelItem::Immediate { call, output });
+                    continue;
+                }
+                seen_reads.insert(key, call.id.clone());
+            }
             if let Some(output) = self.loop_breaker_blocked(&call) {
                 prepared_batch.push(ParallelItem::Immediate { call, output });
                 continue;

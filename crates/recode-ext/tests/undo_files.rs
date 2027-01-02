@@ -14,6 +14,40 @@ struct Place {
     undo: PathBuf,
 }
 
+#[cfg(unix)]
+fn unlock_tree(root: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        if let Ok(meta) = fs::symlink_metadata(&dir)
+            && meta.is_dir()
+            && !meta.file_type().is_symlink()
+        {
+            let mode = meta.permissions().mode();
+            if mode & 0o700 != 0o700 {
+                let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(mode | 0o700));
+            }
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    if entry
+                        .file_type()
+                        .is_ok_and(|ft| ft.is_dir() && !ft.is_symlink())
+                    {
+                        dirs.push(entry.path());
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        unlock_tree(self._top.path());
+    }
+}
+
 impl Place {
     fn new(files: &[(&str, &str)]) -> Self {
         let top = tempfile::tempdir().unwrap();

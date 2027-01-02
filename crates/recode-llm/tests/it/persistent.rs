@@ -149,12 +149,13 @@ async fn while_it_works_the_deadline_stays_and_what_came_back_goes_back_as_it_wa
     assert_eq!(reply.message.tool_calls().len(), 1, "the clock is OpenAI's");
     assert_eq!(reply.message.tool_calls()[0].name, "read_file");
     let input = &both[1].0["input"];
+    assert_eq!(input[0]["role"], "developer");
     assert_eq!(
-        input.as_array().unwrap()[1..7],
+        input.as_array().unwrap()[2..8],
         working("call_1")["output"].as_array().unwrap()[..]
     );
     assert_eq!(
-        types(input)[7..],
+        types(input)[8..],
         ["function_call_output", "user"],
         "a word in between does not give it more time"
     );
@@ -179,17 +180,18 @@ async fn a_message_after_an_unfinished_turn_gives_it_the_whole_time_again() {
     let replies = [answer("1"), answer("2"), answer("3")];
     let all = sent(&replies, vec![asked(unfinished), asked(later), lower]).await;
     let input = all[0].0["input"].as_array().unwrap();
-    assert_eq!(input[7]["type"], "function_call_output");
-    assert_eq!(input[8], renewal(), "after the result, before the message");
-    assert_eq!(input[9], json!({"role":"user","content":"go on"}));
-    assert_eq!(input.len(), 10);
+    assert_eq!(input[0]["role"], "developer");
+    assert_eq!(input[8]["type"], "function_call_output");
+    assert_eq!(input[9], renewal(), "after the result, before the message");
+    assert_eq!(input[10], json!({"role":"user","content":"go on"}));
+    assert_eq!(input.len(), 11);
     let next = all[1].0["input"].as_array().unwrap();
     assert_eq!(
-        next[..10],
+        next[..11],
         input[..],
         "a later request begins as this one did"
     );
-    assert!(!next[10..].contains(&renewal()));
+    assert!(!next[11..].contains(&renewal()));
     let lower = types(&all[2].0["input"]);
     assert!(
         !lower.contains(&"configuration_update".to_string()),
@@ -251,6 +253,7 @@ async fn a_reply_that_ran_out_of_time_says_so_and_does_not_end_the_chat() {
     assert_eq!(
         types(input),
         [
+            "developer",
             "user",
             "reasoning_deadline",
             "current_time_reminder",
@@ -310,14 +313,14 @@ async fn a_plan_gets_the_tools_in_one_group_and_the_search_beside_it() {
     assert_eq!(inside[0]["name"], "read_file");
     assert_eq!(tools[1], json!({"type":"web_search"}));
     assert_eq!(body["reasoning"]["effort"], "high");
-    assert_eq!(body["input"][1]["namespace"], "recodeing");
+    assert_eq!(body["input"][2]["namespace"], "recodeing");
 
     assert_eq!(reply.stop, StopReason::ToolUse);
     assert_eq!(reply.message.tool_calls()[0].name, "read_file");
     request.messages.push(reply.message);
     request.messages.push(result("call_1"));
     let (body, _) = on_the_plan(request, answer("Done.")["output"][0].clone()).await;
-    assert_eq!(body["input"][3], call, "it goes back as it came");
+    assert_eq!(body["input"][4], call, "it goes back as it came");
     assert_eq!(body["tools"].as_array().unwrap().len(), 2);
 }
 

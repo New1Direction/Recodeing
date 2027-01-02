@@ -302,8 +302,15 @@ fn files_are_where_they_were_when_the_list_cannot_be_saved() {
         ),
     ];
     for (stop, said) in ways {
+        struct RestoreWritable(PathBuf);
+        impl Drop for RestoreWritable {
+            fn drop(&mut self) {
+                let _ = create_private_dir(&self.0);
+            }
+        }
         let (_tmp, project, undo, journal) = one_turn();
         let bucket = project_bucket_dir(&undo, &project);
+        let _restore = RestoreWritable(bucket.clone());
         let opened = Opened::to_move_files(&bucket, &project, "undoing").unwrap();
         let error = opened.move_files(&project, "undone", |list| {
             let entry = list.undo_stack.pop().unwrap();

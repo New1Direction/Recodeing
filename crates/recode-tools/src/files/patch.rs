@@ -341,9 +341,6 @@ pub(super) fn prepare_with_direct(
     if dry_run && !object.contains_key("edits") {
         return Err("dry_run=true requires an edits array".into());
     }
-    if !dry_run && (object.contains_key("diff_offset") || object.contains_key("diff_limit")) {
-        return Err("apply (dry_run=false) does not accept preview page fields".into());
-    }
     let diff_offset = match object.get("diff_offset") {
         None => 0,
         Some(value) => value
@@ -833,26 +830,9 @@ impl PreparedPatch {
                         #[cfg(unix)]
                         &mut identities,
                     )?;
-                    // Locate every replacement in the same original snapshot. This forbids dependent
-                    // edits and ensures the result does not change with the order of disjoint requests.
-                    let mut spans: Vec<(usize, usize, String)> =
-                        Vec::with_capacity(replacements.len());
-                    for (index, replacement) in replacements.iter().enumerate() {
-                        if cancelled(options) {
-                            return Err("patch cancelled before writing".into());
-                        }
-                        let found = locate_replacement(&original, replacement, &label).map_err(
-                            |error| match replacements.len() {
-                                1 => error,
-                                total => format!("replacement {} of {total}: {error}", index + 1),
-                            },
-                        )?;
-                        spans.extend(found);
-                    }
-                    spans.sort_by_key(|item| item.0);
-                    if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-                        return Err(format!("replacement ranges overlap in {label}"));
-                    }
+                    let spans =
+                        recovery::locate_all_replacements(&original, replacements, &label, options)
+                            .map_err(|e| e.0)?;
                     let mut size = original.len();
                     for (start, end, adjusted) in &spans {
                         size = size
@@ -978,10 +958,7 @@ impl PreparedPatch {
             if &actual_pre_hashes != expected_pre_hashes {
                 let msg = match self.candidates(root, options) {
                     Ok(cands) => stale_review_error_message(&cands),
-                    Err(_) => {
-                        "a patch target changed externally since read_file; re-read the file or run patch(dry_run=true) first"
-                            .into()
-                    }
+                    Err(detail) => recovery::stale_candidate_error(true, &detail),
                 };
                 return Err(Box::new(known_error_code(
                     msg,
@@ -1050,9 +1027,7 @@ impl PreparedPatch {
             guard.invalidate(expected_id);
             let msg = match self.candidates(root, options) {
                 Ok(cands) => stale_review_error_message(&cands),
-                Err(_) => {
-                    "a patch target changed externally; review_id invalidated — run patch(dry_run=true) again".into()
-                }
+                Err(detail) => recovery::stale_candidate_error(false, &detail),
             };
             return Err(Box::new(known_error_code(
                 msg,
@@ -2330,6 +2305,7 @@ mod credential_tests;
 #[cfg(test)]
 mod direct_tests;
 mod reads;
+mod recovery;
 
 #[cfg(test)]
 mod tests {
