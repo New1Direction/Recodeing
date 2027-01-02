@@ -1,6 +1,6 @@
 {
  "format": "recode-released-names@v1",
- "release": "v1.39.1",
+ "release": "v1.40.0",
  "names": {
   "features": [
    "acp-agent",
@@ -1060,6 +1060,7 @@
    "RECODE_CHAT_VISUALS",
    "RECODE_CHROME_BIN",
    "RECODE_CLAUDE_PATH",
+   "RECODE_CODEX_PATH",
    "RECODE_ESCALATION_MODEL",
    "RECODE_ESCALATION_PROVIDER",
    "RECODE_EXTERNAL_CLI_WORKER",
