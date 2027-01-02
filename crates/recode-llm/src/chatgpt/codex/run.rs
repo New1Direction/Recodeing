@@ -1,6 +1,6 @@
 //! A conversation that a running Codex holds.
 
-use super::process::Process;
+use super::process::{FOLDER, Process};
 use super::{CodexError, items};
 use crate::sent_history::SentHistory;
 use recode_core::{LlmError, Message, ModelRequest, Role};
@@ -194,7 +194,7 @@ async fn open(
     check_mode(process, &opened.model).await?;
     let params = json!({
         "model": opened.model,
-        "cwd": process.folder(),
+        "cwd": FOLDER,
         "ephemeral": true,
         "approvalPolicy": "never",
         "environments": [],

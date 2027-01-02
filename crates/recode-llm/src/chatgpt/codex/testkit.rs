@@ -227,8 +227,6 @@ pub struct Started {
     /// The names of the variables that it was given.
     pub variables: Vec<String>,
     pub folder: PathBuf,
-    /// What lay in that folder.
-    pub files: Vec<String>,
     /// Every line that it was told.
     pub told: Vec<Value>,
 }
@@ -328,7 +326,6 @@ fn read(file: &Path) -> Started {
         args: words("args"),
         variables: words("variables"),
         folder: PathBuf::from(record["folder"].as_str().unwrap_or_default()),
-        files: words("files"),
         told: record["told"].as_array().cloned().unwrap_or_default(),
     }
 }
@@ -345,7 +342,7 @@ while True:
         break
     except FileExistsError:
         number += 1
-record = {"args": sys.argv[1:], "variables": sorted(os.environ), "folder": os.getcwd(), "files": sorted(os.listdir(".")), "told": []}
+record = {"args": sys.argv[1:], "variables": sorted(os.environ), "folder": os.getcwd(), "told": []}
 runs = plan["runs"]
 turns = list(runs[min(number, len(runs)) - 1]) if runs else []
 thread, turn, asked, waiting, steps, outputs, held = plan["thread_id"], None, 0, {}, [], [], []

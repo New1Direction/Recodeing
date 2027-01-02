@@ -14,6 +14,7 @@ use recode_llm::chatgpt::ChatGptProvider;
 use recode_llm::chatgpt::codex::testkit::{CodexProgram, FakeCodex, Started, TIME, Turn};
 use recode_llm::chatgpt::testkit::{FakeOpenAi, completed_stream};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -242,9 +243,8 @@ async fn codex_gets_the_conversation_and_recodeings_tools_and_nothing_else() {
             "analytics.enabled=false"
         ]
     );
-    // An empty folder of its own, so no settings of a project are read, and it is gone afterwards.
-    assert_eq!(started.files, Vec::<String>::new());
-    assert_ne!(started.folder, std::env::current_dir().unwrap());
+    // Nobody but the system can put settings there, and a computer without a folder for temporary files will do.
+    assert_eq!(started.folder, Path::new("/"));
     for begins in ["OPENAI", "CODEX", "ANTHROPIC", "CLAUDE", "GEMINI", "RECODE"] {
         let kept = ["CODEX_HOME", "CODEX_CA_CERTIFICATE"];
         let given = started.variables.iter();
@@ -255,6 +255,7 @@ async fn codex_gets_the_conversation_and_recodeings_tools_and_nothing_else() {
     let thread = started.asked("thread/start")[0];
     for (name, value) in [
         ("model", json!(MODEL)),
+        ("cwd", json!("/")),
         ("ephemeral", json!(true)),
         ("approvalPolicy", json!("never")),
         ("environments", json!([])),
@@ -269,8 +270,6 @@ async fn codex_gets_the_conversation_and_recodeings_tools_and_nothing_else() {
     ] {
         assert_eq!(thread[name], value, "{name}");
     }
-    let folder = std::path::Path::new(thread["cwd"].as_str().unwrap());
-    assert_eq!(folder.file_name(), started.folder.file_name());
     let words = thread["developerInstructions"].as_str().unwrap();
     assert!(words.contains("persistent mode"), "{words}");
 

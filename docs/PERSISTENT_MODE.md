@@ -47,8 +47,8 @@ Codex is only the line to the model. The agent is still Recodeing:
 
 - The model gets Recodeing's instructions and tools, and no tool of Codex. Recodeing runs each call
   itself, in its sandbox and with your permission settings, and **Undo** works as ever.
-- Your settings, skills and `AGENTS.md` for Codex stay out of it. Recodeing starts the program in an
-  empty folder and without API keys.
+- Your settings, skills and `AGENTS.md` for Codex stay out of it. Recodeing starts the program outside of
+  your project and without API keys.
 - Codex uses its own sign-in. Recodeing does not read it, and does not give Codex its own.
 - A message with any other effort goes to OpenAI directly, as before, also in the same chat.
 

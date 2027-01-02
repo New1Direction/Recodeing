@@ -45,7 +45,11 @@ fn is_kept_back(name: &OsStr) -> bool {
     KEPT_BACK.iter().any(|begins| name.starts_with(begins)) && !HANDED_ON.contains(&&*name)
 }
 
-/// A started program. It is killed with everything that it started when this is dropped, and its folder goes with it.
+/// Where it is started. Codex reads settings and instructions from its folder, and only the system can put some here. In a
+/// folder for temporary files, everybody who uses the computer could.
+pub(super) const FOLDER: &str = "/";
+
+/// A started program. It is killed with everything that it started when this is dropped.
 #[derive(Debug)]
 pub(super) struct Process {
     to: mpsc::UnboundedSender<String>,
@@ -56,23 +60,17 @@ pub(super) struct Process {
     words: Arc<Mutex<String>>,
     hears_words: JoinHandle<()>,
     _program: Program,
-    folder: tempfile::TempDir,
 }
 
 impl Process {
-    /// Starts it in an empty folder of its own, so that it reads no settings of a project.
     pub(super) fn start(executable: &Path) -> Result<Self, CodexError> {
         let failed = |error: std::io::Error| CodexError::NotStarted {
             message: error.to_string(),
         };
-        let folder = tempfile::Builder::new()
-            .prefix("recode-codex-")
-            .tempdir()
-            .map_err(failed)?;
         let mut command = Command::new(executable);
         command
             .args(ARGS)
-            .current_dir(folder.path())
+            .current_dir(FOLDER)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (name, _) in std::env::vars_os() {
@@ -102,12 +100,7 @@ impl Process {
             hears_words: tokio::spawn(keep_words(errors, Arc::clone(&words))),
             words,
             _program: program,
-            folder,
         })
-    }
-
-    pub(super) fn folder(&self) -> &Path {
-        self.folder.path()
     }
 
     /// Whether the program has ended.
