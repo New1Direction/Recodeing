@@ -70,7 +70,8 @@ The sign-in uses PKCE and no client secret. Recodeing sends a random id for this
 (`ext_agent_host_id`) and the app name `Recodeing`. The id is made once and says nothing about you
 or your computer.
 
-Every request to `/v1/responses` has `store: false` and `stream: true`. The system prompt goes in
+Every request to `/v1/responses` has `store: false`, `stream: true`, and a session-scoped
+`prompt_cache_key` for cache routing. The system prompt goes in
 `instructions`. Recodeing's tools go as one group with the name `recodeing` (a `namespace`), since
 OpenAI's pages ask other programs to send them that way; web search stands beside the group. These
 fields are never sent, because the plan route rejects them: `background`,

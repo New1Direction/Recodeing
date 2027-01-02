@@ -363,6 +363,12 @@ async fn the_plan_request_carries_the_bearer_and_only_supported_fields() {
     assert_eq!(body["stream"], true);
     assert_eq!(body["model"], "gpt-6.1-sol");
     assert_eq!(body["instructions"], "be brief");
+    assert!(
+        body["prompt_cache_key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("recode:")),
+        "ChatGPT plan requests should send prompt_cache_key for session cache affinity"
+    );
     assert!(body["input"].is_array());
     for field in [
         "background",

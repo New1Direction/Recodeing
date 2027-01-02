@@ -186,7 +186,7 @@ fn longest_common_prefix_len(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
-/// Stable session-scoped `prompt_cache_key` for OpenAI Responses API (`Shape::Api`).
+/// Stable session-scoped `prompt_cache_key` for OpenAI Responses (`Shape::Api` and `Shape::ChatGptPlan`).
 pub(crate) fn prompt_cache_key(request: &ModelRequest, instructions: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(request.model.as_bytes());

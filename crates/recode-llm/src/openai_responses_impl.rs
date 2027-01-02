@@ -268,11 +268,11 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     {
         body["max_tool_calls"] = json!(most);
     }
+    body["prompt_cache_key"] = json!(crate::prefix_meter::prompt_cache_key(
+        request,
+        &instructions
+    ));
     if shape == Shape::Api {
-        body["prompt_cache_key"] = json!(crate::prefix_meter::prompt_cache_key(
-            request,
-            &instructions
-        ));
         body["prompt_cache_retention"] = json!("24h");
     }
     if shape == Shape::ChatGptPlan
@@ -1043,15 +1043,15 @@ mod tests {
         for field in PLAN_UNSUPPORTED_FIELDS {
             assert!(body.get(field).is_none(), "{field} was sent");
         }
-        assert!(body.get("prompt_cache_key").is_none());
-        // The API-key shape keeps its output limit and prompt cache fields.
-        let api = request_body(&request(), Shape::Api).unwrap();
-        assert!(api.get("max_output_tokens").is_some());
         assert!(
-            api["prompt_cache_key"]
+            body["prompt_cache_key"]
                 .as_str()
                 .is_some_and(|k| k.starts_with("recode:"))
         );
+        // The API-key shape keeps its output limit and 24h cache retention.
+        let api = request_body(&request(), Shape::Api).unwrap();
+        assert!(api.get("max_output_tokens").is_some());
+        assert_eq!(body["prompt_cache_key"], api["prompt_cache_key"]);
         assert_eq!(api["prompt_cache_retention"], "24h");
     }
 

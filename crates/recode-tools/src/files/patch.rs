@@ -341,9 +341,6 @@ pub(super) fn prepare_with_direct(
     if dry_run && !object.contains_key("edits") {
         return Err("dry_run=true requires an edits array".into());
     }
-    if !dry_run && (object.contains_key("diff_offset") || object.contains_key("diff_limit")) {
-        return Err("apply (dry_run=false) does not accept preview page fields".into());
-    }
     let diff_offset = match object.get("diff_offset") {
         None => 0,
         Some(value) => value

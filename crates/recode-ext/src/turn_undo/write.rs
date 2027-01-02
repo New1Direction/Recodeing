@@ -435,6 +435,13 @@ mod tests {
         let changes = ["a", "b", "c"].map(change);
         let mut steps = ready(folder.path(), &blobs, &changes, "undone").unwrap();
         steps.make().unwrap();
+        struct RestoreDir(PathBuf);
+        impl Drop for RestoreDir {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let _restore = RestoreDir(folder.path().join("b"));
         let closed = |mode| {
             let mode = fs::Permissions::from_mode(mode);
             fs::set_permissions(folder.path().join("b"), mode).unwrap();
