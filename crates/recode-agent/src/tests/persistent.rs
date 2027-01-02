@@ -7,7 +7,7 @@ use recode_core::{Effort, ModelCaps, ServerTool, Usage};
 use recode_llm::worst_case::worst_case_cost_micro_usd;
 use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLOCK: ServerTool = ServerTool::Clock { max_uses: None };
 const ONE_LOOK: ServerTool = ServerTool::Clock { max_uses: Some(1) };
@@ -276,6 +276,31 @@ async fn when_the_day_is_over_the_turn_ends_and_the_next_message_goes_on() {
     place.agent.persistent.day = Duration::from_secs(60);
     place.turn("go on").await.unwrap();
     assert_eq!(place.provider.request_count(), 3);
+}
+
+/// A provider that keeps the time itself has to know when this turn ends, whatever became of the message that began it.
+#[tokio::test]
+async fn every_request_of_a_turn_names_the_same_end() {
+    let now = || {
+        u64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+    };
+    let steps = vec![read(), MockStep::text("Done."), MockStep::text("Hi.")];
+    let mut place = Place::new(caps(), steps);
+    place.agent.persistent.day = Duration::from_secs(1_000);
+    let before = now().unwrap();
+    place.turn("go").await.unwrap();
+    place.agent.set_effort(Some(Effort::High));
+    place.turn("go on").await.unwrap();
+    let requests = place.provider.requests();
+    let until = requests[0].until_ms.unwrap();
+    assert!((before + 1_000_000..=now().unwrap() + 1_000_000).contains(&until));
+    assert_eq!(requests[1].until_ms, Some(until));
+    assert_eq!(requests[2].until_ms, None);
 }
 
 /// The provider has the same limit, and its reply says so.

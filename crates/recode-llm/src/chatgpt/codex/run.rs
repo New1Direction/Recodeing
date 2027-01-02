@@ -55,6 +55,8 @@ pub(super) struct Run {
     pub(super) unwritten: Vec<String>,
     /// The last reply ended before its count came.
     pub(super) owes_a_count: bool,
+    /// What the person was told about it, when it broke off.
+    pub(super) told: Option<String>,
     /// When the turn has to be over.
     pub(super) until: SystemTime,
     /// What the model was told about that, for the reply that comes next.
@@ -84,7 +86,8 @@ impl Run {
             answered: Vec::new(),
             unwritten: Vec::new(),
             owes_a_count: false,
-            until: items::until(&request.messages),
+            told: None,
+            until: items::until(request).unwrap_or_else(items::in_a_day),
             deadline: None,
         };
         run.give(history).await.map_err(unsent)?;
@@ -104,6 +107,13 @@ impl Run {
         let mut given = items::of_messages(new)?;
         given.retain(|item| item["type"] != "function_call_output");
         let is_idle = self.turn.is_none();
+        // What the person writes after a turn that was stopped, or whose day was over, is another task.
+        if let Some(until) = items::until(request).filter(|until| !is_idle && *until != self.until)
+        {
+            self.until = until;
+            self.deadline = items::new_deadline(until, &request.messages);
+            given.extend(self.deadline.clone());
+        }
         // What is added while the model goes on by itself could come after its last word. Recodeing's agent adds nothing then.
         let is_late = !is_idle && self.waiting.is_empty() && !given.is_empty();
         if self.process.is_over() || is_late || (is_idle && given.is_empty()) {
@@ -114,7 +124,7 @@ impl Run {
             return Ok(None);
         }
         if is_idle {
-            self.until = items::until(&request.messages);
+            self.until = items::until(request).unwrap_or_else(items::in_a_day);
             self.start_turn(request).await?;
             return Ok(Some(self));
         }
@@ -160,6 +170,8 @@ impl Run {
         self.give(deadline).await.map_err(CodexError::into_unsent)?;
         self.answered.clear();
         self.unwritten.clear();
+        self.owes_a_count = false;
+        self.told = None;
         let summary = if request.show_thinking {
             "auto"
         } else {

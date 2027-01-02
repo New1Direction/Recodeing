@@ -171,7 +171,7 @@ pub(super) async fn drain_reply(
             StreamEvent::Text { delta, .. } | StreamEvent::Thinking { delta, .. } => {
                 !delta.is_empty()
             }
-            StreamEvent::ToolCallStart { .. } | StreamEvent::Done { .. } => true,
+            StreamEvent::ToolCallStart { .. } => true,
             _ => false,
         };
         if let Some(since) = waits_since.take_if(|_| is_answer) {
@@ -353,6 +353,28 @@ mod tests {
                 "Two."
             ]
         );
+    }
+
+    /// A call that came before the line broke off is run at once. The model says nothing until it has the result.
+    #[tokio::test]
+    async fn a_call_from_before_the_wait_is_no_answer() {
+        let call = StreamEvent::ToolCallStart {
+            index: 0,
+            id: "c1".into(),
+            name: "read_file".into(),
+        };
+        let completion = Box::new(Completion {
+            message: Message::assistant(Vec::new()),
+            stop: StopReason::ToolUse,
+            usage: Default::default(),
+            served_by: None,
+        });
+        let events = vec![
+            Ok(call),
+            waits("It broke off."),
+            Ok(StreamEvent::Done { completion }),
+        ];
+        assert_eq!(shown(events).await, ["warning: It broke off."]);
     }
 
     /// Its words come from outside.

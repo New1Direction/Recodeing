@@ -252,6 +252,10 @@ pub struct ModelRequest {
     /// Unplugged mode sets this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub system_is_whole: bool,
+    /// When the person's task has to be over, in milliseconds since 1970. Set in the persistent mode
+    /// alone, where the model decides itself how long it works.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
 }
 
 impl ModelRequest {
@@ -275,6 +279,7 @@ impl ModelRequest {
             channel,
             take: None,
             system_is_whole: false,
+            until_ms: None,
         }
     }
 }

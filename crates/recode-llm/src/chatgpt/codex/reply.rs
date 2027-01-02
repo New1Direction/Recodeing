@@ -10,11 +10,13 @@
 //! - A tool is asked for as soon as its call is written. The count (`rawResponse/completed`) may come before or after, and
 //!   in the second case after the result too. What a tool returned is written down after the count.
 //! - A call of a tool that does not exist, or one that cannot be read, is answered by Codex, which then asks OpenAI again.
-//! - When the line breaks off, whole items stay, the rest is lost, and no count comes.
+//! - When the line breaks off, whole items stay, the rest is lost, and no count comes. Codex asks OpenAI again by itself.
+//!   It says so, but not for the first time in a request, and after a call only when it has the result. Its log does at
+//!   once.
 
-use super::super::CONNECTION;
+use super::process::BROKE_OFF;
 use super::run::Run;
-use super::{CodexError, items};
+use super::{CodexError, Place, failure, items, keep};
 use crate::openai_responses_impl::{FAMILY, response};
 use futures_util::stream;
 use recode_core::{
@@ -23,7 +25,6 @@ use recode_core::{
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 /// How long until the clock is looked at again. A timer stands still while the computer sleeps.
@@ -61,13 +62,16 @@ struct Part {
 struct Reply {
     /// `None` once the reply is over.
     run: Option<Run>,
-    keep: Option<Arc<Mutex<Option<Run>>>>,
+    /// Where it waits for the next request.
+    place: Option<Place>,
     request: ModelRequest,
     cancel: CancellationToken,
     silence: Duration,
     events: VecDeque<StreamEvent>,
     model: String,
     has_begun: bool,
+    /// The items that the model began and has not ended.
+    begun: Vec<String>,
     parts: Vec<Part>,
     /// Everything that is saved of it, in order.
     wire: Vec<Value>,
@@ -88,18 +92,19 @@ pub(super) fn stream(
     request: ModelRequest,
     cancel: CancellationToken,
     silence: Duration,
-    keep: Option<Arc<Mutex<Option<Run>>>>,
+    place: Option<Place>,
 ) -> EventStream {
     let reply = Reply {
         wire: run.deadline.take().into_iter().collect(),
         run: Some(run),
-        keep,
+        place,
         cancel,
         silence,
         events: VecDeque::new(),
         model: request.model.clone(),
         request,
         has_begun: false,
+        begun: Vec::new(),
         parts: Vec::new(),
         calls: Vec::new(),
         refused: Vec::new(),
@@ -151,7 +156,6 @@ impl Reply {
             Some(line) => self.take(run, line),
             None if waits_for_count && self.silence <= left => {
                 self.lost_some = true;
-                run.owes_a_count = true;
                 self.finish(run, StopReason::ToolUse)
             }
             None => {
@@ -192,10 +196,12 @@ impl Reply {
                 "item/tool/call" => self.is_asked(&mut run, &line)?,
                 "rawResponse/completed" => self.is_counted(&mut run, &params["usage"])?,
                 "error" => self.is_told_of_error(&mut run, params),
+                BROKE_OFF => self.breaks_off(&run, params["message"].as_str().unwrap_or_default()),
                 _ => self.goes_on(&mut run, method, params)?,
             }
         }
-        if self.usage.is_some() && self.is_asked_for_all(&run) {
+        // Nobody knows what a reply cost of which a part was lost, so its count is not waited for.
+        if (self.usage.is_some() || self.lost_some) && self.is_asked_for_all(&run) {
             return self.finish(run, StopReason::ToolUse);
         }
         self.run = Some(run);
@@ -215,7 +221,8 @@ impl Reply {
             | "item/agentMessage/delta"
             | "item/reasoning/summaryTextDelta"
             | "rawResponse/completed"
-            | "error" => true,
+            | "error"
+            | BROKE_OFF => true,
             _ => false,
         }
     }
@@ -231,6 +238,10 @@ impl Reply {
                 }
                 // Codex shortened the conversation, which is a request that is not counted.
                 self.lost_some |= kind == "contextCompaction";
+                if matches!(kind, "agentMessage" | "reasoning") {
+                    let item = params["item"]["id"].as_str().unwrap_or_default();
+                    self.begun.push(item.to_owned());
+                }
             }
             "item/agentMessage/delta" => self.says(Kind::Text, text("itemId"), text("delta")),
             "item/reasoning/summaryTextDelta" => {
@@ -275,9 +286,15 @@ impl Reply {
 
     /// The part that belongs to `item` is whole, and says `text`.
     fn is_whole(&mut self, kind: Kind, item: &str, text: &str) {
-        let shown = self.parts.iter().find(|part| part.item == item);
-        let shown = shown.map_or("", |part| part.text.as_str());
-        let rest = text.strip_prefix(shown).unwrap_or_default().to_owned();
+        self.begun.retain(|begun| begun != item);
+        let known = self.parts.iter().position(|part| part.item == item);
+        let shown = known.map_or("", |at| self.parts[at].text.as_str());
+        let Some(rest) = text.strip_prefix(shown).map(str::to_owned) else {
+            // Its beginning was taken back, as word of a break came late.
+            self.parts.retain(|part| part.item != item);
+            self.starts_over();
+            return self.is_whole(kind, item, text);
+        };
         self.says(kind, item, &rest);
         if let Some(at) = self.parts.iter().position(|part| part.item == item) {
             self.parts[at].is_whole = true;
@@ -369,12 +386,16 @@ impl Reply {
     }
 
     fn is_counted(&mut self, run: &mut Run, usage: &Value) -> Result<(), LlmError> {
+        run.owes_a_count = false;
         // The one before ended without its count, as its calls were run first.
         if !run.unwritten.is_empty() {
             return Ok(());
         }
-        run.owes_a_count = false;
         self.begins();
+        // What began and never ended was lost with a line that broke off.
+        let lost = std::mem::take(&mut self.begun);
+        self.lost_some |= !lost.is_empty();
+        self.withdraws(|part| lost.contains(&part.item));
         let usage = json!({"usage": {
             "input_tokens": usage["inputTokens"],
             "input_tokens_details": {
@@ -391,42 +412,66 @@ impl Reply {
         Ok(())
     }
 
+    /// Whether OpenAI has begun with the reply.
+    fn is_at_work(&self) -> bool {
+        self.has_begun || !self.begun.is_empty()
+    }
+
     fn is_told_of_error(&mut self, run: &mut Run, params: &Value) {
         let error = &params["error"];
         if params["willRetry"] != true {
             self.failure = Some(error.clone());
             return;
         }
-        let details = error["additionalDetails"].as_str().unwrap_or_default();
-        let (_, status) = kind_of(error);
-        // No line was there, or the answer was a refusal. Otherwise OpenAI may have worked on it.
-        let did_nothing = details.starts_with("Connection failed")
-            || matches!(status, Some(401 | 403 | 429 | 503));
+        let words = match error["additionalDetails"].as_str() {
+            None | Some("") => error["message"].as_str().unwrap_or("no reason"),
+            Some(details) => details,
+        };
+        let (_, status) = failure::kind_of(error);
         let is_of_last = std::mem::take(&mut run.owes_a_count);
-        self.lost_some |= !did_nothing && !is_of_last;
-        let message = if details.starts_with("Connection failed") {
+        if is_of_last {
+            self.told = run.told.take();
+        }
+        self.lost_some |= self.is_at_work() || !(is_of_last || failure::is_refused(words, status));
+        self.waits(words);
+    }
+
+    /// The log says with `words` that an answer of OpenAI ended without a count.
+    fn breaks_off(&mut self, run: &Run, words: &str) {
+        // Until what the tools returned is written down, it was the answer that called them.
+        if !run.unwritten.is_empty() {
+            return;
+        }
+        let is_break = failure::is_break(words);
+        let is_at_work = self.is_at_work();
+        self.lost_some |= is_break || is_at_work;
+        // For another reason Codex gives up, and says so itself.
+        if is_break || (is_at_work && failure::is_refused(words, None)) {
+            self.waits(words);
+        }
+    }
+
+    /// Codex asks OpenAI again by itself, for the reason that its `words` name.
+    fn waits(&mut self, words: &str) {
+        let message = if words.starts_with("Connection failed") {
             "No connection to OpenAI. Codex waits for the network and goes on by itself when it is back.".to_owned()
-        } else if details.starts_with("stream disconnected") {
+        } else if words.starts_with("stream disconnected") {
             "The connection to OpenAI broke off. Codex asks again by itself.".to_owned()
         } else {
-            let words = if details.is_empty() {
-                error["message"].as_str().unwrap_or("no reason")
-            } else {
-                details
-            };
             format!("OpenAI did not answer ({words}). Codex asks again by itself.")
         };
         // First, so that what is shown once more is not taken for the answer after the wait.
-        self.withdraws_what_is_not_whole();
+        self.withdraws(|part| !part.is_whole);
         if self.told.as_ref() != Some(&message) {
             self.told = Some(message.clone());
             self.events.push_back(StreamEvent::Waiting { message });
         }
     }
 
-    fn withdraws_what_is_not_whole(&mut self) {
-        if self.parts.iter().any(|part| !part.is_whole) {
-            self.parts.retain(|part| part.is_whole);
+    /// Takes back the parts that are lost.
+    fn withdraws(&mut self, is_lost: impl Fn(&Part) -> bool) {
+        if self.parts.iter().any(&is_lost) {
+            self.parts.retain(|part| !is_lost(part));
             self.starts_over();
         }
     }
@@ -462,7 +507,8 @@ impl Reply {
             Some("failed") => {
                 let told = Some(&turn["error"]).filter(|error| !error.is_null());
                 let error = told.or(self.failure.as_ref()).unwrap_or(&Value::Null);
-                return Err(self.failed(error));
+                let is_at_work = self.is_at_work() || self.lost_some;
+                return Err(failure::of(error, is_at_work, &self.request.model));
             }
             _ => {
                 return Err(LlmError::Stream {
@@ -490,8 +536,8 @@ impl Reply {
     /// The day is over while the model answers. The program is stopped, as it would go on.
     fn runs_out_of_time(&mut self, run: Run) -> Result<(), LlmError> {
         self.lost_some |= self.usage.is_none();
-        self.withdraws_what_is_not_whole();
-        self.keep = None;
+        self.withdraws(|part| !part.is_whole);
+        self.place = None;
         let name = StopReason::OUT_OF_TIME.into();
         self.finish(run, StopReason::Other { name })
     }
@@ -509,13 +555,13 @@ impl Reply {
             }
             run.answered.push(call);
         }
+        run.owes_a_count = self.usage.is_none();
+        run.told = self.told.take();
         let usage = self.usage.filter(|_| !self.lost_some).unwrap_or_default();
         let completion = self.completion(stop, usage)?;
-        if let Some(keep) = &self.keep {
+        if let Some(place) = &self.place {
             run.note(&self.request.messages, &completion.message);
-            if let Ok(mut kept) = keep.lock() {
-                *kept = Some(run);
-            }
+            keep(place, self.request.take.clone(), run);
         }
         self.events.push_back(StreamEvent::Usage { usage });
         let completion = Box::new(completion);
@@ -550,80 +596,11 @@ impl Reply {
         completion.usage = usage;
         Ok(completion)
     }
-
-    /// Codex gave up. The failure has the name that it has on the direct way.
-    fn failed(&self, error: &Value) -> LlmError {
-        let connection = CONNECTION.to_string();
-        let message = error["message"].as_str().unwrap_or("no reason").to_owned();
-        let (kind, status) = kind_of(error);
-        match kind {
-            "contextWindowExceeded" => return LlmError::ContextOverflow { message },
-            "internalServerError" => {
-                return LlmError::Server {
-                    status: 500,
-                    message,
-                };
-            }
-            _ => {}
-        }
-        // What was answered before the refusal is billed.
-        if self.has_begun || self.lost_some {
-            return LlmError::Stream { message };
-        }
-        // A refused request comes with OpenAI's answer.
-        let answer = serde_json::from_str::<Value>(&message).ok();
-        let answer = answer
-            .as_ref()
-            .and_then(|answer| answer.pointer("/error/message"));
-        match (kind, status) {
-            ("unauthorized", _) | (_, Some(401 | 403)) => LlmError::Auth {
-                connection,
-                status: status.unwrap_or(401),
-            },
-            ("serverOverloaded", _) | (_, Some(503)) => LlmError::Overloaded {
-                connection,
-                status: 503,
-            },
-            ("modelNotFound", _) => LlmError::UnknownModel {
-                connection,
-                model: self.request.model.clone(),
-            },
-            (limit, _) if limit.ends_with("LimitExceeded") || limit.ends_with("BudgetExceeded") => {
-                LlmError::Plan {
-                    connection,
-                    code: limit.to_owned(),
-                    message,
-                }
-            }
-            _ => match answer.and_then(Value::as_str) {
-                Some(words) => LlmError::InvalidRequest {
-                    status: 400,
-                    message: words.to_owned(),
-                },
-                None if kind == "badRequest" => LlmError::InvalidRequest {
-                    status: 400,
-                    message,
-                },
-                None => LlmError::Stream { message },
-            },
-        }
-    }
 }
 
 /// Whether the model wrote `item`. The others were told to it.
 fn is_of_model(item: &Value) -> bool {
     item["role"] != "developer" && item["type"] != "function_call_output"
-}
-
-/// Codex's name for an error, and the HTTP status where it has one.
-fn kind_of(error: &Value) -> (&str, Option<u16>) {
-    let info = &error["codexErrorInfo"];
-    let Some((kind, about)) = info.as_object().and_then(|info| info.iter().next()) else {
-        return (info.as_str().unwrap_or_default(), None);
-    };
-    let status = about["httpStatusCode"].as_u64();
-    let status = status.and_then(|status| u16::try_from(status).ok());
-    (kind.as_str(), status)
 }
 
 fn index(at: usize) -> u32 {

@@ -2,6 +2,7 @@
 //! printed on 2027-01-01. Nothing here reaches OpenAI, and the person's own Codex is not started.
 
 mod goes_wrong;
+mod long_task;
 
 use crate::chatgpt::{auth_at, sign_in};
 use recode_core::content::{ImageSource, Part};
@@ -246,6 +247,8 @@ async fn codex_gets_the_conversation_and_recodeings_tools_and_nothing_else() {
             "model_context_window=1000000",
             "-c",
             "model_auto_compact_token_limit=950000",
+            "-c",
+            "tool_output_token_limit=1000000",
             "-c",
             "analytics.enabled=false"
         ]

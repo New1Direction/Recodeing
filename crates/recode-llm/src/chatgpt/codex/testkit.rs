@@ -52,6 +52,9 @@ pub struct Turn {
 pub const TIME: &str =
     "<current_time_reminder>It is 2027-01-01 22:50:43 UTC.</current_time_reminder>";
 
+/// What Codex says when a line breaks off in the middle of a reply.
+pub const CUT: &str = "stream disconnected before completion: Transport error: network error: error decoding response body";
+
 impl Turn {
     pub fn new() -> Self {
         Self::default()
@@ -206,11 +209,33 @@ impl Turn {
 
     /// The same for a line that broke off in the middle of a reply.
     pub fn is_cut(self) -> Self {
-        self.asks_again(
-            "Reconnecting... 1/5",
-            json!({"responseStreamDisconnected": {"httpStatusCode": null}}),
-            "stream disconnected before completion: Transport error: network error: error decoding response body",
-        )
+        let info = json!({"responseStreamDisconnected": {"httpStatusCode": null}});
+        self.asks_again("Reconnecting... 1/5", info, CUT)
+    }
+
+    /// Its log says why a reply ended without a count. It then takes a moment until it asks again.
+    pub fn logs(self, message: &str) -> Self {
+        self.logs_of("response.completed", message)
+    }
+
+    /// Its log says what went wrong with one event of a reply.
+    pub fn logs_of(mut self, event: &str, message: &str) -> Self {
+        let fields = json!({"event.name": "codex.sse_event", "event.kind": event,
+            "error.message": message, "model": "gpt-6.3-astra"});
+        self.steps.push(
+            json!({"logs": {"timestamp": "2027-01-02T01:31:55.165000Z", "level": "INFO",
+            "fields": fields, "target": "codex_otel.trace_safe"}}),
+        );
+        self
+    }
+
+    /// Codex asks for what was called, and its log says `message` while the tools run.
+    pub fn asks_and_logs(self, message: &str) -> Self {
+        let mut turn = self.asks_early();
+        let wait = turn.steps.pop();
+        turn = turn.logs(message);
+        turn.steps.extend(wait);
+        turn.writes_down()
     }
 
     /// The turn is over, with an answer.
@@ -409,6 +434,11 @@ def play():
                 raw(held.pop(0), turn)
         elif "wait" in step:
             time.sleep(step["wait"])
+        elif "logs" in step:
+            if "codex_otel.trace_safe=info" in os.environ.get("RUST_LOG", "") and os.environ.get("LOG_FORMAT") == "json":
+                sys.stderr.write(json.dumps(step["logs"]) + "\n")
+                sys.stderr.flush()
+            time.sleep(0.3)
         elif "exit" in step:
             sys.stderr.write(step["says"] + "\n")
             sys.stderr.flush()

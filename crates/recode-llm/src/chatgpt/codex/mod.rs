@@ -15,6 +15,7 @@
 //! | `run` | A conversation that it holds, from one request to the next |
 //! | `items` | That conversation in the form that Codex takes, and its answers in the one that is saved |
 //! | `reply` | What it tells during one reply |
+//! | `failure` | What a failure is called here |
 //!
 //! One reply of OpenAI is one reply here. So the cost of each is known by itself, and a limit on spending holds between
 //! two of them as it does elsewhere.
@@ -25,12 +26,17 @@
 //!   internal. When a later version has none, a reply ends in an error that says so.
 //! - Codex asks OpenAI again by itself when a line breaks off. What the lost part of a reply used is not told, so the
 //!   cost of such a reply is unknown.
-//! - When the line breaks off right after a call, Codex says so only when it has the result. The call is run after half a
-//!   minute without a word.
+//! - For the first time in a request, and after a call, only Codex's log says that a line broke off. In a version without
+//!   that log the break is noticed by what began and did not end, and a call is run after half a minute without a word.
+//! - When Codex goes on by itself and the turn ends right then, for a limit or a stop, what it had sent is recorded nowhere.
+//! - One program is kept. A second chat on the same connection, whose turns go on while this one waits for a tool, begins
+//!   anew with each request.
+//! - Recodeing knows the e-mail of the account that it is signed in to, and not the workspace. Codex uses its own.
 //! - A chat with a PDF in it cannot go this way. OpenAI's web search is not offered.
 //! - The text that the model wrote of an answer that it declined is not passed on by Codex.
 //! - The program runs on between the messages of a chat, and takes about 100 MB of memory.
 
+mod failure;
 mod find;
 mod items;
 mod process;
@@ -42,7 +48,7 @@ pub mod testkit;
 pub use find::{EXECUTABLE_ENV, find};
 
 use super::CONNECTION;
-use recode_core::{CancellationToken, Channel, Coded, EventStream, LlmError, ModelRequest};
+use recode_core::{CancellationToken, Channel, Coded, EventStream, LlmError, ModelRequest, TakeId};
 use run::Run;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -142,12 +148,29 @@ impl CodexError {
     }
 }
 
+/// The program that waits for the next request of `chat`.
+#[derive(Debug)]
+struct Kept {
+    chat: Option<TakeId>,
+    run: Run,
+}
+
+type Place = Arc<Mutex<Option<Kept>>>;
+
+/// Keeps `run` for the next request of `chat`, unless another chat is in the middle of a turn there. Then it ends here.
+fn keep(place: &Place, chat: Option<TakeId>, run: Run) {
+    let Ok(mut kept) = place.lock() else { return };
+    let is_free = |kept: &Kept| kept.chat == chat || kept.run.turn.is_none();
+    if kept.as_ref().is_none_or(is_free) {
+        *kept = Some(Kept { chat, run });
+    }
+}
+
 /// The way to the model through the Codex program.
 #[derive(Debug)]
 pub(super) struct Codex {
     program: PathBuf,
-    /// The conversation of the main chat, which goes on with its next request.
-    kept: Arc<Mutex<Option<Run>>>,
+    place: Place,
     silence: Duration,
 }
 
@@ -155,7 +178,7 @@ impl Codex {
     pub(super) fn new(program: PathBuf) -> Self {
         Self {
             program,
-            kept: Arc::default(),
+            place: Arc::default(),
             silence: SILENCE,
         }
     }
@@ -165,13 +188,15 @@ impl Codex {
         Self { silence, ..self }
     }
 
-    /// Ends the program that the main chat has, if any. What it knows is in the chat as well.
-    pub(super) fn forget(&self) {
-        self.take();
+    /// Ends the program that `chat` has, if any. What it knows is in the chat as well.
+    pub(super) fn forget(&self, chat: Option<&TakeId>) {
+        self.take(chat);
     }
 
-    fn take(&self) -> Option<Run> {
-        self.kept.lock().ok()?.take()
+    fn take(&self, chat: Option<&TakeId>) -> Option<Run> {
+        let mut kept = self.place.lock().ok()?;
+        let kept = kept.take_if(|kept| kept.chat.as_ref() == chat)?;
+        Some(kept.run)
     }
 
     /// The reply to `request`. `account` is who is signed in to Recodeing.
@@ -182,14 +207,14 @@ impl Codex {
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
         let is_main = matches!(request.channel, Channel::Main);
-        let kept = if is_main { self.take() } else { None };
+        let kept = is_main.then(|| self.take(request.take.as_ref())).flatten();
         let run = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(LlmError::Cancelled),
             run = run_for(&self.program, kept, &request, account) => run?,
         };
-        let keep = is_main.then(|| Arc::clone(&self.kept));
-        Ok(reply::stream(run, request, cancel, self.silence, keep))
+        let place = is_main.then(|| Arc::clone(&self.place));
+        Ok(reply::stream(run, request, cancel, self.silence, place))
     }
 }
 

@@ -307,7 +307,21 @@ async fn failures_have_the_names_they_have_on_the_direct_way() {
             true,
             "401",
         ),
+        (
+            "unexpected status 403 Forbidden: no, url: https://x",
+            status("httpConnectionFailed", 403),
+            "auth_failed",
+            true,
+            "403",
+        ),
         ("over", json!("unauthorized"), "auth_failed", true, "401"),
+        (
+            "unexpected status 529 Overloaded: busy, url: https://x",
+            status("httpConnectionFailed", 529),
+            "overloaded",
+            true,
+            "529",
+        ),
         (
             "Selected model is at capacity.",
             json!("serverOverloaded"),
@@ -316,11 +330,53 @@ async fn failures_have_the_names_they_have_on_the_direct_way() {
             "503",
         ),
         (
+            "Policy-restricted capacity is unavailable. Please try again later.",
+            json!("policyCapacityUnavailable"),
+            "overloaded",
+            true,
+            "503",
+        ),
+        (
+            "rate limit exceeded: Temporary limit.",
+            json!("rateLimitExceeded"),
+            "overloaded",
+            true,
+            "429",
+        ),
+        (
+            "Connection failed: error sending request",
+            json!({"httpConnectionFailed": {"httpStatusCode": null}}),
+            "network_error",
+            true,
+            "error sending request",
+        ),
+        (
             "We're currently experiencing high demand.",
             json!("internalServerError"),
             "provider_error",
             false,
             "high demand",
+        ),
+        (
+            "unexpected status 502 Bad Gateway: upstream, url: https://x",
+            status("httpConnectionFailed", 502),
+            "provider_error",
+            false,
+            "HTTP 502",
+        ),
+        (
+            "unexpected status 504 Gateway Timeout: upstream, url: https://x",
+            status("httpConnectionFailed", 504),
+            "provider_error",
+            false,
+            "HTTP 504",
+        ),
+        (
+            "exceeded retry limit, last status: 429 Too Many Requests. Try again later.",
+            status("responseTooManyFailedAttempts", 429),
+            "rate_limited",
+            true,
+            "",
         ),
         (
             "Your input is too long.",
@@ -355,14 +411,41 @@ async fn failures_have_the_names_they_have_on_the_direct_way() {
 /// Once the reply has begun, a refusal came after work that is billed.
 #[tokio::test]
 async fn a_failure_after_the_reply_began_is_a_broken_reply() {
-    let turn = Turn::new().begins_to_say(&["Half"]).0;
-    let place = place(with_turn(
-        turn.fails("At capacity.", json!("serverOverloaded")),
-    ))
-    .await;
-    let error = place.error(asked(vec![written("go")])).await;
-    assert_eq!(error.code(), "stream_error");
-    assert!(error.to_string().contains("At capacity."), "{error}");
+    for info in ["serverOverloaded", "internalServerError"] {
+        let turn = Turn::new().begins_to_say(&["Half"]).0;
+        let place = place(with_turn(turn.fails("At capacity.", json!(info)))).await;
+        let error = place.error(asked(vec![written("go")])).await;
+        assert_eq!(error.code(), "stream_error", "{info}");
+        assert!(error.to_string().contains("At capacity."), "{error}");
+    }
+}
+
+/// A task that runs for hours waits for that time. Without one, it can be a balance that is used up.
+#[tokio::test]
+async fn a_refusal_says_when_to_ask_again() {
+    let refused = "exceeded retry limit, last status: 429 Too Many Requests";
+    for (words, at) in [
+        (
+            ". Try again at 2100-01-02 01:02:03 UTC.",
+            Some(WRITTEN + HOUR * 2 + 32 * 60_000 + 3_000),
+        ),
+        (". Try again at 2027-01-01 00:00:00 UTC.", Some(0)),
+        ("", None),
+        (". Try again at 3:40 PM.", None),
+        (". Try again at 2100-13-40 99:99:99 UTC.", None),
+    ] {
+        let info = json!({"responseTooManyFailedAttempts": {"httpStatusCode": 429}});
+        let turn = Turn::new().fails(&format!("{refused}{words}"), info);
+        let place = place(with_turn(turn)).await;
+        let error = place.error(asked(vec![written("go")])).await;
+        let LlmError::RateLimited { retry_after_ms, .. } = error else {
+            panic!("{error:?}");
+        };
+        let left = at.map(|at| at.saturating_sub(long_task::now_ms()));
+        let is_near = |(told, left): (u64, u64)| told.abs_diff(left) < 60_000;
+        assert_eq!(retry_after_ms.is_some(), left.is_some(), "{words}");
+        assert!(retry_after_ms.zip(left).is_none_or(is_near), "{words}");
+    }
 }
 
 #[tokio::test]
@@ -436,7 +519,7 @@ async fn a_reply_that_runs_when_the_day_is_over_ends_there() {
 #[tokio::test]
 async fn a_cost_is_told_only_when_all_of_it_is_known() {
     let broken = || json!({"responseStreamDisconnected": {"httpStatusCode": null}});
-    let refused = || json!({"httpConnectionFailed": {"httpStatusCode": 503}});
+    let refused = |status: u16| json!({"httpConnectionFailed": {"httpStatusCode": status}});
     let shortens = json!({"item": {"type": "contextCompaction", "id": "x"}});
     for (turn, known, words) in [
         (
@@ -445,9 +528,20 @@ async fn a_cost_is_told_only_when_all_of_it_is_known() {
             "waiting OpenAI did not answer (We're very busy.). Codex asks again by itself.",
         ),
         (
-            Turn::new().asks_again("Reconnecting... 1/5", refused(), ""),
+            Turn::new().asks_again("Reconnecting... 1/5", refused(503), ""),
             Some(20),
             "waiting OpenAI did not answer (Reconnecting... 1/5). Codex asks again by itself.",
+        ),
+        (
+            Turn::new().asks_again("Reconnecting... 1/5", refused(502), "Bad Gateway"),
+            Some(20),
+            "waiting OpenAI did not answer (Bad Gateway). Codex asks again by itself.",
+        ),
+        // Once an hour it makes the line anew, and may say so.
+        (
+            Turn::new().asks_again("Reconnecting... 2/5", broken(), &long_task::new_line(0)),
+            Some(20),
+            "waiting The connection to OpenAI broke off. Codex asks again by itself.",
         ),
         (
             Turn::new().prints("item/started", shortens),
@@ -459,6 +553,27 @@ async fn a_cost_is_told_only_when_all_of_it_is_known() {
         let (events, reply) = place.ask(asked(vec![written("go")])).await;
         assert_eq!(events[0], words);
         assert_eq!(reply.unwrap().usage.output, known, "{words}");
+    }
+}
+
+/// Codex names no status for these. They are its words (0.180.0).
+#[tokio::test]
+async fn a_request_that_openai_did_not_take_costs_nothing() {
+    for words in [
+        "Selected model is at capacity. Please try a different model.",
+        "Policy-restricted capacity is unavailable. Please try again later.",
+        "rate limit exceeded: Temporary limit.",
+        "We\u{2019}re currently experiencing high demand, which may cause temporary errors.",
+    ] {
+        let info = json!({"responseStreamDisconnected": {"httpStatusCode": null}});
+        let turn = Turn::new().asks_again("Reconnecting... 2/5", info, words);
+        let place = place(with_turn(turn.says(&["Hi."]).counts(2_000, 20).ends())).await;
+        let (events, reply) = place.ask(asked(vec![written("go")])).await;
+        assert_eq!(
+            events[0],
+            format!("waiting OpenAI did not answer ({words}). Codex asks again by itself.")
+        );
+        assert_eq!(reply.unwrap().usage.output, Some(20), "{words}");
     }
 }
 

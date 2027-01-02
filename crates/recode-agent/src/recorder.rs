@@ -555,6 +555,8 @@ fn settings(request: &ModelRequest) -> Value {
         channel: _,
         take: _,
         system_is_whole,
+        // Another one in each turn. It follows from when that began.
+        until_ms: _,
     } = request;
     serde_json::json!({
         "model": model,

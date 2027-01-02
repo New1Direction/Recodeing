@@ -20,6 +20,8 @@
 //! - Under a spending limit a reply is only as long as there is room for, and each may look at the clock once.
 //! - With a ChatGPT plan the Codex program asks again by itself when a reply breaks off. Such a reply says so, and its
 //!   cost is unknown. The model has no clock there and no web search.
+//! - With an API key OpenAI keeps the time too. When the conversation was made shorter in the middle of a turn, it counts
+//!   its 24 hours anew and tells the model so. The turn still ends after its own.
 
 use crate::budget::RunBudget;
 use crate::*;
@@ -27,7 +29,7 @@ use recode_core::{Effort, ModelCaps, ServerTool};
 use recode_llm::caps::PERSISTENT_IS_AT;
 use recode_llm::worst_case::{USUAL_OUTPUT, worst_case_cost_micro_usd};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The longest pause before a request is sent again, when the provider names no time.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
@@ -65,6 +67,14 @@ impl Default for Persistent {
             is_answered: false,
             wait: None,
         }
+    }
+}
+
+impl Persistent {
+    /// When this turn has to be over, for a provider that keeps the time as well.
+    pub(super) fn until_ms(&self) -> Option<u64> {
+        let until = self.until?.duration_since(UNIX_EPOCH).ok()?;
+        u64::try_from(until.as_millis()).ok()
     }
 }
 

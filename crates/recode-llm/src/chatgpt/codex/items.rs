@@ -194,12 +194,20 @@ fn task(messages: &[Message]) -> Option<usize> {
     })
 }
 
-/// How long that task may take. Without a date on it, it was given now.
-pub(super) fn until(messages: &[Message]) -> SystemTime {
-    let given = task(messages).map(|at| messages[at].meta.created_ms);
-    let given = given.filter(|at| *at > 0);
-    let given = given.and_then(|at| UNIX_EPOCH.checked_add(Duration::from_millis(at)));
-    given.unwrap_or_else(SystemTime::now) + DAY
+/// When the task of `request` has to be over: at the time that it names, or a day after it was given. `None` when it
+/// says neither.
+pub(super) fn until(request: &ModelRequest) -> Option<SystemTime> {
+    let at = |ms: u64| UNIX_EPOCH.checked_add(Duration::from_millis(ms));
+    if let Some(until) = request.until_ms {
+        return at(until);
+    }
+    let given = request.messages[task(&request.messages)?].meta.created_ms;
+    at(given).filter(|_| given > 0)?.checked_add(DAY)
+}
+
+/// The same for a task that is given now.
+pub(super) fn in_a_day() -> SystemTime {
+    SystemTime::now() + DAY
 }
 
 /// What the model has to be told about that, unless a reply to this task has it. An isolated thread of Codex says nothing
@@ -275,13 +283,6 @@ mod tests {
         assert_eq!(of(vec![result("a")]), None);
         assert_eq!(of(vec![result("a"), result("b"), result("c")]), None);
         assert_eq!(of(vec![result("a"), result("c")]), None);
-    }
-
-    #[test]
-    fn a_task_without_a_date_was_given_now() {
-        let until = until(&[Message::user("go")]);
-        let left = until.duration_since(SystemTime::now()).unwrap();
-        assert!(left > DAY - Duration::from_secs(60), "{left:?}");
     }
 
     /// Names that differ only at their end stay apart, and a letter that Codex does not take is no reason to fail.

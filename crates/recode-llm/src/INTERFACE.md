@@ -316,8 +316,9 @@ ones. A `Plan` error is never retried.
 `ChatGptProvider::with_codex(codex::find())` gives the connection the person's Codex program. Then a
 request with `Effort::Persistent` goes to it over the program's app server (`codex app-server`), and every
 other request goes to OpenAI as before. `ModelCaps::persistent_without_server_tools` says that no tool of the
-provider may be offered with that effort. The program belongs to the main conversation and runs on from
-one request to the next; a request of another channel gets one of its own. While Codex asks OpenAI
+provider may be offered with that effort. The program belongs to the chat that `ModelRequest::take` names
+and runs on from one request to the next; one chat has it at a time, and a request of another channel than
+`Main` gets one of its own. The model is told that the task ends at `ModelRequest::until_ms`, or a day after the message that gave it. While Codex asks OpenAI
 again by itself, the stream gives `StreamEvent::Waiting`. A failure before anything was sent is
 `NoCredentials` (Codex is not signed in, or to another account), `NotConnected`, or `Plan` with a code
 that begins with `codex_`. `chatgpt::codex::testkit::CodexProgram` (feature `testkit`) is a stand-in for the

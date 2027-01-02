@@ -3267,6 +3267,7 @@
       "default_state": "opt_in",
       "files": [
         "crates/recode-agent/src/agent/persistent.rs",
+        "crates/recode-llm/src/chatgpt/codex/failure.rs",
         "crates/recode-llm/src/chatgpt/codex/find.rs",
         "crates/recode-llm/src/chatgpt/codex/items.rs",
         "crates/recode-llm/src/chatgpt/codex/mod.rs",
@@ -3281,6 +3282,7 @@
         "crates/recode-agent/tests/keep_awake.rs",
         "crates/recode-llm/tests/it/codex.rs",
         "crates/recode-llm/tests/it/codex/goes_wrong.rs",
+        "crates/recode-llm/tests/it/codex/long_task.rs",
         "crates/recode-llm/tests/it/persistent.rs",
         "crates/recode-server/src/session/persistent_tests.rs",
         "crates/recode-server/tests/persistent.test.cjs",

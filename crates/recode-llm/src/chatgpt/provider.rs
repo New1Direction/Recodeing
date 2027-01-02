@@ -135,7 +135,7 @@ impl Provider for ChatGptProvider {
             }
             if matches!(request.channel, Channel::Main) {
                 // The chat goes on without it.
-                codex.forget();
+                codex.forget(request.take.as_ref());
             }
         }
         let token = self

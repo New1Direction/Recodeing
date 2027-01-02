@@ -45,5 +45,6 @@ mod saved;
 
 pub use ask::{ASK_TIMEOUT, AskError, OFF_ENV, Question, background_is_off, is_due, questions};
 pub use listed::ListedModel;
+pub(crate) use listed::seconds_of;
 pub use rows::{Menus, Row};
 pub use saved::{FORMAT, listed_models, save_chatgpt_plan};

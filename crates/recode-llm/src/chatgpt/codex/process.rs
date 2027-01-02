@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -20,8 +20,8 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const MOST_WORDS: usize = 4_096;
 
 /// OpenAI itself is asked, whatever the person's own settings of Codex name. Recodeing shortens a conversation long before
-/// Codex would do it by itself.
-const ARGS: [&str; 11] = [
+/// Codex would do it by itself, and its tools say what they leave out of a long result. Codex would cut it without a word.
+const ARGS: [&str; 13] = [
     "app-server",
     "--listen",
     "stdio://",
@@ -32,18 +32,39 @@ const ARGS: [&str; 11] = [
     "-c",
     "model_auto_compact_token_limit=950000",
     "-c",
+    "tool_output_token_limit=1000000",
+    "-c",
     "analytics.enabled=false",
 ];
 
-/// How the variables begin that it does not get: keys, other addresses, and what would change how it works.
+/// How the variables begin that it does not get: other addresses, and what would change how it works.
 const KEPT_BACK: [&str; 6] = ["OPENAI", "CODEX", "ANTHROPIC", "CLAUDE", "GEMINI", "RECODE"];
+/// Nor does it get one whose name has such a word in it, whoever's key it is.
+const NAMES_A_SECRET: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"];
 /// It needs these to find the person's sign-in and a network's own certificate.
-const HANDED_ON: [&str; 2] = ["CODEX_HOME", "CODEX_CA_CERTIFICATE"];
+const HANDED_ON: [&str; 3] = [
+    "CODEX_HOME",
+    "CODEX_CA_CERTIFICATE",
+    "GNOME_KEYRING_CONTROL",
+];
 
 fn is_kept_back(name: &OsStr) -> bool {
-    let name = name.to_string_lossy();
-    KEPT_BACK.iter().any(|begins| name.starts_with(begins)) && !HANDED_ON.contains(&&*name)
+    let name = name.to_string_lossy().to_ascii_uppercase();
+    let is_named = KEPT_BACK.iter().any(|begins| name.starts_with(begins))
+        || NAMES_A_SECRET.iter().any(|word| name.contains(word));
+    is_named && !HANDED_ON.contains(&&*name)
 }
+
+/// Its log goes to its error output: faults, and how each answer of OpenAI ended. That part has numbers and the names of
+/// tools, and nothing that the person or the model wrote (0.180.0).
+const LOG: [(&str, &str); 2] = [
+    ("RUST_LOG", "error,codex_otel.trace_safe=info"),
+    ("LOG_FORMAT", "json"),
+];
+/// Who writes that part.
+const ON_ANSWERS: &str = "codex_otel.trace_safe";
+/// The message that is made of it when an answer ended without a count. No message of Codex is called so.
+pub(super) const BROKE_OFF: &str = "recodeing/broke_off";
 
 /// Where it is started. Codex reads settings and instructions from its folder, and only the system can put some here. In a
 /// folder for temporary files, everybody who uses the computer could.
@@ -58,7 +79,7 @@ pub(super) struct Process {
     unread: VecDeque<Value>,
     last_id: u64,
     words: Arc<Mutex<String>>,
-    hears_words: JoinHandle<()>,
+    reads_log: JoinHandle<()>,
     _program: Program,
 }
 
@@ -70,6 +91,7 @@ impl Process {
         let mut command = Command::new(executable);
         command
             .args(ARGS)
+            .envs(LOG)
             .current_dir(FOLDER)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -91,13 +113,14 @@ impl Process {
         let (to, told) = mpsc::unbounded_channel();
         let (hears, from) = mpsc::unbounded_channel();
         tokio::spawn(tell(input, told));
+        let log = read_log(errors, Arc::clone(&words), hears.downgrade());
         tokio::spawn(hear(output, hears));
         Ok(Self {
             to,
             from,
             unread: VecDeque::new(),
             last_id: 0,
-            hears_words: tokio::spawn(keep_words(errors, Arc::clone(&words))),
+            reads_log: tokio::spawn(log),
             words,
             _program: program,
         })
@@ -162,9 +185,9 @@ impl Process {
 
     /// It is gone. What it said about it may still be on its way.
     async fn ended(&mut self) -> CodexError {
-        if !self.hears_words.is_finished() {
+        if !self.reads_log.is_finished() {
             let moment = Duration::from_millis(500);
-            let _ = tokio::time::timeout(moment, &mut self.hears_words).await;
+            let _ = tokio::time::timeout(moment, &mut self.reads_log).await;
         }
         let words = self.words.lock().map(|words| words.trim().to_owned());
         CodexError::Ended {
@@ -194,16 +217,36 @@ async fn hear(output: ChildStdout, lines: mpsc::UnboundedSender<Value>) {
     }
 }
 
-async fn keep_words(mut errors: ChildStderr, words: Arc<Mutex<String>>) {
-    let mut piece = [0_u8; 1_024];
-    while let Ok(read @ 1..) = errors.read(&mut piece).await {
-        let Ok(mut words) = words.lock() else { break };
-        words.push_str(&String::from_utf8_lossy(&piece[..read]));
-        let mut from = words.len().saturating_sub(MOST_WORDS);
-        while !words.is_char_boundary(from) {
-            from += 1;
+/// Keeps what the log says for an error, and passes on among the `lines` when an answer broke off. Those end with the
+/// program's own output, also when something else still holds its error output.
+async fn read_log(
+    errors: ChildStderr,
+    words: Arc<Mutex<String>>,
+    lines: mpsc::WeakUnboundedSender<Value>,
+) {
+    let mut errors = BufReader::new(errors);
+    let mut line = Vec::new();
+    while let Ok(1..) = errors.read_until(b'\n', &mut line).await {
+        let text = String::from_utf8_lossy(&line);
+        let entry = serde_json::from_str::<Value>(&text).unwrap_or_default();
+        let about = &entry["fields"];
+        if text.contains(ON_ANSWERS) {
+            let is_end = about["event.kind"] == "response.completed";
+            let why = about["error.message"].as_str().filter(|_| is_end);
+            if let (Some(why), Some(lines)) = (why, lines.upgrade()) {
+                let _ = lines.send(json!({"method": BROKE_OFF, "params": {"message": why}}));
+            }
+        } else if let Ok(mut words) = words.lock() {
+            // A fault that ends the program is told in plain words.
+            words.push_str(about["message"].as_str().unwrap_or(&text).trim_end());
+            words.push('\n');
+            let mut from = words.len().saturating_sub(MOST_WORDS);
+            while !words.is_char_boundary(from) {
+                from += 1;
+            }
+            words.drain(..from);
         }
-        words.drain(..from);
+        line.clear();
     }
 }
 
@@ -218,10 +261,18 @@ mod tests {
             ("CODEX_API_KEY", true),
             ("RECODE_LIVE_TOKEN", true),
             ("ANTHROPIC_API_KEY", true),
+            ("OPENROUTER_API_KEY", true),
+            ("AWS_SECRET_ACCESS_KEY", true),
+            ("GITHUB_TOKEN", true),
+            ("npm_config__password", true),
+            ("GOOGLE_APPLICATION_CREDENTIALS", true),
             ("CODEX_HOME", false),
+            ("GNOME_KEYRING_CONTROL", false),
             ("CODEX_CA_CERTIFICATE", false),
             ("HOME", false),
+            ("PATH", false),
             ("HTTPS_PROXY", false),
+            ("NODE_EXTRA_CA_CERTS", false),
         ] {
             assert_eq!(is_kept_back(OsStr::new(name)), is_kept, "{name}");
         }

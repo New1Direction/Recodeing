@@ -48,7 +48,8 @@ Codex is only the line to the model. The agent is still Recodeing:
 - The model gets Recodeing's instructions and tools, and no tool of Codex. Recodeing runs each call
   itself, in its sandbox and with your permission settings, and **Undo** works as ever.
 - Your settings, skills and `AGENTS.md` for Codex stay out of it. Recodeing starts the program outside of
-  your project and without API keys.
+  your project, and without any variable of your terminal whose name says that it holds a key, a token or a
+  password.
 - Codex uses its own sign-in. Recodeing does not read it, and does not give Codex its own.
 - A message with any other effort goes to OpenAI directly, as before, also in the same chat.
 
@@ -64,6 +65,8 @@ Some things are different from the mode with an API key:
 - **A chat with a PDF in it cannot go this way.** Recodeing says so, and nothing is sent.
 - **The Codex program stays open between the messages of a chat** and takes about 100 MB of memory. It
   ends with the chat, and when you go on with another effort.
+- **When OpenAI is too busy, Codex asks again for about half a minute.** After that Recodeing waits, as it
+  does [with an API key](#what-is-different).
 
 Recodeing takes the `codex` program that your terminal finds. It also looks in `~/.local/bin`,
 `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. If yours is somewhere
@@ -115,12 +118,18 @@ is not sent.
 - **A [branch in the debugger](DEBUGGER.md) ends after 45 minutes**, in this mode too.
 - **Only at OpenAI itself.** The same model from another provider, such as OpenRouter, has no persistent
   mode here.
+- **With an API key, the model may think that it has more time than it has.** When a long chat was made
+  shorter, OpenAI counts its 24 hours anew and tells the model so. Recodeing still ends the turn 24 hours
+  after your message.
 - **With a ChatGPT plan, only through Codex.** Sent directly, OpenAI refuses the clock that the mode needs
   ("Unsupported tool type: clock"), and without it the mode ("Include a hosted clock"). That was tried
   with a real plan on 1 January 2027.
+- **Recodeing compares the e-mail address of the two sign-ins, and not the workspace.** With more than one
+  workspace, Codex uses the one that it is signed in to.
 - **Codex can change.** Recodeing's part was written for Codex 0.180.0, and the exact counts of a reply
   come from events that OpenAI calls internal. A version that no longer tells them, or brings tools of
-  its own, ends the turn with an error that says so.
+  its own, ends the turn with an error that says so. That a connection broke off for the first time is only
+  in the log of Codex. Without it, a call would wait for half a minute after such a break.
 - **What was verified, and how:** with a ChatGPT plan the mode was tried for real on 1 January 2027, with
   Codex 0.180.0. In one small task the agent read a file, changed it, checked it with a command and
   answered. In a chat of four short messages, the third had another effort and went to OpenAI directly,
