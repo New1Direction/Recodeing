@@ -4,8 +4,8 @@
 //! a reply would otherwise set what was used back to a known zero, and a spend ceiling would not
 //! hold. The rule is the one of Solo; `recode-reply-counts-v1.json` has the cases for both.
 
-use recode_core::Usage;
 use recode_core::model::CacheCreation;
+use recode_core::{LlmError, Usage};
 use serde_json::Value;
 
 fn count(object: &Value, pointer: &str) -> Option<u64> {
@@ -119,16 +119,19 @@ fn fresh(
     Ok(Some(rest.saturating_sub(written.unwrap_or(0))))
 }
 
-/// The counts of a whole reply of OpenAI's Responses API. The error says what is wrong with them.
+/// The counts of a whole reply of OpenAI's Responses API, which came from `whom`.
 ///
 /// Writes that are kept for twelve hours cost twice as much as the others. Recodeing asks for none, so they are not told
 /// apart here.
-pub(crate) fn responses(reply: &Value) -> Result<Usage, &'static str> {
+pub(crate) fn responses(whom: &str, reply: &Value) -> Result<Usage, LlmError> {
     let cache_read = count(reply, "/usage/input_tokens_details/cached_tokens");
     let cache_write = count(reply, "/usage/input_tokens_details/cache_write_tokens");
     let all = count(reply, "/usage/input_tokens");
+    let input = fresh(all, cache_read, cache_write).map_err(|what| LlmError::Stream {
+        message: format!("{whom} {what}"),
+    })?;
     Ok(Usage {
-        input: fresh(all, cache_read, cache_write)?,
+        input,
         output: count(reply, "/usage/output_tokens"),
         cache_read,
         cache_write,

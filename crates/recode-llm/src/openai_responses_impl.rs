@@ -506,9 +506,7 @@ pub(crate) fn response(value: Value, requested_model: &str) -> Result<Completion
     };
     let usage = Usage {
         web_searches: Some(web_search_calls(output)),
-        ..crate::counts::responses(&value).map_err(|what| LlmError::Stream {
-            message: format!("OpenAI {what}"),
-        })?
+        ..crate::counts::responses("OpenAI", &value)?
     };
     let mut message = Message::assistant(blocks);
     message.origin = Some(Origin {

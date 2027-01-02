@@ -384,12 +384,9 @@ impl Reply {
             "output_tokens": usage["outputTokens"],
             "output_tokens_details": {"reasoning_tokens": usage["reasoningOutputTokens"]},
         }});
-        let usage = crate::counts::responses(&usage).map_err(|what| LlmError::Stream {
-            message: format!("the Codex program {what}"),
-        })?;
         self.usage = Some(Usage {
             web_searches: Some(0),
-            ..usage
+            ..crate::counts::responses("the Codex program", &usage)?
         });
         Ok(())
     }
