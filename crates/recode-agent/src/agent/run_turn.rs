@@ -81,12 +81,14 @@ impl Agent {
             if let Some(permit) = &mut in_flight {
                 permit.mark_sent();
             }
+            let mut wait = self.persistent.wait.take();
             let reply = match self.provider.stream(request, cancel.clone()).await {
                 Ok(stream) => {
                     super::reply::drain_reply(
                         stream,
                         self.stream_deltas,
                         step,
+                        &mut wait,
                         on_update,
                         on_observation,
                         &mut |progress| {
@@ -98,6 +100,7 @@ impl Agent {
                 }
                 Err(error) => Err(error),
             };
+            self.persistent.wait = wait;
             let cost = self.reply_cost(&priced_model, tempo, &reply);
             // The claim ends once the request is journaled: its cost is then in the take's totals.
             let claim = match in_flight {

@@ -52,9 +52,11 @@ pub(crate) struct Persistent {
     is_told_of_search: bool,
     /// Whether the model has answered in this turn.
     is_answered: bool,
-    /// Since when the turn waits for the provider, and how often it has asked again.
-    wait: Option<(SystemTime, u32)>,
+    pub(super) wait: Option<Wait>,
 }
+
+/// Since when a turn waits for the provider, and how often it has asked again.
+pub(super) type Wait = (SystemTime, u32);
 
 impl Default for Persistent {
     fn default() -> Self {
@@ -209,7 +211,7 @@ impl Agent {
         }
     }
 
-    /// After a reply. It says so when the turn had to wait for it.
+    /// After a reply. It says so when the turn had to wait for it, and that was not said when the reply began.
     pub(super) fn note_answer(&mut self, on_update: &mut impl FnMut(Update<'_>)) {
         self.persistent.is_answered = true;
         if let Some((since, _)) = self.persistent.wait.take() {

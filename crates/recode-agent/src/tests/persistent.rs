@@ -3,7 +3,7 @@
 use crate::budget::{BudgetError, RunBudget, RunLimits};
 use crate::*;
 use recode_core::model::Price;
-use recode_core::{Effort, ModelCaps, ServerTool, Usage};
+use recode_core::{Effort, EventStream, ModelCaps, ServerTool, Usage};
 use recode_llm::worst_case::worst_case_cost_micro_usd;
 use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use serde_json::json;
@@ -484,6 +484,57 @@ async fn a_long_run_waits_for_the_connection_and_goes_on() {
     let failed = |call: &&recode_store::ModelCallRecord| call.error.is_some();
     assert_eq!((calls.len(), calls.iter().filter(failed).count()), (7, 4));
     assert_eq!(store.runs(&take).unwrap()[0].error_code, None);
+}
+
+/// Says in every reply that it waits, as the Codex program does while OpenAI does not answer, and fails inside a reply.
+struct AsksAgain(Arc<MockProvider>);
+
+#[async_trait::async_trait]
+impl Provider for AsksAgain {
+    fn family(&self) -> &'static str {
+        self.0.family()
+    }
+
+    fn connection(&self) -> &str {
+        self.0.connection()
+    }
+
+    fn caps(&self, model: &str) -> ModelCaps {
+        self.0.caps(model)
+    }
+
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        let message = "It did not answer.".into();
+        let waits = futures_util::stream::iter([Ok(StreamEvent::Waiting { message })]);
+        Ok(match self.0.stream(request, cancel).await {
+            Ok(reply) => Box::pin(waits.chain(reply)),
+            Err(error) => Box::pin(waits.chain(futures_util::stream::iter([Err(error)]))),
+        })
+    }
+}
+
+/// An outage of hours is many requests. The chat says once that it waits, and once that it is over.
+#[tokio::test]
+async fn a_long_outage_is_told_once() {
+    let mut steps = vec![read()];
+    steps.extend((0..20).map(|_| gone()));
+    steps.push(MockStep::text("Done."));
+    let mut place = Place::new(caps(), steps);
+    place.agent.provider = Arc::new(AsksAgain(place.provider.clone()));
+    place.agent.persistent.pause = Duration::from_micros(1);
+    place.turn("go").await.unwrap();
+    assert_eq!(place.provider.request_count(), 22);
+    let (slow, gone) = (
+        "It did not answer.",
+        "No connection to mock: no route to host. The agent waits and goes on by itself when it is back.",
+    );
+    let back = "The model answers again after 1 second.";
+    assert_eq!(place.warnings, [slow, slow, gone]);
+    assert_eq!(place.notices, [back, back]);
 }
 
 #[tokio::test]

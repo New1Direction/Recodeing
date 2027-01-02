@@ -133,10 +133,14 @@ pub const STARTS_OVER: &str = "The answer broke off and starts over.";
 /// as they arrive, redacted, and taken back when the reply starts over. The first event of the
 /// reply reports [`TurnProgress::ResponseStarted`] for `step`. `Err(LlmError::Incomplete)` when
 /// the stream ends without its last event.
+///
+/// `wait` is the wait that this request is part of, if the turn waits for the provider. The person
+/// was told of it. So nothing more is said until the model answers, and then it is over.
 pub(super) async fn drain_reply(
     mut stream: recode_core::EventStream,
     stream_deltas: bool,
     step: u32,
+    wait: &mut Option<persistent::Wait>,
     on_update: &mut impl FnMut(Update<'_>),
     on_observation: &mut impl FnMut(TurnObservation<'_>),
     on_progress: &mut impl FnMut(TurnProgress),
@@ -174,10 +178,12 @@ pub(super) async fn drain_reply(
             StreamEvent::ToolCallStart { .. } => true,
             _ => false,
         };
-        if let Some(since) = waits_since.take_if(|_| is_answer) {
+        if is_answer && let Some(since) = wait.take().map(|(since, _)| since).or(waits_since.take())
+        {
             on_update(Update::Notice(&persistent::answers_again(since)));
         }
         match event {
+            StreamEvent::Waiting { .. } if wait.is_some() => {}
             StreamEvent::Waiting { message } => {
                 waits_since.get_or_insert_with(std::time::SystemTime::now);
                 on_update(Update::Warning(&persistent::clean(&message)));
@@ -298,9 +304,18 @@ pub(super) async fn drain_reply(
 mod tests {
     use super::*;
     use recode_core::{Completion, Message};
+    use std::time::{Duration, SystemTime};
 
     /// What the person sees of a reply that consists of `events`.
     async fn shown(events: Vec<Result<StreamEvent, LlmError>>) -> Vec<String> {
+        shown_in(&mut None, events).await
+    }
+
+    /// The same inside a wait of the turn.
+    async fn shown_in(
+        wait: &mut Option<persistent::Wait>,
+        events: Vec<Result<StreamEvent, LlmError>>,
+    ) -> Vec<String> {
         let shown = std::cell::RefCell::new(Vec::new());
         let mut update = |update: Update<'_>| {
             let words = match update {
@@ -313,7 +328,7 @@ mod tests {
             shown.borrow_mut().push(words);
         };
         let stream = Box::pin(futures_util::stream::iter(events));
-        let _ = drain_reply(stream, true, 1, &mut update, &mut |_| {}, &mut |_| {}).await;
+        let _ = drain_reply(stream, true, 1, wait, &mut update, &mut |_| {}, &mut |_| {}).await;
         shown.into_inner()
     }
 
@@ -353,6 +368,33 @@ mod tests {
                 "Two."
             ]
         );
+    }
+
+    /// The person was told when the wait began. Each request in it would say the same again, for hours.
+    #[tokio::test]
+    async fn a_wait_from_before_the_request_is_told_no_more_and_its_end_once() {
+        let since = SystemTime::now() - Duration::from_secs(3 * 60 * 60);
+        let mut waiting = Some((since, 5));
+        let no_answer = vec![waits("No connection."), Err(LlmError::Incomplete)];
+        assert!(shown_in(&mut waiting, no_answer).await.is_empty());
+        assert_eq!(waiting, Some((since, 5)), "it waits on");
+
+        let mut events = vec![waits("It answers no more."), waits("No connection.")];
+        events.extend(says("One."));
+        // After the answer it is another wait.
+        events.push(waits("It broke off."));
+        events.extend(says("Two."));
+        assert_eq!(
+            shown_in(&mut waiting, events).await,
+            [
+                "notice: The model answers again after 3 hours.",
+                "One.",
+                "warning: It broke off.",
+                "notice: The model answers again after 1 second.",
+                "Two."
+            ]
+        );
+        assert_eq!(waiting, None, "the wait is over");
     }
 
     /// A call that came before the line broke off is run at once. The model says nothing until it has the result.
