@@ -20,6 +20,7 @@
 //
 // A freed page is reused only when (1) no open snapshot can reach it and (2) it
 // is not part of the last durable checkpoint.
+#include "cpu.h"
 #include "fastdb.h"
 
 #ifndef FASTDB_EDGES
@@ -165,8 +166,7 @@ __attribute__((target("sse4.2"))) static u32 crc_hw(u32 c, const char* p, size_t
   return c;
 }
 static u32 crc32c(u32 c, const void* p, size_t n) {
-  static const bool hw = __builtin_cpu_supports("sse4.2");
-  return hw ? crc_hw(c, static_cast<const char*>(p), n) : crc_soft(c, static_cast<const char*>(p), n);
+  return has_crc32() ? crc_hw(c, static_cast<const char*>(p), n) : crc_soft(c, static_cast<const char*>(p), n);
 }
 #elif defined(__ARM_FEATURE_CRC32)
 #ifndef FASTDB_CRC_LANES

@@ -12,7 +12,9 @@ All notable changes to **Recodeing** are documented in this file.
 
 - **What OpenAI's models write to their cache is counted at its own price.** From GPT-5.6 on it costs a quarter more than other input, and each reply says how much it was. Recodeing counted it as other input, so the cost of a chat was shown too low, and a spending limit let a little more through than it should. The same holds for models through OpenRouter, and for Solo. What a request may cost at most, which is checked before it is sent, always took the higher price.
 
-## [1.39.0] - 2027-01-01
+## [1.39.1] - 2027-01-01
+
+Version 1.39.0 was never published, as its program for Linux on x86_64 could not be built. Its changes are in this one.
 
 ### Added
 

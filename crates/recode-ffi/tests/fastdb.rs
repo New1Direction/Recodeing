@@ -126,3 +126,34 @@ fn uncommitted_write_txn_aborts_on_drop() {
     let r = db.read().unwrap();
     assert!(store.get(&r, b"bot_runs", b"b/r", 1).is_none());
 }
+
+/// The static Linux program is linked without the compiler's own library, and that is where the answers of
+/// `__builtin_cpu_supports` come from. Only a release builds that program, so 1.39.0 was found out after its tag.
+#[test]
+fn the_native_code_asks_for_nothing_from_the_compilers_library() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders = vec![root.join("native"), root.join("engine")];
+    let (mut read, mut asks) = (0, Vec::new());
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let ending = path.extension().and_then(|it| it.to_str());
+            if !matches!(ending, Some("c" | "cc" | "cpp" | "h" | "hpp")) {
+                continue;
+            }
+            read += 1;
+            if std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("__builtin_cpu_")
+            {
+                asks.push(path);
+            }
+        }
+    }
+    assert!(read > 20, "only {read} files read");
+    assert!(asks.is_empty(), "use cpuid.h instead: {asks:?}");
+}
