@@ -626,6 +626,9 @@ async fn stop_ends_the_wait_at_once() {
     let ended = tokio::time::timeout(Duration::from_secs(5), turn).await;
     ended.expect("the wait went on").unwrap_err();
     assert_eq!(place.provider.request_count(), 2);
+    // The next message did not wait for anything.
+    place.turn("And now?").await.unwrap();
+    assert!(place.notices.is_empty(), "{:?}", place.notices);
 }
 
 #[tokio::test]
