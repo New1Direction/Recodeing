@@ -91,17 +91,17 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "write_file",
-            "Create a new project file or replace an already-read file's entire contents. Prefer write_file over patch when rewriting most of a file, and batch independent write_file calls for distinct files in a single turn.",
+            "Create a project file or replace a read file's full contents. Prefer over patch when rewriting most of a file; batch independent write_file calls in one turn.",
             json!({"type":"object", "properties":{"path":{"type":"string"},"content":{"type":"string"}}, "required":["path","content"], "additionalProperties":false}),
             Effect::IdempotentEffect,
         ),
         ToolSpec::builtin(
             "patch",
-            "Edit, create, or delete up to 8 UTF-8 project files (up to 128 replacements total, 8 MiB per file). Look at a file before changing it, with read_file or a command. For targeted edits to already-read non-delete files in workspace/free mode, apply directly in one call with dry_run=false and edits; when rewriting most of a file, prefer write_file. A replace_all edit needs the file read with read_file first. Deletes and ask-mode edits call dry_run=true for a single-use review_id, then dry_run=false with that review_id.",
+            "Edit, create, or delete up to 8 UTF-8 project files (128 replacements max, 8 MiB/file). Read files before changing them (replace_all requires read_file). Apply non-delete edits to read files directly with dry_run=false and edits in workspace/free mode; prefer write_file for full rewrites. Deletes and ask mode require dry_run=true for a review_id, then dry_run=false with review_id.",
             json!({
                 "type":"object",
                 "properties":{
-                    "dry_run":{"type":"boolean", "description":"false applies edits directly for up to 8 already-read non-delete files in workspace/free mode, or applies a previewed review_id (omit edits when reusing review_id); true returns the diff and review_id without writing (required for deletes and ask mode)."},
+                    "dry_run":{"type":"boolean", "description":"false applies edits directly for up to 8 read non-delete files in workspace/free mode, or applies a review_id (omit edits); true previews diff and returns review_id (required for deletes/ask mode)."},
                     "edits":patch_edits,
                     "review_id":{"type":"string","minLength":64,"maxLength":64},
                     "diff_offset":{"type":"integer","minimum":0},
