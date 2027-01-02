@@ -1,9 +1,19 @@
 //! Deterministic per-turn error-loop detector and non-fatal circuit breaker.
 
+use super::loop_recovery::{
+    command_stem, extract_ci_call, is_git_push, is_mutating_tool, recovery_hint_for_command,
+};
 use crate::*;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const HINT_THRESHOLD: u32 = 3;
 const TRIP_THRESHOLD: u32 = 5;
+const CMD_HINT_THRESHOLD: u32 = 2;
+const CMD_EXACT_TRIP_THRESHOLD: u32 = 3;
+const CMD_STEM_TRIP_THRESHOLD: u32 = 4;
+const CMD_WINDOW_MAX: usize = 16;
+const CI_HINT_POLL: u32 = 2;
+const CI_TRIP_POLL: u32 = 4;
 const CIRCUIT_BREAKER_DATA_KEY: &str = "circuit_breaker";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +21,20 @@ struct ErrorSignature {
     tool: String,
     target: Option<String>,
     summary: String,
+}
+
+#[derive(Clone, Debug)]
+struct CmdFailRecord {
+    epoch: u64,
+    command: String,
+    stem: String,
+    summary: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CmdBlockKey {
+    epoch: u64,
+    stem: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,13 +48,50 @@ pub(crate) enum BreakerAction {
 pub(crate) struct LoopBreaker {
     last: Option<(ErrorSignature, u32)>,
     tripped: Option<(String, Option<String>)>,
+    state_epoch: u64,
+    cmd_window: VecDeque<CmdFailRecord>,
+    cmd_blocked: HashSet<CmdBlockKey>,
+    ci_polls: HashMap<String, u32>,
+    ci_blocked: HashSet<String>,
 }
 
 impl LoopBreaker {
     pub(crate) fn reset(&mut self) {
-        (self.last, self.tripped) = (None, None);
+        self.last = None;
+        self.tripped = None;
+        self.state_epoch = self.state_epoch.saturating_add(1);
+        self.cmd_window.clear();
+        self.cmd_blocked.clear();
+        self.ci_polls.clear();
+        self.ci_blocked.clear();
     }
     pub(crate) fn check_blocked(&self, call: &ToolCall, root: &Path) -> Option<ToolOutput> {
+        if let Some((ci_target, is_watch)) = extract_ci_call(call)
+            && !is_watch
+            && self.ci_blocked.contains(&ci_target)
+        {
+            let msg = format!(
+                "[Recodeing ci-watch] Blocked repeated manual CI poll on `{ci_target}` after {CI_TRIP_POLL} pending checks; do other work first, push a new commit, or use a single `--watch` command."
+            );
+            let data =
+                serde_json::json!({ CIRCUIT_BREAKER_DATA_KEY: true, "ci_poll_blocked": true });
+            return Some(ToolOutput::error(msg).with_data(data));
+        }
+        if matches!(call.name.as_str(), "execute_command" | "vm_exec")
+            && let Some(cmd) = call.input.get("command").and_then(Value::as_str)
+        {
+            let stem = command_stem(cmd);
+            if self.cmd_blocked.contains(&CmdBlockKey {
+                epoch: self.state_epoch,
+                stem: stem.clone(),
+            }) {
+                let msg = format!(
+                    "[Recodeing circuit-breaker] Blocked repeated failing `{stem}` with no intervening file changes; inspect state, run `{stem} --help`, or change approach."
+                );
+                let data = serde_json::json!({ CIRCUIT_BREAKER_DATA_KEY: true });
+                return Some(ToolOutput::error(msg).with_data(data));
+            }
+        }
         let (tool, tgt) = self.tripped.as_ref()?;
         if *tool != call.name || *tgt != extract_target(call, root) {
             return None;
@@ -48,11 +109,48 @@ impl LoopBreaker {
         out: &ToolOutput,
         root: &Path,
     ) -> BreakerAction {
-        if out.data[CIRCUIT_BREAKER_DATA_KEY] == true {
+        if out.data[CIRCUIT_BREAKER_DATA_KEY] == true || out.data.get("duplicate_of").is_some() {
             return BreakerAction::None;
         }
+        let shell_writes = out.data["shell_writes_detected"] == true;
+        let exit_semantics = out.data.get("exit_semantics").and_then(Value::as_str);
+
+        if (!out.is_error && is_mutating_tool(&call.name)) || shell_writes {
+            self.state_epoch = self.state_epoch.saturating_add(1);
+            self.cmd_window.clear();
+            self.cmd_blocked.clear();
+        }
+        if call.name == "execute_command"
+            && let Some(cmd) = call.input.get("command").and_then(Value::as_str)
+            && is_git_push(cmd)
+        {
+            self.ci_polls.clear();
+            self.ci_blocked.clear();
+        }
+
+        if let Some(action) = self.record_ci_poll(out, exit_semantics) {
+            self.last = None;
+            return action;
+        }
+
+        if matches!(exit_semantics, Some("no_match" | "ci_failing")) {
+            self.last = None;
+            return BreakerAction::None;
+        }
+
+        let is_masked_cmd_fail = matches!(call.name.as_str(), "execute_command" | "vm_exec")
+            && exit_semantics == Some("masked_failure");
+        if matches!(call.name.as_str(), "execute_command" | "vm_exec")
+            && !shell_writes
+            && (out.is_error || is_masked_cmd_fail)
+            && let Some(action) = self.record_readonly_cmd_failure(call, out, exit_semantics)
+        {
+            return action;
+        }
+
         if !out.is_error {
-            self.reset();
+            self.last = None;
+            self.tripped = None;
             return BreakerAction::None;
         }
         let sig = ErrorSignature {
@@ -84,6 +182,97 @@ impl LoopBreaker {
             }
             _ => BreakerAction::None,
         }
+    }
+
+    fn record_ci_poll(
+        &mut self,
+        out: &ToolOutput,
+        exit_semantics: Option<&str>,
+    ) -> Option<BreakerAction> {
+        let target = out.data.get("ci_target").and_then(Value::as_str)?;
+        let is_watch = out.data["ci_watch"] == true;
+        if exit_semantics != Some("ci_pending") {
+            self.ci_polls.remove(target);
+            self.ci_blocked.remove(target);
+            return None;
+        }
+        if is_watch {
+            return Some(BreakerAction::None);
+        }
+        let count = {
+            let entry = self.ci_polls.entry(target.to_owned()).or_insert(0);
+            *entry = entry.saturating_add(1);
+            *entry
+        };
+        let safe_target = redact_clip(target, 64);
+        if count == CI_HINT_POLL {
+            return Some(BreakerAction::Hint(format!(
+                "[Recodeing ci-watch] CI checks for `{safe_target}` are still pending (poll #{count}); do other productive work first or use a single bounded `--watch` command instead of polling."
+            )));
+        }
+        if count >= CI_TRIP_POLL {
+            self.ci_blocked.insert(target.to_owned());
+            return Some(BreakerAction::Tripped(format!(
+                "[Recodeing ci-watch] CI checks for `{safe_target}` remained pending across {count} manual polls; further manual polls will be blocked until you push or use `--watch`."
+            )));
+        }
+        Some(BreakerAction::None)
+    }
+
+    fn record_readonly_cmd_failure(
+        &mut self,
+        call: &ToolCall,
+        out: &ToolOutput,
+        exit_semantics: Option<&str>,
+    ) -> Option<BreakerAction> {
+        let raw_cmd = call
+            .input
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if raw_cmd.is_empty() {
+            return None;
+        }
+        let stem = command_stem(&raw_cmd);
+        let text = out.text();
+        let summary = normalize_error_summary(&call.name, &text);
+        if self.cmd_window.len() >= CMD_WINDOW_MAX {
+            self.cmd_window.pop_front();
+        }
+        self.cmd_window.push_back(CmdFailRecord {
+            epoch: self.state_epoch,
+            command: raw_cmd.clone(),
+            stem: stem.clone(),
+            summary: summary.clone(),
+        });
+        let exact_count = self
+            .cmd_window
+            .iter()
+            .filter(|r| r.epoch == self.state_epoch && r.command == raw_cmd && r.summary == summary)
+            .count() as u32;
+        let stem_count = self
+            .cmd_window
+            .iter()
+            .filter(|r| r.epoch == self.state_epoch && r.stem == stem && r.summary == summary)
+            .count() as u32;
+        let advice = recovery_hint_for_command(&stem, &text, exit_semantics);
+        if exact_count >= CMD_EXACT_TRIP_THRESHOLD || stem_count >= CMD_STEM_TRIP_THRESHOLD {
+            self.cmd_blocked.insert(CmdBlockKey {
+                epoch: self.state_epoch,
+                stem: stem.clone(),
+            });
+            return Some(BreakerAction::Tripped(format!(
+                "[Recodeing circuit-breaker] {advice} Further identical retries will be blocked until files change or you pivot."
+            )));
+        }
+        if exact_count == CMD_HINT_THRESHOLD || stem_count == CMD_HINT_THRESHOLD {
+            return Some(BreakerAction::Hint(format!(
+                "[Recodeing recovery-hint] {advice}"
+            )));
+        }
+        None
     }
 }
 

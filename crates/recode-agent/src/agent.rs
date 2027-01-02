@@ -9,6 +9,7 @@ mod guidance;
 mod hooks;
 mod limits;
 mod loop_breaker;
+mod loop_recovery;
 pub(crate) use admit::Channels;
 pub(crate) use ask_first::AskFirst;
 pub(crate) use hooks::CallNotes;
