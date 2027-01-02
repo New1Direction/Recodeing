@@ -6,14 +6,14 @@ asking you to go on.
 
 It is a mode of the model. OpenAI calls it
 [persistent reasoning](https://developers.openai.com/api/docs/guides/persistent-reasoning) and offers
-it as a beta. Recodeing has it with an OpenAI API key. With a [ChatGPT plan](CHATGPT_PLAN.md) OpenAI
-refuses it to other programs, so choose another effort there: see [Limits](#limits).
+it as a beta. Recodeing has it with an OpenAI API key, and with a
+[ChatGPT plan](#with-a-chatgpt-plan) when OpenAI's Codex program is on your computer.
 
 ## Turn it on
 
 | Where | How |
 | --- | --- |
-| The app and the dashboard | Choose GPT-6.3 Astra under your OpenAI key, then **Persistent** in the effort menu beside the message box. The choice is there only when the chat's model has the mode |
+| The app and the dashboard | Choose GPT-6.3 Astra, then **Persistent** in the effort menu beside the message box. The choice is there only when the chat's model has the mode |
 | The terminal UI | `/effort persistent` |
 | The command line | `--effort persistent` |
 
@@ -25,6 +25,50 @@ recode --full-auto --provider openai --model gpt-6.3-astra --effort persistent -
 A model without the mode gets no request: Recodeing says so, and nothing is sent or saved. When you
 change to such a model later, the effort goes back to the usual one, and a notice says that.
 
+## With a ChatGPT plan
+
+On a plan, OpenAI has this mode only in its own programs. So Recodeing sends the requests of this mode
+through one of them: [Codex](https://github.com/openai/codex), which you install and sign in to once.
+
+```sh
+npm install -g @openai/codex
+codex login
+```
+
+Sign in with the same ChatGPT account as in Recodeing. Then **Persistent** is in the effort menu of
+GPT-6.3 Astra, and the command line has it too:
+
+```sh
+recode --full-auto --provider chatgpt --model gpt-6.3-astra --effort persistent \
+  -p "Move the billing code to the new API and make every test pass."
+```
+
+Codex is only the line to the model. The agent is still Recodeing:
+
+- The model gets Recodeing's instructions and tools, and no tool of Codex. Recodeing runs each call
+  itself, in its sandbox and with your permission settings, and **Undo** works as ever.
+- Your settings, skills and `AGENTS.md` for Codex stay out of it. Recodeing starts the program in an
+  empty folder and without API keys.
+- Codex uses its own sign-in. Recodeing does not read it, and does not give Codex its own.
+- A message with any other effort goes to OpenAI directly, as before, also in the same chat.
+
+Some things are different from the mode with an API key:
+
+- **When the line breaks off, Codex asks OpenAI again by itself**, and the turn goes on. The app says
+  **Waiting** until then. What the lost part of the reply used is not told, so the cost of that reply
+  is unknown. Under a spending limit no further request is sent then, and the turn ends.
+- **A spending limit needs more than $5 of room for each request.** With a plan, OpenAI takes no limit on
+  the length of a reply, so every request is held at the longest one before it is sent. What is counted
+  afterwards is what it used, [at OpenAI's list price](CHATGPT_PLAN.md#limits).
+- **The model cannot search the web in this mode.** With any other effort it can.
+- **A chat with a PDF in it cannot go this way.** Recodeing says so, and nothing is sent.
+- **The Codex program stays open between the messages of a chat** and takes about 100 MB of memory. It
+  ends with the chat, and when you go on with another effort.
+
+Recodeing takes the `codex` program that your terminal finds. It also looks in `~/.local/bin`,
+`~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. If yours is somewhere
+else, name it in `RECODE_CODEX_PATH`.
+
 ## What is different
 
 - **The 24 hours begin with your message.** What you add while the agent works does not make them
@@ -33,7 +77,7 @@ change to such a model later, the effort goes back to the usual one, and a notic
 - **A message has room for 10,000 requests** in place of 100. A limit that you set, with
   `--max-requests` or [`limits.max_steps`](REFERENCE.md#turn-limits), still holds.
 - **The model can look at the time and wait**, for a long build for example. The clock is a tool that
-  runs at OpenAI.
+  runs at OpenAI. With a ChatGPT plan the model is told the time instead, and waits with a command.
 - **A reply can be as long as the model can make it**: 128,000 tokens with what it thinks. Under a
   spending limit it is as long as there is room for.
 - **It waits when OpenAI cannot be reached.** When there is no connection for the next request, or
@@ -58,9 +102,9 @@ is not sent.
 ## Limits
 
 - **A beta.** OpenAI writes that the API may change.
-- **A connection that drops in the middle of a reply ends the turn.** A request to a model is sent once:
-  nobody knows how far the reply had come, or what it cost. What was done stays, and your next message
-  goes on from there.
+- **With an API key, a connection that drops in the middle of a reply ends the turn.** A request to a
+  model is sent once: nobody knows how far the reply had come, or what it cost. What was done stays, and
+  your next message goes on from there.
 - **Under a spending limit, an error of OpenAI's servers (HTTP 500 and above, except 503 and 529) ends
   the turn too**, because what that request cost is not known.
 - **A saved chat that you open again is on Auto**, as with every other effort. Choose **Persistent**
@@ -69,10 +113,14 @@ is not sent.
   On Linux nothing keeps the computer awake.
 - **Helpers have an effort of their own** and do not take over this one.
 - **A [branch in the debugger](DEBUGGER.md) ends after 45 minutes**, in this mode too.
-- **Only with an OpenAI API key.** The same model from another provider, such as OpenRouter, has no
-  persistent mode here. Nor has it with a ChatGPT plan. That was tried with a real plan on 1 January
-  2027: OpenAI refuses the clock that the mode needs ("Unsupported tool type: clock"), and without it
-  the mode ("Include a hosted clock").
+- **Only at OpenAI itself.** The same model from another provider, such as OpenRouter, has no persistent
+  mode here.
+- **With a ChatGPT plan, only through Codex.** Sent directly, OpenAI refuses the clock that the mode needs
+  ("Unsupported tool type: clock"), and without it the mode ("Include a hosted clock"). That was tried
+  with a real plan on 1 January 2027.
+- **Codex can change.** Recodeing's part was written for Codex 0.180.0, and the exact counts of a reply
+  come from events that OpenAI calls internal. A version that no longer tells them, or brings tools of
+  its own, ends the turn with an error that says so.
 - **What was verified, and how:** the tests use a local stand-in that checks each request against
   OpenAI's published pages (`cargo test -p recode-llm persistent`,
   `cargo test -p recode-agent persistent`, `cargo test -p recode --test persistent_cli`). They show

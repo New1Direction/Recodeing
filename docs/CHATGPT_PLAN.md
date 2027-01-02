@@ -44,8 +44,9 @@ recode --provider chatgpt --model gpt-6.1-sol --gate ask --booth required
 `--model` is required. Use a model id from the Models panel; which ones exist depends on your
 plan. The desktop app's settings file accepts `provider=chatgpt` in the same way.
 
-The [persistent mode](PERSISTENT_MODE.md) of GPT-6.3 Astra needs an OpenAI API key, because OpenAI
-refuses it with a plan. Choose another effort here.
+The [persistent mode](PERSISTENT_MODE.md#with-a-chatgpt-plan) of GPT-6.3 Astra goes through OpenAI's
+Codex program, because OpenAI refuses it with a plan to every other one. It needs Codex on your
+computer, signed in to the same account.
 
 If you are not signed in, the command stops and says so. It does not use `OPENAI_API_KEY`, even
 when that is set.
@@ -62,6 +63,7 @@ sign-in the dashboard stored. Model ids are not checked before the first request
 | A request for OpenAI's public signing keys | `https://auth.openai.com/.well-known/jwks.json` |
 | The access token, the conversation, tool definitions and tool results | `https://api.openai.com/v1/responses` |
 | The access token, to list your plan's models | `https://api.openai.com/v1/models` |
+| In the persistent mode: the conversation, tool definitions and tool results | To the `codex` program on your computer, which sends them to OpenAI with its own sign-in |
 | The refresh token, when you disconnect | The revocation address named by `https://auth.openai.com/.well-known/openid-configuration`, and only if it is on `auth.openai.com` |
 
 The sign-in uses PKCE and no client secret. Recodeing sends a random id for this install

@@ -4,6 +4,10 @@ All notable changes to **Recodeing** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **The persistent mode of GPT-6.3 Astra with a ChatGPT plan.** OpenAI has this mode on a plan only in its own programs, so Recodeing sends its requests through one of them: the Codex program on your computer, signed in to the same account. Choose **Persistent** in the effort menu as before. The agent is still Recodeing: the model gets Recodeing's instructions and tools and none of Codex's, and each call runs in Recodeing's sandbox with your permission settings. Every other effort goes to OpenAI directly, as before. What is different there, and what it cannot do, is in [the guide](docs/PERSISTENT_MODE.md#with-a-chatgpt-plan).
+
 ### Fixed
 
 - **What OpenAI's models write to their cache is counted at its own price.** From GPT-5.6 on it costs a quarter more than other input, and each reply says how much it was. Recodeing counted it as other input, so the cost of a chat was shown too low, and a spending limit let a little more through than it should. The same holds for models through OpenRouter, and for Solo. What a request may cost at most, which is checked before it is sent, always took the higher price.

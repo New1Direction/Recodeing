@@ -273,8 +273,8 @@ summaries and non-default request tempos are not supported.
 The adapter has local HTTP round-trip tests but has not been verified against the live service.
 
 `Effort::Persistent` is the persistent mode of GPT-6.3 Astra. `caps` lists it only for that model at
-OpenAI itself with an API key (the connection `openai`): with a ChatGPT plan OpenAI refuses it. A request in it has
-`reasoning.experimental.persistent` with the deadline "24h" and no `reasoning.effort`. The caller
+OpenAI itself: with an API key (the connection `openai`), and with a ChatGPT plan when there is a Codex
+program (below). A request in it with an API key has `reasoning.experimental.persistent` with the deadline "24h" and no `reasoning.effort`. The caller
 offers `ServerTool::Clock`, which OpenAI runs; its items come back in `Origin::wire` and are sent again
 with the rest. When the person writes again after a finished answer, OpenAI begins a new day by
 itself. After a turn that did not finish (stopped, cut off or out of time) the adapter puts a
@@ -312,6 +312,16 @@ Errors a caller will see from `ChatGptProvider::stream`: `NoCredentials` (not si
 ended, plan scope missing), `Plan` with code `plan_refused` (usage limit, not eligible, plan
 usage refused; also when it arrives as `response.failed` after the stream began), and the usual
 ones. A `Plan` error is never retried.
+
+`ChatGptProvider::with_codex(codex::find())` gives the connection the person's Codex program. Then a
+request with `Effort::Persistent` goes to it over the program's app server (`codex app-server`), and every
+other request goes to OpenAI as before. `ModelCaps::persistent_without_server_tools` says that no tool of the
+provider may be offered with that effort. The program belongs to the main conversation and runs on from
+one request to the next; a request of another channel gets one of its own. While Codex asks OpenAI
+again by itself, the stream gives `StreamEvent::Waiting`. A failure before anything was sent is
+`NoCredentials` (Codex is not signed in, or to another account), `NotConnected`, or `Plan` with a code
+that begins with `codex_`. `chatgpt::codex::testkit::CodexProgram` (feature `testkit`) is a stand-in for the
+program. The module's own description has the limits.
 
 The router does not build this connection: it has no sign-in file to read. Hand it one with
 `router.with_provider(Arc::new(ChatGptProvider::new(auth, &http)?))` and route to
