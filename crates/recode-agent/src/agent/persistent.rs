@@ -240,6 +240,15 @@ impl Agent {
         if !self.persistent.is_answered || least > left || (has_ceiling && cost.is_none()) {
             return Ok(false);
         }
+        // A failed request counts too. Do not promise another try, or sleep through a Retry-After,
+        // when the turn or the shared run has no requests left.
+        let limit = self.turn_request_limit();
+        if self.turn_requests_started >= limit {
+            return Err(AgentError::Limit(limit));
+        }
+        if let Some(budget) = &self.budget {
+            budget.check_request_left()?;
+        }
         if self.persistent.wait.is_none() {
             on_update(Update::Warning(&waits_because_of(error)));
         }

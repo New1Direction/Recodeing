@@ -226,7 +226,7 @@ async fn a_plan_usage_limit_stops_the_run_after_one_request() {
 
 /// Gives `task` in the persistent mode to a plan on a computer where the Codex program is at `codex`. Returns what came
 /// of it, and how often OpenAI was asked without that program.
-async fn persistent(codex: &Path, task: &str) -> (std::process::Output, usize) {
+async fn persistent(codex: &Path, task: &str, ceiling: &str) -> (std::process::Output, usize) {
     let reply = test_server::Reply::sse(&completed_stream(), 64);
     let server = test_server::TestServer::start(vec![reply]).await;
     let dir = tempfile::tempdir().unwrap();
@@ -239,9 +239,10 @@ async fn persistent(codex: &Path, task: &str) -> (std::process::Output, usize) {
         &chatgpt_settings(&server.url()),
     );
     let output = command(dir.path(), &project)
+        .kill_on_drop(true)
         .env("RECODE_CODEX_PATH", codex)
         .args(["--provider", "chatgpt", "--model", "gpt-6.3-astra"])
-        .args(["--effort", "persistent", "--max-cost", "6", "-p", task])
+        .args(["--effort", "persistent", "--max-cost", ceiling, "-p", task])
         .output()
         .await
         .unwrap();
@@ -251,7 +252,7 @@ async fn persistent(codex: &Path, task: &str) -> (std::process::Output, usize) {
 /// OpenAI refuses the mode to other programs than its own, so the plan is not asked for it.
 #[tokio::test]
 async fn without_the_codex_program_a_plan_has_no_persistent_mode() {
-    let (output, asked) = persistent(Path::new("/nonexistent/codex"), "Say hello").await;
+    let (output, asked) = persistent(Path::new("/nonexistent/codex"), "Say hello", "6").await;
     assert!(!output.status.success());
     let said = String::from_utf8_lossy(&output.stderr);
     let words = "gpt-6.3-astra has no persistent mode here, so nothing was sent.";
@@ -276,7 +277,7 @@ async fn a_persistent_task_with_a_plan_goes_through_the_codex_program() {
         runs: vec![vec![turn]],
         ..FakeCodex::default()
     });
-    let (output, asked) = persistent(&codex.path(), "Read a.txt").await;
+    let (output, asked) = persistent(&codex.path(), "Read a.txt", "6").await;
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}");
     let answer = String::from_utf8_lossy(&output.stdout);
@@ -290,6 +291,50 @@ async fn a_persistent_task_with_a_plan_goes_through_the_codex_program() {
     let result = answers[0].to_string();
     assert!(result.contains("the words in the file"), "{result}");
     assert!(started[0].given()[0].to_string().contains("Read a.txt"));
+}
+
+/// The hundredth reply asks for a tool. An ordinary turn would stop there, before running it.
+#[tokio::test]
+async fn one_persistent_task_goes_past_a_hundred_requests_on_the_same_codex_thread() {
+    let mut turn = Turn::new();
+    for index in 1..=100 {
+        turn = turn
+            .calls(
+                &format!("read_{index}"),
+                "read_file",
+                json!({"path": "a.txt"}),
+            )
+            .counts(1_000, 10);
+    }
+    let turn = turn
+        .says(&["All one hundred reads finished."])
+        .counts(2_000, 20)
+        .ends();
+    let unexpected = Turn::new().stops_working("the thread was started over");
+    let codex = CodexProgram::new(&FakeCodex {
+        runs: vec![vec![turn], vec![unexpected]],
+        ..FakeCodex::default()
+    });
+    let program = codex.path();
+    let run = persistent(&program, "Read a.txt a hundred times.", "20");
+    let (output, asked) = tokio::time::timeout(std::time::Duration::from_secs(60), run)
+        .await
+        .expect("the scripted task did not finish");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert_eq!(asked, 0);
+    let answer = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        answer.contains("All one hundred reads finished."),
+        "{answer}"
+    );
+    let starts = codex.started();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].asked("thread/start").len(), 1);
+    assert_eq!(starts[0].asked("turn/start").len(), 1);
+    let answers = starts[0].answers();
+    assert_eq!(answers.len(), 100);
+    assert!(answers.iter().all(|line| line["result"]["success"] == true));
 }
 
 /// A plan has no price for a token, so its tokens are counted at list price. OpenAI takes no limit on the length of a

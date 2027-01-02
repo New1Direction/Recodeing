@@ -408,6 +408,48 @@ fn gone() -> MockStep {
     })
 }
 
+#[tokio::test]
+async fn the_last_request_of_a_turn_never_waits_for_another_try() {
+    let mut place = Place::new(caps(), vec![read(), gone(), MockStep::text("Done.")]);
+    place.agent.set_limits(&recode_core::config::Limits {
+        max_steps: Some(2),
+        ..Default::default()
+    });
+    let error = place.turn("go").await.unwrap_err();
+    assert!(matches!(error, AgentError::Limit(2)), "{error}");
+    assert_eq!(place.provider.request_count(), 2);
+    assert!(place.warnings.is_empty(), "{:?}", place.warnings);
+    place.turn("go on").await.unwrap();
+}
+
+#[tokio::test]
+async fn the_last_request_of_a_run_never_waits_for_another_try() {
+    let reservation = budget::CostReservation {
+        max_micro_usd: 2,
+        per_request_micro_usd: 1,
+    };
+    for (max_requests, max_requested_output, reserve, code) in [
+        (2, None, None, "request_limit"),
+        (3, Some(16_384), None, "output_limit"),
+        (3, None, Some(reservation), "cost_reservation_limit"),
+    ] {
+        let mut place = Place::new(caps(), vec![read(), gone(), MockStep::text("Done.")]);
+        let limits = RunLimits {
+            max_requests,
+            output_per_request: 8_192,
+            max_requested_output,
+        };
+        let budget = RunBudget::with_cost_reservation(limits, reserve).unwrap();
+        let budget = Arc::new(budget.with_spend_limit(Some(900_000)).unwrap());
+        place.agent.set_budget(budget.clone());
+        let error = place.turn("go").await.unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(place.provider.request_count(), 2);
+        assert_eq!(budget.usage().unwrap().admitted_requests, 2);
+        assert!(place.warnings.is_empty(), "{code}: {:?}", place.warnings);
+    }
+}
+
 /// Nothing was sent, so it can be sent when there is a connection again. The person is away and cannot do it.
 #[tokio::test]
 async fn a_long_run_waits_for_the_connection_and_goes_on() {
@@ -566,9 +608,19 @@ async fn a_wait_ends_with_the_day() {
 async fn under_a_spending_limit_a_wait_follows_only_what_cost_nothing() {
     let steps = vec![read(), gone(), MockStep::text("Hi.")];
     let mut place = Place::new(caps(), steps);
-    place.limited(8_192, None, Some(900_000));
+    // Only one try is left after the failure. Checking for it must not use it up.
+    let budget = RunBudget::new(RunLimits {
+        max_requests: 3,
+        output_per_request: 8_192,
+        max_requested_output: Some(3 * 8_192),
+    })
+    .unwrap();
+    let budget = Arc::new(budget.with_spend_limit(Some(900_000)).unwrap());
+    place.agent.set_budget(budget.clone());
     place.turn("go").await.unwrap();
     assert_eq!(place.provider.request_count(), 3);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 3);
+    assert_eq!(place.warnings.len(), 1);
 
     let steps = vec![
         read(),

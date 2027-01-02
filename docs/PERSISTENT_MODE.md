@@ -78,7 +78,8 @@ else, name it in `RECODE_CODEX_PATH`.
   longer. Your next message after its answer begins 24 new ones. When they are over the turn ends,
   what was done stays, and your next message goes on from there.
 - **A message has room for 10,000 requests** in place of 100. A limit that you set, with
-  `--max-requests` or [`limits.max_steps`](REFERENCE.md#turn-limits), still holds.
+  `--max-requests` or [`limits.max_steps`](REFERENCE.md#turn-limits), still holds. Failed requests
+  count too. When no requests are left, the agent stops without waiting for the connection.
 - **The model can look at the time and wait**, for a long build for example. The clock is a tool that
   runs at OpenAI. With a ChatGPT plan the model is told the time instead, and waits with a command.
 - **A reply can be as long as the model can make it**: 128,000 tokens with what it thinks. Under a
