@@ -46,7 +46,7 @@ test("the row says what the mode does, and choosing it starts the agent with it"
 });
 
 test("a choice that the dashboard refuses is not shown as chosen, and the page says why", async () => {
-  const why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+  const why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the Codex program is installed.";
   const page = await openWith([], { "GET /api/orchestrator": () => ASTRA, "POST /api/orchestrator": refused(why) });
   rowOf(page).click();
   await page.pass(50);

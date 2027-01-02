@@ -324,7 +324,7 @@ async fn read_reply(
             | StreamEvent::Thinking { delta, .. }
             | StreamEvent::ToolCallInput { delta, .. } => delta.len(),
             StreamEvent::ToolCallStart { id, name, .. } => id.len().saturating_add(name.len()),
-            StreamEvent::Repair { label } => label.len(),
+            StreamEvent::Repair { label } | StreamEvent::Waiting { message: label } => label.len(),
             StreamEvent::BlockEnd { .. } | StreamEvent::Usage { .. } | StreamEvent::Done { .. } => {
                 0
             }

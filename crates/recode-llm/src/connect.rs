@@ -106,6 +106,9 @@ pub struct Lookups<'a> {
     pub dirs: Option<&'a Dirs>,
     /// The folder the plan CLIs (`claude-agent`, `gemini-agent`) run in.
     pub cwd: Option<PathBuf>,
+    /// Finds the Codex program, which the persistent mode of a ChatGPT plan goes through: [`crate::chatgpt::codex::find`].
+    /// A test says what there is, whatever its computer has.
+    pub codex: fn() -> Option<PathBuf>,
     /// Whether the caller's program has the dashboard, where a connection can be made as well. Only the
     /// advice in an error depends on it.
     pub dashboard: bool,
@@ -486,7 +489,9 @@ fn chatgpt(
     http: &HttpOptions,
 ) -> Result<ChatGptProvider, ConnectError> {
     let auth = chatgpt_auth(settings, lookups, http)?;
-    Ok(ChatGptProvider::new(auth, http)?.with_dashboard(lookups.dashboard))
+    Ok(ChatGptProvider::new(auth, http)?
+        .with_dashboard(lookups.dashboard)
+        .with_codex((lookups.codex)()))
 }
 
 /// The `claude-agent` connection: runs the person's local `claude` CLI (`claude auth login`)

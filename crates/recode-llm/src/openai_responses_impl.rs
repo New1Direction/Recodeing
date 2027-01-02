@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
-const FAMILY: &str = "openai-responses";
+pub(crate) const FAMILY: &str = "openai-responses";
 
 fn unsupported(what: &str) -> LlmError {
     LlmError::Routing(format!(
@@ -48,7 +48,7 @@ fn image_part(source: &ImageSource) -> Value {
     }
 }
 
-fn tool_result_output(parts: &[Part], is_error: bool) -> Value {
+pub(crate) fn tool_result_output(parts: &[Part], is_error: bool) -> Value {
     let has_image = parts.iter().any(|part| matches!(part, Part::Image { .. }));
     if !has_image {
         let text = parts
@@ -92,7 +92,7 @@ fn tool_result_output(parts: &[Part], is_error: bool) -> Value {
     Value::Array(out)
 }
 
-fn input_messages(request: &ModelRequest, shape: Shape) -> Result<Vec<Value>, LlmError> {
+pub(crate) fn input_messages(request: &ModelRequest, shape: Shape) -> Result<Vec<Value>, LlmError> {
     let messages = &request.messages;
     let mut input = Vec::new();
     for (at, message) in messages.iter().enumerate() {
@@ -361,7 +361,7 @@ pub(crate) fn classify_plan(failure: &HttpFailure) -> Verdict {
     }
 }
 
-fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError> {
+pub(crate) fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError> {
     let status = value
         .get("status")
         .and_then(Value::as_str)

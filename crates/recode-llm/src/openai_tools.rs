@@ -16,7 +16,7 @@ use recode_core::{ModelRequest, ServerTool};
 use serde_json::{Value, json};
 
 /// The group's name. Saved conversations have it in their calls, so it stays as it is.
-const GROUP: &str = "recodeing";
+pub(crate) const GROUP: &str = "recodeing";
 const ABOUT_THE_GROUP: &str = "The tools of Recodeing, the program you work in. It runs them for you and answers with what they returned.";
 
 /// Every tool that `request` offers.

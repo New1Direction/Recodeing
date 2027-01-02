@@ -318,6 +318,7 @@ fn accounts(state: &Shared, who: Who) -> Vec<(Choice, Result<Asked, AskError>)> 
         expand_headers: &expand_headers,
         dirs: Some(&dirs),
         cwd: Some(project),
+        codex: state.codex,
         dashboard: true,
     };
     let asked = |connection: &Choice| match who {

@@ -1,6 +1,7 @@
 //! `--provider chatgpt` from the command line, against scripted loopback servers. Nothing here
 //! talks to OpenAI, and nothing reads the real home directory.
 
+use recode_llm::chatgpt::codex::testkit::{CodexProgram, FakeCodex, Turn};
 use recode_llm::chatgpt::{AuthRecord, AuthStore, TokenSet};
 use serde_json::json;
 use std::fs;
@@ -223,31 +224,72 @@ async fn a_plan_usage_limit_stops_the_run_after_one_request() {
     assert_eq!(server.hits(), 1, "the request was sent again");
 }
 
-/// OpenAI refuses the mode with a plan, so the plan is not asked for it.
-#[tokio::test]
-async fn a_plan_has_no_persistent_mode_and_is_not_asked_for_it() {
+/// Gives `task` in the persistent mode to a plan on a computer where the Codex program is at `codex`. Returns what came
+/// of it, and how often OpenAI was asked without that program.
+async fn persistent(codex: &Path, task: &str) -> (std::process::Output, usize) {
     let reply = test_server::Reply::sse(&completed_stream(), 64);
     let server = test_server::TestServer::start(vec![reply]).await;
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
     fs::create_dir(&project).unwrap();
+    fs::write(project.join("a.txt"), "the words in the file\n").unwrap();
     store_sign_in(dir.path());
     write(
         &dir.path().join("recode-home/config/settings.json"),
         &chatgpt_settings(&server.url()),
     );
     let output = command(dir.path(), &project)
+        .env("RECODE_CODEX_PATH", codex)
         .args(["--provider", "chatgpt", "--model", "gpt-6.3-astra"])
-        .args(["--effort", "persistent", "--no-save", "-x", "Say hello"])
+        .args(["--effort", "persistent", "--max-cost", "6", "-p", task])
         .output()
         .await
         .unwrap();
+    (output, server.hits())
+}
+
+/// OpenAI refuses the mode to other programs than its own, so the plan is not asked for it.
+#[tokio::test]
+async fn without_the_codex_program_a_plan_has_no_persistent_mode() {
+    let (output, asked) = persistent(Path::new("/nonexistent/codex"), "Say hello").await;
     assert!(!output.status.success());
     let said = String::from_utf8_lossy(&output.stderr);
     let words = "gpt-6.3-astra has no persistent mode here, so nothing was sent.";
     assert!(said.contains(words), "{said}");
-    assert!(said.contains("not with a ChatGPT plan"), "{said}");
-    assert_eq!(server.hits(), 0);
+    assert!(
+        said.contains("when the Codex program is installed"),
+        "{said}"
+    );
+    assert_eq!(asked, 0);
+}
+
+/// With a limit on spending, each request has to have a cost that is known before.
+#[tokio::test]
+async fn a_persistent_task_with_a_plan_goes_through_the_codex_program() {
+    let turn = Turn::new()
+        .calls("c1", "read_file", json!({"path": "a.txt"}))
+        .counts(1_000, 10)
+        .says(&["It is ", "done."])
+        .counts(2_000, 20)
+        .ends();
+    let codex = CodexProgram::new(&FakeCodex {
+        runs: vec![vec![turn]],
+        ..FakeCodex::default()
+    });
+    let (output, asked) = persistent(&codex.path(), "Read a.txt").await;
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    let answer = String::from_utf8_lossy(&output.stdout);
+    assert!(answer.contains("It is done."), "{answer}");
+    assert_eq!(asked, 0);
+    // Recodeing ran the tool, in its own project.
+    let started = codex.started();
+    assert_eq!(started.len(), 1);
+    let answers = started[0].answers();
+    assert_eq!(answers.len(), 1);
+    let result = answers[0].to_string();
+    assert!(result.contains("the words in the file"), "{result}");
+    assert!(started[0].given()[0].to_string().contains("Read a.txt"));
 }
 
 /// A plan has no price for a token, so its tokens are counted at list price. OpenAI takes no limit on the length of a

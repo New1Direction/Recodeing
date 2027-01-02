@@ -109,7 +109,7 @@ fn the_persistent_mode_is_only_for_a_model_that_has_it() {
     assert_eq!(agent.current_effort(), Some(Effort::High));
     assert_eq!(state.current_effort, Some(Effort::High));
     let said = said_last(&state);
-    let words = "plain has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+    let words = "plain has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the Codex program is installed.";
     assert!(said.contains(words), "{said}");
 
     let (mut agent, mut state) = chat("able", &[Effort::High, Effort::Persistent], folder.path());

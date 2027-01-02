@@ -115,7 +115,8 @@ async fn a_model_without_the_mode_gets_no_request() {
     let take = take.unwrap();
     let error = place.turn("go").await.unwrap_err().to_string();
     let words = "astra has no persistent mode here, so nothing was sent. Choose another effort. \
-                 GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+                 GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the \
+                 Codex program is installed.";
     assert!(error.contains(words), "{error}");
     assert_eq!(place.provider.request_count(), 0);
     assert!(store.messages(&take).unwrap().is_empty());
@@ -218,6 +219,44 @@ async fn a_search_that_does_not_fit_goes_and_the_clock_stays() {
     let offered = place.provider.last_request().unwrap().server_tools;
     assert_eq!(offered.len(), 2);
     assert!(offered.contains(&CLOCK));
+}
+
+/// The Codex program passes on Recodeing's tools and no others. With a clock or a search in the request, its cost would
+/// have no limit here.
+#[tokio::test]
+async fn a_connection_without_the_providers_tools_is_asked_for_none() {
+    let alone = || ModelCaps {
+        persistent_without_server_tools: true,
+        ignores_output_cap: true,
+        ignores_search_cap: true,
+        ..caps()
+    };
+    let search = ServerTool::WebSearch { max_uses: None };
+    let steps = vec![read(), MockStep::text("Hi."), MockStep::text("Hi.")];
+    let mut place = Place::new(alone(), steps);
+    place.agent.set_server_tools(vec![search.clone()]);
+    place.limited(128_000, None, Some(900_000));
+    place.turn("go").await.unwrap();
+    place.turn("go on").await.unwrap();
+    let requests = place.provider.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        assert_eq!(request.server_tools, []);
+    }
+    assert_eq!(
+        place.told("cannot search the web"),
+        1,
+        "{:?}",
+        place.notices
+    );
+
+    let mut place = Place::new(alone(), vec![MockStep::text("Hi.")]);
+    place.agent.set_server_tools(vec![search.clone()]);
+    place.agent.set_effort(Some(Effort::High));
+    place.turn("go").await.unwrap();
+    let offered = place.provider.last_request().unwrap().server_tools;
+    assert_eq!(offered, [search]);
+    assert_eq!(place.told("cannot search the web"), 0);
 }
 
 #[tokio::test]

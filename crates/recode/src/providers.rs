@@ -203,6 +203,7 @@ pub(crate) fn with_lookups<T>(
         expand_headers: &expand_headers,
         dirs,
         cwd: std::env::current_dir().ok(),
+        codex: recode_llm::chatgpt::codex::find,
         dashboard: Feature::Dashboard.is_built(),
     })
 }

@@ -10,13 +10,23 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::future::Future;
+use std::path::PathBuf;
 
 const ASTRA: (&str, &str) = ("openai", "gpt-6.3-astra");
 
 /// A dashboard with a key for OpenAI and someone signed in with ChatGPT, and a chat with the model.
-async fn chat_with((provider, model): (&str, &str)) -> (Dashboard, Arc<Chat>) {
+async fn chat_with(at: (&str, &str)) -> (Dashboard, Arc<Chat>) {
+    chat_beside(|| None, at).await
+}
+
+/// The same on a computer where `codex` finds the Codex program.
+async fn chat_beside(
+    codex: fn() -> Option<PathBuf>,
+    (provider, model): (&str, &str),
+) -> (Dashboard, Arc<Chat>) {
     let mut dash = dashboard();
     let mut state = Arc::try_unwrap(dash.state).unwrap_or_else(|_| panic!("unique"));
+    state.codex = codex;
     let dirs = crate::tests::temp_dirs(&dash._dir.path().join("home"));
     recode_ext::secrets::set(&dirs, "OPENAI_API_KEY", Some("test-key")).unwrap();
     crate::tests::sign_in_to_chatgpt(&dirs);
@@ -77,12 +87,17 @@ async fn the_persistent_mode_is_offered_only_for_a_model_that_has_it_where_it_is
         (ASTRA, true),
         (("openai", "gpt-6-sol"), false),
         (("openrouter", "openai/gpt-6.3-astra"), false),
-        // OpenAI refuses it with a plan.
         (("chatgpt", "gpt-6.3-astra"), false),
         (("anthropic", "claude-sonnet-5-5"), false),
     ] {
         let (dash, chat) = chat_with(at).await;
         assert_eq!(now(&dash, &chat).await["persistent"], is_offered, "{at:?}");
+    }
+    // With a plan it goes through the Codex program.
+    let codex = || Some(PathBuf::from("/somewhere/codex"));
+    for (model, is_offered) in [("gpt-6.3-astra", true), ("gpt-6-sol", false)] {
+        let (dash, chat) = chat_beside(codex, ("chatgpt", model)).await;
+        assert_eq!(now(&dash, &chat).await["persistent"], is_offered, "{model}");
     }
 }
 
@@ -108,7 +123,7 @@ async fn a_model_without_the_persistent_mode_refuses_it_and_the_agent_goes_on() 
     let chosen = json!({"orchestrator": "deep", "effort": "persistent"});
     let (code, answer) = read(choose(&dash, &chat, chosen).await).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{answer}");
-    let why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, not with a ChatGPT plan.";
+    let why = "gpt-6-sol has no persistent mode here. GPT-6.3 Astra has it with an OpenAI API key, or with a ChatGPT plan when the Codex program is installed.";
     assert_eq!(answer["message"], why);
     let now = now(&dash, &chat).await;
     assert_eq!(now["orchestrator"], "smart");

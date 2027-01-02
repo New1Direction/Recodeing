@@ -5,6 +5,7 @@
 //! - A stream that ends without its last event gives `LlmError::Incomplete`. Text and thinking
 //!   already passed on stay shown; nothing takes them back.
 
+use super::persistent;
 use crate::budget::OpenClaim;
 use crate::*;
 use recode_store::ModelCallId;
@@ -142,6 +143,7 @@ pub(super) async fn drain_reply(
 ) -> Result<recode_core::Completion, LlmError> {
     let mut reported = false;
     let mut is_shown = false;
+    let mut waits_since = None;
     let mut text_redactor = stream_filter::StreamRedactor::new();
     let mut thinking_redactor = stream_filter::StreamRedactor::new();
     let mut result: Result<recode_core::Completion, LlmError> = Err(LlmError::Incomplete);
@@ -165,7 +167,21 @@ pub(super) async fn drain_reply(
             }
         };
         let mut emitted_delta = false;
+        let is_answer = match &event {
+            StreamEvent::Text { delta, .. } | StreamEvent::Thinking { delta, .. } => {
+                !delta.is_empty()
+            }
+            StreamEvent::ToolCallStart { .. } | StreamEvent::Done { .. } => true,
+            _ => false,
+        };
+        if let Some(since) = waits_since.take_if(|_| is_answer) {
+            on_update(Update::Notice(&persistent::answers_again(since)));
+        }
         match event {
+            StreamEvent::Waiting { message } => {
+                waits_since.get_or_insert_with(std::time::SystemTime::now);
+                on_update(Update::Warning(&persistent::clean(&message)));
+            }
             StreamEvent::Start { .. } => {
                 // What is still held back belongs to the earlier try as well.
                 text_redactor = stream_filter::StreamRedactor::new();
@@ -276,4 +292,79 @@ pub(super) async fn drain_reply(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recode_core::{Completion, Message};
+
+    /// What the person sees of a reply that consists of `events`.
+    async fn shown(events: Vec<Result<StreamEvent, LlmError>>) -> Vec<String> {
+        let shown = std::cell::RefCell::new(Vec::new());
+        let mut update = |update: Update<'_>| {
+            let words = match update {
+                Update::TextDelta(text) => text.to_owned(),
+                Update::Warning(text) => format!("warning: {text}"),
+                Update::Notice(text) => format!("notice: {text}"),
+                Update::Withdrawn => "withdrawn".to_owned(),
+                _ => return,
+            };
+            shown.borrow_mut().push(words);
+        };
+        let stream = Box::pin(futures_util::stream::iter(events));
+        let _ = drain_reply(stream, true, 1, &mut update, &mut |_| {}, &mut |_| {}).await;
+        shown.into_inner()
+    }
+
+    fn says(text: &str) -> [Result<StreamEvent, LlmError>; 2] {
+        let (index, delta) = (0, text.to_owned());
+        [
+            Ok(StreamEvent::Text { index, delta }),
+            Ok(StreamEvent::BlockEnd { index }),
+        ]
+    }
+
+    fn waits(message: &str) -> Result<StreamEvent, LlmError> {
+        let message = message.into();
+        Ok(StreamEvent::Waiting { message })
+    }
+
+    /// A program between Recodeing and the provider asks again by itself. The person is told that and for how long.
+    #[tokio::test]
+    async fn a_wait_inside_a_reply_is_told_and_so_is_its_end() {
+        let completion = Box::new(Completion {
+            message: Message::assistant(Vec::new()),
+            stop: StopReason::EndTurn,
+            usage: Default::default(),
+            served_by: None,
+        });
+        let mut events = vec![waits("No connection."), waits("It answers no more.\nx")];
+        events.extend(says("One."));
+        events.extend(says("Two."));
+        events.push(Ok(StreamEvent::Done { completion }));
+        assert_eq!(
+            shown(events).await,
+            [
+                "warning: No connection.",
+                "warning: It answers no more.",
+                "notice: The model answers again after 1 second.",
+                "One.",
+                "Two."
+            ]
+        );
+    }
+
+    /// Its words come from outside.
+    #[tokio::test]
+    async fn a_wait_that_names_a_key_does_not_show_it_and_has_no_end_without_an_answer() {
+        let key = format!("sk-proj-{}", "a1B2".repeat(12));
+        let events = vec![
+            waits(&format!("No answer to {key}")),
+            Err(LlmError::Incomplete),
+        ];
+        let shown = shown(events).await;
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(!shown[0].contains(&key), "{shown:?}");
+    }
 }

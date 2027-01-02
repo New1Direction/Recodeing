@@ -305,6 +305,7 @@ fn build_provider(
         expand_headers: &expand_headers,
         dirs: dirs.as_ref(),
         cwd: Some(state.current_project()),
+        codex: state.codex,
         dashboard: true,
     };
     Ok(connect(choice, settings, &lookups)?)

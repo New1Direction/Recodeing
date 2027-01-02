@@ -12,6 +12,7 @@
 //! | [`auth`] | [`ChatGptAuth`]: hands out a valid access token, refreshing one at a time |
 //! | [`callback`] | The local listener the browser comes back to, and the sign-in from a terminal |
 //! | [`provider`] | [`ChatGptProvider`]: the `chatgpt` connection |
+//! | [`codex`] | The persistent mode, through the person's own Codex program |
 //!
 //! The connection is separate from `openai` (API key). Nothing here ever uses an API key, and
 //! no other connection ever receives the plan's token.
@@ -33,6 +34,7 @@
 
 pub mod auth;
 pub mod callback;
+pub mod codex;
 pub mod oauth;
 pub mod provider;
 pub mod store;

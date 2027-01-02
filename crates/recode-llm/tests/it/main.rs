@@ -11,6 +11,7 @@ mod anthropic_stream;
 mod cache_price;
 mod chatgpt;
 mod claude_agent;
+mod codex;
 mod current_models;
 mod cut_reply;
 mod gemini_agent;

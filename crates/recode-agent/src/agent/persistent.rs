@@ -18,6 +18,8 @@
 //!   awake.
 //! - A helper has an effort of its own and does not take over this one.
 //! - Under a spending limit a reply is only as long as there is room for, and each may look at the clock once.
+//! - With a ChatGPT plan the Codex program asks again by itself when a reply breaks off. Such a reply says so, and its
+//!   cost is unknown. The model has no clock there and no web search.
 
 use crate::budget::RunBudget;
 use crate::*;
@@ -44,6 +46,8 @@ pub(crate) struct Persistent {
     until: Option<SystemTime>,
     /// The person was told that replies have to stay short.
     is_told: bool,
+    /// And that the model cannot search the web.
+    is_told_of_search: bool,
     /// Whether the model has answered in this turn.
     is_answered: bool,
     /// Since when the turn waits for the provider, and how often it has asked again.
@@ -57,6 +61,7 @@ impl Default for Persistent {
             pause: Duration::from_secs(2),
             until: None,
             is_told: false,
+            is_told_of_search: false,
             is_answered: false,
             wait: None,
         }
@@ -76,11 +81,13 @@ fn may_pass(error: &LlmError) -> Option<Duration> {
     }
 }
 
+/// Words from outside, for a line that the person sees.
+pub(super) fn clean(text: &str) -> String {
+    let text = clean_text(&clipped_first_line(text, 300));
+    text.unwrap_or_else(|_| "details withheld".into())
+}
+
 fn waits_because_of(error: &LlmError) -> String {
-    let clean = |text: &str| {
-        let text = clean_text(&clipped_first_line(text, 300));
-        text.unwrap_or_else(|_| "details withheld".into())
-    };
     match error {
         LlmError::NotConnected {
             connection,
@@ -101,6 +108,11 @@ fn waits_because_of(error: &LlmError) -> String {
             clean(&error.to_string())
         ),
     }
+}
+
+/// Said when the model answers after the turn stood still since `since`.
+pub(super) fn answers_again(since: SystemTime) -> String {
+    answers_after(since.elapsed().unwrap_or_default())
 }
 
 fn answers_after(wait: Duration) -> String {
@@ -158,6 +170,12 @@ impl Agent {
             return Ok(None);
         }
         self.persistent.until = SystemTime::now().checked_add(self.persistent.day);
+        if !self.persistent.is_told_of_search && self.searches_only_in_other_modes() {
+            self.persistent.is_told_of_search = true;
+            on_update(Update::Notice(
+                "The model cannot search the web in persistent mode here. With any other effort it can.",
+            ));
+        }
         let short = match &self.budget {
             Some(budget) => budget.short_replies()?,
             None => None,
@@ -185,8 +203,7 @@ impl Agent {
     pub(super) fn note_answer(&mut self, on_update: &mut impl FnMut(Update<'_>)) {
         self.persistent.is_answered = true;
         if let Some((since, _)) = self.persistent.wait.take() {
-            let wait = since.elapsed().unwrap_or_default();
-            on_update(Update::Notice(&answers_after(wait)));
+            on_update(Update::Notice(&answers_again(since)));
         }
     }
 

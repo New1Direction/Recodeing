@@ -1001,7 +1001,7 @@ mod tests {
                 StreamEvent::ToolCallInput { index, .. } => format!("input{index}"),
                 StreamEvent::BlockEnd { index } => format!("end{index}"),
                 StreamEvent::Usage { .. } => "usage".to_string(),
-                StreamEvent::Repair { .. } => "repair".to_string(),
+                StreamEvent::Repair { .. } | StreamEvent::Waiting { .. } => "note".to_string(),
                 StreamEvent::Done { .. } => "done".to_string(),
             })
             .collect();
