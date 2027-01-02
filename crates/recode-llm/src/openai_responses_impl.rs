@@ -268,13 +268,7 @@ pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value
     {
         body["max_tool_calls"] = json!(most);
     }
-    body["prompt_cache_key"] = json!(crate::prefix_meter::prompt_cache_key(
-        request,
-        &instructions
-    ));
-    if shape == Shape::Api {
-        body["prompt_cache_retention"] = json!("24h");
-    }
+    crate::prefix_meter::apply_responses_cache(request, &instructions, &mut body, shape == Shape::Api);
     if shape == Shape::ChatGptPlan
         && let Some(fields) = body.as_object_mut()
     {
@@ -963,12 +957,14 @@ fn plan_json_notice(body: &[u8]) -> String {
 async fn send(
     base_url: &str,
     transport: &Transport,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     request: ModelRequest,
     shape: Shape,
     cancel: CancellationToken,
 ) -> Result<EventStream, LlmError> {
-    let body = serde_json::to_vec(&request_body(&request, shape)?)
+    let body_value = request_body(&request, shape)?;
+    crate::prefix_meter::attach_responses_session_header(&mut headers, &body_value)?;
+    let body = serde_json::to_vec(&body_value)
         .map_err(|_| LlmError::Routing("could not encode OpenAI request".into()))?;
     let base = base_url.trim_end_matches('/');
     let url = if base.ends_with("/v1") {

@@ -28,7 +28,7 @@
 979 crates/recode-llm/src/claude_agent/provider.rs
 1547 crates/recode-llm/src/mock.rs
 941 crates/recode-llm/src/openai_chat_impl.rs
-1119 crates/recode-llm/src/openai_responses_impl.rs
+1115 crates/recode-llm/src/openai_responses_impl.rs
 1613 crates/recode-llm/src/routing.rs
 957 crates/recode-llm/src/sse.rs
 807 crates/recode-llm/tests/it/anthropic_stream.rs
