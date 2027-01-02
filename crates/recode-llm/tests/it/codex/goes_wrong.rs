@@ -157,7 +157,7 @@ async fn a_line_that_breaks_off_takes_back_only_what_was_not_whole() {
             "start gpt-6.3-astra",
             "text0 Whole.",
             "end0",
-            "waiting The connection to OpenAI broke off. Codex asks again by itself.",
+            "waiting The connection to OpenAI broke off. The agent waits while Codex asks again.",
             "text1 Again.",
             "end1",
             "usage",
@@ -186,7 +186,7 @@ async fn a_wait_is_told_once_and_costs_nothing_when_nothing_was_sent() {
     assert_eq!(
         events[..3],
         [
-            "waiting No connection to OpenAI. Codex waits for the network and goes on by itself when it is back.",
+            "waiting No connection to OpenAI. The agent waits and goes on by itself when it is back.",
             "start gpt-6.3-astra",
             "text0 Hi."
         ]
@@ -525,23 +525,23 @@ async fn a_cost_is_told_only_when_all_of_it_is_known() {
         (
             Turn::new().asks_again("Reconnecting... 1/5", broken(), "We're very busy."),
             None,
-            "waiting OpenAI did not answer (We're very busy.). Codex asks again by itself.",
+            "waiting OpenAI did not answer (We're very busy.). The agent waits while Codex asks again.",
         ),
         (
             Turn::new().asks_again("Reconnecting... 1/5", refused(503), ""),
             Some(20),
-            "waiting OpenAI did not answer (Reconnecting... 1/5). Codex asks again by itself.",
+            "waiting OpenAI did not answer (Reconnecting... 1/5). The agent waits while Codex asks again.",
         ),
         (
             Turn::new().asks_again("Reconnecting... 1/5", refused(502), "Bad Gateway"),
             Some(20),
-            "waiting OpenAI did not answer (Bad Gateway). Codex asks again by itself.",
+            "waiting OpenAI did not answer (Bad Gateway). The agent waits while Codex asks again.",
         ),
         // Once an hour it makes the line anew, and may say so.
         (
             Turn::new().asks_again("Reconnecting... 2/5", broken(), &long_task::new_line(0)),
             Some(20),
-            "waiting The connection to OpenAI broke off. Codex asks again by itself.",
+            "waiting The connection to OpenAI broke off. The agent waits while Codex asks again.",
         ),
         (
             Turn::new().prints("item/started", shortens),
@@ -571,7 +571,9 @@ async fn a_request_that_openai_did_not_take_costs_nothing() {
         let (events, reply) = place.ask(asked(vec![written("go")])).await;
         assert_eq!(
             events[0],
-            format!("waiting OpenAI did not answer ({words}). Codex asks again by itself.")
+            format!(
+                "waiting OpenAI did not answer ({words}). The agent waits while Codex asks again."
+            )
         );
         assert_eq!(reply.unwrap().usage.output, Some(20), "{words}");
     }

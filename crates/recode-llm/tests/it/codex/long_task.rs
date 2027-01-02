@@ -6,7 +6,8 @@ use recode_core::TakeId;
 use recode_llm::chatgpt::codex::testkit::CUT;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const BROKE_OFF: &str = "waiting The connection to OpenAI broke off. Codex asks again by itself.";
+const BROKE_OFF: &str =
+    "waiting The connection to OpenAI broke off. The agent waits while Codex asks again.";
 
 pub(super) fn now_ms() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -91,7 +92,9 @@ async fn a_request_that_got_no_answer_has_no_known_cost() {
         let (events, reply) = place.ask(asked(vec![written("go")])).await;
         assert_eq!(
             events[0],
-            format!("waiting OpenAI did not answer ({words}). Codex asks again by itself.")
+            format!(
+                "waiting OpenAI did not answer ({words}). The agent waits while Codex asks again."
+            )
         );
         assert_eq!(reply.unwrap().usage, Usage::default(), "{words}");
     }
@@ -113,7 +116,7 @@ async fn a_refusal_is_told_once_with_and_without_its_address() {
     assert_eq!(
         told.collect::<Vec<_>>(),
         [&format!(
-            "waiting OpenAI did not answer ({words}). Codex asks again by itself."
+            "waiting OpenAI did not answer ({words}). The agent waits while Codex asks again."
         )]
     );
 }
@@ -268,7 +271,8 @@ async fn what_never_ended_is_taken_back_when_the_reply_is_counted() {
 #[tokio::test]
 async fn a_refusal_that_only_the_log_tells_costs_nothing_before_a_reply() {
     let busy = "We\u{2019}re currently experiencing high demand, which may cause temporary errors.";
-    let asks_again = format!("waiting OpenAI did not answer ({busy}). Codex asks again by itself.");
+    let asks_again =
+        format!("waiting OpenAI did not answer ({busy}). The agent waits while Codex asks again.");
     let thinks = || Turn::new().thinks("I look.");
     for (turn, words, known, is_told) in [
         (Turn::new(), busy, Some(20), false),

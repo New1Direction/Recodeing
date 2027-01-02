@@ -249,6 +249,7 @@ function showNotice(level, text) {
     syncTypingIndicator();
     return;
   }
+  if (/^The model answers again after\b/.test(text)) endWait();
   const row = entry("tool", "Session", level || "info", text);
   chatActivity.writeStep(row, { kind: "note", ...chatActivity.describeNote(text, level) });
 }
@@ -426,6 +427,13 @@ function buildTypingIndicator() {
   label.className = "typing-label";
   row.append(dots, label);
   return row;
+}
+
+/** The agent does not wait for the model any more: it answers, or what it asked for runs. */
+function endWait() {
+  if (!streaming.waits) return;
+  streaming.waits = false;
+  syncTypingIndicator();
 }
 
 /** Show the indicator while a turn runs, labelled by what is streaming right now. While the line is down it says that:

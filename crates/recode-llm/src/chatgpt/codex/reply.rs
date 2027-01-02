@@ -451,16 +451,18 @@ impl Reply {
         }
     }
 
-    /// Codex asks OpenAI again by itself, for the reason that its `words` name.
+    /// Codex asks OpenAI again by itself, for the reason that its `words` name. The app knows from "The agent waits" that it
+    /// has to say so for as long as it lasts.
     fn waits(&mut self, words: &str) {
         // Codex adds the address, and a number for OpenAI.
         let words = words.split(", url: ").next().unwrap_or(words);
         let message = if words.starts_with("Connection failed") {
-            "No connection to OpenAI. Codex waits for the network and goes on by itself when it is back.".to_owned()
+            "No connection to OpenAI. The agent waits and goes on by itself when it is back."
+                .to_owned()
         } else if words.starts_with("stream disconnected") {
-            "The connection to OpenAI broke off. Codex asks again by itself.".to_owned()
+            "The connection to OpenAI broke off. The agent waits while Codex asks again.".to_owned()
         } else {
-            format!("OpenAI did not answer ({words}). Codex asks again by itself.")
+            format!("OpenAI did not answer ({words}). The agent waits while Codex asks again.")
         };
         // First, so that what is shown once more is not taken for the answer after the wait.
         self.withdraws(|part| !part.is_whole);
